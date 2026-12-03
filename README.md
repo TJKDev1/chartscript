@@ -1,0 +1,29 @@
+# ChartScript
+
+A scripting language for chart indicators, alerts and trading strategies. A script runs once per
+bar and compiles to a node in [AChartEngine](https://github.com/TJKDev1/achartengine)'s dataflow
+graph, so it runs sandboxed and gives the same results on every replay. It's made for AChart, and
+other apps on the engine can embed it.
+
+```
+indicator "RSI signal" in pane
+
+input length = 14 in 2..=200 "Length"
+let r = rsi(close, length)
+
+plot(r, "RSI")
+when crossover(r, 30) {
+    alert("RSI back above 30")
+}
+```
+
+> **Status:** design draft. Nothing is implemented yet.
+
+- [docs/LANGUAGE.md](docs/LANGUAGE.md): the language, and why it works the way it does
+- [docs/GRAMMAR.md](docs/GRAMMAR.md): the syntax, token by token
+- [docs/BUILTINS.md](docs/BUILTINS.md): every built-in function and variable
+
+## License
+
+Licensed under either of [Apache License 2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT), at your
+option.

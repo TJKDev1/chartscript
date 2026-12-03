@@ -1,0 +1,306 @@
+# ChartScript: built-ins
+
+Status: **draft**. The language is in [LANGUAGE.md](LANGUAGE.md) and its syntax in
+[GRAMMAR.md](GRAMMAR.md).
+
+## 1. How to read this
+
+```
+sma(src, length) → number
+plot(value, title, color: accent, width: 1)
+enter(side, size:, stop: na)
+```
+
+- A parameter written `name: value` has that default and may be left out. One written `name:` with
+  nothing after it is required and passed by name. The rest are required and passed by position, in
+  order.
+- `src` is any number series: `close`, `hl2`, `rsi(close, 14)`.
+- Unless a row says otherwise, an `na` argument gives `na`.
+
+Each indicator gives the same values as AChart's indicator plugin of the same name (`ind.rsi`,
+`ind.ema`). Where TradingView has the same indicator, both give TradingView's values, because traders
+compare the two. Where TradingView's behaviour is unclear or awkward, such as `na` in the middle of a
+series, the rule below is ChartScript's own.
+
+## 2. Rules for every built-in
+
+**Stateful calls.** Every built-in in §6 to §10 keeps values from bar to bar, so the placement rules
+for stateful calls apply (LANGUAGE.md §9). The others don't.
+
+**Lengths are constants.** Every `length`, `left`, `right`, `capacity` and `occurrence` must be a
+literal, an input, or arithmetic on them, because the script reserves memory for the window before
+the first bar. A length is a whole number of 1 or more: `sma(close, 0)` and `sma(close, 2.5)` are
+errors.
+
+**`na` handling** comes in three kinds, named in the tables below:
+
+- **Plain:** an `na` argument gives `na`, or `false` where the result is a `bool`.
+- **Window:** looks at the last `length` values. `na` until `length` values exist, and while any value
+  in the window is `na`.
+- **Running:** each value builds on the one before. It starts at the first value that isn't `na`. A
+  later `na` gives `na` on that bar and leaves the running value as it was, so the next bar carries on
+  from it.
+
+A running value depends on where the data starts, so it matches TradingView only once both have run
+over enough history to settle.
+
+**Determinism.** Every result is the same on every machine. `sqrt`, `log`, `exp` and `pow` use the
+engine's deterministic maths, and a result too large for a number is `na`.
+
+**Markets without volume.** `vwap`, `vwma` and `mfi` need volume. On a market whose source has none,
+the compiler warns, and they give `na`.
+
+## 3. Constants
+
+These names are built in and can't be declared again.
+
+| Names | Type |
+|---|---|
+| `up` `down` `accent` `muted` `warning` `paper` | `color`: theme roles. `live` is reserved for the host |
+| `solid` `dashed` `dotted` | `style`: how a line is drawn |
+| `line` `histogram` `area` `dots` `steps` | `kind`: how a plot is drawn |
+| `long` `short` `flat` | `side` |
+| `all` | Only in `exit(all)` |
+
+## 4. The bar
+
+| Name | Type | Value |
+|---|---|---|
+| `open` `high` `low` `close` | number | Prices of the chart bar |
+| `volume` | number | Volume of the chart bar, `na` when the source has none |
+| `hl2` `hlc3` `ohlc4` | number | `(high + low) / 2`, `(high + low + close) / 3`, `(open + high + low + close) / 4` |
+| `time` | number | When the bar opened, in milliseconds since 1970 UTC |
+| `bar_index` | number | 0 on the first bar, counting up |
+| `is_closed` | bool | `true` in a bar's final pass, `false` on the ticks before it |
+
+## 5. Maths
+
+All plain.
+
+| Signature | Returns |
+|---|---|
+| `abs(x)` | number |
+| `min(a, b, …)` `max(a, b, …)` | The smallest or largest of two or more numbers |
+| `round(x, digits: 0)` | Rounded half away from zero: `round(2.5)` is 3 |
+| `floor(x)` `ceil(x)` | number |
+| `sqrt(x)` | `na` below 0 |
+| `pow(x, y)` | number |
+| `log(x)` | Natural logarithm, `na` at 0 or below |
+| `exp(x)` | number |
+| `clamp(x, low, high)` | `x` kept between `low` and `high` |
+
+## 6. Averages
+
+| Signature | Kind | Definition |
+|---|---|---|
+| `sma(src, length)` | Window | Mean of the last `length` values |
+| `ema(src, length)` | Running | Starts at the first value, then `a × src + (1 − a) × previous`, with `a = 2 / (length + 1)` |
+| `rma(src, length)` | Running | Wilder's average. Its first value is the `sma` of the first `length` values, then `a = 1 / length` |
+| `wma(src, length)` | Window | Weighted mean: the newest value has weight `length`, the oldest weight 1 |
+| `vwma(src, length)` | Window | `sum(src × volume, length) / sum(volume, length)` |
+| `hma(src, length)` | Window | Hull: `wma(2 × wma(src, length / 2) − wma(src, length), sqrt(length))`, each length rounded down |
+| `vwap(src: hlc3, anchor: 1d)` | Running | Volume-weighted mean of `src` since the current `anchor` period began |
+
+`vwap` starts again at the start of each `anchor` period, by the market's session calendar: a new
+trading day for `1d`, a new week for `1w`. `anchor` is the chart's timeframe or higher. While the
+volume so far in the period is 0, it's `na`.
+
+## 7. Oscillators
+
+| Signature | Kind | Returns |
+|---|---|---|
+| `rsi(src, length)` | Running | Number from 0 to 100 |
+| `stoch(length: 14, k: 1, d: 3)` | Window | Record `k`, `d` |
+| `macd(src, fast: 12, slow: 26, signal: 9)` | Running | Record `macd`, `signal`, `hist` |
+| `cci(src: hlc3, length: 20)` | Window | Number |
+| `mfi(length: 14)` | Window | Number from 0 to 100 |
+| `roc(src, length)` | Window | `100 × (src − src[length]) / src[length]` |
+
+- **`rsi`** is Wilder's: the `rma` over `length` of each bar's gain and of each bar's loss. It's 100
+  when the average loss is 0 and 0 when the average gain is 0. The first change is on the second bar,
+  so the first value is on bar `length`.
+- **`stoch`:** the raw value is `100 × (close − lowest(low, length)) / (highest(high, length) −
+  lowest(low, length))`, `na` while that range is 0. `k` is its `sma` over `k` bars, and `d` the `sma`
+  of `k` over `d`. `k: 1` is the fast stochastic, and `k: 3` the slow one.
+- **`macd`:** `macd = ema(src, fast) − ema(src, slow)`, `signal = ema(macd, signal)`, and
+  `hist = macd − signal`.
+- **`cci`:** `(src − sma(src, length)) / (0.015 × d)`, where `d` is the mean absolute distance of the
+  last `length` values from their mean. `na` while `d` is 0.
+- **`mfi`:** each bar's money flow is `hlc3 × volume`. It counts as rising when `hlc3` went up from the
+  bar before, falling when it went down, and neither when it didn't change. The result is
+  `100 − 100 / (1 + rising / falling)` over the last `length` bars: 100 when there's no falling flow,
+  and 50 when there's no flow at all.
+
+## 8. Trend and volatility
+
+| Signature | Kind | Returns |
+|---|---|---|
+| `tr()` | Plain | The true range: the largest of `high − low`, `abs(high − close[1])` and `abs(low − close[1])`. On the first bar, `high − low` |
+| `atr(length)` | Running | `rma(tr(), length)` |
+| `stdev(src, length)` | Window | Population standard deviation: divides by `length` |
+| `bbands(src, length: 20, mult: 2)` | Window | Record `upper`, `mid`, `lower`: `mid = sma(src, length)`, and the bands `mult` standard deviations away |
+| `keltner(src, length: 20, mult: 2, atr_length: 10)` | Running | Record `upper`, `mid`, `lower`: `mid = ema(src, length)`, and the bands `mult × atr(atr_length)` away, as TradingView's Keltner Channels indicator draws them by default |
+| `donchian(length: 20)` | Window | Record `upper`, `mid`, `lower`: `highest(high, length)`, `lowest(low, length)` and the middle of the two |
+| `adx(length: 14, smoothing: 14)` | Running | Record `adx`, `plus`, `minus` |
+| `supertrend(factor: 3, atr_length: 10)` | Running | Record `line`, `side` |
+| `ichimoku(conversion: 9, base: 26, span_b: 52, shift: 26)` | Window | Record `conversion`, `base`, `span_a`, `span_b`, `lagging` |
+
+- **`adx`:** `up = high − high[1]` and `down = low[1] − low`. +DM is `up` when `up > down` and `up > 0`,
+  otherwise 0, and −DM the same the other way round. `plus = 100 × rma(+DM, length) / atr(length)`, and
+  `minus` likewise. `adx = 100 × rma(abs(plus − minus) / (plus + minus), smoothing)`, counting the
+  fraction as 0 while `plus + minus` is 0. All three are `na` on the first bar.
+- **`supertrend`:** two bands `factor × atr(atr_length)` above and below `hl2`. The lower band only
+  moves up and the upper band only moves down while `close` stays inside them. `side` turns `short`
+  when `close` falls below the lower band and `long` when it rises above the upper one, and `line` is
+  the band on the losing side. `side` is `flat` and `line` is `na` until the ATR has a value.
+- **`ichimoku`:** `conversion` and `base` are the middle of the highest high and lowest low over their
+  lengths. `span_a` is the middle of those two, `span_b` the middle over `span_b` bars, and `lagging`
+  is `close`. TradingView draws the spans `shift − 1` bars ahead and `lagging` `shift − 1` bars back:
+  `plot(ichi.span_a, "Span A", offset: 25)`.
+
+## 9. Windows
+
+| Signature | Kind | Returns |
+|---|---|---|
+| `highest(src, length)` `lowest(src, length)` | Window | Largest or smallest of the last `length` values |
+| `sum(src, length)` | Window | Sum of the last `length` values |
+| `change(src, length: 1)` | Window | `src − src[length]` |
+| `bars_since(cond)` | Running | Bars since `cond` was last `true`, 0 on a bar where it's true. `na` until it has been true once |
+| `value_when(cond, src, occurrence: 0)` | Running | `src` on the most recent bar where `cond` was `true`, this bar included. `occurrence: 1` gives the one before. `na` until there are enough |
+
+## 10. Events
+
+All give `false`, never `na`, when a value they compare is `na`.
+
+| Signature | `true` when |
+|---|---|
+| `crossover(a, b)` | `a > b` now and `a <= b` on the bar before |
+| `crossunder(a, b)` | `a < b` now and `a >= b` on the bar before |
+| `cross(a, b)` | Either |
+| `rising(src, length)` | `src` is higher than each of its previous `length` values |
+| `falling(src, length)` | `src` is lower than each of its previous `length` values |
+| `pivot_high(src, left: 5, right: 5)` | `src[right]` is higher than each of the `left` values before it and the `right` values after it |
+| `pivot_low(src, left: 5, right: 5)` | `src[right]` is lower than each of them |
+
+A pivot is confirmed `right` bars after it happened, so that's the bar where `pivot_high` is `true`.
+An equal value on either side means no pivot. Label the pivot itself with
+`label("PH", bars_ago: 5, price: high[5])`.
+
+## 11. Other timeframes and markets
+
+`tf` and `symbol:` must be literals or inputs, and a script reads at most 8 symbols.
+
+| Signature | Returns |
+|---|---|
+| `bars(tf, symbol: s, forming: false)` | A record `open` `high` `low` `close` `volume` `time`. `tf` is the chart's timeframe or higher |
+| `intrabars(tf)` | A list of records with the same fields, one for each `tf` bar inside this chart bar. `tf` is lower than the chart's |
+| `intrabar_delta(tf)` | Volume of the inner bars that closed higher than they opened, minus that of those that closed lower |
+| `intrabar_high_time(tf)` | `time` of the inner bar that made the chart bar's high |
+| `symbol(text)` | A market such as `symbol("ETH/USD")`. Only allowed as an input's default |
+
+- **`bars`** reads the chart's market without `symbol:`. It gives the newest `tf` bar that had closed
+  when this chart bar closed. With `forming: true` it gives the `tf` bar still forming, built from the
+  chart bars so far: on a 1-hour chart, `bars(1d, forming: true).high` is today's high up to this
+  hour. Neither looks ahead.
+- **History on `bars` counts `tf` bars:** `bars(1d).close[1]` is the close of the daily bar before.
+  These fields don't count as stateful, because the engine supplies them as an input of their own
+  (LANGUAGE.md §12).
+- **`intrabars`** holds at most 1,440 inner bars per chart bar. On the open bar it holds the ones closed
+  so far.
+
+## 12. Lists
+
+A list keeps its items between bars only when it's declared with `state`.
+
+| Signature | Does |
+|---|---|
+| `list(capacity: n)` | A new empty list with room for `n` items, at most 10,000 |
+| `xs.push(item)` | Adds `item` as the newest. When the list is full, the oldest drops out |
+| `xs.at(i)` | The item `i` places back from the newest, starting at 0 |
+| `xs.size()` | How many items it holds |
+| `xs.clear()` | Removes every item |
+
+`at` past the end gives `na` in a list of numbers. In a list of anything else it stops the script with
+an error naming the line, so check `size()` first. `for item in xs` visits the items newest first, and
+so does `intrabars`.
+
+## 13. Output
+
+Outputs are only allowed at the top level of a script, outside every block, because each one is a
+fixed entry in the settings window.
+
+| Signature | Draws |
+|---|---|
+| `plot(value, title, color: accent, width: 1, kind: line, style: solid, offset: 0)` | A series |
+| `hline(price, title, color: muted, style: dashed)` | A horizontal line at a constant price |
+| `fill(a, b, color: accent, opacity: 10%)` | The area between two series |
+| `paint_candles(color)` | This script's candle colour layer |
+| `paint_background(color, opacity: 8%)` | This script's background layer |
+| `show(row, column, value, color: na)` | One cell of the readout table |
+
+- The `title` of a `plot` or `hline` is literal text and names its entry in the settings window. No two
+  match.
+- `fill`, `paint_candles` and `paint_background` get entries named after the script, numbered when
+  there are several.
+- A `plot` draws a gap where `value` or `color` is `na`.
+- `offset: 25` draws each value 25 bars to the right, and a negative offset to the left. The values
+  stay on their own bar for the script and for history.
+- `fill` takes any two number series. Its colour can change from bar to bar, and `na` leaves a gap.
+- A `paint_candles` colour of `na` lets the layer below show through.
+- `show` takes text for `row` and `column`, and a number, text or bool for `value`.
+
+## 14. Effects
+
+Only allowed inside `when`, and each fires at most once per bar (LANGUAGE.md §8).
+
+| Signature | Does |
+|---|---|
+| `alert(message)` | Sends an alert through the user's alert settings |
+| `label(text, bars_ago: 0, price: close, color: accent)` | Puts a label on the chart |
+| `enter(side, size:, stop: na, take: na, stop_price: na, take_price: na, trail: na, limit: na)` | Opens a position, or adds to one. Strategies only |
+| `exit(side, size: 100%)` | Closes all or part of the `long` or `short` position, or both with `exit(all)`. Strategies only |
+| `cancel()` | Removes this strategy's waiting orders. Strategies only |
+
+**Labels** are drawn over history too, unlike alerts and orders, so a script can mark every past
+signal. They're redrawn when the script runs again, until the user edits one, which turns it into an
+ordinary drawing.
+
+**`enter`:**
+
+- `size:` is a fraction of equity (`25%`) or a quantity (`0.1`). A fraction stays a fraction when
+  multiplied or divided by a number, so `25% / 2` is 12.5% of equity. Adding a fraction and a plain
+  number is an error.
+- `stop:` and `take:` are distances from the fill price: a price distance such as `atr(14) * 2`, or a
+  fraction of the fill price such as `2%`. `take:` and `trail:` also accept `3R`, which needs a stop in
+  the same call. `stop_price:` and `take_price:` are prices. Each side takes a distance or a price,
+  not both.
+- `limit:` makes it a limit order at that price. Without it, it's a market order.
+- `enter` on the side opposite the position closes the position first. `enter` on the same side is
+  ignored unless the header allows more entries with `pyramiding: n`.
+
+## 15. Strategy values
+
+Only in strategies.
+
+| Name | Type | Value |
+|---|---|---|
+| `position` | record | `side`, `size`, `entry` (the average fill price) and `pnl` (open profit or loss in the account currency). With no position: `flat`, 0, `na` and 0 |
+| `equity` | number | Starting capital plus closed and open profit or loss |
+
+## 16. Not built in yet
+
+Candidates, mostly so more Pine scripts convert:
+
+- Indicators: `linreg`, `correlation`, `percent_rank`, `obv`, `sar`, `williams_r`, `dmi`, `mom`,
+  `cum`, VWAP bands.
+- Statistics: `variance`, `median`, `percentile`, and the bars back to a high or low
+  (`highest_bars`, `lowest_bars`).
+- Maths: `sign` and trigonometry.
+- Time: hour, day of week, session open and close.
+- The chart: its timeframe and the market's tick size.
+- `last_valid(x)`, the most recent value of `x` that wasn't `na`.
+- Colours: changing opacity, and a gradient between two colours.
+- Drawings: lines and boxes, for support and resistance or order blocks.
+- Text: formatting and joining beyond interpolation.
+
+Each indicator added needs an indicator plugin that gives the same values.

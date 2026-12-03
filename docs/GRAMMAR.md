@@ -1,0 +1,323 @@
+# ChartScript: reference grammar
+
+Status: **draft**. This is the exact syntax of the language described in
+[LANGUAGE.md](LANGUAGE.md). Where the two disagree, this file decides the syntax and
+LANGUAGE.md decides the meaning, and the disagreement is a bug to fix in one of them.
+
+A hand-written recursive-descent parser can follow this grammar looking at most two tokens ahead. The
+second token is needed only to tell `name = …` and `name: …` from an expression that starts with a
+name (§4). §5 lists the rules that need names and types, which the type checker enforces.
+
+## 1. Notation
+
+```
+rule   = a b          a then b
+       | c            or c
+x?                    optional
+x*                    zero or more
+( … )                 grouping
+"if"  '"'             a keyword or symbol, written as it appears
+IDENT                 a token from §2, in capitals
+// …                  a remark, not part of the rule
+```
+
+`NL` is a line end and `EOF` the end of the file. Both are tokens.
+
+## 2. Tokens
+
+Source is UTF-8. Names, keywords and numbers are ASCII; text and comments may hold any character.
+
+### Spaces, comments and line ends
+
+- Spaces and tabs separate tokens and are otherwise ignored.
+- `//` starts a comment that runs to the end of the line.
+- A line end is LF or CRLF. A run of line ends, including blank and comment-only lines between
+  them, is one `NL` token.
+
+The lexer drops an `NL`:
+
+1. at the start of the file;
+2. inside `( )` and `[ ]`, at any depth;
+3. after a token that can't end a statement: `,` `(` `[` `{` `=` `:` `+` `-` `*` `/` `mod` `??` `==`
+   `!=` `<` `<=` `>` `>=` `is` `and` `or` `not` `then` `else` `..` `..=`;
+4. before a token that can't start a statement: `}` `then` `else` `and` `or`.
+
+Rule 3 lets a long expression break after an operator or a comma. Rule 4 lets it break before
+`then`, `else`, `and` or `or`, and lets `else` start the line after a `}`. A line that starts with `-`
+is a new statement, so `a` on one line and `-b` on the next is two statements, and the second is an
+error, because a statement can't start with `-`.
+
+### Names and keywords
+
+```
+IDENT  = letter ( letter | digit | "_" )*
+letter = "a"…"z" | "A"…"Z"
+digit  = "0"…"9"
+```
+
+These are keywords and can't be used as names:
+
+```
+indicator strategy library version input group let state fn export return use as
+if then else when on for in and or not is mod na true false
+```
+
+These words have a meaning only where the grammar names them, and are ordinary names elsewhere:
+`chart` `pane` `tick` `close` `from` `step`.
+
+### Numbers and unit literals
+
+```
+NUMBER    = digits ( "." digits )? exponent?
+digits    = digit ( "_"? digit )*
+exponent  = ( "e" | "E" ) ( "+" | "-" )? digits
+
+PERCENT   = NUMBER "%"
+RISK      = NUMBER "R"
+TIMEFRAME = digits ( "m" | "h" | "d" | "w" | "mo" )
+```
+
+The lexer reads a `NUMBER`, taking an `e` or `E` as an exponent only when a digit, or a sign and a
+digit, follows it. Then it reads a `%`, or every letter, digit and `_` directly after the number, and
+decides by what it read:
+
+| After the number | Token |
+|---|---|
+| nothing | `NUMBER` |
+| `%` | `PERCENT` |
+| `R` | `RISK` |
+| `m` `h` `d` `w` `mo`, after a number with no `.` or exponent | `TIMEFRAME` |
+| anything else | An error. `1.5h` gets "timeframes are whole numbers: write 90m", and `5mod` gets "put a space before `mod`" |
+
+`10_000` is ten thousand. A `_` must sit between two digits: `1__0` and `1_` are errors, and `_1` is a
+name. A `%` that doesn't follow a number is an error that suggests `mod`.
+
+### Versions
+
+```
+VERSION       = digits "." digits ( "." digits )?
+VERSION_RANGE = digits "." ( "x" | digits ( "." ( "x" | digits ) )? )
+```
+
+`VERSION` is `1.0` or `1.0.2`. `VERSION_RANGE` is `1.x`, `1.2`, `1.2.x` or `1.2.3`.
+
+The lexer reads a `VERSION` when the previous token is `version`, and a `VERSION_RANGE` when the
+previous two are `use` and a `TEXT`. Anywhere else, `1.10` is the number 1.1.
+
+### Text
+
+```
+TEXT          = '"' ( char | escape | "{{" | "}}" | interpolation )* '"'
+char          = any character except '"', "\", "{", "}" and a line end
+escape        = "\" ( '"' | "\" | "n" | "t" | "u{" hex+ "}" )
+interpolation = "{" expr ( ":" digits )? "}"
+```
+
+- Text can't span lines. A line end inside quotes is an error, and so is a lone `}`, which suggests
+  `}}`.
+- For an interpolation, the lexer takes everything up to the next `}`, which can't contain `"`, `{` or
+  a line end. If that ends in `:` and digits outside any parentheses, they set the decimals. The parser
+  then reads the rest as an `expr`. So `{close:2}` is `close` with two decimals, and
+  `{f(a: 1):2}` is `f(a: 1)` with two.
+
+### Colours
+
+```
+COLOR = "#" hex hex hex hex hex hex ( hex hex )?
+hex   = digit | "a"…"f" | "A"…"F"
+```
+
+Six digits are red, green and blue; eight add opacity. Theme roles such as `up` are ordinary names.
+
+### Symbols
+
+```
+( ) [ ] { } , : . = == != < <= > >= + - * / ?? .. ..=
+```
+
+## 3. Scripts
+
+```
+script         = run_script | library_script
+
+run_script     = run_header uses ( NL top_item )* NL? EOF
+run_header     = "indicator" TEXT placement?
+               | "strategy" TEXT placement? ( "," named_arg )*
+placement      = "on" "chart"
+               | "in" "pane"
+top_item       = fn_decl
+               | input_decl
+               | group_decl
+               | statement
+
+library_script = "library" TEXT "version" VERSION uses ( NL "export"? fn_decl )* NL? EOF
+
+uses           = ( NL use_decl )*
+use_decl       = "use" TEXT VERSION_RANGE "as" IDENT
+
+fn_decl        = "fn" IDENT "(" params? ")" ( "=" expr | block )
+params         = param ( "," param )* ","?
+param          = IDENT ( ":" IDENT )?             // the type: number, bool, text, color …
+```
+
+So `use` comes first, `input`, `group` and `fn` only at the top level, and `export` only in a library.
+A parameter's type is inferred when it isn't written, and a list parameter is always inferred.
+
+## 4. Statements and expressions
+
+### Statements
+
+```
+statement   = let_decl
+            | state_decl
+            | if_stmt
+            | when_stmt
+            | for_stmt
+            | return_stmt
+            | name_stmt
+
+input_decl  = "input" IDENT "=" expr input_limit? TEXT
+input_limit = "in" range ( "step" expr )?
+            | "step" expr
+            | "from" "[" expr ( "," expr )* ","? "]"
+group_decl  = "group" TEXT "{" ( input_decl ( NL input_decl )* )? "}"
+
+let_decl    = "let" IDENT "=" expr
+state_decl  = "state" IDENT "=" expr
+
+if_stmt     = "if" expr block ( "else" ( if_stmt | block ) )?
+when_stmt   = "when" expr ( "on" ( "tick" | "close" ) )? block
+for_stmt    = "for" IDENT "in" expr ( ( ".." | "..=" ) expr )? block
+return_stmt = "return" expr
+name_stmt   = postfix ( "=" expr )?
+
+block       = "{" ( statement ( NL statement )* )? "}"
+range       = expr ( ".." | "..=" ) expr
+```
+
+- **The first token picks the statement.** A keyword picks its rule, and anything else is a
+  `name_stmt`.
+- **A `name_stmt` is an assignment or a call.** With `=`, the left side must be a plain name:
+  `peak = high`. Without, it must end in a call: `plot(r, "RSI")` or `pivots.push(high)`.
+- **An `if` condition ends at `{`**, because no expression contains `{`. An `if` at the start of a
+  statement is always an `if` statement.
+- **`for` reads an expression, then checks for `..` or `..=`.** With one, it loops over a range;
+  without, over a list.
+- **The default of an `input` ends at `in`, `step`, `from` or its label**, because none of them can
+  continue an expression.
+
+### Expressions
+
+From loosest to tightest:
+
+```
+expr        = "if" expr "then" expr "else" expr
+            | or_expr
+or_expr     = and_expr ( "or" and_expr )*
+and_expr    = not_expr ( "and" not_expr )*
+not_expr    = "not" not_expr
+            | comparison
+comparison  = coalesce ( compare_op coalesce | "is" "not"? "na" )?
+compare_op  = "==" | "!=" | "<" | "<=" | ">" | ">="
+coalesce    = additive ( "??" additive )*
+additive    = term ( ( "+" | "-" ) term )*
+term        = unary ( ( "*" | "/" | "mod" ) unary )*
+unary       = "-" unary
+            | postfix
+postfix     = primary ( "[" expr "]" | "." IDENT | "(" args? ")" )*
+primary     = NUMBER | PERCENT | RISK | TIMEFRAME | TEXT | COLOR
+            | "true" | "false" | "na"
+            | IDENT
+            | "(" expr ")"
+
+args        = arg ( "," arg )* ","?
+arg         = named_arg
+            | expr
+named_arg   = IDENT ":" expr
+```
+
+- **An argument is named when it's a name followed by `:`.** The parser checks the second token.
+- **The `else` branch reaches as far as it can.** `if a then b else c + 1` is
+  `if a then b else (c + 1)`. Parentheses limit it.
+- **Comparisons don't chain.** `a < b < c` is an error that suggests `a < b and b < c`.
+- **`??` and the arithmetic operators group from the left.** `a - b - c` is `(a - b) - c`.
+- **`-` before a number is an operator.** `-5` is `-(5)`, so `x[-1]` holds a negative index, which §5
+  rejects.
+
+## 5. Rules after parsing
+
+The type checker enforces these. The section numbers point into LANGUAGE.md.
+
+**Where things may appear**
+- `state` is allowed at the top level of a script or of a function body, and not inside `if`, `when`
+  or `for`. A `state` that only exists on some bars would start at an unpredictable bar.
+- `return` is only allowed in a function body.
+- Outputs (`plot`, `hline`, `fill`, `paint_candles`, `paint_background`, `show`) are only allowed at
+  the top level of a script, outside every block. The titles of `plot` and `hline` are literal text,
+  and no two match.
+- A function can't call outputs or effects. Its caller does that with what it returns.
+- Libraries that use each other can't form a cycle.
+
+**Names (§4, §6, §9)**
+- A name is declared once per scope, inner scopes can't hide outer names, and built-in names can't be
+  declared again. Inputs and functions share the top-level scope.
+- Only names declared with `let` or `state` can be assigned.
+- A function reads its parameters, inputs and built-ins only, and can't call itself, directly or
+  through other functions.
+
+**Arguments (§7)**
+- Positional arguments come before named ones, and each name appears once.
+
+**History and data (§3, §5, §10)**
+- In `x[n]`, an `n` that's a constant, such as `-1`, must be 0 or more. A computed `n` below 0 gives
+  `na` when the script runs.
+- `x[n]` isn't allowed on a list, or on a name declared inside a block.
+- Lengths, `capacity` and `occurrence` are constants: literals, inputs, or arithmetic on them
+  ([BUILTINS.md](BUILTINS.md) §2).
+- The first argument of `bars` and `intrabars`, and the `symbol:` argument, must be a literal or an
+  input.
+- A script reads at most 8 symbols.
+
+**Effects and state (§8, §9)**
+- `alert`, `label`, `enter`, `exit` and `cancel` are only allowed inside `when`.
+- A stateful call isn't allowed inside an `if` or `when` block, the branches of an `if` expression, or
+  the right side of `and` or `or`. Their conditions are fine. Inside `for`, it's allowed only when the
+  loop's bounds are literals or inputs. Reading the history of an expression, `(a + b)[1]`, counts as a
+  stateful call, except on the fields of `bars(…)`.
+
+**Units (§4)**
+- `RISK` is only allowed as the value of `take:` or `trail:`.
+
+## 6. Examples
+
+The awkward spots, each parsed as described above:
+
+```
+plot(r, "RSI",
+     color: if r > upper then down
+            else if r < lower then up
+            else muted)
+
+if close > open {
+    streak = streak + 1
+}
+else {
+    streak = 0
+}
+
+for i in 0..length {
+    total = total + close[i]
+}
+for p in pivots {
+    top = max(top, p)
+}
+
+alert("RSI {r:1} on {tf}")
+```
+
+- The `plot` call spans three lines, which rule 2 allows inside parentheses. `color:` is a named
+  argument because a name is followed by `:`.
+- The `else` lines start with `else`, so rule 4 joins them to the line before.
+- The first `for` sees `..` after `0` and loops over a range. The second sees `{` after `pivots` and
+  loops over the list.
+- `{r:1}` prints `r` with one decimal.

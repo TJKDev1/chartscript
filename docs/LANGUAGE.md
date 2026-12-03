@@ -1,0 +1,455 @@
+# ChartScript: language draft
+
+Status: **draft**. Nothing is implemented. Three decisions are settled: English
+`if … then … else`, braces for blocks, and `when` for events. Everything else here is a proposal.
+§13 records the questions answered since the first draft.
+
+ChartScript is a language for indicators, alerts and strategies, made for AChart. A script runs
+once per bar, like TradingView's Pine Script, and becomes an ordinary node in the engine's dataflow
+graph. The engine terms (node, port, edge, sink, fuel) are defined in its
+[DESIGN.md](https://github.com/TJKDev1/achartengine/blob/main/docs/DESIGN.md).
+
+## 1. Goals
+
+- **A trader can read a script before learning the language.** Names come from trading, and from Pine
+  when a Pine user would otherwise have to relearn a common function (`sma`, `crossover`).
+- **Every script stops within its fuel budget, and the same inputs give the same outputs bit for
+  bit.** Scripts have no I/O and no clock.
+- **A backtest only sees data a live script would have had at that moment.** §3 gives the rules.
+- **Every error names the line and column and, where one is likely, the fix.** The AI that writes
+  scripts gets these errors back and corrects its script from them.
+- **A script is a node like any other**, so it can take input from built-ins and plugins, and feed
+  them.
+
+## 2. A script's shape
+
+A script is a header and a body:
+
+```
+indicator "RSI signal" in pane
+
+input length = 14 in 2..=200 "Length"
+let r = rsi(close, length)
+plot(r, "RSI")
+```
+
+| Header | Is | Options |
+|---|---|---|
+| `indicator "name"` | Draws and alerts | `on chart` (over price) or `in pane` (a pane below) |
+| `strategy "name"` | Places orders: in backtests and on paper, and live after an opt-in | `on chart` or `in pane`, then `capital:`, `fees:`, `slippage:` |
+| `library "name" version 1.0` | Functions for other scripts | none |
+
+A library has no inputs, outputs or effects. It only defines functions with `export fn`.
+
+## 3. How a script runs
+
+**Bars and ticks.** The script runs once per bar, oldest first. On a live chart the newest bar is still
+open, and every price update to it is a **tick**. On each tick the script runs again on that bar.
+
+**Rollback.** Each run on the open bar starts from the `state` values the last closed bar left, so
+changes on the open bar don't pile up tick after tick. When the bar closes, the script runs one final
+time on its final values, and only then do those `state` values carry over to the next bar.
+
+**Effects** are what a script does outside itself: `alert`, `label`, `enter`, `exit` and `cancel`. Only
+`when` blocks may contain them (§8). Each effect statement fires at most once per bar. Alerts and orders only
+fire for bars that arrive after the script was added. Running over history on load, or again after the data
+behind a bar was revised, draws plots and labels but fires no alerts or orders.
+
+**No look-ahead.** These rules keep a backtest to what live trading would have known:
+
+- `x[n]` needs `n ≥ 0`. A negative index is a compile error, or `na` when `n` is computed.
+- `bars(4h)` on a 1-hour chart gives, for each chart bar, the newest 4-hour bar that closed at or before
+  that chart bar closed. Another symbol's bars line up by the same rule.
+- `intrabars(1m)` on a 1-hour chart gives the one-minute bars inside the chart bar. On the open bar it
+  holds only the ones that have closed so far.
+- `when` waits for the bar to close unless it says `on tick` (§8), so backtests and live trading fire
+  on the same bars.
+- In a backtest, a market order placed when a bar closes fills at the next bar's open, plus slippage.
+
+## 4. Words and literals
+
+The exact syntax, token by token, is in [GRAMMAR.md](GRAMMAR.md).
+
+- Comments run from `//` to the end of the line.
+- A newline ends a statement. A line that ends in a comma, an operator or an open bracket continues on
+  the next, and so does a line that starts with `then`, `else`, `and` or `or`.
+- Names are letters, digits and `_`, starting with a letter: `fast_len`, `ema2`.
+- Numbers: `14`, `0.5`, `10_000`, `1.5e3`.
+- Text: `"RSI {length}"`. Braces put a value into the text, and `{close:2}` gives two decimals.
+  Numbers print the same on every machine: shortest exact form, no locale. Write `{{` for a brace.
+- Colours: theme roles (`up`, `down`, `accent`, `muted`, `warning`, `paper`) or hex (`#7c5cff`, or `#7c5cff80` with opacity).
+  The `live` role is reserved for the host.
+- `true`, `false`, and `na` for a missing number.
+
+**Unit literals** are an integer or decimal with a suffix and no space:
+
+| Literal | Type | Meaning |
+|---|---|---|
+| `25%` | `fraction` | 0.25, shown as a percentage |
+| `1m` `5m` `4h` `1d` `1w` `1mo` | `timeframe` | Whole minutes, hours, days, weeks or months. `m` is minutes and `mo` months. No `1.5h` or `1h30m` |
+| `3R` | `risk` | Three times the distance from entry to the stop. Only in `take:` and `trail:` |
+
+`%` only makes fractions. `x % 2` is an error that suggests `x mod 2`.
+
+**Keywords:** `indicator strategy library version input group let state fn export return use as if
+then else when on for in and or not is mod na true false`.
+
+A few words only mean something in one place: `chart` and `pane` in the header, `from` and `step` in an
+`input`, and `tick` and `close` after `on`. `close` stays the bar's close everywhere else.
+
+Built-in names and keywords can't be declared again: `let sum = 0` is an error.
+
+## 5. Types
+
+| Type | Values |
+|---|---|
+| `number` | 64-bit floating point, or `na` |
+| `bool` | `true` or `false` |
+| `text` | Text |
+| `color` | A theme role or a hex colour |
+| `style` | Line styles: `solid` `dashed` `dotted` |
+| `kind` | Plot kinds: `line` `histogram` `area` `dots` `steps` |
+| `side` | `long`, `short`, `flat` |
+| `timeframe` | `5m`, `1d` … |
+| `fraction` | From `%`. Times or divided by a number it stays a fraction; added to a plain number it's an error |
+| `risk` | From `R` |
+| `symbol` | A market, from a `symbol` input (§6) |
+| record | Named fields, returned by built-ins such as `bbands` and `bars`: `bb.upper`, `daily.close` |
+| `list` | Items of one type, with a fixed capacity (below) |
+
+Types are inferred. Function parameters may also name their type, as library functions usually do:
+`fn mid(a: number, b: number)`.
+
+**Every per-bar value is a series.** `close` is this bar's close and `close[1]` the bar before. Any
+expression has a history: `rsi(close, 14)[3]` is the RSI three bars ago. Reading back further than the
+data goes gives `na`.
+
+**`na`** is a missing `number`:
+
+- Arithmetic with `na` gives `na`, and so does `1 / 0` or `sqrt(-1)`.
+- `<`, `<=`, `>`, `>=` and `==` with `na` are `false`. `x != y` is `not (x == y)`.
+- `x is na` and `x is not na` test for it, and `x ?? y` is `y` when `x` is `na`.
+- A window function whose window holds an `na` gives `na`: `sma(x, 5)` is `na` until five values exist.
+- `plot` draws nothing for `na`.
+
+**Lists** hold up to a fixed number of items, so memory and the cost of rollback have a ceiling:
+
+```
+state pivots = list(capacity: 50)
+
+when pivot_high(high, left: 5, right: 5) {
+    pivots.push(high[5])
+}
+let last = pivots.at(0)                 // the newest item, or na when empty
+```
+
+- `push` adds an item at the front. When the list is full, the oldest item drops out.
+- `at(i)` counts from the newest, starting at 0, and gives `na` past the end. Lists use `at` and never
+  `[i]`, which always means bar history.
+- `size()` and `clear()` do what they say, and `for item in pivots` visits the items, newest first.
+- A list can't be read with history: `pivots[1]` is an error. Keep a value in `state` instead.
+- There are no maps.
+
+## 6. Declarations
+
+```
+input length = 14 in 2..=200 step 1 "Length"
+input kind   = "EMA" from ["SMA", "EMA", "WMA"] "Average"
+input source = close "Source"
+input tf     = 1h "Timeframe"
+input band   = up "Band colour"
+input other  = symbol("ETH/USD") "Compare with"
+
+group "Levels" {
+    input upper = 70 "Overbought"
+    input lower = 30 "Oversold"
+}
+
+let mid = (upper + lower) / 2       // starts fresh on every bar
+state peak = na                     // carries over from bar to bar
+peak = max(peak ?? high, high)
+```
+
+- **`input`** takes its type from the default. `in a..=b` and `step` bound a number, `from [...]` lists
+  choices, and a series default such as `close` lets the user pick a column. A `symbol(...)` default
+  lets the user pick a market. The text at the end is the label in the settings window, and `group`
+  puts inputs in a section.
+- **`let`** declares a variable that starts fresh on every bar. It can be assigned later in the same
+  bar, which loops need.
+- **`state`** starts at its initial value on the first bar and carries what it was assigned over to the
+  next (§3).
+- Both are assigned with `=`. A name can't be declared twice in one scope, and inner scopes can't hide
+  outer names.
+
+## 7. Expressions
+
+Operators, from tightest to loosest:
+
+| Operators | |
+|---|---|
+| `x[n]` `x.field` `f(…)` | History, field, call |
+| `-x` | Negation |
+| `*` `/` `mod` | `mod` is the remainder |
+| `+` `-` | `+` also joins text |
+| `??` | `na` fallback |
+| `<` `<=` `>` `>=` `==` `!=` `is na` `is not na` | Comparison |
+| `not` | |
+| `and` | |
+| `or` | |
+| `if … then … else …` | Conditional |
+
+Every argument list works the same way: positional arguments, then named ones written `name: value`,
+all separated by commas. A name followed by `:` starts a named argument.
+
+```
+pivot_high(high, left: 5, right: 5)
+plot(r, "RSI", color: tint, width: 2)
+```
+
+`if` as an expression needs `else`, and both sides have the same type:
+
+```
+let tint = if r > upper then down else if r < lower then up else muted
+```
+
+Ranges are `a..b`, which excludes `b`, and `a..=b`, which includes it.
+
+## 8. Statements
+
+### Output
+
+Outputs are calls to built-ins:
+
+```
+plot(r, "RSI", color: tint, width: 2, kind: line)
+hline(upper, "Overbought", style: dashed, color: muted)
+fill(r, mid, color: accent, opacity: 10%)
+paint_candles(tint)
+paint_background(tint, opacity: 8%)
+show("RSI", "1h", r, color: tint)
+```
+
+Each plot and level gets an entry in the settings window, and so does each colour a plot's `color:`
+expression can produce. Users can restyle a script there without editing it.
+
+**Candle and background colours are layers.** Each script that calls `paint_candles` gets a layer in
+the chart's layer list. The top layer decides a candle's colour, and a new script's layer goes on top
+until the user drags it elsewhere. A layer that gives `na` for a bar has no opinion, so the layer below
+shows through. Scripts that colour some bars and scripts that colour others then combine. Each layer can
+be switched off without hiding the script's plots, and inspecting a candle shows which layer coloured
+it. `paint_background` layers blend by their opacity instead.
+
+**Readouts.** `show(row, column, value)` fills one cell of the script's readout table, with an optional
+`color:`. The script supplies the values only. Where the table sits, as a chart corner, a panel or a
+floating box, and how it looks are user settings, and the first-party `panel.readout` plugin draws it.
+
+### Control flow
+
+```
+state streak = 0
+if close > open {
+    streak = streak + 1
+} else {
+    streak = 0
+}
+
+let total = 0
+for i in 0..length {
+    total = total + close[i]
+}
+```
+
+`for` loops over a range, whose bounds are fixed before the loop starts, or over a list. A script
+that runs out of fuel stops, and the error names the line it was on.
+
+### Events: `when`
+
+```
+when crossover(r, lower) {
+    alert("RSI back above {lower}")
+}
+
+when crossunder(r, upper) on tick {
+    alert("RSI fell below {upper}")
+}
+```
+
+A `when` block runs like an `if` block, and its `state` changes roll back the same way (§3). The
+differences:
+
+- **It may contain effects.** `alert`, `label`, `enter`, `exit` and `cancel` anywhere else are a
+  compile error that suggests `when`.
+- **Each effect fires at most once per bar**, even when the condition stays true for many ticks.
+- **It waits for the bar to close** by default: the condition is checked, and the block run, only in
+  the bar's final pass. With `on tick` the block runs on every tick like `if`, and its effects fire on
+  the first tick the condition is true. That suits alerts more than orders.
+
+## 9. Functions and libraries
+
+```
+fn mid(a, b) = (a + b) / 2
+
+fn trend_age(len) {
+    state age = 0
+    age = if close > ema(close, len) then age + 1 else 0
+    return age
+}
+```
+
+A function can read its parameters, the inputs and the built-ins, but not the script's `let` and
+`state`. It can't call itself, and it can't call outputs or effects: it returns a value, and the
+script draws it.
+
+**Stateful calls.** A function with `state` keeps separate state for each place it's called, so
+`trend_age(20)` and `trend_age(50)` count separately. `ema` and the other window built-ins work the same
+way. For that state to stay correct, a stateful call has to run on every bar:
+
+- Inside an `if` or `when` block, the branches of `if … then … else`, or the right side of `and` and
+  `or`, a stateful call is an error. The conditions of `if` and `when` run on every bar, so they may
+  hold one. The fix it suggests is a `let` before the condition.
+- Inside `for`, the loop's bounds must be literals or inputs, so the number of copies is fixed.
+
+Libraries share functions:
+
+```
+library "levels" version 1.0
+export fn mid(a: number, b: number) = (a + b) / 2
+```
+
+```
+use "levels" 1.x as lv
+plot(lv.mid(high, low), "Mid")
+```
+
+After `version` and `use "…"`, `1.0`, `1.10` and `1.x` are read as versions, not numbers. The library's
+code is compiled into each script that uses it, so it isn't a node of its own.
+
+## 10. Built-ins
+
+Each indicator built-in computes the same values as AChart's indicator plugin of the same name
+(`ind.rsi` and so on). [BUILTINS.md](BUILTINS.md) gives every signature, its
+`na` handling and which calls keep state.
+
+| Group | Names |
+|---|---|
+| Bar | `open` `high` `low` `close` `volume` `hl2` `hlc3` `ohlc4` `time` `bar_index` `is_closed` |
+| Math | `abs` `min` `max` `round` `floor` `ceil` `sqrt` `pow` `log` `exp` `clamp` |
+| Averages | `sma` `ema` `rma` `wma` `vwma` `hma` `vwap` |
+| Oscillators | `rsi` `stoch` `macd` `cci` `mfi` `roc` |
+| Trend and volatility | `atr` `adx` `bbands` `keltner` `donchian` `supertrend` `ichimoku` `stdev` |
+| Windows | `highest` `lowest` `sum` `change` `bars_since` `value_when` |
+| Events | `crossover` `crossunder` `cross` `rising` `falling` `pivot_high` `pivot_low` |
+| Other data | `bars(tf)` `bars(tf, symbol: s)` `intrabars(tf)` `intrabar_delta(tf)` `intrabar_high_time(tf)` |
+| Lists | `list(capacity: n)` and its `push` `at` `size` `clear` |
+| Output | `plot` `hline` `fill` `paint_candles` `paint_background` `show` |
+| Effects | `alert` `label` `enter` `exit` `cancel` |
+| Strategy | `position` `equity` |
+
+`bars(tf)` returns a record of series (`open` … `volume`, `time`) on the chart's timeframe or a higher one,
+aligned as §3 says. With `symbol:` it reads another market, which must come from a `symbol` input so the
+user can see and change every market a script reads. A script reads at most 8 symbols; scanning more is
+a screener's job.
+
+`intrabars(tf)` returns a list of records, one per bar of the lower timeframe `tf` inside the chart
+bar:
+
+```
+let up_volume = 0
+for b in intrabars(1m) {
+    if b.close > b.open {
+        up_volume = up_volume + b.volume
+    }
+}
+```
+
+`intrabar_delta(tf)` is that same up-minus-down volume, and `intrabar_high_time(tf)` the time of the
+inner bar that made the high, so most scripts never loop over intrabars themselves.
+
+`tf` and `symbol:` must be literals or inputs, because each becomes an edge in the graph.
+
+`pivot_high(src, left: 5, right: 5)` is `true` on the bar where a high is confirmed, which is `right`
+bars after the high itself. It can't be confirmed earlier without looking ahead. Draw at the high with
+`label("PH", bars_ago: 5, price: high[5])`.
+
+## 11. Strategies
+
+```
+strategy "MA cross" on chart, capital: 10_000, fees: 0.05%, slippage: 0.02%
+
+input fast = 20
+input slow = 50
+let f = ema(close, fast)
+let s = ema(close, slow)
+let stop_dist = atr(14) * 2
+
+when crossover(f, s) {
+    enter(long, size: 25%, stop: stop_dist, take: 3R)
+}
+when crossunder(f, s) {
+    exit(long)
+}
+```
+
+- `enter(long)` or `enter(short)`. `size:` is a fraction of equity (`25%`) or a quantity (`0.1`).
+- `stop:` and `take:` are distances from the fill price; `stop_price:` and `take_price:` are prices.
+  `take:` also accepts `3R`. `trail:` sets a trailing stop distance, and `limit:` a limit price.
+- `enter` against the open position closes it first. Adding to a position needs `pyramiding: n` in
+  the header.
+- `exit(long)`, `exit(short)`, `exit(all)`, and `exit(long, size: 50%)` for part. `cancel()` removes
+  waiting orders.
+- `position` has `side`, `size`, `entry` and `pnl`.
+
+[BUILTINS.md](BUILTINS.md) §14 has the details.
+
+`atr(14)` sits in a `let` above the `when`, because a stateful call can't run inside one (§9).
+
+A strategy runs against the backtest broker or a paper account by default. Live trading needs the
+user to opt in, and each live order goes through the host's confirmation
+and maximum order value.
+
+## 12. In the engine
+
+A compiled script becomes one node:
+
+| Script | Engine |
+|---|---|
+| `indicator`, `strategy` | A `compute` node, or a `strategy` node (engine #19) |
+| `input`, `group` | The node's settings schema (engine #96) |
+| `plot`, `hline`, `fill`, `paint_*` | Output ports, drawn by a `series` plugin |
+| `bars(tf)`, `intrabars(tf)` | An edge from a resample node, or from the source itself when `tf` is lower than the chart's |
+| `bars(tf, symbol: s)` | An edge from a source node for that market |
+| `show` | An output port holding a table, drawn by `panel.readout` |
+| `paint_candles`, `paint_background` | A layer in the chart's layer list |
+| `alert` | A message to a `sink` |
+| `label` | A drawing the user can edit afterwards |
+| Colours | Theme tokens (engine #100) |
+| `use` | Compiled in; no extra node |
+
+The engine sends a node changes. `update_last` is a tick: the script reruns the open bar. `append` adds
+a bar: the script first runs the final pass on the bar that just closed, then runs on the new one.
+
+**Compiling.** Source → parse → type check → bytecode. The bytecode runs in a VM inside the
+`script.chartscript` WASM plugin, which gives scripts the plugin sandbox, fuel and determinism. The
+same compiler feeds the language server (LSP) for completion, hover and errors.
+
+Errors look like this:
+
+```
+Line 5, column 10: `ema` takes (source, length); write it as ema(close, 20)
+Line 9, column 5: `alert` can only be used inside `when`
+Line 12, column 9: `atr` keeps state, so it can't be called inside `when`; put it in a `let` above
+```
+
+## 13. Answered questions
+
+1. **Arrays and maps.** Lists with a fixed capacity, and no maps (§5). Without some kind of list, many
+   popular Pine scripts (zigzags, order blocks, lists of pivots) can't be converted. A required capacity
+   keeps the memory and rollback cost bounded.
+2. **Lower timeframes.** `intrabars(tf)`, a function of its own that returns a list per chart bar,
+   plus built-ins for the common uses (§10).
+3. **Other symbols.** Allowed through `symbol` inputs only, at most 8 per script (§10).
+4. **Tables.** The script fills cells with `show`, and a plugin draws the table where the user puts it
+   (§8).
+5. **Two scripts colouring the candles.** Layers in an order the user sets, with `na` letting lower
+   layers through (§8).
+6. **The name.** It stays ChartScript.
