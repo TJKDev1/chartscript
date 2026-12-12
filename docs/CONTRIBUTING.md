@@ -117,11 +117,14 @@ Code that does something the docs don't describe is a bug, even when the behavio
 
 ## Commits and workflow
 
-- **Small changes** go straight to `main`. Every push must pass the pre-push hook and CI.
-- **Larger changes** go through a pull request: a new crate or dependency, a language change, a
-  public API change, or more than about 300 lines not counting lockfiles and snapshots. The PR
-  needs green CI and two reviews by a model or person that did not write it, one for correctness
-  and one for readability. Squash-merge with a Conventional Commit title.
+- **Every change** goes through a pull request. `main` requires CI's `required` job, which
+  passes when every other job passed or skipped because the change doesn't need it (engine
+  ADR 0069). A docs-only change skips the Rust jobs. `gh pr merge --auto --squash` merges the PR
+  as soon as CI passes. A job added to CI must be added to the `required` job's `needs` too.
+- **Larger changes** also need two reviews before they merge: a new crate or dependency, a
+  language change, a public API change, or more than about 300 lines not counting lockfiles and
+  snapshots. The reviewers are models or people that did not write the change, one for
+  correctness and one for readability.
 - Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/):
   `type(scope)!: summary`, where type is one of `feat fix perf refactor docs test build ci chore
   style revert`. Keep the first line at 72 characters or fewer.

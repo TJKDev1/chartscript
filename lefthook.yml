@@ -20,13 +20,18 @@ commit-msg:
 
 pre-push:
   # Run one after the other: parallel cargo runs just wait on the build lock.
+  # A push of only docs skips them; CI checks every push anyway.
   piped: true
   jobs:
     - name: clippy
       run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      exclude: &docs ["*.md", "docs/**", "LICENSE*"]
     - name: test
       run: cargo test --workspace --all-features --locked
+      exclude: *docs
     - name: layering
       run: bash scripts/check-layering.sh
+      exclude: *docs
     - name: no-std
       run: bash scripts/check-no-std.sh
+      exclude: *docs

@@ -40,10 +40,13 @@ prose on commit, and run clippy, tests, layering and `no_std` on push.
 
 ## Workflow
 
-- Conventional Commits; a hook checks them. Small changes go straight to `main`. Larger ones (a
-  new crate or dependency, a language change, a public API change, more than ~300 lines) go in a
-  PR with green CI and two independent reviews: `/code-review` and the engine's
-  `/readability-review` skill (engine ADR 0003, 0004). Then squash-merge.
+- Conventional Commits; a hook checks them.
+- Every change goes through a PR: `main` requires CI's `required` job (engine ADR 0069). Turn on
+  auto-merge with `gh pr merge --auto --squash` and move on; don't poll CI with sleep loops. CI
+  runs the mutation tests, so run them locally only to fix a mutant it reported. Larger changes
+  (a new crate or dependency, a language change, a public API change, more than ~300 lines) also
+  need two independent reviews first: `/code-review` and the engine's `/readability-review`
+  skill (engine ADR 0003, 0004).
 - Planning lives on GitHub (TJKDev1/chartscript): milestones C0–C8 and Vision, issues, and the
   "ChartScript Roadmap" project board. Reference issues in commits (`Closes #N`). File new work as
   issues instead of leaving TODOs.
