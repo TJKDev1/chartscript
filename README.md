@@ -22,6 +22,8 @@ when crossover(r, 30) {
 - [docs/LANGUAGE.md](docs/LANGUAGE.md): the language, and why it works the way it does
 - [docs/GRAMMAR.md](docs/GRAMMAR.md): the syntax, token by token
 - [docs/BUILTINS.md](docs/BUILTINS.md): every built-in function and variable
+- [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md): the rules for code here, which are strict on
+  purpose ([ADR 0001](docs/adr/0001-strict-rules.md))
 
 ## License
 

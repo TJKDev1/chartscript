@@ -1,0 +1,121 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.97"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/TJKDev1/chartscript"
+readme = "README.md"
+keywords = ["chart", "trading", "indicator", "language", "compiler"]
+categories = ["compilers", "finance"]
+authors = ["ChartScript contributors"]
+
+# Stricter than the engine on purpose: the compiler and the VM read scripts written by strangers
+# (ADR 0001). CI runs clippy with `-D warnings`, so every `warn` below fails CI. To silence a lint,
+# use `#[expect(lint, reason = "...")]`, never `allow`.
+[workspace.lints.rust]
+unsafe_code = "forbid"                  # no crate opts back in; the VM's safety is Rust's
+missing_docs = "deny"
+missing_debug_implementations = "warn"
+missing_copy_implementations = "warn"
+unreachable_pub = "warn"
+unused_qualifications = "warn"
+unused_lifetimes = "warn"
+unused_macro_rules = "warn"
+single_use_lifetimes = "warn"
+trivial_casts = "warn"
+trivial_numeric_casts = "warn"
+let_underscore_drop = "warn"
+elided_lifetimes_in_paths = "warn"
+explicit_outlives_requirements = "warn"
+meta_variable_misuse = "warn"
+redundant_lifetimes = "warn"
+unit_bindings = "warn"
+non_ascii_idents = "deny"
+
+[workspace.lints.rustdoc]
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "deny"
+bare_urls = "warn"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+cargo = { level = "deny", priority = -1 }
+
+# Hand-picked restriction lints, the same as the engine's.
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+exit = "deny"
+mem_forget = "deny"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+mod_module_files = "deny"                  # use `foo.rs` + `foo/`, never `foo/mod.rs`
+clone_on_ref_ptr = "deny"
+rc_buffer = "deny"
+rc_mutex = "deny"
+str_to_string = "deny"
+string_add = "deny"
+lossy_float_literal = "deny"
+float_cmp_const = "deny"
+missing_assert_message = "deny"
+tests_outside_test_module = "deny"
+rest_pat_in_fully_bound_structs = "deny"
+unneeded_field_pattern = "deny"
+verbose_file_reads = "deny"
+if_then_some_else_none = "deny"
+empty_structs_with_brackets = "deny"
+empty_enum_variants_with_brackets = "deny"
+format_push_string = "deny"
+semicolon_inside_block = "deny"
+try_err = "deny"
+needless_raw_strings = "deny"
+redundant_type_annotations = "deny"
+renamed_function_params = "deny"
+same_name_method = "deny"
+unnecessary_self_imports = "deny"
+self_named_module_files = "allow"
+# Panics that `unwrap_used` doesn't see: use `get`, iterators or checked ranges instead.
+indexing_slicing = "deny"
+string_slice = "deny"
+# Common shortcuts in generated code that hide bugs.
+wildcard_enum_match_arm = "deny" # `_ =>` silently swallows variants added later
+map_err_ignore = "deny"          # `map_err(|_| ..)` throws away the cause
+let_underscore_must_use = "deny"
+unused_result_ok = "deny"
+# Readability (the engine's docs/STYLE.md); the threshold is in clippy.toml.
+excessive_nesting = "deny"
+
+# Beyond the engine: hostile input (ADR 0001).
+# Integer overflow on a crafted script wraps in release builds. Use checked, saturating or
+# wrapping operations, and say which one you meant.
+arithmetic_side_effects = "deny"
+# `as` truncates and changes sign silently. Use `From`, `TryFrom` or a named helper.
+as_conversions = "deny"
+# Integer division rounds toward zero, which bar maths rarely wants. Write `div_euclid` or
+# `checked_div` so the reader sees the choice.
+integer_division = "deny"
+# The library crates are `no_std` + `alloc`, so they build for every target the engine does.
+std_instead_of_core = "deny"
+std_instead_of_alloc = "deny"
+alloc_instead_of_core = "deny"
+# The language forbids a name hiding another (LANGUAGE.md §6); its compiler does too.
+shadow_unrelated = "deny"
+shadow_same = "deny"
+# A public enum, such as an error or a syntax node, says it may grow with `#[non_exhaustive]`,
+# so adding a variant isn't a breaking change for embedders.
+exhaustive_enums = "deny"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

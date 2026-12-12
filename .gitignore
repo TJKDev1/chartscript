@@ -1,1 +1,13 @@
 /target
+**/*.rs.bk
+*.pending-snap
+*.snap.new
+.claude/settings.local.json
+.DS_Store
+.idea/
+.vscode/
+/mutants.out*
+/spikes/*/target
+/fuzz/target
+/fuzz/corpus-local
+/fuzz/artifacts
