@@ -30,7 +30,9 @@ Option 2. A name in BUILTINS.md §3 is found this way:
 1. Where the place expects one of the constant types, and a constant of that type has the name, it's
    the constant. Such places are a parameter of that type (`kind:`, `color:`, the side of `enter` and
    `exit`), the other side of `==` or `!=` with a value of that type, and the other branch of an `if`
-   expression with a branch of that type. For an `if` expression with no expected type from outside,
+   expression with a branch of that type. So are the right side of `=`, a compound assignment or a
+   declaration for a name of that type, and `return` in a function whose result has that type. For an
+   `if` expression with no expected type from outside,
    branches the script doesn't declare are resolved first, and give the type for the rest.
 2. Otherwise, if the script declares the name, it's the script's.
 3. Otherwise it's the constant.

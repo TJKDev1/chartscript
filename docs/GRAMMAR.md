@@ -198,8 +198,9 @@ block       = "{" ( statement ( NL statement )* )? "}"
 
 - **The first token picks the statement.** A keyword picks its rule, and anything else is a
   `name_stmt`.
-- **A `name_stmt` is an assignment or a call.** With `=` or a compound operator such as `+=`, the left
-  side must be a plain name: `peak = high`, `total += x`. Without, it must end in a call: `plot(r, "RSI")` or `pivots.push(high)`.
+- **A `name_stmt` is an assignment or a call.** With `=` or a compound operator such as `+=`, the
+  left side must be a plain name: `peak = high`, `total += x`. Without, it must end in a call:
+  `plot(r, "RSI")` or `pivots.push(high)`.
 - **An `if` condition ends at `{`**, because no expression contains `{`. An `if` at the start of a
   statement is always an `if` statement.
 - **`for` reads an expression, then checks for `..` or `..=`.** With one, it loops over a range;
@@ -276,6 +277,7 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
 
 **Arguments (§7)**
 - Positional arguments come before named ones, and each name appears once.
+- `fade`'s opacity and `mix`'s share are constants.
 - `record(…)` takes one or more arguments, all named ([ADR 0007](adr/0007-record-values.md)).
 - In a script that starts `in pane`, every `label` passes `at:`.
 
@@ -300,10 +302,10 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
   loop's bounds are constants. Reading the history of a computed expression, such as
   `(a + b)[1]`, counts as a stateful call. History on a name doesn't: a bar field, an input, a `let`
   or `state` declared outside `if`, `when` and `for` blocks, or a field of `bars(…)`. The script keeps
-  that history anyway. A function's parameter is the exception: its history is the history of what
-  the caller passed, so reading it makes the function stateful.
-- A function is stateful when it declares `state`, calls something stateful, or reads history that
-  counts as a stateful call.
+  that history anyway. History on a function's parameter isn't a stateful call either, but it makes
+  the function stateful, because the call keeps the history of what it passed.
+- A function is stateful when it declares `state`, calls something stateful, reads the history of a
+  computed expression, or reads the history of a parameter.
 
 **Units (§4)**
 - `RISK` is only allowed as the value of `take:` or `trail:`.

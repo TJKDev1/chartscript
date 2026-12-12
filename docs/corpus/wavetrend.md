@@ -44,7 +44,7 @@ when sell {
 ## What it tests
 
 - Chained running averages, each one reading the one before.
-- Markers: one on every cross at the signal line's value, and arrows at the pane's edge for signals.
+- Markers: one on every cross at the signal line's value, and triangles at the pane's edge for signals.
 - Levels that come from inputs.
 - Stateful calls on the left of `and` in a `let`, which run on every bar.
 

@@ -32,9 +32,11 @@ box(from_bar, top, to_bar, bottom, color: accent, opacity: 15%, key: "")
 
 - `from_bar` and `to_bar` are bar indexes (`bar_index` values), at most 500 bars after the current
   bar, so a script can project a line forward.
-- A drawing with a non-empty `key:` replaces this script's earlier drawing with the same key. A
-  zigzag redraws its last leg with `key: "leg"` until the leg is confirmed, and then draws it without
-  a key.
+- A drawing with a non-empty `key:` replaces this script's earlier drawing of the same kind with the
+  same key. A zigzag draws its last leg with `key: "leg"` on each bar until the leg is confirmed.
+  Then it draws the confirmed leg without a key, and its next `key: "leg"` drawing replaces the old
+  one.
+- A drawing with an `na` coordinate, or a bar more than 500 ahead, isn't drawn.
 - A script keeps at most 500 segments, 500 boxes and 500 labels. Past that, the oldest of that kind
   goes.
 - Like labels, segments and boxes are drawn over history, are redrawn when the script runs again, and
@@ -45,5 +47,4 @@ box(from_bar, top, to_bar, bottom, color: accent, opacity: 15%, key: "")
 ## Consequences
 
 - Divergences, zigzags, trendlines and order blocks can be drawn.
-- No drawing handles: the language stays free of mutable objects.
 - The cap keeps memory and redraw cost bounded.

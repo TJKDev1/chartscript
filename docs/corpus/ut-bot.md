@@ -48,5 +48,5 @@ when sell {
 ## Notes
 
 - **The first bar differs from Pine.** Pine scripts often start such a stop at 0 with `nz`. Here the
-  `na` comparisons are all `false`, so the first value is `src + loss`, and the stop starts above
-  price.
+  stop is `na` until the ATR has a value. Then the `na` comparisons are all `false`, so the first
+  value is `src + loss`, and the stop starts above price.

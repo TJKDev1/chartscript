@@ -1,8 +1,8 @@
 # ChartScript: language draft
 
 Status: **draft**. Nothing is implemented. Three decisions are settled: English
-`if … then … else`, braces for blocks, and `when` for events. The [decision records](adr/README.md) settle others, and the rest is a proposal.
-§13 records the questions answered since the first draft.
+`if … then … else`, braces for blocks, and `when` for events. The
+[decision records](adr/README.md) settle others, and the rest is a proposal. §13 records the questions answered since the first draft.
 
 ChartScript is a language for indicators, alerts and strategies, made for AChart. A script runs
 once per bar, like TradingView's Pine Script, and becomes an ordinary node in the engine's dataflow
@@ -51,10 +51,10 @@ changes on the open bar don't pile up tick after tick. When the bar closes, the 
 time on its final values, and only then do those `state` values carry over to the next bar.
 
 **Effects** are what a script does outside itself: `alert`, `label`, `segment`, `box`, `enter`, `exit`
-and `cancel`. Only
-`when` blocks may contain them (§8). Each effect statement fires at most once per bar. Alerts and orders only
-fire for bars that arrive after the script was added. Running over history on load, or again after the data
-behind a bar was revised, draws plots and labels but fires no alerts or orders.
+and `cancel`. Only `when` blocks may contain them (§8). Each effect statement fires at most once per
+bar. Alerts and orders only fire for bars that arrive after the script was added. Running over
+history on load, or again after the data behind a bar was revised, draws plots, markers, labels,
+segments and boxes but fires no alerts or orders.
 
 **No look-ahead.** These rules keep a backtest to what live trading would have known:
 
@@ -100,8 +100,9 @@ in an `input`, and `tick`, `close`, `every` and `bar` after `on`. `close` stays 
 else.
 
 Built-in names and keywords can't be declared again: `let sum = 0` is an error. The constants for
-colours, dashes, plot kinds, sides, marker shapes and places are the exception. A script may use those names for its own
-values, and the constant is still found wherever its type is expected ([BUILTINS.md](BUILTINS.md) §3).
+colours, dashes, plot kinds, sides, marker shapes and places are the exception. A script may use
+those names for its own values, and the constant is still found wherever its type is expected
+([BUILTINS.md](BUILTINS.md) §3).
 
 ## 5. Types
 
@@ -110,14 +111,14 @@ values, and the constant is still found wherever its type is expected ([BUILTINS
 | `number` | 64-bit floating point, or `na` |
 | `bool` | `true` or `false` |
 | `text` | Text |
-| `color` | A theme role or a hex colour |
+| `color` | A theme role or a hex colour, with an opacity, or a mix of two colours (BUILTINS.md §5) |
 | `dash` | Line styles: `solid` `dashed` `dotted` |
 | `kind` | Plot kinds: `line` `histogram` `area` `dots` `steps` |
-| `shape` | Marker shapes: `circle` `square` `diamond` `cross` `triangle_up` `triangle_down` `arrow_up` `arrow_down` |
+| `shape` | Marker shapes: `circle` `square` `diamond` `plus` `triangle_up` `triangle_down` `arrow_up` `arrow_down` |
 | `place` | Where a marker sits: `above` `below` |
 | `side` | `long`, `short`, `flat` |
 | `timeframe` | `5m`, `1d` … |
-| `fraction` | From `%`. Times or divided by a number it stays a fraction. It compares and plots as its plain value, and adding it to a plain number is an error |
+| `fraction` | From `%`. Times or divided by a constant it stays a fraction: `25% / 2` is 12.5%. Times a series it's a plain number: `atr(14) * 50%`. Compared with a number it's its plain value. Adding or subtracting a plain number is an error |
 | `risk` | From `R` |
 | `symbol` | A market, from a `symbol` input (§6) |
 | record | Named fields: `bb.upper`, `daily.close`. Built-ins such as `bbands` return them, and `record(price: low, bar: bar_index)` makes one |
@@ -154,7 +155,7 @@ let last = pivots.at(0)                 // the newest item, or na when empty
 ```
 
 - `push` adds an item at the front. When the list is full, the oldest item drops out.
-- `at(i)` counts from the newest, starting at 0, and gives `na` past the end. Lists use `at` and never
+- `at(i)` counts from the newest, starting at 0, and gives the type's empty value past the end. Lists use `at` and never
   `[i]`, which always means bar history.
 - `size()` and `clear()` do what they say, and `for item in pivots` visits the items, newest first.
 - A list can't be read with history: `pivots[1]` is an error. Keep a value in `state` instead.
@@ -181,9 +182,9 @@ state peak = na                     // carries over from bar to bar
 peak = max(peak[1] ?? high, high)
 ```
 
-- **`input`** takes its type from the default. `from a to b` and `step` bound a number, both ends
-  included, `from [...]` lists choices, and a series default such as `close` lets the user pick a column. A `symbol(...)` default
-  lets the user pick a market. The text at the end is the label in the settings window, and `group`
+- **`input`** takes its type from the default. `from a to b` and `step` bound a number or a
+  fraction, both ends included. `from [...]` lists choices, and a series default such as `close` lets
+  the user pick a column. A `symbol(...)` default lets the user pick a market. The text at the end is the label in the settings window, and `group`
   puts inputs in a section.
 - **`let`** declares a variable that starts fresh on every bar. It can be assigned later in the same
   bar, which loops need.
@@ -229,12 +230,14 @@ let tint = if r > upper then down else if r < lower then up else muted
 ```
 
 `==` and `!=` compare two values of the same type, except lists and records. Two colours are equal
-when they're the same theme role, or the same hex value; a role never equals a hex value. `<`, `<=`,
-`>` and `>=` compare numbers and fractions.
+when they're built the same way: the same role or hex value, the same opacity, and the same mix.
+A role never equals a hex value. `<`, `<=`, `>` and `>=` compare numbers and fractions, and a
+fraction compared with a number is its plain value.
 
 `record(name: value, …)` makes a record from named fields. Two records have the same type when they
 have the same field names and field types. History on a record is per field: `p[1].price` is
-`p.price[1]` ([ADR 0007](adr/0007-record-values.md)).
+`p.price[1]`. On a `bars(…)` record each field counts `tf` bars, so `daily[1].close` is the daily
+close before ([ADR 0007](adr/0007-record-values.md)).
 
 In a `for` loop, ranges are `a..b`, which excludes `b`, and `a..=b`, which includes it.
 
@@ -264,9 +267,8 @@ shows through. Scripts that colour some bars and scripts that colour others then
 be switched off without hiding the script's plots, and inspecting a candle shows which layer coloured
 it. `paint_background` layers blend by their opacity instead.
 
-**Markers** put a small shape on every bar where a condition holds, like Pine's `plotshape`. Unlike a
-`label`, a marker is one entry in the settings window and not an editable drawing
-([ADR 0008](adr/0008-markers.md)).
+**Markers** put a small shape on every bar where a condition holds, like Pine's `plotshape`. A
+marker is one entry in the settings window ([ADR 0008](adr/0008-markers.md)).
 
 **Readouts.** `show(row, column, value)` fills one cell of the script's readout table, with an optional
 `color:`. The script supplies the values only. Where the table sits, as a chart corner, a panel or a

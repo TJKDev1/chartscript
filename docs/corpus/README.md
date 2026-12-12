@@ -52,8 +52,8 @@ record:
 | Loops and history in functions (#67) | [0006](../adr/0006-state-and-loops-in-functions.md) |
 | Functions returned one value (#69) | [0007](../adr/0007-record-values.md): `record(…)` |
 | No `plotshape` (#68) | [0008](../adr/0008-markers.md): `marker` |
-| No lines (#70) | [0009](../adr/0009-lines-and-boxes.md): `segment` and `box` |
+| No lines or boxes (#70) | [0009](../adr/0009-lines-and-boxes.md): `segment` and `box` |
 | Smaller naming points (#71) | [0010](../adr/0010-naming-from-the-corpus.md) |
 
-`linreg`, `heikin_ashi`, `fade` and `mix` were added to the built-ins (#70). The scripts use all of
-these, and change again whenever a decision changes the language.
+`linreg`, `heikin_ashi`, `fade` and `mix` were added to the built-ins (#70). The scripts use
+`linreg`, `heikin_ashi` and `fade`.

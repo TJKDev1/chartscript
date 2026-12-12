@@ -45,7 +45,7 @@ when side == short {
 ```
 
 The built-in replaces everything from `let band` to `let line`, and the script then uses `st.line`
-and `st.side`:
+and `st.side`, with `at: st.line` on the labels:
 
 ```chartscript
 let st = supertrend(factor: factor, atr_length: atr_length)
@@ -55,7 +55,7 @@ let st = supertrend(factor: factor, atr_length: atr_length)
 
 - `state` that reads its own value from the bar before (`lower[1]`, `side[1]`).
 - An `if` statement chain that assigns `state`.
-- A script's own `line` next to the plot kind of the same name (ADR 0004).
+- A script's own `line`, declared as a number although `line` is also a plot kind (ADR 0004).
 - A plot colour that changes from bar to bar, and `fill` against a series that isn't plotted.
 - `when` on a condition that holds for many bars, which fires once when it turns true (ADR 0002).
 

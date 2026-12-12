@@ -29,7 +29,7 @@ let growing = momentum > momentum[1]
 
 let bar_tint = if momentum > 0 and growing then up
     else if momentum > 0 then fade(up, 50%)
-    else if growing then fade(down, 50%)
+    else if momentum >= momentum[1] then fade(down, 50%)
     else down
 let dot_tint = if squeeze_on then warning else if squeeze_off then muted else accent
 
@@ -64,6 +64,7 @@ fn my_linreg(src, length) {
     let intercept = (sum_y - slope * sum_x) / length
     return intercept + slope * (length - 1)
 }
+let momentum = my_linreg(close - (donchian_mid + kc_mid) / 2, kc_length)   // in place of linreg
 ```
 
 ## What it tests

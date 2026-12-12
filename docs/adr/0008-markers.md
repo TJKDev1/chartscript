@@ -25,7 +25,7 @@ Option 2:
 marker(cond, title, shape: circle, place: above, at: na, color: accent, text: "", offset: 0)
 ```
 
-- `shape:` is one of `circle`, `square`, `diamond`, `cross`, `triangle_up`, `triangle_down`,
+- `shape:` is one of `circle`, `square`, `diamond`, `plus`, `triangle_up`, `triangle_down`,
   `arrow_up` and `arrow_down`.
 - `place:` is `above` or `below`: above the bar's high or below its low on the chart, or at the top or
   bottom of a pane.

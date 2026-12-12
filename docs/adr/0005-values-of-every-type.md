@@ -31,14 +31,19 @@ Option 2.
   show through. `if c then up else na` is a `color`. `is na`, `is not na` and `??` work on both.
 - **History before the data** gives the type's empty value: `na` for numbers and colours, `false` for
   `bool`, `flat` for `side`, and `""` for `text`. A `state` still gives its initial value
-  ([ADR 0003](0003-state-reads-before-assignment.md)). Other types (`dash`, `kind`, `timeframe`,
-  `fraction`, `risk`, `symbol`) only come from literals and inputs, which have no history to read, so
-  `x[n]` on them is an error.
+  ([ADR 0003](0003-state-reads-before-assignment.md)). The other types (`dash`, `kind`, `shape`,
+  `place`, `timeframe`, `fraction`, `risk`, `symbol`) are settings rather than data, and `x[n]` on
+  them is an error, even when an `if` expression picks between two of them.
+- **A list's `at` past the end** gives the same empty value, field by field for a record. Before,
+  it stopped the script for anything but numbers.
+- **A bare `na` initialiser,** as in `state c = na`, takes its type from what the name is later
+  assigned or used as, and is a `number` when nothing says otherwise.
 - **`==` and `!=`** work on two values of the same type, except lists and records. Two colours are
-  equal when they're the same theme role, or the same hex value with the same opacity. A role and a
-  hex value are never equal, because the theme decides what the role looks like. With `na` on either
+  equal when they're built the same way: the same role or hex value, the same opacity, and the same
+  mix. A role and a hex value are never equal, because the theme decides what the role looks like. With `na` on either
   side, `==` is `false`, as for numbers.
-- **`<`, `<=`, `>` and `>=`** work on numbers, and on fractions as their plain values (ADR 0010).
+- **`<`, `<=`, `>` and `>=`** work on numbers and fractions, and a fraction compared with a number is
+  its plain value (ADR 0010).
 - **Type names aren't reserved.** `number`, `bool`, `text`, `color`, `dash`, `kind`, `side` and the
   rest only mean a type after `:` in a parameter, so `state side = flat` is fine.
 

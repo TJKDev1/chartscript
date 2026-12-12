@@ -24,8 +24,8 @@ series, the rule below is ChartScript's own.
 
 ## 2. Rules for every built-in
 
-**Stateful calls.** `heikin_ashi` and every built-in in §6 to §10 keep values from bar to bar, so the placement rules
-for stateful calls apply (LANGUAGE.md §9). The others don't.
+**Stateful calls.** `heikin_ashi` and every built-in in §6 to §10 except `tr()` keep values from bar
+to bar, so the placement rules for stateful calls apply (LANGUAGE.md §9). The others don't.
 
 **Lengths are constants.** Every `length`, `left`, `right`, `capacity` and `occurrence` must be a
 literal, an input, or arithmetic on them, because the script reserves memory for the window before
@@ -62,7 +62,7 @@ expects one of these types, such as `kind:` or the other side of `side == long`,
 | `up` `down` `accent` `muted` `warning` `paper` | `color`: theme roles. `live` is reserved for the host |
 | `solid` `dashed` `dotted` | `dash`: how a line is drawn |
 | `line` `histogram` `area` `dots` `steps` | `kind`: how a plot is drawn |
-| `circle` `square` `diamond` `cross` `triangle_up` `triangle_down` `arrow_up` `arrow_down` | `shape`: how a marker is drawn |
+| `circle` `square` `diamond` `plus` `triangle_up` `triangle_down` `arrow_up` `arrow_down` | `shape`: how a marker is drawn |
 | `above` `below` | `place`: where a marker sits |
 | `long` `short` `flat` | `side` |
 | `all` | Only in `exit(all)` |
@@ -99,8 +99,8 @@ All plain.
 
 | Signature | Returns |
 |---|---|
-| `fade(color, opacity)` | `color` at that opacity: `fade(up, 40%)`. A theme role stays a role, so a restyled theme carries through |
-| `mix(a, b, share)` | `share` of the way from colour `a` to `b`, mixed in OKLCH: `mix(down, up, 50%)`. `share` is a fraction from 0% to 100% |
+| `fade(color, opacity)` | `color` at that opacity, a constant fraction: `fade(up, 40%)`. A theme role stays a role, so a restyled theme carries through |
+| `mix(a, b, share)` | `share` of the way from colour `a` to `b`, mixed in OKLCH: `mix(down, up, 50%)`. `share` is a constant fraction from 0% to 100%, so each mix is one settings entry |
 
 ## 6. Averages
 
@@ -235,8 +235,8 @@ A list keeps its items between bars only when it's declared with `state`.
 | `xs.size()` | How many items it holds |
 | `xs.clear()` | Removes every item |
 
-`at` past the end gives `na` in a list of numbers. In a list of anything else it stops the script with
-an error naming the line, so check `size()` first. `for item in xs` visits the items newest first, and
+`at` past the end gives the type's empty value: `na` for numbers, and each field's empty value for a
+record (LANGUAGE.md §5). `for item in xs` visits the items newest first, and
 so does `intrabars`.
 
 ## 13. Output
@@ -287,8 +287,11 @@ mark every past signal. They're redrawn when the script runs again, until the us
 turns it into an ordinary drawing ([ADR 0009](adr/0009-lines-and-boxes.md)).
 
 - `from_bar` and `to_bar` are `bar_index` values, at most 500 bars after the current bar.
+- A drawing with an `na` coordinate, or a bar more than 500 ahead, isn't drawn, and the compiler
+  can't always tell, so it isn't an error.
 - A drawing with a non-empty `key:` replaces this script's earlier drawing of the same kind with that
-  key, so a zigzag can redraw its last leg until the leg is confirmed.
+  key. A zigzag draws its last leg with `key: "leg"` on each bar until the leg is confirmed. Then it
+  draws the confirmed leg without a key, and its next `key: "leg"` drawing replaces the old one.
 - A script keeps at most 500 labels, 500 segments and 500 boxes. Past that, the oldest of that kind
   goes.
 
@@ -298,7 +301,8 @@ turns it into an ordinary drawing ([ADR 0009](adr/0009-lines-and-boxes.md)).
   multiplied or divided by a number, so `25% / 2` is 12.5% of equity. Adding a fraction and a plain
   number is an error.
 - `stop:` and `take:` are distances from the fill price: a price distance such as `atr(14) * 2`, or a
-  fraction of the fill price such as `2%`. `take:` and `trail:` also accept `3R`, which needs a stop in
+  fraction of the fill price such as `2%`. `atr(14) * 50%` is a price distance, because a fraction
+  times a series is a plain number. `take:` and `trail:` also accept `3R`, which needs a stop in
   the same call. `stop_price:` and `take_price:` are prices. Each side takes a distance or a price,
   not both.
 - `limit:` makes it a limit order at that price. Without it, it's a market order.

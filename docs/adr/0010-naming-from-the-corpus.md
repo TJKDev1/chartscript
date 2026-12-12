@@ -6,8 +6,8 @@
 
 ## Context
 
-The readability reviews of the Pine corpus (#61) raised several small points. Each is cheap to
-change before there's a compiler and expensive after.
+The readability reviews of the Pine corpus (#61) raised several small points. The language has no
+users yet, so names can still change.
 
 ## Decision
 
@@ -25,9 +25,11 @@ change before there's a compiler and expensive after.
 - **Compound assignment.** `x += y`, `-=`, `*=` and `/=` mean `x = x + y` and so on. On a `state`,
   the read follows [ADR 0003](0003-state-reads-before-assignment.md): before the first assignment,
   `x += 1` is an error that suggests `x = x[1] + 1`.
-- **Fractions compare and plot as their plain values.** `highest(fix, 50) * 85%` is a fraction,
-  0.85 of the highest value. It can be compared with a number and plotted, as the number it equals.
-  Adding a fraction to a plain number stays an error, because `close + 2%` is ambiguous.
+- **A fraction times a series is a plain number.** Times or divided by a constant, a fraction stays a
+  fraction, so `25% / 2` is still 12.5% of equity in `size:`. Times a series it's the number it
+  equals: `highest(fix, 50) * 85%` and `atr(14) * 50%` are numbers, and the second is a price
+  distance in `stop:`. A fraction compared with a number is its plain value. Adding or subtracting a
+  plain number stays an error, because `close + 2%` is ambiguous.
 - **`supertrend` starts `short`,** as TradingView's does, and its `line` is the lower band while
   `long` and the upper band while `short`.
 
