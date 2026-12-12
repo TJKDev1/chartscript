@@ -28,7 +28,7 @@ A script is a header and a body:
 ```chartscript
 indicator "RSI signal" in pane
 
-input length = 14 in 2..=200 "Length"
+input length = 14 from 2 to 200 "Length"
 let r = rsi(close, length)
 plot(r, "RSI")
 ```
@@ -50,7 +50,8 @@ open, and every price update to it is a **tick**. On each tick the script runs a
 changes on the open bar don't pile up tick after tick. When the bar closes, the script runs one final
 time on its final values, and only then do those `state` values carry over to the next bar.
 
-**Effects** are what a script does outside itself: `alert`, `label`, `enter`, `exit` and `cancel`. Only
+**Effects** are what a script does outside itself: `alert`, `label`, `segment`, `box`, `enter`, `exit`
+and `cancel`. Only
 `when` blocks may contain them (§8). Each effect statement fires at most once per bar. Alerts and orders only
 fire for bars that arrive after the script was added. Running over history on load, or again after the data
 behind a bar was revised, draws plots and labels but fires no alerts or orders.
@@ -79,7 +80,7 @@ The exact syntax, token by token, is in [GRAMMAR.md](GRAMMAR.md).
   Numbers print the same on every machine: shortest exact form, no locale. Write `{{` for a brace.
 - Colours: theme roles (`up`, `down`, `accent`, `muted`, `warning`, `paper`) or hex (`#7c5cff`, or `#7c5cff80` with opacity).
   The `live` role is reserved for the host.
-- `true`, `false`, and `na` for a missing number.
+- `true`, `false`, and `na` for a missing number or colour.
 
 **Unit literals** are an integer or decimal with a suffix and no space:
 
@@ -94,12 +95,12 @@ The exact syntax, token by token, is in [GRAMMAR.md](GRAMMAR.md).
 **Keywords:** `indicator strategy library version input group let state fn export return use as if
 then else when on for in and or not is mod na true false`.
 
-A few words only mean something in one place: `chart` and `pane` in the header, `from` and `step` in an
-`input`, and `tick`, `close`, `every` and `bar` after `on`. `close` stays the bar's close everywhere
+A few words only mean something in one place: `chart` and `pane` in the header, `from`, `to` and `step`
+in an `input`, and `tick`, `close`, `every` and `bar` after `on`. `close` stays the bar's close everywhere
 else.
 
 Built-in names and keywords can't be declared again: `let sum = 0` is an error. The constants for
-colours, styles, plot kinds and sides are the exception. A script may use those names for its own
+colours, dashes, plot kinds, sides, marker shapes and places are the exception. A script may use those names for its own
 values, and the constant is still found wherever its type is expected ([BUILTINS.md](BUILTINS.md) §3).
 
 ## 5. Types
@@ -110,28 +111,34 @@ values, and the constant is still found wherever its type is expected ([BUILTINS
 | `bool` | `true` or `false` |
 | `text` | Text |
 | `color` | A theme role or a hex colour |
-| `style` | Line styles: `solid` `dashed` `dotted` |
+| `dash` | Line styles: `solid` `dashed` `dotted` |
 | `kind` | Plot kinds: `line` `histogram` `area` `dots` `steps` |
+| `shape` | Marker shapes: `circle` `square` `diamond` `cross` `triangle_up` `triangle_down` `arrow_up` `arrow_down` |
+| `place` | Where a marker sits: `above` `below` |
 | `side` | `long`, `short`, `flat` |
 | `timeframe` | `5m`, `1d` … |
-| `fraction` | From `%`. Times or divided by a number it stays a fraction; added to a plain number it's an error |
+| `fraction` | From `%`. Times or divided by a number it stays a fraction. It compares and plots as its plain value, and adding it to a plain number is an error |
 | `risk` | From `R` |
 | `symbol` | A market, from a `symbol` input (§6) |
-| record | Named fields, returned by built-ins such as `bbands` and `bars`: `bb.upper`, `daily.close` |
+| record | Named fields: `bb.upper`, `daily.close`. Built-ins such as `bbands` return them, and `record(price: low, bar: bar_index)` makes one |
 | `list` | Items of one type, with a fixed capacity (below) |
 
 Types are inferred. Function parameters may also name their type, as library functions usually do:
-`fn mid(a: number, b: number)`.
+`fn mid(a: number, b: number)`. Type names mean a type only there, so `state side = flat` is fine.
 
 **Every per-bar value is a series.** `close` is this bar's close and `close[1]` the bar before. Any
 expression has a history: `rsi(close, 14)[3]` is the RSI three bars ago. Reading back further than the
-data goes gives `na`, except on a `state`, whose history before the first bar is its initial value.
+data goes gives the type's empty value: `na` for numbers and colours, `false` for `bool`, `flat` for
+`side` and `""` for `text`. A `state`'s history before the first bar is its initial value. Dashes,
+kinds, timeframes and the other types that only come from literals and inputs have no history
+([ADR 0005](adr/0005-values-of-every-type.md)).
 
-**`na`** is a missing `number`:
+**`na`** is a missing `number` or `color`:
 
 - Arithmetic with `na` gives `na`, and so does `1 / 0` or `sqrt(-1)`.
 - `<`, `<=`, `>`, `>=` and `==` with `na` are `false`. `x != y` is `not (x == y)`.
 - `x is na` and `x is not na` test for it, and `x ?? y` is `y` when `x` is `na`.
+- A colour of `na` draws nothing, or lets the layer below show through (§8).
 - A window function whose window holds an `na` gives `na`: `sma(x, 5)` is `na` until five values exist.
 - `plot` draws nothing for `na`.
 
@@ -151,12 +158,13 @@ let last = pivots.at(0)                 // the newest item, or na when empty
   `[i]`, which always means bar history.
 - `size()` and `clear()` do what they say, and `for item in pivots` visits the items, newest first.
 - A list can't be read with history: `pivots[1]` is an error. Keep a value in `state` instead.
+- A list may hold records, such as `record(price: high[5], bar: bar_index - 5)` for each pivot.
 - There are no maps.
 
 ## 6. Declarations
 
 ```chartscript
-input length = 14 in 2..=200 step 1 "Length"
+input length = 14 from 2 to 200 step 1 "Length"
 input kind   = "EMA" from ["SMA", "EMA", "WMA"] "Average"
 input source = close "Source"
 input tf     = 1h "Timeframe"
@@ -173,8 +181,8 @@ state peak = na                     // carries over from bar to bar
 peak = max(peak[1] ?? high, high)
 ```
 
-- **`input`** takes its type from the default. `in a..=b` and `step` bound a number, `from [...]` lists
-  choices, and a series default such as `close` lets the user pick a column. A `symbol(...)` default
+- **`input`** takes its type from the default. `from a to b` and `step` bound a number, both ends
+  included, `from [...]` lists choices, and a series default such as `close` lets the user pick a column. A `symbol(...)` default
   lets the user pick a market. The text at the end is the label in the settings window, and `group`
   puts inputs in a section.
 - **`let`** declares a variable that starts fresh on every bar. It can be assigned later in the same
@@ -184,8 +192,10 @@ peak = max(peak[1] ?? high, high)
   there is an error ([ADR 0003](adr/0003-state-reads-before-assignment.md)). After that line, `peak` is
   the value assigned so far on this bar, or last bar's value if the branch that assigns it didn't run.
   On the first bar, `peak[1]` is the initial value.
-- Both are assigned with `=`. A name can't be declared twice in one scope, and inner scopes can't hide
-  outer names.
+- Both are assigned with `=`, or with `+=`, `-=`, `*=` and `/=`: `total += x` is `total = total + x`.
+  On a `state` before its first assignment that read is an error too, so write
+  `streak = streak[1] + 1` ([ADR 0010](adr/0010-naming-from-the-corpus.md)).
+- A name can't be declared twice in one scope, and inner scopes can't hide outer names.
 
 ## 7. Expressions
 
@@ -218,7 +228,15 @@ plot(r, "RSI", color: tint, width: 2)
 let tint = if r > upper then down else if r < lower then up else muted
 ```
 
-Ranges are `a..b`, which excludes `b`, and `a..=b`, which includes it.
+`==` and `!=` compare two values of the same type, except lists and records. Two colours are equal
+when they're the same theme role, or the same hex value; a role never equals a hex value. `<`, `<=`,
+`>` and `>=` compare numbers and fractions.
+
+`record(name: value, …)` makes a record from named fields. Two records have the same type when they
+have the same field names and field types. History on a record is per field: `p[1].price` is
+`p.price[1]` ([ADR 0007](adr/0007-record-values.md)).
+
+In a `for` loop, ranges are `a..b`, which excludes `b`, and `a..=b`, which includes it.
 
 ## 8. Statements
 
@@ -228,14 +246,15 @@ Outputs are calls to built-ins:
 
 ```chartscript
 plot(r, "RSI", color: tint, width: 2, kind: line)
-hline(upper, "Overbought", style: dashed, color: muted)
+hline(upper, "Overbought", dash: dashed, color: muted)
 fill(r, mid, color: accent, opacity: 10%)
 paint_candles(tint)
 paint_background(tint, opacity: 8%)
+marker(crossover(r, lower), "Up", shape: triangle_up, at: lower, color: up)
 show("RSI", "1h", r, color: tint)
 ```
 
-Each plot and level gets an entry in the settings window, and so does each colour a plot's `color:`
+Each plot, level and marker gets an entry in the settings window, and so does each colour a plot's `color:`
 expression can produce. Users can restyle a script there without editing it.
 
 **Candle and background colours are layers.** Each script that calls `paint_candles` gets a layer in
@@ -244,6 +263,10 @@ until the user drags it elsewhere. A layer that gives `na` for a bar has no opin
 shows through. Scripts that colour some bars and scripts that colour others then combine. Each layer can
 be switched off without hiding the script's plots, and inspecting a candle shows which layer coloured
 it. `paint_background` layers blend by their opacity instead.
+
+**Markers** put a small shape on every bar where a condition holds, like Pine's `plotshape`. Unlike a
+`label`, a marker is one entry in the settings window and not an editable drawing
+([ADR 0008](adr/0008-markers.md)).
 
 **Readouts.** `show(row, column, value)` fills one cell of the script's readout table, with an optional
 `color:`. The script supplies the values only. Where the table sits, as a chart corner, a panel or a
@@ -261,7 +284,7 @@ if close > open {
 
 let total = 0
 for i in 0..length {
-    total = total + close[i]
+    total += close[i]
 }
 ```
 
@@ -288,8 +311,8 @@ top level of a script.
 It otherwise runs like an `if` block, and its `state` changes roll back the same way (§3). The
 differences:
 
-- **It may contain effects.** `alert`, `label`, `enter`, `exit` and `cancel` anywhere else are a
-  compile error that suggests `when`.
+- **It may contain effects.** `alert`, `label`, `segment`, `box`, `enter`, `exit` and `cancel`
+  anywhere else are a compile error that suggests `when`.
 - **Each effect fires at most once per bar**, even when the condition stays true for many ticks.
 - **It waits for the bar to close** by default: the condition is checked, and the block run, only in
   the bar's final pass. `on` changes that:
@@ -328,7 +351,24 @@ way. For that state to stay correct, a stateful call has to run on every bar:
 - Inside an `if` or `when` block, the branches of `if … then … else`, or the right side of `and` and
   `or`, a stateful call is an error. The conditions of `if` and `when` run on every bar, so they may
   hold one. The fix it suggests is a `let` before the condition.
-- Inside `for`, the loop's bounds must be literals or inputs, so the number of copies is fixed.
+- Inside `for`, the loop's bounds must be constants, so the number of copies is fixed.
+
+A function is stateful when it declares `state`, calls something stateful, or reads the history of a
+parameter or of a computed expression. A parameter counts as a constant, for a loop bound or a
+length, when every call passes a constant for it: a literal, an input, or arithmetic on them. When
+every index into a series is bounded by constants, the script keeps just that much history.
+Otherwise it keeps 5,000 bars and warns ([ADR 0006](adr/0006-state-and-loops-in-functions.md)).
+
+```chartscript
+fn rate(src, length) {
+    let total = 0
+    for i in 0..length {
+        total += src[i] - src[i + 1]
+    }
+    return total / length
+}
+let r = rate(close, 10)                 // keeps 11 bars of close
+```
 
 Libraries share functions:
 
@@ -353,17 +393,19 @@ Each indicator built-in computes the same values as AChart's indicator plugin of
 
 | Group | Names |
 |---|---|
-| Bar | `open` `high` `low` `close` `volume` `hl2` `hlc3` `ohlc4` `time` `bar_index` `is_closed` |
+| Bar | `open` `high` `low` `close` `volume` `hl2` `hlc3` `ohlc4` `time` `bar_index` `is_closed` `heikin_ashi` |
 | Math | `abs` `min` `max` `round` `floor` `ceil` `sqrt` `pow` `log` `exp` `clamp` |
+| Colours | `fade` `mix` |
+| Records | `record` |
 | Averages | `sma` `ema` `rma` `wma` `vwma` `hma` `vwap` |
 | Oscillators | `rsi` `stoch` `macd` `cci` `mfi` `roc` |
-| Trend and volatility | `atr` `adx` `bbands` `keltner` `donchian` `supertrend` `ichimoku` `stdev` |
-| Windows | `highest` `lowest` `sum` `change` `bars_since` `value_when` |
+| Trend and volatility | `tr` `atr` `adx` `bbands` `keltner` `donchian` `supertrend` `ichimoku` `stdev` |
+| Windows | `highest` `lowest` `sum` `change` `linreg` `bars_since` `value_when` |
 | Events | `crossover` `crossunder` `cross` `rising` `falling` `pivot_high` `pivot_low` |
 | Other data | `bars(tf)` `bars(tf, symbol: s)` `intrabars(tf)` `intrabar_delta(tf)` `intrabar_high_time(tf)` |
 | Lists | `list(capacity: n)` and its `push` `at` `size` `clear` |
-| Output | `plot` `hline` `fill` `paint_candles` `paint_background` `show` |
-| Effects | `alert` `label` `enter` `exit` `cancel` |
+| Output | `plot` `hline` `fill` `marker` `paint_candles` `paint_background` `show` |
+| Effects | `alert` `label` `segment` `box` `enter` `exit` `cancel` |
 | Strategy | `position` `equity` |
 
 `bars(tf)` returns a record of series (`open` … `volume`, `time`) on the chart's timeframe or a higher one,
@@ -390,7 +432,7 @@ inner bar that made the high, so most scripts never loop over intrabars themselv
 
 `pivot_high(src, left: 5, right: 5)` is `true` on the bar where a high is confirmed, which is `right`
 bars after the high itself. It can't be confirmed earlier without looking ahead. Draw at the high with
-`label("PH", bars_ago: 5, price: high[5])`.
+`label("PH", offset: -5, at: high[5])`.
 
 ## 11. Strategies
 
@@ -436,13 +478,13 @@ A compiled script becomes one node:
 |---|---|
 | `indicator`, `strategy` | A `compute` node, or a `strategy` node (engine #19) |
 | `input`, `group` | The node's settings schema (engine #96) |
-| `plot`, `hline`, `fill`, `paint_*` | Output ports, drawn by a `series` plugin |
+| `plot`, `hline`, `fill`, `marker`, `paint_*` | Output ports, drawn by a `series` plugin |
 | `bars(tf)`, `intrabars(tf)` | An edge from a resample node, or from the source itself when `tf` is lower than the chart's |
 | `bars(tf, symbol: s)` | An edge from a source node for that market |
 | `show` | An output port holding a table, drawn by `panel.readout` |
 | `paint_candles`, `paint_background` | A layer in the chart's layer list |
 | `alert` | A message to a `sink` |
-| `label` | A drawing the user can edit afterwards |
+| `label`, `segment`, `box` | A drawing the user can edit afterwards |
 | Colours | Theme tokens (engine #100) |
 | `use` | Compiled in; no extra node |
 

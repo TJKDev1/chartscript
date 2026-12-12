@@ -24,7 +24,7 @@ series, the rule below is ChartScript's own.
 
 ## 2. Rules for every built-in
 
-**Stateful calls.** Every built-in in §6 to §10 keeps values from bar to bar, so the placement rules
+**Stateful calls.** `heikin_ashi` and every built-in in §6 to §10 keep values from bar to bar, so the placement rules
 for stateful calls apply (LANGUAGE.md §9). The others don't.
 
 **Lengths are constants.** Every `length`, `left`, `right`, `capacity` and `occurrence` must be a
@@ -60,8 +60,10 @@ expects one of these types, such as `kind:` or the other side of `side == long`,
 | Names | Type |
 |---|---|
 | `up` `down` `accent` `muted` `warning` `paper` | `color`: theme roles. `live` is reserved for the host |
-| `solid` `dashed` `dotted` | `style`: how a line is drawn |
+| `solid` `dashed` `dotted` | `dash`: how a line is drawn |
 | `line` `histogram` `area` `dots` `steps` | `kind`: how a plot is drawn |
+| `circle` `square` `diamond` `cross` `triangle_up` `triangle_down` `arrow_up` `arrow_down` | `shape`: how a marker is drawn |
+| `above` `below` | `place`: where a marker sits |
 | `long` `short` `flat` | `side` |
 | `all` | Only in `exit(all)` |
 
@@ -75,6 +77,7 @@ expects one of these types, such as `kind:` or the other side of `side == long`,
 | `time` | number | When the bar opened, in milliseconds since 1970 UTC |
 | `bar_index` | number | 0 on the first bar, counting up |
 | `is_closed` | bool | `true` in a bar's final pass, `false` on the ticks before it |
+| `heikin_ashi()` | record | Heikin Ashi candle: `open`, `high`, `low`, `close`. `close` is `ohlc4`; `open` is the middle of the previous Heikin Ashi open and close, and on the first bar `(open + close) / 2`; `high` and `low` are the extremes of the bar's `high` or `low` and the Heikin Ashi open and close. Stateful |
 
 ## 5. Maths
 
@@ -91,6 +94,13 @@ All plain.
 | `log(x)` | Natural logarithm, `na` at 0 or below |
 | `exp(x)` | number |
 | `clamp(x, low, high)` | `x` kept between `low` and `high` |
+
+**Colours**, also plain:
+
+| Signature | Returns |
+|---|---|
+| `fade(color, opacity)` | `color` at that opacity: `fade(up, 40%)`. A theme role stays a role, so a restyled theme carries through |
+| `mix(a, b, share)` | `share` of the way from colour `a` to `b`, mixed in OKLCH: `mix(down, up, 50%)`. `share` is a fraction from 0% to 100% |
 
 ## 6. Averages
 
@@ -155,7 +165,8 @@ volume so far in the period is 0, it's `na`.
 - **`supertrend`:** two bands `factor × atr(atr_length)` above and below `hl2`. The lower band only
   moves up and the upper band only moves down while `close` stays inside them. `side` turns `short`
   when `close` falls below the lower band and `long` when it rises above the upper one, and `line` is
-  the band on the losing side. `side` is `flat` and `line` is `na` until the ATR has a value.
+  the lower band while `long` and the upper band while `short`. `side` is `flat` and `line` is `na`
+  until the ATR has a value, and then starts `short`, as TradingView's does.
 - **`ichimoku`:** `conversion` and `base` are the middle of the highest high and lowest low over their
   lengths. `span_a` is the middle of those two, `span_b` the middle over `span_b` bars, and `lagging`
   is `close`. TradingView draws the spans `shift − 1` bars ahead and `lagging` `shift − 1` bars back:
@@ -168,8 +179,9 @@ volume so far in the period is 0, it's `na`.
 | `highest(src, length)` `lowest(src, length)` | Window | Largest or smallest of the last `length` values |
 | `sum(src, length)` | Window | Sum of the last `length` values |
 | `change(src, length: 1)` | Window | `src − src[length]` |
+| `linreg(src, length, offset: 0)` | Window | The least-squares line through the last `length` values, read `offset` bars back from this one |
 | `bars_since(cond)` | Running | Bars since `cond` was last `true`, 0 on a bar where it's true. `na` until it has been true once |
-| `value_when(cond, src, occurrence: 0)` | Running | `src` on the most recent bar where `cond` was `true`, this bar included. `occurrence: 1` gives the one before. `na` until there are enough |
+| `value_when(cond, src, occurrence: 0)` | Running | `src` on the most recent bar where `cond` was `true`, this bar included. `occurrence: 1` gives the one before. The type's empty value until there are enough. `src` can be a record, to keep several values from the same bar |
 
 ## 10. Events
 
@@ -187,7 +199,7 @@ All give `false`, never `na`, when a value they compare is `na`.
 
 A pivot is confirmed `right` bars after it happened, so that's the bar where `pivot_high` is `true`.
 An equal value on either side means no pivot. Label the pivot itself with
-`label("PH", bars_ago: 5, price: high[5])`.
+`label("PH", offset: -5, at: high[5])`.
 
 ## 11. Other timeframes and markets
 
@@ -234,20 +246,24 @@ fixed entry in the settings window.
 
 | Signature | Draws |
 |---|---|
-| `plot(value, title, color: accent, width: 1, kind: line, style: solid, offset: 0)` | A series |
-| `hline(price, title, color: muted, style: dashed)` | A horizontal line at a constant price |
+| `plot(value, title, color: accent, width: 1, kind: line, dash: solid, offset: 0)` | A series |
+| `hline(price, title, color: muted, dash: dashed)` | A horizontal line at a constant price |
+| `marker(cond, title, shape: circle, place: above, at: na, color: accent, text: "", offset: 0)` | A shape on each bar where `cond` is true |
 | `fill(a, b, color: accent, opacity: 10%)` | The area between two series |
 | `paint_candles(color)` | This script's candle colour layer |
 | `paint_background(color, opacity: 8%)` | This script's background layer |
 | `show(row, column, value, color: na)` | One cell of the readout table |
 
-- The `title` of a `plot` or `hline` is literal text and names its entry in the settings window. No two
-  match.
+- The `title` of a `plot`, `hline` or `marker` is literal text and names its entry in the settings
+  window. No two match.
 - `fill`, `paint_candles` and `paint_background` get entries named after the script, numbered when
   there are several.
 - A `plot` draws a gap where `value` or `color` is `na`.
 - `offset: 25` draws each value 25 bars to the right, and a negative offset to the left. The values
-  stay on their own bar for the script and for history.
+  stay on their own bar for the script and for history. An offset is a constant.
+- A `marker` sits above the bar's high or below its low on the chart, or at the top or bottom of a
+  pane, as `place:` says. A number in `at:` puts it at that value instead. `text:` is a few
+  characters shown beside the shape. Markers fire nothing; alerts go in `when`.
 - `fill` takes any two number series. Its colour can change from bar to bar, and `na` leaves a gap.
 - A `paint_candles` colour of `na` lets the layer below show through.
 - `show` takes text for `row` and `column`, and a number, text or bool for `value`.
@@ -259,14 +275,22 @@ Only allowed inside `when`, and each fires at most once per bar (LANGUAGE.md §8
 | Signature | Does |
 |---|---|
 | `alert(message)` | Sends an alert through the user's alert settings |
-| `label(text, bars_ago: 0, price: close, color: accent)` | Puts a label on the chart |
+| `label(text, offset: 0, at: close, color: accent)` | Puts a label on the chart. A pane script must pass `at:` |
+| `segment(from_bar, from, to_bar, to, color: accent, dash: solid, width: 1, key: "")` | Draws a line from value `from` on bar `from_bar` to `to` on `to_bar` |
+| `box(from_bar, top, to_bar, bottom, color: accent, opacity: 15%, key: "")` | Draws a filled box |
 | `enter(side, size:, stop: na, take: na, stop_price: na, take_price: na, trail: na, limit: na)` | Opens a position, or adds to one. Strategies only |
 | `exit(side, size: 100%)` | Closes all or part of the `long` or `short` position, or both with `exit(all)`. Strategies only |
 | `cancel()` | Removes this strategy's waiting orders. Strategies only |
 
-**Labels** are drawn over history too, unlike alerts and orders, so a script can mark every past
-signal. They're redrawn when the script runs again, until the user edits one, which turns it into an
-ordinary drawing.
+**Labels, segments and boxes** are drawn over history too, unlike alerts and orders, so a script can
+mark every past signal. They're redrawn when the script runs again, until the user edits one, which
+turns it into an ordinary drawing ([ADR 0009](adr/0009-lines-and-boxes.md)).
+
+- `from_bar` and `to_bar` are `bar_index` values, at most 500 bars after the current bar.
+- A drawing with a non-empty `key:` replaces this script's earlier drawing of the same kind with that
+  key, so a zigzag can redraw its last leg until the leg is confirmed.
+- A script keeps at most 500 labels, 500 segments and 500 boxes. Past that, the oldest of that kind
+  goes.
 
 **`enter`:**
 
@@ -294,7 +318,7 @@ Only in strategies.
 
 Candidates, mostly so more Pine scripts convert:
 
-- Indicators: `linreg`, `correlation`, `percent_rank`, `obv`, `sar`, `williams_r`, `dmi`, `mom`,
+- Indicators: `correlation`, `percent_rank`, `obv`, `sar`, `williams_r`, `dmi`, `mom`,
   `cum`, VWAP bands.
 - Statistics: `variance`, `median`, `percentile`, and the bars back to a high or low
   (`highest_bars`, `lowest_bars`).
@@ -302,8 +326,6 @@ Candidates, mostly so more Pine scripts convert:
 - Time: hour, day of week, session open and close.
 - The chart: its timeframe and the market's tick size.
 - `last_valid(x)`, the most recent value of `x` that wasn't `na`.
-- Colours: changing opacity, and a gradient between two colours.
-- Drawings: lines and boxes, for support and resistance or order blocks.
 - Text: formatting and joining beyond interpolation.
 
 Each indicator added needs an indicator plugin that gives the same values.
