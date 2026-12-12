@@ -1,8 +1,8 @@
 # ChartScript: language draft
 
 Status: **draft**. Nothing is implemented. Three decisions are settled: English
-`if … then … else`, braces for blocks, and `when` for events. The [decision records](adr/README.md) settle more, and everything else here is a
-proposal. §13 records the questions answered since the first draft.
+`if … then … else`, braces for blocks, and `when` for events. The [decision records](adr/README.md) settle others, and the rest is a proposal.
+§13 records the questions answered since the first draft.
 
 ChartScript is a language for indicators, alerts and strategies, made for AChart. A script runs
 once per bar, like TradingView's Pine Script, and becomes an ordinary node in the engine's dataflow
@@ -125,7 +125,7 @@ Types are inferred. Function parameters may also name their type, as library fun
 
 **Every per-bar value is a series.** `close` is this bar's close and `close[1]` the bar before. Any
 expression has a history: `rsi(close, 14)[3]` is the RSI three bars ago. Reading back further than the
-data goes gives `na`.
+data goes gives `na`, except on a `state`, whose history before the first bar is its initial value.
 
 **`na`** is a missing `number`:
 
@@ -182,7 +182,8 @@ peak = max(peak[1] ?? high, high)
 - **`state`** starts at its initial value on the first bar and carries what it was assigned over to the
   next (§3). Before the first line that assigns it, read last bar's value as `peak[1]`; a bare `peak`
   there is an error ([ADR 0003](adr/0003-state-reads-before-assignment.md)). After that line, `peak` is
-  the value assigned so far on this bar. On the first bar, `peak[1]` is the initial value.
+  the value assigned so far on this bar, or last bar's value if the branch that assigns it didn't run.
+  On the first bar, `peak[1]` is the initial value.
 - Both are assigned with `=`. A name can't be declared twice in one scope, and inner scopes can't hide
   outer names.
 
@@ -280,8 +281,9 @@ when crossunder(r, upper) on tick {
 ```
 
 A `when` block runs on the bar where its condition turns true: true now, and not on the bar before
-([ADR 0002](adr/0002-when-fires-on-the-change.md)). The first alert above fires once when RSI goes
-above `upper`, not on every bar it stays there. Before the first bar the condition counts as false.
+([ADR 0002](adr/0002-when-fires-on-the-change.md)). The first alert above fires once, on the bar RSI
+goes above `upper`. Before the first bar the condition counts as false. `when` is only allowed at the
+top level of a script.
 
 It otherwise runs like an `if` block, and its `state` changes roll back the same way (§3). The
 differences:
@@ -297,7 +299,7 @@ differences:
 | none, or `on close` | In the final pass of a bar where the condition turned true |
 | `on tick` | On the first tick where the condition is true and wasn't on the last closed bar |
 | `on every bar` | In the final pass of every bar where the condition is true |
-| `on every tick` | On every tick where the condition is true |
+| `on every tick` | On every tick where the condition is true, so effects fire on the first such tick of each bar |
 
 "The bar before" is always the last closed bar, so a condition that flickers on the open bar fires
 `on tick` once at most. The tick forms suit alerts more than orders. `on every bar` suits a strategy

@@ -253,6 +253,8 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
 - `state` is allowed at the top level of a script or of a function body, and not inside `if`, `when`
   or `for`. A `state` that only exists on some bars would start at an unpredictable bar.
 - `return` is only allowed in a function body.
+- `when` is only allowed at the top level of a script, because each one remembers its condition from
+  the bar before ([ADR 0002](adr/0002-when-fires-on-the-change.md)).
 - Outputs (`plot`, `hline`, `fill`, `paint_candles`, `paint_background`, `show`) are only allowed at
   the top level of a script, outside every block. The titles of `plot` and `hline` are literal text,
   and no two match.
@@ -264,8 +266,9 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
   declared again. Inputs and functions share the top-level scope.
 - The constants in [BUILTINS.md](BUILTINS.md) §3 are the exception. A script may declare one of
   their names, but not as a value of the constant's own type. Where a place expects that type, the
-  constant wins; elsewhere the script's name does ([ADR 0004](adr/0004-constants-by-expected-type.md)).
-- Only names declared with `let` or `state` can be assigned.
+  constant wins. Elsewhere the script's own name wins if it declares one, and the constant otherwise
+  ([ADR 0004](adr/0004-constants-by-expected-type.md)).
+- Only names declared with `let` or `state` can be assigned, and a `state` holding a list can't be.
 - A bare read of a `state` that comes before the first statement assigning it, in source order, is an
   error that suggests `x[1]` ([ADR 0003](adr/0003-state-reads-before-assignment.md)).
 - A function reads its parameters, inputs and built-ins only, and can't call itself, directly or
@@ -277,7 +280,8 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
 **History and data (§3, §5, §10)**
 - In `x[n]`, an `n` that's a constant, such as `-1`, must be 0 or more. A computed `n` below 0 gives
   `na` when the script runs.
-- `x[n]` isn't allowed on a list, or on a name declared inside a block.
+- `x[n]` isn't allowed on a list, or on a name declared inside an `if`, `when` or `for` block.
+- On the first bar, `x[n]` on a `state` is its initial value, for any `n`.
 - Lengths, `capacity` and `occurrence` are constants: literals, inputs, or arithmetic on them
   ([BUILTINS.md](BUILTINS.md) §2).
 - The first argument of `bars` and `intrabars`, and the `symbol:` argument, must be a literal or an
@@ -288,8 +292,10 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
 - `alert`, `label`, `enter`, `exit` and `cancel` are only allowed inside `when`.
 - A stateful call isn't allowed inside an `if` or `when` block, the branches of an `if` expression, or
   the right side of `and` or `or`. Their conditions are fine. Inside `for`, it's allowed only when the
-  loop's bounds are literals or inputs. Reading the history of an expression, `(a + b)[1]`, counts as a
-  stateful call, except on the fields of `bars(…)`.
+  loop's bounds are literals or inputs. Reading the history of a computed expression, such as
+  `(a + b)[1]`, counts as a stateful call. History on a name doesn't: a bar field, an input, a `let`
+  or `state` declared outside `if`, `when` and `for` blocks, or a field of `bars(…)`. The script keeps
+  that history anyway.
 
 **Units (§4)**
 - `RISK` is only allowed as the value of `take:` or `trail:`.
