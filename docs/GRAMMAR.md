@@ -292,7 +292,7 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
 
 The awkward spots, each parsed as described above:
 
-```
+```chartscript
 plot(r, "RSI",
      color: if r > upper then down
             else if r < lower then up

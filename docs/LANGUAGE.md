@@ -25,7 +25,7 @@ graph. The engine terms (node, port, edge, sink, fuel) are defined in its
 
 A script is a header and a body:
 
-```
+```chartscript
 indicator "RSI signal" in pane
 
 input length = 14 in 2..=200 "Length"
@@ -134,7 +134,7 @@ data goes gives `na`.
 
 **Lists** hold up to a fixed number of items, so memory and the cost of rollback have a ceiling:
 
-```
+```chartscript
 state pivots = list(capacity: 50)
 
 when pivot_high(high, left: 5, right: 5) {
@@ -152,7 +152,7 @@ let last = pivots.at(0)                 // the newest item, or na when empty
 
 ## 6. Declarations
 
-```
+```chartscript
 input length = 14 in 2..=200 step 1 "Length"
 input kind   = "EMA" from ["SMA", "EMA", "WMA"] "Average"
 input source = close "Source"
@@ -201,14 +201,14 @@ Operators, from tightest to loosest:
 Every argument list works the same way: positional arguments, then named ones written `name: value`,
 all separated by commas. A name followed by `:` starts a named argument.
 
-```
+```chartscript
 pivot_high(high, left: 5, right: 5)
 plot(r, "RSI", color: tint, width: 2)
 ```
 
 `if` as an expression needs `else`, and both sides have the same type:
 
-```
+```chartscript
 let tint = if r > upper then down else if r < lower then up else muted
 ```
 
@@ -220,7 +220,7 @@ Ranges are `a..b`, which excludes `b`, and `a..=b`, which includes it.
 
 Outputs are calls to built-ins:
 
-```
+```chartscript
 plot(r, "RSI", color: tint, width: 2, kind: line)
 hline(upper, "Overbought", style: dashed, color: muted)
 fill(r, mid, color: accent, opacity: 10%)
@@ -245,7 +245,7 @@ floating box, and how it looks are user settings, and the first-party `panel.rea
 
 ### Control flow
 
-```
+```chartscript
 state streak = 0
 if close > open {
     streak = streak + 1
@@ -264,7 +264,7 @@ that runs out of fuel stops, and the error names the line it was on.
 
 ### Events: `when`
 
-```
+```chartscript
 when crossover(r, lower) {
     alert("RSI back above {lower}")
 }
@@ -286,7 +286,7 @@ differences:
 
 ## 9. Functions and libraries
 
-```
+```chartscript
 fn mid(a, b) = (a + b) / 2
 
 fn trend_age(len) {
@@ -311,12 +311,12 @@ way. For that state to stay correct, a stateful call has to run on every bar:
 
 Libraries share functions:
 
-```
+```chartscript
 library "levels" version 1.0
 export fn mid(a: number, b: number) = (a + b) / 2
 ```
 
-```
+```chartscript
 use "levels" 1.x as lv
 plot(lv.mid(high, low), "Mid")
 ```
@@ -353,7 +353,7 @@ a screener's job.
 `intrabars(tf)` returns a list of records, one per bar of the lower timeframe `tf` inside the chart
 bar:
 
-```
+```chartscript
 let up_volume = 0
 for b in intrabars(1m) {
     if b.close > b.open {
@@ -373,7 +373,7 @@ bars after the high itself. It can't be confirmed earlier without looking ahead.
 
 ## 11. Strategies
 
-```
+```chartscript
 strategy "MA cross" on chart, capital: 10_000, fees: 0.05%, slippage: 0.02%
 
 input fast = 20
