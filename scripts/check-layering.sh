@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Checks crate layering: a crate may only depend on the workspace crates listed for it below, so
-# lower layers can never reach up into higher ones. The library crates also may not pull in a
-# WASM runtime, an async runtime or the engine's host crates, directly or through another crate:
-# ChartScript uses only the engine's public plugin SDK (CLAUDE.md).
+# Checks crate layering: a crate may only depend on the workspace crates and engine (`achart-*`)
+# crates listed for it below, so lower layers can never reach up into higher ones. ChartScript
+# uses only the engine's public plugin SDK, `achart-sdk`, and only where a crate needs it (ADR
+# 0001). The library crates also may not pull in a WASM, async, GPU, window or Python runtime,
+# directly or through another crate.
 # Only normal and build dependencies count; dev-dependencies may reach up for tests.
 #
 # Every workspace crate must have an entry. When you add a crate, add its line here; the check
@@ -11,14 +12,16 @@
 # Usage: scripts/check-layering.sh   (needs cargo and jq)
 set -euo pipefail
 
-# crate -> space-separated workspace crates it may depend on.
+# crate -> space-separated workspace and engine crates it may depend on.
 declare -A allowed=(
   # The crate embedders use. The crate layout is settled in #2.
   [chartscript]=""
 )
 
 # crate -> space-separated patterns that no crate in its resolved dependency tree may match.
-library_forbidden="wasmtime* wasmi* extism* tokio* async-std* achart-host* achart-desktop* achart-frontend*"
+# The engine's own list, plus the browser bindings: a script never touches the page.
+library_forbidden="wgpu* winit* wasmtime* wasmi* extism* pyo3* tokio* async-std*"
+library_forbidden+=" wasm-bindgen* js-sys web-sys"
 declare -A forbidden=(
   [chartscript]="$library_forbidden"
 )
@@ -51,14 +54,16 @@ check_tree() {
 
 for crate in $members; do
   if [[ ! -v "allowed[$crate]" ]]; then
-    echo "layering: $crate has no entry in scripts/check-layering.sh; decide what it may depend on" >&2
+    echo "layering: $crate has no entry in scripts/check-layering.sh;" \
+      "decide what it may depend on" >&2
     status=1
     continue
   fi
   deps=$(jq -r --arg c "$crate" \
-    '.packages[] | select(.name == $c) | .dependencies[] | select(.kind != "dev") | .name' <<<"$meta" | tr -d '\r' | sort -u)
+    '.packages[] | select(.name == $c) | .dependencies[] | select(.kind != "dev") | .name' \
+    <<<"$meta" | tr -d '\r' | sort -u)
   for dep in $deps; do
-    if grep -qx "$dep" <<<"$members"; then
+    if grep -qx "$dep" <<<"$members" || [[ $dep == achart-* ]]; then
       if [[ " ${allowed[$crate]} " != *" $dep "* ]]; then
         echo "layering: $crate must not depend on $dep (allowed: ${allowed[$crate]:-none})" >&2
         status=1

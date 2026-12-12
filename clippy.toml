@@ -86,4 +86,9 @@ disallowed-methods = [
 disallowed-types = [
   { path = "std::collections::HashMap", reason = "iteration order is random; use BTreeMap or IndexMap" },
   { path = "std::collections::HashSet", reason = "iteration order is random; use BTreeSet or IndexSet" },
+  # `no_std` crates can't name std's maps, but hashbrown's have the same problem.
+  { path = "hashbrown::HashMap", reason = "iteration order depends on the hasher; use BTreeMap or IndexMap" },
+  { path = "hashbrown::HashSet", reason = "iteration order depends on the hasher; use BTreeSet or IndexSet" },
+  { path = "hashbrown::hash_map::HashMap", reason = "iteration order depends on the hasher; use BTreeMap or IndexMap" },
+  { path = "hashbrown::hash_set::HashSet", reason = "iteration order depends on the hasher; use BTreeSet or IndexSet" },
 ]

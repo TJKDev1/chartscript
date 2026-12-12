@@ -8,11 +8,16 @@ docs and commit messages.
 
 ## Setup
 
+You need `jq` and `go` on `PATH` as well.
+
 ```sh
 rustup show            # installs the pinned toolchain from rust-toolchain.toml
 cargo install --locked lefthook cargo-deny cargo-mutants cargo-shear typos-cli taplo-cli zizmor wasmtime-cli cargo-public-api
-rustup toolchain install nightly-2026-11-25 --profile minimal   # cargo-public-api needs rustdoc JSON
-lefthook install       # git hooks: fmt on commit, message check, clippy and tests on push
+go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+# cargo-public-api needs rustdoc JSON. The same nightly is pinned in scripts/public-api.sh.
+rustup toolchain install nightly-2026-11-25 --profile minimal
+lefthook install       # git hooks: fmt and prose on commit, message check, clippy, tests,
+                       # layering and no_std on push
 ```
 
 ## Everyday commands
@@ -29,32 +34,42 @@ lefthook install       # git hooks: fmt on commit, message check, clippy and tes
 | Public API snapshots | `bash scripts/public-api.sh` (commit the changed `public-api.txt`) |
 | Padding words | `bash scripts/check-prose.sh` |
 | Spelling, TOML, workflows | `typos`, `taplo fmt --check`, `zizmor .github/workflows`, `actionlint` |
+| Mutation tests | `cargo mutants --in-diff <(git diff HEAD)` |
 
 ## Code rules
 
 The lints in the root `Cargo.toml` and `clippy.toml` are stricter than AChartEngine's, and CI
-rejects any warning. [ADR 0001](adr/0001-strict-rules.md) says why. In short:
+rejects any warning. [ADR 0001](adr/0001-strict-rules.md) says why.
 
 - **No panics in library code.** No `unwrap`, `expect`, `panic!`, `todo!`, `unimplemented!`,
-  `unreachable!`, or indexing that can panic (`v[i]`, `&s[a..b]`). Tests may.
+  `unreachable!`, or indexing that can panic (`v[i]`, `&s[a..b]`). Tests may use `unwrap`,
+  `expect`, `panic!`, indexing, `println!` and `dbg!`; every other lint applies to them too.
 - **No `unsafe`.** It is `forbid`, so no crate can opt in.
 - **No silent overflow.** Integer maths uses `checked_*`, `saturating_*` or `wrapping_*`. No `as`
-  casts; use `From`, `TryFrom` or a named helper. Integer division is written `div_euclid` or
-  `checked_div`.
-- **`no_std` + `alloc`.** Library crates import from `core` and `alloc`. Tooling crates that need
-  `std` are listed in `scripts/check-no-std.sh` with a reason.
-- **No name hides another**, in the compiler as in the language.
+  casts; use `From`, `TryFrom` or a named helper. Integer division is `checked_div` or
+  `checked_div_euclid`. Float maths is not affected.
+- **`no_std` + `alloc`.** Library crates import from `core` and `alloc`. A tooling crate that
+  needs `std`, such as the language server, is listed in `scripts/check-no-std.sh` with a reason,
+  and turns off `clippy::std_instead_of_core`, `std_instead_of_alloc` and
+  `alloc_instead_of_core` with a crate-level `#![expect(..., reason = "...")]`.
+- **No name hides another**, in the compiler as in the language: no shadowing, not even
+  `let x = x + 1`.
 - **Every public item has docs.** Functions that can fail have an `# Errors` section.
+- **Errors are typed enums per crate**, never strings.
+- **Public enums are `#[non_exhaustive]`**, so adding an error or a syntax node doesn't break
+  embedders.
+- **Match every variant by name.** No `_ =>` arm that hides a variant we know. Matching another
+  crate's `#[non_exhaustive]` enum needs a final `_` after all the named variants.
 - **Suppressing a lint** uses `#[expect(lint, reason = "...")]`, never `#[allow]`.
-- **No `_ =>` arms on our own enums.** List the variants, so a new one can't slip through.
 - **Modules** use `foo.rs` plus `foo/`, never `foo/mod.rs`.
 - **Keep it simple.** Pick the clever solution only when the simple one fails a requirement, and
   leave a comment saying why.
 
 ### Hostile input
 
-Anyone can write a script and share it, so for any source text and any bars the compiler and the
-VM return an error. They never panic, hang or allocate without bound:
+Anyone can write a script and share it, so the compiler and the VM expect crafted ones. Valid
+scripts compile and run. Invalid ones give an error. No source text and no bars make either
+panic, hang or allocate without bound:
 
 - Recursion over the syntax tree carries an explicit depth limit that gives an error.
 - A loop whose count the script controls is bounded by fuel or a fixed limit.
@@ -65,7 +80,15 @@ VM return an error. They never panic, hang or allocate without bound:
 
 The same script and bars give the same outputs bit for bit on every machine (LANGUAGE.md §1).
 Clippy bans the wall clock, `thread::sleep`, `env::var`, the `std` float transcendentals (`sin`,
-`exp`, `powf`, `powi`, …) and `std`'s `HashMap`/`HashSet`.
+`exp`, `powf`, `powi`, …) and the `HashMap`/`HashSet` of `std` and `hashbrown`. Numbers print
+without locale, in the shortest exact form (LANGUAGE.md §4).
+
+### Crates and dependencies
+
+- A new crate needs an entry in `scripts/check-layering.sh` saying what it may depend on, and that
+  choice is an ADR. The check also fails on any engine (`achart-*`) crate a crate isn't allowed.
+  ChartScript uses only the engine's public plugin SDK, `achart-sdk`.
+- Ask before adding a dependency, and check that it builds for `wasm32v1-none` first.
 
 ## Changing the language
 
@@ -80,8 +103,11 @@ Code that does something the docs don't describe is a bug, even when the behavio
 - Every rule in the docs has a test for a script that follows it and one that breaks it, with a
   comment citing the section (`// LANGUAGE.md §9`).
 - Every `chartscript` code block in the docs compiles in a test.
-- Every error the user can see has a test that checks its full text and span.
-- Every built-in has tests against reference values, including `na` and short history.
+- Every error the user can see has a line, a column and, where one is likely, the fix, in the
+  style of LANGUAGE.md §12. It uses the language's words, never Rust's or the compiler's. A test
+  checks its full text and span.
+- Every built-in has tests against reference values, including `na` and short history, and gives
+  the same values as the engine's indicator of the same name.
 - The parser, the checker and the VM each have a fuzz target.
 - Unit tests go in a `#[cfg(test)] mod tests` at the bottom of the file. Integration tests go in
   `tests/`.

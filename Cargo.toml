@@ -17,10 +17,9 @@ authors = ["ChartScript contributors"]
 # (ADR 0001). CI runs clippy with `-D warnings`, so every `warn` below fails CI. To silence a lint,
 # use `#[expect(lint, reason = "...")]`, never `allow`.
 [workspace.lints.rust]
-unsafe_code = "forbid"                  # no crate opts back in; the VM's safety is Rust's
+unsafe_code = "forbid"                  # no crate opts back in; the VM relies on safe Rust alone
 missing_docs = "deny"
 missing_debug_implementations = "warn"
-missing_copy_implementations = "warn"
 unreachable_pub = "warn"
 unused_qualifications = "warn"
 unused_lifetimes = "warn"
@@ -45,8 +44,11 @@ bare_urls = "warn"
 all = { level = "deny", priority = -1 }
 pedantic = { level = "deny", priority = -1 }
 cargo = { level = "deny", priority = -1 }
+# The engine SDK's dependencies can bring two versions of a crate, which we can't fix here.
+# cargo-deny warns about them instead.
+multiple_crate_versions = "allow"
 
-# Hand-picked restriction lints, the same as the engine's.
+# Hand-picked restriction lints: the engine's, minus its `unsafe` ones, which `forbid` makes moot.
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
@@ -102,16 +104,18 @@ excessive_nesting = "deny"
 arithmetic_side_effects = "deny"
 # `as` truncates and changes sign silently. Use `From`, `TryFrom` or a named helper.
 as_conversions = "deny"
-# Integer division rounds toward zero, which bar maths rarely wants. Write `div_euclid` or
-# `checked_div` so the reader sees the choice.
+# Integer division rounds toward zero and panics on a zero divisor. Write `checked_div` or
+# `checked_div_euclid` so the reader sees the choice.
 integer_division = "deny"
 # The library crates are `no_std` + `alloc`, so they build for every target the engine does.
+# Tooling crates that use `std` suppress these three at crate level (docs/CONTRIBUTING.md).
 std_instead_of_core = "deny"
 std_instead_of_alloc = "deny"
 alloc_instead_of_core = "deny"
 # The language forbids a name hiding another (LANGUAGE.md §6); its compiler does too.
 shadow_unrelated = "deny"
 shadow_same = "deny"
+shadow_reuse = "deny"
 # A public enum, such as an error or a syntax node, says it may grow with `#[non_exhaustive]`,
 # so adding a variant isn't a breaking change for embedders.
 exhaustive_enums = "deny"

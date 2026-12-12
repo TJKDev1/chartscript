@@ -4,8 +4,8 @@
 # in `std` fails here (ADR 0001).
 #
 # Every workspace crate is a library crate unless it is listed in `std_crates`: tooling such as
-# the language server, which runs on a desktop and needs files and a clock. Adding one there is a
-# decision; say why next to it.
+# the language server, which runs on a desktop and needs files and a clock. Adding one there needs
+# an ADR; say why next to it.
 #
 # Usage: scripts/check-no-std.sh [--wasm-tests]   (needs cargo and jq; --wasm-tests needs wasmtime)
 set -euo pipefail
@@ -21,6 +21,12 @@ for crate in "${members[@]}"; do
     packages+=(-p "$crate")
   fi
 done
+
+# With no `-p` flags cargo would check the whole workspace, std crates included.
+if [ "${#packages[@]}" -eq 0 ]; then
+  echo "no-std: no library crates"
+  exit 0
+fi
 
 cargo check "${packages[@]}" --target wasm32v1-none --locked
 cargo check "${packages[@]}" --target wasm32-unknown-unknown --locked

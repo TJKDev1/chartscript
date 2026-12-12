@@ -8,8 +8,8 @@
 # - `base`: the commit to diff against, or empty when there is none (a new branch, or a manual
 #   run without one). The mutants job tests the whole workspace when it is empty.
 #
-# The language docs (LANGUAGE.md, GRAMMAR.md, BUILTINS.md) count as code: the tests compile every
-# `chartscript` block in them, so a change to one can fail a test.
+# Everything in docs/ except the decision records counts as code: the tests compile every
+# `chartscript` block in the language docs, so a change to one can fail a test.
 #
 # Usage: BASE=<sha> HEAD_SHA=<sha> EVENT=<event name> scripts/ci-changes.sh
 set -euo pipefail

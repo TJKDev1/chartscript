@@ -70,7 +70,11 @@ scan() {
     # scissors line, so neither is part of the message.
     sed '/^# -* >8 -*$/,$d' "$file" | check "$file" '^[^#]'
   elif [ "$#" -gt 0 ]; then
-    for file in "$@"; do scan_file "$file"; done
+    # Command substitution turns off `set -e`, so keep going and report an unreadable file
+    # at the end.
+    local failed=0
+    for file in "$@"; do scan_file "$file" || failed=2; done
+    return "$failed"
   else
     # From the root, so `git ls-files` sees the whole repo.
     cd "$(git rev-parse --show-toplevel)"
@@ -78,11 +82,13 @@ scan() {
   fi
 }
 
-hits=$(scan "$@")
+status=0
+hits=$(scan "$@") || status=$?
 if [ -n "$hits" ]; then
   echo "prose: these lines use words the engine's docs/STYLE.md asks us to avoid. Rewrite them," >&2
   echo "or add prose:allow to the line if the word is correct:" >&2
   echo "$hits" >&2
   exit 1
 fi
+[ "$status" -eq 0 ] || exit "$status"
 echo "prose: ok"

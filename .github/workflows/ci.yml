@@ -23,9 +23,9 @@ env:
   RUSTFLAGS: -D warnings
 
 jobs:
-  # Lists the files the change touches. The Rust jobs below skip a change that touches only
-  # documentation no code reads (scripts/ci-changes.sh); hygiene always runs. Also finds the
-  # commit the mutants job diffs against.
+  # Decides whether the Rust jobs run: they skip a change that touches only documentation no
+  # code reads (scripts/ci-changes.sh); hygiene always runs. Also finds the commit the mutants
+  # job diffs against.
   changes:
     runs-on: ubuntu-latest
     outputs:
@@ -43,7 +43,8 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: bash scripts/ci-changes.sh
 
-  # Spelling, padding words (docs/STYLE.md), TOML formatting and workflow linting/security.
+  # Spelling, padding words (the engine's docs/STYLE.md), TOML formatting and workflow linting
+  # and security.
   hygiene:
     runs-on: ubuntu-latest
     steps:
@@ -167,10 +168,12 @@ jobs:
       - uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2.90.15
         with:
           # Pinned, because new releases print the same API differently and fail this check.
-          # Update it together with the nightly in scripts/public-api.sh.
+          # Update it together with the nightly in scripts/public-api.sh and docs/CONTRIBUTING.md.
           tool: cargo-public-api@0.52.0
       - run: bash scripts/public-api.sh
-      - run: git diff --exit-code -- '*public-api.txt'
+      # `git diff` ignores untracked files, so a new crate's snapshot that was never committed
+      # shows up here instead.
+      - run: test -z "$(git status --porcelain -- '*public-api.txt')"
 
   unused-deps:
     needs: changes
@@ -187,7 +190,7 @@ jobs:
 
   # Mutation testing: breaks the changed code on purpose and fails if no test notices. Catches
   # tests that pass without really checking anything. Without a base commit (a new branch, or a
-  # manual run without one) it tests the whole workspace, which takes longer than a job may run.
+  # manual run without one) it tests the whole workspace.
   #
   # Each mutant is a rebuild and a test run. The shards split the mutants round-robin and run
   # side by side; add shards when a large change's shard runs past an hour.
@@ -214,7 +217,7 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
         with:
           # The action makes cargo fail on any warning by default. A mutant often leaves an
-          # argument unused or a function dead, so that stopped it building, and it counted as
+          # argument unused or a function dead, which would stop it building, and it would count as
           # unviable instead of being tested. `cap_lints` in .cargo/mutants.toml relies on this.
           build-warnings: warn
       - uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2.90.15

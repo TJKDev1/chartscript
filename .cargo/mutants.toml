@@ -1,8 +1,8 @@
 # cargo-mutants settings (CI's `mutants-shard` jobs, docs/CONTRIBUTING.md).
 
 # Mutants often leave a variable unused or code unreachable. With CI's `-D warnings` that stops
-# them building, and they count as unviable instead of being tested. CI's mutants job sets
-# cargo's `build.warnings` to `warn` for the same reason.
+# them building, and they count as unviable instead of being tested. `cap_lints` covers the
+# lints, but not cargo's own `build.warnings`, so CI's mutants job also sets that to `warn`.
 cap_lints = true
 
 # Add a mutant here only when no test can tell it from the real code, with a comment that says
