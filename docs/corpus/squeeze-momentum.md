@@ -7,30 +7,12 @@ Keltner Channel. A histogram of momentum shows which way price is likely to brea
 indicator "Squeeze Momentum" in pane
 
 group "Bollinger Bands" {
-    input bb_length = 20 in 1..=200 "Length"
-    input bb_mult   = 2.0 in 0.1..=10 step 0.1 "Multiplier"
+    input bb_length = 20 from 1 to 200 "Length"
+    input bb_mult   = 2.0 from 0.1 to 10 step 0.1 "Multiplier"
 }
 group "Keltner Channel" {
-    input kc_length = 20 in 2..=200 "Length"
-    input kc_mult   = 1.5 in 0.1..=10 step 0.1 "Multiplier"
-}
-
-// The least-squares line through the last `length` values, read at this bar.
-fn linreg(src, length) {
-    let sum_x = 0
-    let sum_y = 0
-    let sum_xy = 0
-    let sum_xx = 0
-    for i in 0..length {
-        let x = length - 1 - i
-        sum_x = sum_x + x
-        sum_y = sum_y + src[i]
-        sum_xy = sum_xy + x * src[i]
-        sum_xx = sum_xx + x * x
-    }
-    let slope = (length * sum_xy - sum_x * sum_y) / (length * sum_xx - sum_x * sum_x)
-    let intercept = (sum_y - slope * sum_x) / length
-    return intercept + slope * (length - 1)
+    input kc_length = 20 from 2 to 200 "Length"
+    input kc_mult   = 1.5 from 0.1 to 10 step 0.1 "Multiplier"
 }
 
 let bb = bbands(close, length: bb_length, mult: bb_mult)
@@ -45,10 +27,10 @@ let donchian_mid = (highest(high, kc_length) + lowest(low, kc_length)) / 2
 let momentum = linreg(close - (donchian_mid + kc_mid) / 2, kc_length)
 let growing = momentum > momentum[1]
 
-let bar_tint = if momentum > 0 and growing then #00e676
-    else if momentum > 0 then #00897b
-    else if growing then #c62828
-    else #ff5252
+let bar_tint = if momentum > 0 and growing then up
+    else if momentum > 0 then fade(up, 50%)
+    else if momentum >= momentum[1] then fade(down, 50%)
+    else down
 let dot_tint = if squeeze_on then warning else if squeeze_off then muted else accent
 
 plot(momentum, "Momentum", kind: histogram, color: bar_tint, width: 4)
@@ -61,19 +43,34 @@ when not squeeze_on {
 }
 ```
 
+Without the built-in, `linreg` takes a function of 16 lines, which compiles because `kc_length` is a
+constant at the call (ADR 0006):
+
+```chartscript
+// The least-squares line through the last `length` values, read at this bar.
+fn my_linreg(src, length) {
+    let sum_x = 0
+    let sum_y = 0
+    let sum_xy = 0
+    let sum_xx = 0
+    for i in 0..length {
+        let x = length - 1 - i
+        sum_x += x
+        sum_y += src[i]
+        sum_xy += x * src[i]
+        sum_xx += x * x
+    }
+    let slope = (length * sum_xy - sum_x * sum_y) / (length * sum_xx - sum_x * sum_x)
+    let intercept = (sum_y - slope * sum_x) / length
+    return intercept + slope * (length - 1)
+}
+let momentum = my_linreg(close - (donchian_mid + kc_mid) / 2, kc_length)   // in place of linreg
+```
+
 ## What it tests
 
-- A function with a loop that reads history on its parameter (`src[i]`).
 - Records from a built-in (`bb.upper`), and `tr()` inside another window.
-- Four colours for one histogram, and a row of dots on the zero line.
-- A readout cell, and an alert when a condition turns false (`when not squeeze_on`).
-
-## Gaps
-
-- **`linreg` isn't built in** (BUILTINS.md §16). Writing it by hand takes 16 lines.
-- **It isn't clear the hand-written `linreg` compiles.** The loop bound `length` is a parameter, and
-  §9 asks for literals or inputs when a loop holds a stateful call. `src[i]` counts as one. Whether a
-  parameter that every caller passes an input counts as an input isn't written down.
-- **No shades of a theme colour.** The histogram needs a strong and a faded green and red. Theme roles
-  come in one shade each, and changing opacity isn't built in (BUILTINS.md §16), so the script falls
-  back to hex, which the user's theme can't restyle.
+- Four shades for one histogram, made from theme colours with `fade`, so a theme can restyle them.
+- A row of dots on the zero line, and a readout cell.
+- An alert when a condition turns false (`when not squeeze_on`).
+- A function with a loop that reads history on its parameter.

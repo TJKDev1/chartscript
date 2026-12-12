@@ -38,8 +38,8 @@ The lexer drops an `NL`:
 
 1. at the start of the file;
 2. inside `( )` and `[ ]`, at any depth;
-3. after a token that can't end a statement: `,` `(` `[` `{` `=` `:` `+` `-` `*` `/` `mod` `??` `==`
-   `!=` `<` `<=` `>` `>=` `is` `and` `or` `not` `then` `else` `..` `..=`;
+3. after a token that can't end a statement: `,` `(` `[` `{` `=` `+=` `-=` `*=` `/=` `:` `+` `-` `*` `/`
+   `mod` `??` `==` `!=` `<` `<=` `>` `>=` `is` `and` `or` `not` `then` `else` `..` `..=`;
 4. before a token that can't start a statement: `}` `then` `else` `and` `or`.
 
 Rule 3 lets a long expression break after an operator or a comma. Rule 4 lets it break before
@@ -63,7 +63,7 @@ if then else when on for in and or not is mod na true false
 ```
 
 These words have a meaning only where the grammar names them, and are ordinary names elsewhere:
-`chart` `pane` `tick` `close` `every` `bar` `from` `step`.
+`chart` `pane` `tick` `close` `every` `bar` `from` `to` `step`.
 
 ### Numbers and unit literals
 
@@ -132,7 +132,7 @@ Six digits are red, green and blue; eight add opacity. Theme roles such as `up` 
 ### Symbols
 
 ```
-( ) [ ] { } , : . = == != < <= > >= + - * / ?? .. ..=
+( ) [ ] { } , : . = += -= *= /= == != < <= > >= + - * / ?? .. ..=
 ```
 
 ## 3. Scripts
@@ -177,7 +177,7 @@ statement   = let_decl
             | name_stmt
 
 input_decl  = "input" IDENT "=" expr input_limit? TEXT
-input_limit = "in" range ( "step" expr )?
+input_limit = "from" expr "to" expr ( "step" expr )?
             | "step" expr
             | "from" "[" expr ( "," expr )* ","? "]"
 group_decl  = "group" TEXT "{" ( input_decl ( NL input_decl )* )? "}"
@@ -190,22 +190,23 @@ when_stmt   = "when" expr when_timing? block
 when_timing = "on" ( "tick" | "close" | "every" ( "bar" | "tick" ) )
 for_stmt    = "for" IDENT "in" expr ( ( ".." | "..=" ) expr )? block
 return_stmt = "return" expr
-name_stmt   = postfix ( "=" expr )?
+name_stmt   = postfix ( assign_op expr )?
+assign_op   = "=" | "+=" | "-=" | "*=" | "/="
 
 block       = "{" ( statement ( NL statement )* )? "}"
-range       = expr ( ".." | "..=" ) expr
 ```
 
 - **The first token picks the statement.** A keyword picks its rule, and anything else is a
   `name_stmt`.
-- **A `name_stmt` is an assignment or a call.** With `=`, the left side must be a plain name:
-  `peak = high`. Without, it must end in a call: `plot(r, "RSI")` or `pivots.push(high)`.
+- **A `name_stmt` is an assignment or a call.** With `=` or a compound operator such as `+=`, the
+  left side must be a plain name: `peak = high`, `total += x`. Without, it must end in a call:
+  `plot(r, "RSI")` or `pivots.push(high)`.
 - **An `if` condition ends at `{`**, because no expression contains `{`. An `if` at the start of a
   statement is always an `if` statement.
 - **`for` reads an expression, then checks for `..` or `..=`.** With one, it loops over a range;
   without, over a list.
-- **The default of an `input` ends at `in`, `step`, `from` or its label**, because none of them can
-  continue an expression.
+- **The default of an `input` ends at `step`, `from` or its label**, and the lower bound at `to`,
+  because none of them can continue an expression. After `from`, a `[` starts a list of choices.
 
 ### Expressions
 
@@ -255,9 +256,9 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
 - `return` is only allowed in a function body.
 - `when` is only allowed at the top level of a script, because each one remembers its condition from
   the bar before ([ADR 0002](adr/0002-when-fires-on-the-change.md)).
-- Outputs (`plot`, `hline`, `fill`, `paint_candles`, `paint_background`, `show`) are only allowed at
-  the top level of a script, outside every block. The titles of `plot` and `hline` are literal text,
-  and no two match.
+- Outputs (`plot`, `hline`, `fill`, `marker`, `paint_candles`, `paint_background`, `show`) are only
+  allowed at the top level of a script, outside every block. The titles of `plot`, `hline` and
+  `marker` are literal text, and no two match.
 - A function can't call outputs or effects. Its caller does that with what it returns.
 - Libraries that use each other can't form a cycle.
 
@@ -276,26 +277,35 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
 
 **Arguments (§7)**
 - Positional arguments come before named ones, and each name appears once.
+- `fade`'s opacity and `mix`'s share are constants.
+- `record(…)` takes one or more arguments, all named ([ADR 0007](adr/0007-record-values.md)).
+- In a script that starts `in pane`, every `label` passes `at:`.
 
 **History and data (§3, §5, §10)**
 - In `x[n]`, an `n` that's a constant, such as `-1`, must be 0 or more. A computed `n` below 0 gives
   `na` when the script runs.
-- `x[n]` isn't allowed on a list, or on a name declared inside an `if`, `when` or `for` block.
+- `x[n]` isn't allowed on a list, on a name declared inside an `if`, `when` or `for` block, or on a
+  type with no history: `dash`, `kind`, `shape`, `place`, `timeframe`, `fraction`, `risk`, `symbol`
+  ([ADR 0005](adr/0005-values-of-every-type.md)).
 - On the first bar, `x[n]` on a `state` is its initial value, for any `n`.
-- Lengths, `capacity` and `occurrence` are constants: literals, inputs, or arithmetic on them
-  ([BUILTINS.md](BUILTINS.md) §2).
+- Lengths, `capacity`, `occurrence` and `offset:` are constants: literals, inputs, or arithmetic on
+  them ([BUILTINS.md](BUILTINS.md) §2). Inside a function, a parameter is a constant when every call
+  passes one ([ADR 0006](adr/0006-state-and-loops-in-functions.md)).
 - The first argument of `bars` and `intrabars`, and the `symbol:` argument, must be a literal or an
   input.
 - A script reads at most 8 symbols.
 
 **Effects and state (§8, §9)**
-- `alert`, `label`, `enter`, `exit` and `cancel` are only allowed inside `when`.
+- `alert`, `label`, `segment`, `box`, `enter`, `exit` and `cancel` are only allowed inside `when`.
 - A stateful call isn't allowed inside an `if` or `when` block, the branches of an `if` expression, or
   the right side of `and` or `or`. Their conditions are fine. Inside `for`, it's allowed only when the
-  loop's bounds are literals or inputs. Reading the history of a computed expression, such as
+  loop's bounds are constants. Reading the history of a computed expression, such as
   `(a + b)[1]`, counts as a stateful call. History on a name doesn't: a bar field, an input, a `let`
   or `state` declared outside `if`, `when` and `for` blocks, or a field of `bars(…)`. The script keeps
-  that history anyway.
+  that history anyway. History on a function's parameter isn't a stateful call either, but it makes
+  the function stateful, because the call keeps the history of what it passed.
+- A function is stateful when it declares `state`, calls something stateful, reads the history of a
+  computed expression, or reads the history of a parameter.
 
 **Units (§4)**
 - `RISK` is only allowed as the value of `take:` or `trail:`.

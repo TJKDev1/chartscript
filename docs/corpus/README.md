@@ -40,16 +40,20 @@ Next, chosen for what they'd test:
 ## What the first six found
 
 Three reviewers read the scripts: a Pine user, a trader who has never programmed, and a reviewer
-checking them against the spec. Their findings are issues:
+checking them against the spec. Each finding became an issue, and each is now settled by a decision
+record:
 
-- Spec bugs: history on a plain name counted as a stateful call (#62, fixed with ADR 0003); `na`,
-  history and `==` for types other than numbers (#63); loops and history inside functions (#67).
-- Readability decisions, now settled: `when` fires on the change ([ADR 0002](../adr/0002-when-fires-on-the-change.md));
-  a `state` read before it's assigned is written `x[1]` ([ADR 0003](../adr/0003-state-reads-before-assignment.md));
-  scripts may now use names like `line` ([ADR 0004](../adr/0004-constants-by-expected-type.md)).
-- Still open: record literals (#69) and smaller naming questions (#71).
-- Missing built-ins: a marker output like Pine's `plotshape` (#68); `linreg`, colour shades, lines
-  and Heikin Ashi (#70).
+| Finding | Decision |
+|---|---|
+| `when` fired on every bar its condition held (#64) | [0002](../adr/0002-when-fires-on-the-change.md): it fires on the change |
+| `stop = … stop …` looked circular (#65), and history on a name counted as a stateful call (#62) | [0003](../adr/0003-state-reads-before-assignment.md): write `stop[1]` |
+| Constants took names like `line` (#66) | [0004](../adr/0004-constants-by-expected-type.md): found by the expected type |
+| `na`, history and `==` for other types (#63) | [0005](../adr/0005-values-of-every-type.md) |
+| Loops and history in functions (#67) | [0006](../adr/0006-state-and-loops-in-functions.md) |
+| Functions returned one value (#69) | [0007](../adr/0007-record-values.md): `record(…)` |
+| No `plotshape` (#68) | [0008](../adr/0008-markers.md): `marker` |
+| No lines or boxes (#70) | [0009](../adr/0009-lines-and-boxes.md): `segment` and `box` |
+| Smaller naming points (#71) | [0010](../adr/0010-naming-from-the-corpus.md) |
 
-The scripts follow the docs as they are now. When a decision changes the language, the scripts
-change with it.
+`linreg`, `heikin_ashi`, `fade` and `mix` were added to the built-ins (#70). The scripts use
+`linreg`, `heikin_ashi` and `fade`.

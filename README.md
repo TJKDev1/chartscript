@@ -8,7 +8,7 @@ other apps on the engine can embed it.
 ```
 indicator "RSI signal" in pane
 
-input length = 14 in 2..=200 "Length"
+input length = 14 from 2 to 200 "Length"
 let r = rsi(close, length)
 
 plot(r, "RSI")
