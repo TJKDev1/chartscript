@@ -1,8 +1,8 @@
 # ChartScript: language draft
 
 Status: **draft**. Nothing is implemented. Three decisions are settled: English
-`if … then … else`, braces for blocks, and `when` for events. Everything else here is a proposal.
-§13 records the questions answered since the first draft.
+`if … then … else`, braces for blocks, and `when` for events. The [decision records](adr/README.md) settle more, and everything else here is a
+proposal. §13 records the questions answered since the first draft.
 
 ChartScript is a language for indicators, alerts and strategies, made for AChart. A script runs
 once per bar, like TradingView's Pine Script, and becomes an ordinary node in the engine's dataflow
@@ -62,8 +62,8 @@ behind a bar was revised, draws plots and labels but fires no alerts or orders.
   that chart bar closed. Another symbol's bars line up by the same rule.
 - `intrabars(1m)` on a 1-hour chart gives the one-minute bars inside the chart bar. On the open bar it
   holds only the ones that have closed so far.
-- `when` waits for the bar to close unless it says `on tick` (§8), so backtests and live trading fire
-  on the same bars.
+- `when` waits for the bar to close unless it says `on tick` or `on every tick` (§8), so backtests and
+  live trading fire on the same bars.
 - In a backtest, a market order placed when a bar closes fills at the next bar's open, plus slippage.
 
 ## 4. Words and literals
@@ -95,9 +95,12 @@ The exact syntax, token by token, is in [GRAMMAR.md](GRAMMAR.md).
 then else when on for in and or not is mod na true false`.
 
 A few words only mean something in one place: `chart` and `pane` in the header, `from` and `step` in an
-`input`, and `tick` and `close` after `on`. `close` stays the bar's close everywhere else.
+`input`, and `tick`, `close`, `every` and `bar` after `on`. `close` stays the bar's close everywhere
+else.
 
-Built-in names and keywords can't be declared again: `let sum = 0` is an error.
+Built-in names and keywords can't be declared again: `let sum = 0` is an error. The constants for
+colours, styles, plot kinds and sides are the exception. A script may use those names for its own
+values, and the constant is still found wherever its type is expected ([BUILTINS.md](BUILTINS.md) §3).
 
 ## 5. Types
 
@@ -167,7 +170,7 @@ group "Levels" {
 
 let mid = (upper + lower) / 2       // starts fresh on every bar
 state peak = na                     // carries over from bar to bar
-peak = max(peak ?? high, high)
+peak = max(peak[1] ?? high, high)
 ```
 
 - **`input`** takes its type from the default. `in a..=b` and `step` bound a number, `from [...]` lists
@@ -177,7 +180,9 @@ peak = max(peak ?? high, high)
 - **`let`** declares a variable that starts fresh on every bar. It can be assigned later in the same
   bar, which loops need.
 - **`state`** starts at its initial value on the first bar and carries what it was assigned over to the
-  next (§3).
+  next (§3). Before the first line that assigns it, read last bar's value as `peak[1]`; a bare `peak`
+  there is an error ([ADR 0003](adr/0003-state-reads-before-assignment.md)). After that line, `peak` is
+  the value assigned so far on this bar. On the first bar, `peak[1]` is the initial value.
 - Both are assigned with `=`. A name can't be declared twice in one scope, and inner scopes can't hide
   outer names.
 
@@ -248,7 +253,7 @@ floating box, and how it looks are user settings, and the first-party `panel.rea
 ```chartscript
 state streak = 0
 if close > open {
-    streak = streak + 1
+    streak = streak[1] + 1
 } else {
     streak = 0
 }
@@ -265,8 +270,8 @@ that runs out of fuel stops, and the error names the line it was on.
 ### Events: `when`
 
 ```chartscript
-when crossover(r, lower) {
-    alert("RSI back above {lower}")
+when r > upper {
+    alert("RSI above {upper}")
 }
 
 when crossunder(r, upper) on tick {
@@ -274,15 +279,29 @@ when crossunder(r, upper) on tick {
 }
 ```
 
-A `when` block runs like an `if` block, and its `state` changes roll back the same way (§3). The
+A `when` block runs on the bar where its condition turns true: true now, and not on the bar before
+([ADR 0002](adr/0002-when-fires-on-the-change.md)). The first alert above fires once when RSI goes
+above `upper`, not on every bar it stays there. Before the first bar the condition counts as false.
+
+It otherwise runs like an `if` block, and its `state` changes roll back the same way (§3). The
 differences:
 
 - **It may contain effects.** `alert`, `label`, `enter`, `exit` and `cancel` anywhere else are a
   compile error that suggests `when`.
 - **Each effect fires at most once per bar**, even when the condition stays true for many ticks.
 - **It waits for the bar to close** by default: the condition is checked, and the block run, only in
-  the bar's final pass. With `on tick` the block runs on every tick like `if`, and its effects fire on
-  the first tick the condition is true. That suits alerts more than orders.
+  the bar's final pass. `on` changes that:
+
+| Form | Runs |
+|---|---|
+| none, or `on close` | In the final pass of a bar where the condition turned true |
+| `on tick` | On the first tick where the condition is true and wasn't on the last closed bar |
+| `on every bar` | In the final pass of every bar where the condition is true |
+| `on every tick` | On every tick where the condition is true |
+
+"The bar before" is always the last closed bar, so a condition that flickers on the open bar fires
+`on tick` once at most. The tick forms suit alerts more than orders. `on every bar` suits a strategy
+that should enter again whenever its condition still holds after an exit.
 
 ## 9. Functions and libraries
 
@@ -291,7 +310,7 @@ fn mid(a, b) = (a + b) / 2
 
 fn trend_age(len) {
     state age = 0
-    age = if close > ema(close, len) then age + 1 else 0
+    age = if close > ema(close, len) then age[1] + 1 else 0
     return age
 }
 ```

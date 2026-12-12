@@ -63,7 +63,7 @@ if then else when on for in and or not is mod na true false
 ```
 
 These words have a meaning only where the grammar names them, and are ordinary names elsewhere:
-`chart` `pane` `tick` `close` `from` `step`.
+`chart` `pane` `tick` `close` `every` `bar` `from` `step`.
 
 ### Numbers and unit literals
 
@@ -186,7 +186,8 @@ let_decl    = "let" IDENT "=" expr
 state_decl  = "state" IDENT "=" expr
 
 if_stmt     = "if" expr block ( "else" ( if_stmt | block ) )?
-when_stmt   = "when" expr ( "on" ( "tick" | "close" ) )? block
+when_stmt   = "when" expr when_timing? block
+when_timing = "on" ( "tick" | "close" | "every" ( "bar" | "tick" ) )
 for_stmt    = "for" IDENT "in" expr ( ( ".." | "..=" ) expr )? block
 return_stmt = "return" expr
 name_stmt   = postfix ( "=" expr )?
@@ -261,7 +262,12 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
 **Names (§4, §6, §9)**
 - A name is declared once per scope, inner scopes can't hide outer names, and built-in names can't be
   declared again. Inputs and functions share the top-level scope.
+- The constants in [BUILTINS.md](BUILTINS.md) §3 are the exception. A script may declare one of
+  their names, but not as a value of the constant's own type. Where a place expects that type, the
+  constant wins; elsewhere the script's name does ([ADR 0004](adr/0004-constants-by-expected-type.md)).
 - Only names declared with `let` or `state` can be assigned.
+- A bare read of a `state` that comes before the first statement assigning it, in source order, is an
+  error that suggests `x[1]` ([ADR 0003](adr/0003-state-reads-before-assignment.md)).
 - A function reads its parameters, inputs and built-ins only, and can't call itself, directly or
   through other functions.
 
@@ -299,7 +305,7 @@ plot(r, "RSI",
             else muted)
 
 if close > open {
-    streak = streak + 1
+    streak = streak[1] + 1
 }
 else {
     streak = 0

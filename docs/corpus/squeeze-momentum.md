@@ -56,7 +56,7 @@ plot(0, "Squeeze", kind: dots, color: dot_tint, width: 2)
 show("Squeeze", "State", if squeeze_on then "On" else if squeeze_off then "Off" else "Neither",
     color: dot_tint)
 
-when squeeze_on[1] and not squeeze_on {
+when not squeeze_on {
     alert("Squeeze released, momentum {momentum:2}")
 }
 ```
@@ -66,7 +66,7 @@ when squeeze_on[1] and not squeeze_on {
 - A function with a loop that reads history on its parameter (`src[i]`).
 - Records from a built-in (`bb.upper`), and `tr()` inside another window.
 - Four colours for one histogram, and a row of dots on the zero line.
-- A readout cell, and an alert on a state change read with history (`squeeze_on[1]`).
+- A readout cell, and an alert when a condition turns false (`when not squeeze_on`).
 
 ## Gaps
 

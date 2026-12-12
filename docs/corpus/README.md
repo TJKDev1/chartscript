@@ -44,9 +44,10 @@ checking them against the spec. Their findings are issues:
 
 - Spec bugs: history on a plain name counts as a stateful call (#62); `na`, history and `==` for
   types other than numbers (#63); loops and history inside functions (#67).
-- Readability decisions: whether `when` fires on the change (#64); reading a `state` before it's
-  assigned (#65); built-in constants that take names like `line` (#66); record literals (#69); smaller
-  naming questions (#71).
+- Readability decisions, now settled: `when` fires on the change ([ADR 0002](../adr/0002-when-fires-on-the-change.md));
+  a `state` read before it's assigned is written `x[1]` ([ADR 0003](../adr/0003-state-reads-before-assignment.md));
+  built-in constants no longer take names like `line` ([ADR 0004](../adr/0004-constants-by-expected-type.md)).
+- Still open: record literals (#69) and smaller naming questions (#71).
 - Missing built-ins: a marker output like Pine's `plotshape` (#68); `linreg`, colour shades, lines
   and Heikin Ashi (#70).
 

@@ -52,7 +52,10 @@ the compiler warns, and they give `na`.
 
 ## 3. Constants
 
-These names are built in and can't be declared again.
+These names are built in. A script may still use one for its own value, as long as that value isn't
+of the constant's type: `let line = hl2` is fine, `let up = #00ff00` is an error. Where a place
+expects one of these types, such as `kind:` or the other side of `side == long`, the constant wins
+([ADR 0004](adr/0004-constants-by-expected-type.md)).
 
 | Names | Type |
 |---|---|

@@ -12,11 +12,10 @@ input atr_length  = 10 in 1..=100 "ATR length"
 let loss = sensitivity * atr(atr_length)
 
 // While price stays on one side, the stop only moves towards it.
-// Until this line runs, `stop` holds the value from the bar before.
 state stop = na
-stop = if close > stop and close[1] > stop then max(stop, close - loss)
-    else if close < stop and close[1] < stop then min(stop, close + loss)
-    else if close > stop then close - loss
+stop = if close > stop[1] and close[1] > stop[1] then max(stop[1], close - loss)
+    else if close < stop[1] and close[1] < stop[1] then min(stop[1], close + loss)
+    else if close > stop[1] then close - loss
     else close + loss
 
 let tint = if close > stop then up else down

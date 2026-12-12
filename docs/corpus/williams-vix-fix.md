@@ -26,7 +26,7 @@ plot(fix, "Vix Fix", kind: histogram, color: if panic then up else muted, width:
 plot(band.upper, "Upper band", color: accent, style: dashed)
 plot(range_high, "Range high", color: warning, style: dotted)
 
-when panic and not panic[1] {
+when panic {
     alert("Vix Fix spike: {fix:1}")
 }
 ```
@@ -35,7 +35,6 @@ when panic and not panic[1] {
 
 - Window built-ins on a computed series (`highest(fix, …)`, `bbands(fix, …)`).
 - A histogram coloured by a condition.
-- `not panic[1]`: history binds tighter than `not`.
 
 ## Gaps
 
