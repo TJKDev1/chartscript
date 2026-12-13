@@ -9,6 +9,7 @@ drown out the others. A kernel regression of the close works as a trend filter o
 The kernel is a library function, so other scripts can share it:
 
 ```chartscript
+chartscript 1
 library "kernels" version 1.0
 
 // Nadaraya–Watson regression with a rational quadratic kernel: a weighted mean of the last
@@ -26,6 +27,7 @@ export fn rational_quadratic(src: number, lookback: number, weight: number, span
 ```
 
 ```chartscript
+chartscript 1
 indicator "Lorentzian classification" on chart
 
 use "kernels" 1.x as kernels

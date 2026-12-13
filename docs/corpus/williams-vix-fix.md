@@ -4,6 +4,7 @@ Larry Williams' stand-in for the VIX that works on any market: how far the low s
 close of the last few weeks. Spikes mark panic selling, which often comes near a bottom.
 
 ```chartscript
+chartscript 1
 indicator "Williams Vix Fix" in pane
 
 input lookback = 22 from 1 to 200 "Lookback"

@@ -4,6 +4,7 @@ Lines between the swing highs and lows, ignoring every move smaller than a set p
 is confirmed once price has reversed that far from it, so the last leg can still change until then.
 
 ```chartscript
+chartscript 1
 indicator "ZigZag" on chart
 
 input reversal = 5% from 0.1% to 50% step 0.1% "Reversal"

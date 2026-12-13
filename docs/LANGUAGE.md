@@ -23,9 +23,10 @@ graph. The engine terms (node, port, edge, sink, fuel) are defined in its
 
 ## 2. A script's shape
 
-A script is a header and a body:
+A script is a version line, a header and a body:
 
 ```chartscript
+chartscript 1
 indicator "RSI signal" in pane
 
 input length = 14 from 2 to 200 "Length"
@@ -40,6 +41,24 @@ plot(r, "RSI")
 | `library "name" version 1.0` | Functions for other scripts | none |
 
 A library has no inputs, outputs or effects. It only defines functions with `export fn`.
+
+**The version line.** A script starts with `chartscript` and the version of the language it's
+written for, a whole number. Blank lines and comments may come before it. Every app that supports
+version N compiles a version N script the same way, with the same outputs, so a script copied
+anywhere keeps working ([ADR 0016](adr/0016-language-version-line.md)):
+
+- A version the app supports compiles under that version's rules. When a newer one exists, the
+  editor offers to upgrade the script and shows the change first. It never upgrades on its own.
+- A version newer than the app's is an error that asks the user to update the app. The script's text
+  is kept as it is.
+- A script with no version line is an error, whose fix adds the newest version.
+
+A released version never changes, and every change to the language comes in a new one. These docs
+describe the newest version. Each version and what it changed:
+
+| Version | Changes |
+|---|---|
+| 1 | The language as these docs describe it when the first compiler is released (#50). Until then, version 1 may still change |
 
 ## 3. How a script runs
 
@@ -95,9 +114,9 @@ The exact syntax, token by token, is in [GRAMMAR.md](GRAMMAR.md).
 **Keywords:** `indicator strategy library version input group let state fn export return use as if
 then else when on for in and or not is mod na true false`.
 
-A few words only mean something in one place: `chart` and `pane` in the header, `from`, `to` and `step`
-in an `input`, and `tick`, `close`, `every` and `bar` after `on`. `close` stays the bar's close everywhere
-else.
+A few words only mean something in one place: `chartscript` on the first line, `chart` and `pane` in
+the header, `from`, `to` and `step` in an `input`, and `tick`, `close`, `every` and `bar` after `on`.
+`close` stays the bar's close everywhere else.
 
 Built-in names and keywords can't be declared again: `let sum = 0` is an error. The constants for
 colours, dashes, plot kinds, sides, marker shapes and places are the exception. A script may use
@@ -375,6 +394,7 @@ let r = rate(close, 10)                 // keeps 11 bars of close
 Libraries share functions:
 
 ```chartscript
+chartscript 1
 library "levels" version 1.0
 export fn mid(a: number, b: number) = (a + b) / 2
 ```
@@ -386,6 +406,11 @@ plot(lv.mid(high, low), "Mid")
 
 After `version` and `use "…"`, `1.0`, `1.10` and `1.x` are read as versions, not numbers. The library's
 code is compiled into each script that uses it, so it isn't a node of its own.
+
+A library's `version 1.0` is the library's own version. Its first line names the language version,
+like any script's, and each file compiles under its own. A script may use a library written for the
+same language version or an older one. A library written for a newer one is an error that suggests
+upgrading the script.
 
 ## 10. Built-ins
 
@@ -439,6 +464,7 @@ bars after the high itself. It can't be confirmed earlier without looking ahead.
 ## 11. Strategies
 
 ```chartscript
+chartscript 1
 strategy "MA cross" on chart, capital: 10_000, fees: 0.05%, slippage: 0.02%
 
 input fast = 20
@@ -495,7 +521,9 @@ a bar: the script first runs the final pass on the bar that just closed, then ru
 
 **Compiling.** Source → parse → type check → bytecode. The bytecode runs in a VM inside the
 `script.chartscript` WASM plugin, which gives scripts the plugin sandbox, fuel and determinism. The
-same compiler feeds the language server (LSP) for completion, hover and errors.
+same compiler feeds the language server (LSP) for completion, hover and errors, from the same syntax
+tree ([ADR 0015](adr/0015-hand-written-parser.md)). After a syntax error the parser reads on, so one
+pass reports errors in several statements (GRAMMAR.md §7).
 
 Errors look like this:
 
@@ -503,6 +531,7 @@ Errors look like this:
 Line 5, column 10: `ema` takes (source, length); write it as ema(close, 20)
 Line 9, column 5: `alert` can only be used inside `when`
 Line 12, column 9: `atr` keeps state, so it can't be called inside `when`; put it in a `let` above
+Line 14, column 9: this `(` is never closed; add `)` after `"RSI"`
 ```
 
 ## 13. Answered questions

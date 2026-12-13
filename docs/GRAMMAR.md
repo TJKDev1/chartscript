@@ -4,9 +4,11 @@ Status: **draft**. This is the exact syntax of the language described in
 [LANGUAGE.md](LANGUAGE.md). Where the two disagree, this file decides the syntax and
 LANGUAGE.md decides the meaning, and the disagreement is a bug to fix in one of them.
 
-A hand-written recursive-descent parser can follow this grammar looking at most two tokens ahead. The
-second token is needed only to tell `name = …` and `name: …` from an expression that starts with a
-name (§4). §5 lists the rules that need names and types, which the type checker enforces.
+The parser is hand-written recursive descent ([ADR 0015](adr/0015-hand-written-parser.md)) and
+follows this grammar looking at most two tokens ahead. The second token is needed only to tell
+`name = …` and `name: …` from an expression that starts with a name (§4). §5 lists the rules that
+need names and types, which the type checker enforces. §7 gives the limits on a script's size and
+nesting, and how the parser recovers from an error.
 
 ## 1. Notation
 
@@ -63,7 +65,7 @@ if then else when on for in and or not is mod na true false
 ```
 
 These words have a meaning only where the grammar names them, and are ordinary names elsewhere:
-`chart` `pane` `tick` `close` `every` `bar` `from` `to` `step`.
+`chartscript` `chart` `pane` `tick` `close` `every` `bar` `from` `to` `step`.
 
 ### Numbers and unit literals
 
@@ -104,6 +106,14 @@ VERSION_RANGE = digits "." ( "x" | digits ( "." ( "x" | digits ) )? )
 The lexer reads a `VERSION` when the previous token is `version`, and a `VERSION_RANGE` when the
 previous two are `use` and a `TEXT`. Anywhere else, `1.10` is the number 1.1.
 
+```
+LANGUAGE = "1"…"9" digit*
+```
+
+`LANGUAGE` is the language version on the script's first line (§3). The lexer reads one only after
+the `chartscript` that starts the script. `0`, `01`, `1_0` and `1.0` in that place are errors
+([ADR 0016](adr/0016-language-version-line.md)).
+
 ### Text
 
 ```
@@ -138,7 +148,8 @@ Six digits are red, green and blue; eight add opacity. Theme roles such as `up` 
 ## 3. Scripts
 
 ```
-script         = run_script | library_script
+script         = version_line ( run_script | library_script )
+version_line   = "chartscript" LANGUAGE NL      // the same in every language version
 
 run_script     = run_header uses ( NL top_item )* NL? EOF
 run_header     = "indicator" TEXT placement?
@@ -160,7 +171,10 @@ params         = param ( "," param )* ","?
 param          = IDENT ( ":" IDENT )?             // the type: number, bool, text, color …
 ```
 
-So `use` comes first, `input`, `group` and `fn` only at the top level, and `export` only in a library.
+So the version line comes first, then the header, then `use`. `input`, `group` and `fn` come only at
+the top level, and `export` only in a library. Blank lines and comments may come before the version
+line, because the lexer drops an `NL` at the start of the file.
+
 A parameter's type is inferred when it isn't written, and a list parameter is always inferred.
 
 ## 4. Statements and expressions
@@ -343,3 +357,47 @@ alert("RSI {r:1} on {tf}")
 - The first `for` sees `..` after `0` and loops over a range. The second sees `{` after `pivots` and
   loops over the list.
 - `{r:1}` prints `r` with one decimal.
+
+## 7. Limits and errors
+
+These hold in every script, and the parser enforces them
+([ADR 0015](adr/0015-hand-written-parser.md)):
+
+- **Size.** A script is at most 1,048,576 bytes (1 MiB).
+- **Nesting.** The syntax tree is at most 256 levels deep. Brackets, blocks, `if` expressions,
+  operators and calls each add a level, and so does each operator in a chain such as `a + b + c`.
+  So a sum of about 250 terms hits the limit too. A deeper script is an error that suggests
+  moving part of it into a `let`.
+
+After a syntax error the parser recovers and reads on, so one pass reports errors in several
+statements. It reports at most one error per statement. To recover, it applies these rules:
+
+1. A broken statement ends at the next `NL` at its own depth, or at the `}` that closes its block.
+2. A broken argument or index ends at the next `,` or at the bracket that closes it.
+3. A missing token is reported, and the parser goes on as if it were there when the next token could
+   follow it.
+4. A `{` with no `}` runs to the end of the script, and the error points at the `{`.
+
+The lexer helps rule 1. It ends an open `(` or `[` before a `}`, and before a line that starts with
+`let`, `state`, `input`, `group`, `fn`, `export`, `use`, `when`, `for` or `return`. None of these can
+appear inside brackets in a valid script, so valid scripts are unaffected. A missing `)` then ends
+its own statement instead of swallowing the rest of the file.
+
+The messages for the common syntax errors, which tests check in full:
+
+| Script | Message |
+|---|---|
+| `plot(r, "RSI"`, then a line starting with `let` | this `(` is never closed; add `)` after `"RSI"` |
+| `x = 2)` | this `)` has no `(` to close; remove it |
+| `let t = if a b else c` | an `if` expression needs `then`: write `if a then b else c` |
+| `let t = if a then b` | an `if` expression needs `else`, so it has a value on every bar: write `if a then b else c` |
+| `if a = b {` | `=` assigns a value; write `==` to compare |
+| `let in = 3` | `in` is a keyword, so it can't be a name; pick another name |
+| `a < b < c` | comparisons don't chain; write `a < b and b < c` |
+| `x % 2` | `%` only makes fractions such as `25%`; write `x mod 2` for the remainder |
+| `1.5h` | timeframes are whole numbers: write `90m` |
+| `5mod 2` | put a space before `mod` |
+| `x = a +` at the end of the script | expected a value after `+`, found the end of the script |
+| 300 nested `(` | this nests more than 256 levels deep; move part of it into a `let` |
+| A 2 MB script | this script is 2000000 bytes, and a script can be at most 1048576 (1 MiB) |
+| A parser bug | the parser stopped here because of a bug in ChartScript; please report it with this script |

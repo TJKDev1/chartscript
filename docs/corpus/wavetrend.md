@@ -4,6 +4,7 @@ An oscillator built like the CCI, but on exponential averages, with a slower sig
 the overbought and oversold zones are the usual signals.
 
 ```chartscript
+chartscript 1
 indicator "WaveTrend" in pane
 
 input channel_length = 10 from 1 to 100 "Channel length"

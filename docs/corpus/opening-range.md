@@ -5,6 +5,7 @@ breakout up, and a close below it a breakout down. Only the first breakout of th
 unless an input says otherwise.
 
 ```chartscript
+chartscript 1
 indicator "Opening range breakout" on chart
 
 input minutes    = 30 from 1 to 240 "Range minutes"
