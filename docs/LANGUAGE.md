@@ -445,9 +445,9 @@ function a library exports stays callable from scripts of later versions.
 
 ## 10. Built-ins
 
-Each indicator built-in computes the same values as AChart's indicator plugin of the same name
-(`ind.rsi` and so on). [BUILTINS.md](BUILTINS.md) gives every signature, its
-`na` handling and which calls keep state.
+The indicator built-ins run the same code as AChart's indicator plugins (`ind.rsi` and so on), so
+both give the same values ([ADR 0012](adr/0012-indicator-maths-in-the-engine.md)).
+[BUILTINS.md](BUILTINS.md) gives every signature, its `na` handling and which calls keep state.
 
 | Group | Names |
 |---|---|
@@ -551,8 +551,9 @@ The engine sends a node changes. `update_last` is a tick: the script reruns the 
 a bar: the script first runs the final pass on the bar that just closed, then runs on the new one.
 
 **Compiling.** Source → parse → type check → bytecode. The bytecode runs in a VM inside the
-`script.chartscript` WASM plugin, which gives scripts the plugin sandbox, fuel and determinism. The
-same compiler feeds the language server (LSP) for completion, hover and errors, from the same syntax
+`script.chartscript` WASM plugin, which gives scripts the plugin sandbox, fuel and determinism. This
+repo builds the plugin ([ADR 0011](adr/0011-crates-and-the-plugin.md)). The same compiler feeds the
+language server (LSP) and the app's editor for completion, hover and errors, from the same syntax
 tree ([ADR 0015](adr/0015-hand-written-parser.md)). After a syntax error the parser reads on, so one
 pass reports errors in several statements (GRAMMAR.md §7).
 

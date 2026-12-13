@@ -87,7 +87,9 @@ without locale, in the shortest exact form (LANGUAGE.md §4).
 
 - A new crate needs an entry in `scripts/check-layering.sh` saying what it may depend on, and that
   choice is an ADR. The check also fails on any engine (`achart-*`) crate a crate isn't allowed.
-  ChartScript uses only the engine's public plugin SDK, `achart-sdk`.
+  ChartScript uses two engine crates, each in one crate of ours: the plugin SDK `achart-sdk` in
+  `chartscript-plugin`, and the indicator maths `achart-indicator-maths` in `chartscript-vm`
+  ([ADR 0011](adr/0011-crates-and-the-plugin.md), [ADR 0012](adr/0012-indicator-maths-in-the-engine.md)).
 - Ask before adding a dependency, and check that it builds for `wasm32v1-none` first.
 
 ## Changing the language
@@ -115,8 +117,10 @@ Code that does something the docs don't describe is a bug, even when the behavio
 - Every error the user can see has a line, a column and, where one is likely, the fix, in the
   style of LANGUAGE.md §12. It uses the language's words, never Rust's or the compiler's. A test
   checks its full text and span.
-- Every built-in has tests against reference values, including `na` and short history, and gives
-  the same values as the engine's indicator of the same name.
+- The indicator built-ins call the engine's `achart-indicator-maths`, whose tests check their values
+  against TradingView's ([ADR 0012](adr/0012-indicator-maths-in-the-engine.md)). Our tests check
+  each call: its constants, `na` arguments and short history. Every other built-in has tests
+  against reference values here.
 - The parser, the checker and the VM each have a fuzz target.
 - Unit tests go in a `#[cfg(test)] mod tests` at the bottom of the file. Integration tests go in
   `tests/`.

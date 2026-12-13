@@ -310,8 +310,10 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
   ([ADR 0005](adr/0005-values-of-every-type.md)).
 - On the first bar, `x[n]` on a `state` is its initial value, for any `n`.
 - Lengths, `capacity`, `occurrence` and `offset:` are constants: literals, inputs, or arithmetic on
-  them ([BUILTINS.md](BUILTINS.md) §2). Inside a function, a parameter is a constant when every call
-  passes one ([ADR 0006](adr/0006-state-and-loops-in-functions.md)).
+  them. Each length is a whole number from 1 to 10,000, and an input passed as one can't
+  have a `from … to` that goes outside that range ([BUILTINS.md](BUILTINS.md) §2 lists the lengths and the
+  exceptions). Inside a function, a parameter is a constant when every call passes one
+  ([ADR 0006](adr/0006-state-and-loops-in-functions.md)).
 - The first argument of `bars` and `intrabars`, and the `symbol:` argument, must be a literal or an
   input.
 - A script reads at most 8 symbols.

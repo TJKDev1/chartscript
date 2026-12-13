@@ -17,10 +17,12 @@ enter(side, size:, stop: na)
 - `src` is any number series: `close`, `hl2`, `rsi(close, 14)`.
 - Unless a row says otherwise, an `na` argument gives `na`.
 
-Each indicator gives the same values as AChart's indicator plugin of the same name (`ind.rsi`,
-`ind.ema`). Where TradingView has the same indicator, both give TradingView's values, because traders
-compare the two. Where TradingView's behaviour is unclear or awkward, such as `na` in the middle of a
-series, the rule below is ChartScript's own.
+The indicators of §6 to §10 and `heikin_ashi` are computed by the engine's `achart-indicator-maths`
+crate, which AChart's indicator plugins such as `ind.rsi` use too, so both give the same values bit
+for bit ([ADR 0012](adr/0012-indicator-maths-in-the-engine.md)). This page specifies what that crate
+computes. Where TradingView has the same indicator, ChartScript gives TradingView's values, because
+traders compare the two. Where TradingView's behaviour is unclear or awkward, such as `na` in the
+middle of a series, the rule below is ChartScript's own.
 
 This page describes the newest language version. A built-in added after version 1 says which version
 added it, and one that a later version removed stays listed and says which version removed it
@@ -31,10 +33,31 @@ added it, and one that a later version removed stays listed and says which versi
 **Stateful calls.** `heikin_ashi` and every built-in in §6 to §10 except `tr()` keep values from bar
 to bar, so the placement rules for stateful calls apply (LANGUAGE.md §9). The others don't.
 
-**Lengths are constants.** Every `length`, `left`, `right`, `capacity` and `occurrence` must be a
-literal, an input, or arithmetic on them, because the script reserves memory for the window before
-the first bar. A length is a whole number of 1 or more: `sma(close, 0)` and `sma(close, 2.5)` are
-errors.
+**Lengths are constants.** Every parameter that counts bars must be a literal, an input, or
+arithmetic on them, because the script reserves memory for the window before the first bar. These are
+`length`, `fast`, `slow`, `signal`, `k`, `d`, `smoothing`, `atr_length`, `conversion`, `base`,
+`span_b`, `left`, `right`, `capacity` and `occurrence`. Each is a whole number from 1 to 10,000,
+except `occurrence`, which may be 0, and `hma`'s `length`, which starts at 2 because `hma` takes a
+`wma` over half of it ([ADR 0012](adr/0012-indicator-maths-in-the-engine.md)):
+
+```
+Line 3, column 19: `sma` needs `length` from 1 to 10,000; this one is 0
+Line 3, column 19: `sma` needs a whole number for `length`; this one is 2.5
+```
+
+An input passed as one of these gets that range in the settings window. An input with its own
+`from … to` keeps it, but a range that goes outside the length's is an error at the input:
+
+```
+Line 1, column 7: `length` goes to 20,000, but `sma` on line 3 takes at most 10,000; write `from 1 to 10_000`
+```
+
+Arithmetic on inputs, such as `length * 2`, is checked when the settings change, before the script
+reserves anything. Settings that put it out of range are refused:
+
+```
+Line 3, column 19: `sma` needs `length` from 1 to 10,000; these settings make it 20,000
+```
 
 **`na` handling** comes in three kinds, named in the tables below:
 
