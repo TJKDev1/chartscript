@@ -9,7 +9,8 @@ so the scripts are checked by reading them against the language docs.
 The corpus keeps no Pine code. Most of the scripts below state no licence, which leaves their code
 all rights reserved, and others are MPL-2.0 or non-commercial. Each ChartScript version is written
 from the indicator's published idea and formula, which anyone may use, and not translated from the
-Pine source. The table credits each script that made the indicator popular.
+Pine source. The table credits each script that made the indicator popular, and the files from
+the second batch on name the published sources of their formulas where there are any.
 
 To check numbers once a compiler exists, compare against values exported from a chart. Don't commit
 exported market data unless its licence allows it.
@@ -24,18 +25,15 @@ exported market data unless its licence allows it.
 | [ut-bot.md](ut-bot.md) | ATR trailing stop | [UT Bot Alerts](https://www.tradingview.com/script/n8ss8BID-UT-Bot-Alerts/), after [UT Bot](https://www.tradingview.com/script/whJATyGU-UT-Bot/) by Yo_adriiiiaan | QuantNomad | None |
 | [williams-vix-fix.md](williams-vix-fix.md) | Larry Williams' VIX Fix | [CM_Williams_Vix_Fix](https://www.tradingview.com/script/og7JPrRA-CM-Williams-Vix-Fix-Finds-Market-Bottoms/) | ChrisMoody | None |
 | [rsi-divergence.md](rsi-divergence.md) | RSI divergence | [RSI Divergence Indicator](https://www.tradingview.com/support/solutions/43000589127-rsi-divergence-indicator/), built into TradingView | TradingView | Not published |
+| [qqe-mod.md](qqe-mod.md) | QQE with a Bollinger filter | [QQE MOD](https://www.tradingview.com/script/TpUW4muw-QQE-MOD/) | Mihkel00 | None |
+| [zigzag.md](zigzag.md) | Merrill's filtered waves | [ZigZag](https://www.tradingview.com/script/bzIRuGXC-ZigZag/) | TradingView | MPL-2.0 |
+| [smart-money-concepts.md](smart-money-concepts.md) | Structure breaks and order blocks | [Smart Money Concepts](https://www.tradingview.com/script/CnB3fSph-Smart-Money-Concepts-SMC-LuxAlgo/) | LuxAlgo | CC BY-NC-SA 4.0 |
+| [lorentzian-classification.md](lorentzian-classification.md) | Nearest-neighbour classifier | [Lorentzian Classification](https://www.tradingview.com/script/WhBzgfDu-Machine-Learning-Lorentzian-Classification/) | jdehorty | MPL-2.0 |
+| [higher-timeframe-average.md](higher-timeframe-average.md) | Moving average of a higher timeframe | | | |
+| [opening-range.md](opening-range.md) | Toby Crabel's opening range breakout | | | |
+| [ma-cross-strategy.md](ma-cross-strategy.md) | Moving-average cross, as a strategy | | | |
 
-Next, chosen for what they'd test:
-
-| Popular script | Author | Licence stated | Would test |
-|---|---|---|---|
-| [QQE MOD](https://www.tradingview.com/script/TpUW4muw-QQE-MOD/) | Mihkel00 | None | A smoothed RSI with a trailing band, two series in one pane |
-| [ZigZag](https://www.tradingview.com/script/bzIRuGXC-ZigZag/) | TradingView | MPL-2.0 | Lists of pivots, lines between them |
-| [Smart Money Concepts](https://www.tradingview.com/script/CnB3fSph-Smart-Money-Concepts-SMC-LuxAlgo/) | LuxAlgo | CC BY-NC-SA 4.0 | Order blocks and gaps: boxes, lists, records |
-| [Lorentzian Classification](https://www.tradingview.com/script/WhBzgfDu-Machine-Learning-Lorentzian-Classification/) | jdehorty | MPL-2.0 | Heavy loops over lists, libraries |
-| A higher-timeframe average | | | `bars(tf)` |
-| An opening range | | | Session times, which aren't built in yet |
-| A moving-average cross strategy | | | Strategies (#44) |
+The last three are common ideas that many scripts implement, with no one script to credit.
 
 ## What the first six found
 
@@ -57,3 +55,18 @@ record:
 
 `linreg`, `heikin_ashi`, `fade` and `mix` were added to the built-ins (#70). The scripts use
 `linreg`, `heikin_ashi` and `fade`.
+
+## What the second batch found
+
+The second batch was checked against the spec as it stood after the first. Each gap it found is an
+issue waiting for a decision:
+
+| Finding | Issue | Scripts |
+|---|---|---|
+| Whether an `else if` condition may hold a stateful call | #75 | QQE MOD |
+| Lists can't drop or replace one item | #76 | Smart Money Concepts, Lorentzian classification |
+| Each drawing statement fires once per bar, in loops and on ticks too | #77 | ZigZag, Smart Money Concepts |
+| A label can't go on a bar a varying number of bars back | #78 | ZigZag, Smart Money Concepts |
+| What window built-ins do with a `bars(tf)` field | #79 | Higher-timeframe average |
+| No session times, time of day, chart timeframe or date input | #80 | Opening range, MA cross |
+| `3R` can't come from an input | #81 | MA cross |
