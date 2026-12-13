@@ -64,8 +64,9 @@ syntax. It reads the version line first and then uses that version's keywords an
 
 ### Limits
 
-- **Size.** A script is at most 1,048,576 bytes (1 MiB). The largest corpus script is under 7 KB. A larger script gets one error before lexing. Every offset then fits in a
-  `u32`, and tokens, nodes and errors are each at most linear in the source.
+- **Size.** A script is at most 1,048,576 bytes (1 MiB). The largest corpus script is under 7 KB.
+  A larger script gets one error before lexing. Every offset then fits in a `u32`, and tokens, nodes
+  and errors are each at most linear in the source.
 - **Depth.** The tree is at most 256 nodes deep. A chain like `a + b + c` nests to the left, and the
   parser builds it in a loop, but each operator still adds a level to the tree, so it counts. The
   same count bounds the parser's own recursion, and later passes may recurse over the tree because
