@@ -246,6 +246,7 @@ An equal value on either side means no pivot. Label the pivot itself with
 | Signature | Returns |
 |---|---|
 | `bars(tf, symbol: s, forming: false)` | A record `open` `high` `low` `close` `volume` `time`. `tf` is the chart's timeframe or higher |
+| `new_bar(tf, symbol: s, forming: false)` | `true` on a chart bar where `bars` with the same arguments gives a different `tf` bar than on the chart bar before, and on the first chart bar where it gives one |
 | `intrabars(tf)` | A list of records with the same fields, one for each `tf` bar inside this chart bar. `tf` is lower than the chart's |
 | `intrabar_delta(tf)` | Volume of the inner bars that closed higher than they opened, minus that of those that closed lower |
 | `intrabar_high_time(tf)` | `time` of the inner bar that made the chart bar's high |
@@ -257,7 +258,22 @@ An equal value on either side means no pivot. Label the pivot itself with
   hour. Neither looks ahead.
 - **History on `bars` counts `tf` bars:** `bars(1d).close[1]` is the close of the daily bar before.
   These fields don't count as stateful, because the engine supplies them as an input of their own
-  (LANGUAGE.md §12).
+  (LANGUAGE.md §12). Neither does `new_bar`.
+- **Built-ins step on `tf` bars too** ([ADR 0019](adr/0019-built-ins-on-another-timeframe.md)).
+  A value made only from the fields of one `bars(…)` call is on that call's clock. So is arithmetic
+  on it, a comparison, `??`, an `if` expression, a plain built-in or a `record`, and a `let`
+  assigned only at its declaration. History on such a value counts `tf` bars, and a stateful call
+  on it steps once per `tf` bar: `sma(bars(1d).close, 20)` is the mean of the last 20 daily
+  closes, and an `ema` of it updates when a new daily bar arrives and holds its value in between.
+  When several `tf` bars arrive at once, the call steps once for each, oldest first. With
+  `forming: true`, each chart bar redoes the forming `tf` bar's step, as a tick redoes the open bar.
+- **Everything else steps on chart bars:** a value that mixes the chart's bars or another
+  `bars(…)` call, any `state`, and the built-ins that read the chart bar themselves: `tr` `atr`
+  `adx` `stoch` `mfi` `keltner` `donchian` `supertrend` `ichimoku` `heikin_ashi` `vwma` `vwap`.
+  Giving one of these a `bars` field gets a warning.
+- **A timeframe below the chart's** in `bars` or `new_bar`, or at or above it in `intrabars`, can't
+  be checked until the script runs, because the user picks the chart and the inputs. The script
+  then stops with an error naming the input, and draws nothing until it's changed.
 - **`intrabars`** holds at most 1,440 inner bars per chart bar. On the open bar it holds the ones closed
   so far.
 
@@ -270,12 +286,30 @@ A list keeps its items between bars only when it's declared with `state`.
 | `list(capacity: n)` | A new empty list with room for `n` items, at most 10,000 |
 | `xs.push(item)` | Adds `item` as the newest. When the list is full, the oldest drops out |
 | `xs.at(i)` | The item `i` places back from the newest, starting at 0 |
+| `xs.set(i, item)` | Replaces the item `i` places back with `item` |
+| `xs.remove(i)` | Removes the item `i` places back. The older items move up one place |
 | `xs.size()` | How many items it holds |
 | `xs.clear()` | Removes every item |
 
-`at` past the end gives the type's empty value: `na` for numbers, and each field's empty value for a
-record (LANGUAGE.md §5). `for item in xs` visits the items newest first, and
-so does `intrabars`.
+A place that isn't a whole number from 0 to `size() - 1`, or is `na`, gives the type's empty value
+in `at` and does nothing in `set` and `remove`. The empty value is `na` for numbers, and each
+field's empty value for a record (LANGUAGE.md §5). `for item in xs` visits the items newest first,
+and so does `intrabars`.
+
+`push`, `set`, `remove` and `clear` give no value, so each is a statement of its own. They only
+change a list declared with `let` or `state`, and not inside a `for` over that same list. To remove
+several items, loop over the places from the oldest, so a removal doesn't move the items still to
+check ([ADR 0017](adr/0017-removing-and-replacing-list-items.md)):
+
+```chartscript
+let count = blocks.size()
+for n in 0..count {
+    let i = count - 1 - n
+    if close < blocks.at(i).bottom {
+        blocks.remove(i)
+    }
+}
+```
 
 ## 13. Output
 
@@ -308,7 +342,8 @@ fixed entry in the settings window.
 
 ## 14. Effects
 
-Only allowed inside `when`, and each fires at most once per bar (LANGUAGE.md §8).
+Only allowed inside `when`. Each `alert`, `enter`, `exit` and `cancel` statement fires at most once
+per bar, and a `label`, `segment` or `box` each time it runs (LANGUAGE.md §8).
 
 | Signature | Does |
 |---|---|
@@ -328,10 +363,15 @@ turns it into an ordinary drawing ([ADR 0009](adr/0009-lines-and-boxes.md)).
 - A drawing with an `na` coordinate, or a bar more than 500 ahead, isn't drawn, and the compiler
   can't always tell, so it isn't an error.
 - A drawing with a non-empty `key:` replaces this script's earlier drawing of the same kind with that
-  key. A zigzag draws its last leg with `key: "leg"` on each bar until the leg is confirmed. Then it
-  draws the confirmed leg without a key, and its next `key: "leg"` drawing replaces the old one.
+  key, from an earlier bar, an earlier tick or earlier in the same run. A zigzag draws its last leg
+  with `key: "leg"` on each bar until the leg is confirmed. Then it draws the confirmed leg without
+  a key, and its next `key: "leg"` drawing replaces the old one.
 - A script keeps at most 500 labels, 500 segments and 500 boxes. Past that, the oldest of that kind
-  goes.
+  goes. A replaced drawing counts as new, so the first to go are the ones the script stopped
+  redrawing.
+- An `on every tick` block's drawings are taken back before its next run on the same bar and in the
+  bar's final pass, so they follow the latest tick
+  ([ADR 0018](adr/0018-drawings-fire-each-time-they-run.md)).
 
 **`enter`:**
 
@@ -340,9 +380,9 @@ turns it into an ordinary drawing ([ADR 0009](adr/0009-lines-and-boxes.md)).
   number is an error.
 - `stop:` and `take:` are distances from the fill price: a price distance such as `atr(14) * 2`, or a
   fraction of the fill price such as `2%`. `atr(14) * 50%` is a price distance, because a fraction
-  times a series is a plain number. `take:` and `trail:` also accept `3R`, which needs a stop in
-  the same call. `stop_price:` and `take_price:` are prices. Each side takes a distance or a price,
-  not both.
+  times a series is a plain number. `take:` and `trail:` also accept `3R`, or a risk input
+  ([ADR 0020](adr/0020-risk-inputs.md)), which needs a stop in the same call. `stop_price:` and
+  `take_price:` are prices. Each side takes a distance or a price, not both.
 - `limit:` makes it a limit order at that price. Without it, it's a market order.
 - `enter` on the side opposite the position closes the position first. `enter` on the same side is
   ignored unless the header allows more entries with `pyramiding: n`.

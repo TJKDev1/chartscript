@@ -95,9 +95,9 @@ changes on the open bar don't pile up tick after tick. When the bar closes, the 
 time on its final values, and only then do those `state` values carry over to the next bar.
 
 **Effects** are what a script does outside itself: `alert`, `label`, `segment`, `box`, `enter`, `exit`
-and `cancel`. Only `when` blocks may contain them (§8). Each effect statement fires at most once per
-bar. Alerts and orders only fire for bars that arrive after the script was added. Running over
-history on load, or again after the data behind a bar was revised, draws plots, markers, labels,
+and `cancel`. Only `when` blocks may contain them (§8). Each alert and order statement fires at most
+once per bar, and a drawing each time it runs. Alerts and orders only fire for bars that arrive
+after the script was added. Running over history on load, or again after the data behind a bar was revised, draws plots, markers, labels,
 segments and boxes but fires no alerts or orders.
 
 **No look-ahead.** These rules keep a backtest to what live trading would have known:
@@ -132,7 +132,7 @@ The exact syntax, token by token, is in [GRAMMAR.md](GRAMMAR.md).
 |---|---|---|
 | `25%` | `fraction` | 0.25, shown as a percentage |
 | `1m` `5m` `4h` `1d` `1w` `1mo` | `timeframe` | Whole minutes, hours, days, weeks or months. `m` is minutes and `mo` months. No `1.5h` or `1h30m` |
-| `3R` | `risk` | Three times the distance from entry to the stop. Only in `take:` and `trail:` |
+| `3R` | `risk` | Three times the distance from entry to the stop. Only in `take:`, `trail:` and a risk input |
 
 `%` only makes fractions. `x % 2` is an error that suggests `x mod 2`.
 
@@ -163,7 +163,7 @@ those names for its own values, and the constant is still found wherever its typ
 | `side` | `long`, `short`, `flat` |
 | `timeframe` | `5m`, `1d` … |
 | `fraction` | From `%`. Times or divided by a constant it stays a fraction: `25% / 2` is 12.5%. Times a series it's a plain number: `atr(14) * 50%`. Compared with a number it's its plain value. Adding or subtracting a plain number is an error |
-| `risk` | From `R` |
+| `risk` | From `R`, or a risk input (§6) |
 | `symbol` | A market, from a `symbol` input (§6) |
 | record | Named fields: `bb.upper`, `daily.close`. Built-ins such as `bbands` return them, and `record(price: low, bar: bar_index)` makes one |
 | `list` | Items of one type, with a fixed capacity (below) |
@@ -201,7 +201,13 @@ let last = pivots.at(0)                 // the newest item, or na when empty
 - `push` adds an item at the front. When the list is full, the oldest item drops out.
 - `at(i)` counts from the newest, starting at 0, and gives the type's empty value past the end. Lists use `at` and never
   `[i]`, which always means bar history.
+- `set(i, item)` replaces the item at place `i`, and `remove(i)` removes it, moving the older items
+  up a place. A place outside the list does nothing
+  ([ADR 0017](adr/0017-removing-and-replacing-list-items.md)).
 - `size()` and `clear()` do what they say, and `for item in pivots` visits the items, newest first.
+  Inside it, `pivots` can't change. To remove several items, loop over the places from the oldest.
+- Only a list declared with `let` or `state` can change. A list is a value: `let copy = pivots`
+  copies it.
 - A list can't be read with history: `pivots[1]` is an error. Keep a value in `state` instead.
 - A list may hold records, such as `record(price: high[5], bar: bar_index - 5)` for each pivot.
 - There are no maps.
@@ -226,9 +232,9 @@ state peak = na                     // carries over from bar to bar
 peak = max(peak[1] ?? high, high)
 ```
 
-- **`input`** takes its type from the default. `from a to b` and `step` bound a number or a
-  fraction, both ends included. `from [...]` lists choices, and a series default such as `close` lets
-  the user pick a column. A `symbol(...)` default lets the user pick a market. The text at the end is the label in the settings window, and `group`
+- **`input`** takes its type from the default. `from a to b` and `step` bound a number, a
+  fraction or a risk multiple (`3R from 1R to 10R step 0.5R`), both ends included. `from [...]`
+  lists choices, and a series default such as `close` lets the user pick a column. A `symbol(...)` default lets the user pick a market. The text at the end is the label in the settings window, and `group`
   puts inputs in a section.
 - **`let`** declares a variable that starts fresh on every bar. It can be assigned later in the same
   bar, which loops need.
@@ -359,7 +365,9 @@ differences:
 
 - **It may contain effects.** `alert`, `label`, `segment`, `box`, `enter`, `exit` and `cancel`
   anywhere else are a compile error that suggests `when`.
-- **Each effect fires at most once per bar**, even when the condition stays true for many ticks.
+- **Each alert and order statement fires at most once per bar**, even when the condition stays
+  true for many ticks or the statement sits in a loop. A drawing (`label`, `segment`, `box`) is
+  drawn each time its statement runs ([ADR 0018](adr/0018-drawings-fire-each-time-they-run.md)).
 - **It waits for the bar to close** by default: the condition is checked, and the block run, only in
   the bar's final pass. `on` changes that:
 
@@ -368,11 +376,16 @@ differences:
 | none, or `on close` | In the final pass of a bar where the condition turned true |
 | `on tick` | On the first tick where the condition is true and wasn't on the last closed bar |
 | `on every bar` | In the final pass of every bar where the condition is true |
-| `on every tick` | On every tick where the condition is true, so effects fire on the first such tick of each bar |
+| `on every tick` | On every tick where the condition is true. Alerts and orders fire on the first such tick of each bar, and drawings follow the latest tick |
 
 "The bar before" is always the last closed bar, so a condition that flickers on the open bar fires
 `on tick` once at most. The tick forms suit alerts more than orders. `on every bar` suits a strategy
 that should enter again whenever its condition still holds after an exit.
+
+Drawings from an `on every tick` block are provisional while the bar is open, like `state`. Before
+the block's next run on the bar, and in the bar's final pass, the drawings its earlier runs made are
+taken back, and the ones they replaced come back. Once the bar closes, its drawings are what the
+final pass drew.
 
 ## 9. Functions and libraries
 
@@ -395,8 +408,11 @@ script draws it.
 way. For that state to stay correct, a stateful call has to run on every bar:
 
 - Inside an `if` or `when` block, the branches of `if … then … else`, or the right side of `and` and
-  `or`, a stateful call is an error. The conditions of `if` and `when` run on every bar, so they may
-  hold one. The fix it suggests is a `let` before the condition.
+  `or`, a stateful call is an error. The conditions of `when` and of the first `if` in a chain run on
+  every bar, so they may hold one. An `else if` condition runs only when the ones before it were
+  false, so it's part of the `else` branch and may not
+  ([ADR 0021](adr/0021-stateful-calls-in-else-if.md)). The fix the error suggests is a `let`
+  before the `if`.
 - Inside `for`, the loop's bounds must be constants, so the number of copies is fixed.
 
 A function is stateful when it declares `state`, calls something stateful, or reads the history of a
@@ -460,8 +476,8 @@ both give the same values ([ADR 0012](adr/0012-indicator-maths-in-the-engine.md)
 | Trend and volatility | `tr` `atr` `adx` `bbands` `keltner` `donchian` `supertrend` `ichimoku` `stdev` |
 | Windows | `highest` `lowest` `sum` `change` `linreg` `bars_since` `value_when` |
 | Events | `crossover` `crossunder` `cross` `rising` `falling` `pivot_high` `pivot_low` |
-| Other data | `bars(tf)` `bars(tf, symbol: s)` `intrabars(tf)` `intrabar_delta(tf)` `intrabar_high_time(tf)` |
-| Lists | `list(capacity: n)` and its `push` `at` `size` `clear` |
+| Other data | `bars(tf)` `bars(tf, symbol: s)` `new_bar(tf)` `intrabars(tf)` `intrabar_delta(tf)` `intrabar_high_time(tf)` |
+| Lists | `list(capacity: n)` and its `push` `at` `set` `remove` `size` `clear` |
 | Output | `plot` `hline` `fill` `marker` `paint_candles` `paint_background` `show` |
 | Effects | `alert` `label` `segment` `box` `enter` `exit` `cancel` |
 | Strategy | `position` `equity` |
@@ -470,6 +486,13 @@ both give the same values ([ADR 0012](adr/0012-indicator-maths-in-the-engine.md)
 aligned as §3 says. With `symbol:` it reads another market, which must come from a `symbol` input so the
 user can see and change every market a script reads. A script reads at most 8 symbols; scanning more is
 a screener's job.
+
+A built-in given a `bars` field steps on that timeframe's bars, as history on the field does:
+`sma(bars(1d).close, 20)` is the mean of the last 20 daily closes, and `ema(bars(1d).close, 20)`
+updates once a day. A value that mixes the chart's bars with another timeframe's steps on chart
+bars. `new_bar(1d)` is `true` on the chart bar where a new daily bar arrives. A `tf` below the
+chart's stops the script with an error ([ADR 0019](adr/0019-built-ins-on-another-timeframe.md),
+BUILTINS.md §11).
 
 `intrabars(tf)` returns a list of records, one per bar of the lower timeframe `tf` inside the chart
 bar:
@@ -514,7 +537,9 @@ when crossunder(f, s) {
 
 - `enter(long)` or `enter(short)`. `size:` is a fraction of equity (`25%`) or a quantity (`0.1`).
 - `stop:` and `take:` are distances from the fill price; `stop_price:` and `take_price:` are prices.
-  `take:` also accepts `3R`. `trail:` sets a trailing stop distance, and `limit:` a limit price.
+  `trail:` sets a trailing stop distance, and `limit:` a limit price. `take:` and `trail:` also
+  accept a multiple of the stop, `3R`, or a risk input such as
+  `input reward = 3R from 1R to 10R step 0.5R "Target"` ([ADR 0020](adr/0020-risk-inputs.md)).
 - `enter` against the open position closes it first. Adding to a position needs `pyramiding: n` in
   the header.
 - `exit(long)`, `exit(short)`, `exit(all)`, and `exit(long, size: 50%)` for part. `cancel()` removes
