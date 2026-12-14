@@ -28,6 +28,7 @@ lefthook install       # git hooks: fmt and prose on commit, message check, clip
 | Lint (same as CI) | `cargo clippy --workspace --all-targets --all-features -- -D warnings` |
 | Test | `cargo test --workspace --all-features` |
 | `no_std` build, and tests on WASM | `bash scripts/check-no-std.sh --wasm-tests` (needs `wasmtime` on `PATH`) |
+| The plugin, which isn't `no_std` | `cargo clippy -p chartscript-plugin --target wasm32-unknown-unknown --locked -- -D warnings` (once the crate exists) |
 | Docs | `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps` |
 | Dependencies | `cargo deny check`, `cargo shear` |
 | Crate layering | `bash scripts/check-layering.sh` |
@@ -48,10 +49,12 @@ rejects any warning. [ADR 0001](adr/0001-strict-rules.md) says why.
 - **No silent overflow.** Integer maths uses `checked_*`, `saturating_*` or `wrapping_*`. No `as`
   casts; use `From`, `TryFrom` or a named helper. Integer division is `checked_div` or
   `checked_div_euclid`. Float maths is not affected.
-- **`no_std` + `alloc`.** Library crates import from `core` and `alloc`. A tooling crate that
-  needs `std`, such as the language server, is listed in `scripts/check-no-std.sh` with a reason,
-  and turns off `clippy::std_instead_of_core`, `std_instead_of_alloc` and
-  `alloc_instead_of_core` with a crate-level `#![expect(..., reason = "...")]`.
+- **`no_std` + `alloc`.** Library crates import from `core` and `alloc`. A crate that can't be
+  `no_std` is listed in `scripts/check-no-std.sh` with a reason. A tooling crate that needs `std`,
+  such as the language server, turns off `clippy::std_instead_of_core`, `std_instead_of_alloc`
+  and `alloc_instead_of_core` with a crate-level `#![expect(..., reason = "...")]`. The plugin
+  gets `std` through the engine's SDK but keeps those lints, and CI lints it for WASM instead
+  ([ADR 0011](adr/0011-crates-and-the-plugin.md)).
 - **No name hides another**, in the compiler as in the language: no shadowing, not even
   `let x = x + 1`.
 - **Every public item has docs.** Functions that can fail have an `# Errors` section.
@@ -89,7 +92,8 @@ without locale, in the shortest exact form (LANGUAGE.md §4).
   choice is an ADR. The check also fails on any engine (`achart-*`) crate a crate isn't allowed.
   ChartScript uses two engine crates, each in one crate of ours: the plugin SDK `achart-sdk` in
   `chartscript-plugin`, and the indicator maths `achart-indicator-maths` in `chartscript-vm`
-  ([ADR 0011](adr/0011-crates-and-the-plugin.md), [ADR 0012](adr/0012-indicator-maths-in-the-engine.md)).
+  ([ADR 0011](adr/0011-crates-and-the-plugin.md),
+  [ADR 0012](adr/0012-indicator-maths-in-the-engine.md)).
 - Ask before adding a dependency, and check that it builds for `wasm32v1-none` first.
 
 ## Changing the language
