@@ -9,9 +9,9 @@ use core::fmt;
 
 use chartscript_syntax::LanguageVersion;
 
-use ParamType::{Any, Item};
+use ParamType::{Item, Series};
 use ValueType::{
-    Bool, Color, Dash, Fraction, Kind, Number, Place, Shape, Side, Symbol, Text, Timeframe,
+    Bool, Color, Dash, Fraction, Number, Place, PlotKind, Shape, Side, Symbol, Text, Timeframe,
 };
 
 /// A built-in name and where the docs describe it.
@@ -111,7 +111,7 @@ pub enum ConstantType {
     /// How a line is drawn, such as `dashed`.
     Dash,
     /// How a plot is drawn, such as `histogram`.
-    Kind,
+    PlotKind,
     /// How a marker is drawn, such as `circle`.
     Shape,
     /// Where a marker sits: `above` or `below`.
@@ -166,7 +166,7 @@ pub enum ValueType {
     /// How a line is drawn.
     Dash,
     /// How a plot is drawn.
-    Kind,
+    PlotKind,
     /// How a marker is drawn.
     Shape,
     /// Where a marker sits.
@@ -183,6 +183,24 @@ pub enum ValueType {
     Symbol,
 }
 
+/// The name of each value type, as LANGUAGE.md §5 writes it and a function's parameter names
+/// it: `fn mid(a: number, b: number)`. A parameter can't be a `risk` (LANGUAGE.md §5).
+pub const TYPE_KEYWORDS: [(&str, ValueType); 13] = [
+    ("number", Number),
+    ("bool", Bool),
+    ("text", Text),
+    ("color", Color),
+    ("dash", Dash),
+    ("kind", PlotKind),
+    ("shape", Shape),
+    ("place", Place),
+    ("side", Side),
+    ("timeframe", Timeframe),
+    ("fraction", Fraction),
+    ("risk", ValueType::Risk),
+    ("symbol", Symbol),
+];
+
 impl ConstantType {
     /// The type of the constants of this kind.
     #[must_use]
@@ -190,7 +208,7 @@ impl ConstantType {
         match self {
             Self::Color => Color,
             Self::Dash => Dash,
-            Self::Kind => Kind,
+            Self::PlotKind => PlotKind,
             Self::Shape => Shape,
             Self::Place => Place,
             Self::Side => Side,
@@ -242,7 +260,7 @@ impl fmt::Display for ParamsText<'_> {
             match param.passing {
                 Passing::InOrder => f.write_str(param.name)?,
                 Passing::ByName => write!(f, "{}:", param.name)?,
-                Passing::Default(default) => write!(f, "{}: {default}", param.name)?,
+                Passing::Optional { default } => write!(f, "{}: {default}", param.name)?,
             }
         }
         if self.0.repeats_last {
@@ -272,8 +290,12 @@ pub enum Passing {
     InOrder,
     /// Required, and passed by name: `size:` in `enter(side, size:)`.
     ByName,
-    /// Passed by name, or left out for the default BUILTINS.md writes: `color: accent`.
-    Default(&'static str),
+    /// Optional, with the default BUILTINS.md writes: `color: accent`. It's passed by name, or
+    /// in order when it's the built-in's one optional parameter and comes last (BUILTINS.md §1).
+    Optional {
+        /// The default, as BUILTINS.md writes it.
+        default: &'static str,
+    },
 }
 
 /// What a parameter takes.
@@ -284,8 +306,12 @@ pub enum ParamType {
     Value(ValueType),
     /// A value of any of these types, such as `size:`, a fraction or a number.
     OneOf(&'static [ValueType]),
-    /// A value of any type, which may decide what the call gives: `value_when`'s `src`.
-    Any,
+    /// A value of any type but a list, which has no history (LANGUAGE.md §5). It may decide what
+    /// the call gives: `value_when`'s `src`.
+    Series,
+    /// One of these constants, written as itself: `exit`'s `side`, which is `long`, `short` or
+    /// `all`.
+    Constant(&'static [&'static str]),
     /// An item of the list the method is called on.
     Item,
 }
@@ -301,9 +327,9 @@ pub enum Returns {
     /// A record with these fields, such as `bbands`'s `upper`, `mid` and `lower`.
     Record(&'static [(&'static str, ValueType)]),
     /// A list of records with these fields: `intrabars`.
-    ListOf(&'static [(&'static str, ValueType)]),
+    ListOfRecords(&'static [(&'static str, ValueType)]),
     /// A value of the type of the argument at this place: `value_when` gives what its `src` is.
-    SameAs(usize),
+    SameAsArgument(usize),
     /// A new list, whose items take their type from what the script puts in it: `list`.
     NewList,
     /// A record of the named arguments: `record`.
@@ -378,8 +404,15 @@ const fn method(name: &'static str, params: &'static [Param], returns: Returns) 
 /// A name kept for one use (BUILTINS.md §3).
 const fn reserved(name: &'static str) -> Builtin {
     Builtin {
+        name,
+        kind: BuiltinKind::Reserved,
+        doc: DocSection {
+            file: DocFile::Builtins,
+            section: 3,
+        },
+        since: LanguageVersion::V1,
+        until: None,
         signature: None,
-        ..v1(name, BuiltinKind::Reserved, 3, Signature::value(Number))
     }
 }
 
@@ -392,12 +425,12 @@ const fn arg(name: &'static str, ty: ParamType) -> Param {
     }
 }
 
-/// A parameter passed by name, with the default written `default` in BUILTINS.md.
-const fn named(name: &'static str, ty: ParamType, default: &'static str) -> Param {
+/// An optional parameter, with the default written `default` in BUILTINS.md.
+const fn optional(name: &'static str, ty: ParamType, default: &'static str) -> Param {
     Param {
         name,
         ty,
-        passing: Passing::Default(default),
+        passing: Passing::Optional { default },
     }
 }
 
@@ -418,7 +451,11 @@ const FRACTION: ParamType = ParamType::Value(Fraction);
 const TIMEFRAME: ParamType = ParamType::Value(Timeframe);
 const SYMBOL: ParamType = ParamType::Value(Symbol);
 const SIDE: ParamType = ParamType::Value(Side);
-/// `size:`, `stop:`: a fraction or a plain number (BUILTINS.md §14).
+const PLOT_KIND: ParamType = ParamType::Value(PlotKind);
+const DASH: ParamType = ParamType::Value(Dash);
+const SHAPE: ParamType = ParamType::Value(Shape);
+const PLACE: ParamType = ParamType::Value(Place);
+/// `size:`, `stop:` and `plot`'s `value`: a plain number or a fraction (BUILTINS.md §13 and §14).
 const AMOUNT: ParamType = ParamType::OneOf(&[Number, Fraction]);
 /// `take:` and `trail:`: an amount, or a multiple of the stop (ADR 0020).
 const TARGET: ParamType = ParamType::OneOf(&[Number, Fraction, ValueType::Risk]);
@@ -436,8 +473,8 @@ const X: Param = arg("x", NUMBER);
 const TF: Param = arg("tf", TIMEFRAME);
 const INDEX: Param = arg("i", NUMBER);
 const TITLE: Param = arg("title", TEXT);
-const OFFSET: Param = named("offset", NUMBER, "0");
-const KEY: Param = named("key", TEXT, "\"\"");
+const OFFSET: Param = optional("offset", NUMBER, "0");
+const KEY: Param = optional("key", TEXT, "\"\"");
 
 /// The fields of a bar: `bars`, and each item of `intrabars` (BUILTINS.md §11).
 const BAR: &[(&str, ValueType)] = &[
@@ -455,10 +492,10 @@ const CHANNEL: Returns = Returns::Record(&[("upper", Number), ("mid", Number), (
 /// fees: 0.05%` (LANGUAGE.md §2 and §11). The defaults are the app's.
 pub const STRATEGY_OPTIONS: Signature = Signature {
     params: &[
-        named("capital", NUMBER, "…"),
-        named("fees", FRACTION, "…"),
-        named("slippage", FRACTION, "…"),
-        named("pyramiding", NUMBER, "…"),
+        optional("capital", NUMBER, "…"),
+        optional("fees", FRACTION, "…"),
+        optional("slippage", FRACTION, "…"),
+        optional("pyramiding", NUMBER, "…"),
     ],
     repeats_last: false,
     returns: Returns::Nothing,
@@ -481,11 +518,11 @@ pub const BUILTINS: &[Builtin] = &[
     constant("solid", ConstantType::Dash),
     constant("dashed", ConstantType::Dash),
     constant("dotted", ConstantType::Dash),
-    constant("line", ConstantType::Kind),
-    constant("histogram", ConstantType::Kind),
-    constant("area", ConstantType::Kind),
-    constant("dots", ConstantType::Kind),
-    constant("steps", ConstantType::Kind),
+    constant("line", ConstantType::PlotKind),
+    constant("histogram", ConstantType::PlotKind),
+    constant("area", ConstantType::PlotKind),
+    constant("dots", ConstantType::PlotKind),
+    constant("steps", ConstantType::PlotKind),
     constant("circle", ConstantType::Shape),
     constant("square", ConstantType::Shape),
     constant("diamond", ConstantType::Shape),
@@ -539,7 +576,12 @@ pub const BUILTINS: &[Builtin] = &[
         GIVES_NUMBER,
     )
     .repeating(),
-    function("round", 5, &[X, named("digits", NUMBER, "0")], GIVES_NUMBER),
+    function(
+        "round",
+        5,
+        &[X, optional("digits", NUMBER, "0")],
+        GIVES_NUMBER,
+    ),
     function("floor", 5, &[X], GIVES_NUMBER),
     function("ceil", 5, &[X], GIVES_NUMBER),
     function("sqrt", 5, &[X], GIVES_NUMBER),
@@ -575,8 +617,8 @@ pub const BUILTINS: &[Builtin] = &[
         "vwap",
         6,
         &[
-            named("src", NUMBER, "hlc3"),
-            named("anchor", TIMEFRAME, "1d"),
+            optional("src", NUMBER, "hlc3"),
+            optional("anchor", TIMEFRAME, "1d"),
         ],
         GIVES_NUMBER,
     ),
@@ -586,9 +628,9 @@ pub const BUILTINS: &[Builtin] = &[
         "stoch",
         7,
         &[
-            named("length", NUMBER, "14"),
-            named("k", NUMBER, "1"),
-            named("d", NUMBER, "3"),
+            optional("length", NUMBER, "14"),
+            optional("k", NUMBER, "1"),
+            optional("d", NUMBER, "3"),
         ],
         Returns::Record(&[("k", Number), ("d", Number)]),
     ),
@@ -597,19 +639,22 @@ pub const BUILTINS: &[Builtin] = &[
         7,
         &[
             SRC,
-            named("fast", NUMBER, "12"),
-            named("slow", NUMBER, "26"),
-            named("signal", NUMBER, "9"),
+            optional("fast", NUMBER, "12"),
+            optional("slow", NUMBER, "26"),
+            optional("signal", NUMBER, "9"),
         ],
         Returns::Record(&[("macd", Number), ("signal", Number), ("hist", Number)]),
     ),
     function(
         "cci",
         7,
-        &[named("src", NUMBER, "hlc3"), named("length", NUMBER, "20")],
+        &[
+            optional("src", NUMBER, "hlc3"),
+            optional("length", NUMBER, "20"),
+        ],
         GIVES_NUMBER,
     ),
-    function("mfi", 7, &[named("length", NUMBER, "14")], GIVES_NUMBER),
+    function("mfi", 7, &[optional("length", NUMBER, "14")], GIVES_NUMBER),
     function("roc", 7, &[SRC, LENGTH], GIVES_NUMBER),
     // §8. Trend and volatility.
     function("tr", 8, &[], GIVES_NUMBER),
@@ -620,8 +665,8 @@ pub const BUILTINS: &[Builtin] = &[
         8,
         &[
             SRC,
-            named("length", NUMBER, "20"),
-            named("mult", NUMBER, "2"),
+            optional("length", NUMBER, "20"),
+            optional("mult", NUMBER, "2"),
         ],
         CHANNEL,
     ),
@@ -630,19 +675,19 @@ pub const BUILTINS: &[Builtin] = &[
         8,
         &[
             SRC,
-            named("length", NUMBER, "20"),
-            named("mult", NUMBER, "2"),
-            named("atr_length", NUMBER, "10"),
+            optional("length", NUMBER, "20"),
+            optional("mult", NUMBER, "2"),
+            optional("atr_length", NUMBER, "10"),
         ],
         CHANNEL,
     ),
-    function("donchian", 8, &[named("length", NUMBER, "20")], CHANNEL),
+    function("donchian", 8, &[optional("length", NUMBER, "20")], CHANNEL),
     function(
         "adx",
         8,
         &[
-            named("length", NUMBER, "14"),
-            named("smoothing", NUMBER, "14"),
+            optional("length", NUMBER, "14"),
+            optional("smoothing", NUMBER, "14"),
         ],
         Returns::Record(&[("adx", Number), ("plus", Number), ("minus", Number)]),
     ),
@@ -650,8 +695,8 @@ pub const BUILTINS: &[Builtin] = &[
         "supertrend",
         8,
         &[
-            named("factor", NUMBER, "3"),
-            named("atr_length", NUMBER, "10"),
+            optional("factor", NUMBER, "3"),
+            optional("atr_length", NUMBER, "10"),
         ],
         Returns::Record(&[("line", Number), ("side", Side)]),
     ),
@@ -659,10 +704,10 @@ pub const BUILTINS: &[Builtin] = &[
         "ichimoku",
         8,
         &[
-            named("conversion", NUMBER, "9"),
-            named("base", NUMBER, "26"),
-            named("span_b", NUMBER, "52"),
-            named("shift", NUMBER, "26"),
+            optional("conversion", NUMBER, "9"),
+            optional("base", NUMBER, "26"),
+            optional("span_b", NUMBER, "52"),
+            optional("shift", NUMBER, "26"),
         ],
         Returns::Record(&[
             ("conversion", Number),
@@ -679,13 +724,13 @@ pub const BUILTINS: &[Builtin] = &[
     function(
         "change",
         9,
-        &[SRC, named("length", NUMBER, "1")],
+        &[SRC, optional("length", NUMBER, "1")],
         GIVES_NUMBER,
     ),
     function(
         "linreg",
         9,
-        &[SRC, LENGTH, named("offset", NUMBER, "0")],
+        &[SRC, LENGTH, optional("offset", NUMBER, "0")],
         GIVES_NUMBER,
     ),
     function("bars_since", 9, &[arg("cond", BOOL)], GIVES_NUMBER),
@@ -694,10 +739,10 @@ pub const BUILTINS: &[Builtin] = &[
         9,
         &[
             arg("cond", BOOL),
-            arg("src", Any),
-            named("occurrence", NUMBER, "0"),
+            arg("src", Series),
+            optional("occurrence", NUMBER, "0"),
         ],
-        Returns::SameAs(1),
+        Returns::SameAsArgument(1),
     ),
     // §10. Events.
     function(
@@ -723,13 +768,21 @@ pub const BUILTINS: &[Builtin] = &[
     function(
         "pivot_high",
         10,
-        &[SRC, named("left", NUMBER, "5"), named("right", NUMBER, "5")],
+        &[
+            SRC,
+            optional("left", NUMBER, "5"),
+            optional("right", NUMBER, "5"),
+        ],
         GIVES_BOOL,
     ),
     function(
         "pivot_low",
         10,
-        &[SRC, named("left", NUMBER, "5"), named("right", NUMBER, "5")],
+        &[
+            SRC,
+            optional("left", NUMBER, "5"),
+            optional("right", NUMBER, "5"),
+        ],
         GIVES_BOOL,
     ),
     // §11. Other timeframes and markets.
@@ -738,8 +791,8 @@ pub const BUILTINS: &[Builtin] = &[
         11,
         &[
             TF,
-            named("symbol", SYMBOL, "s"),
-            named("forming", BOOL, "false"),
+            optional("symbol", SYMBOL, "s"),
+            optional("forming", BOOL, "false"),
         ],
         Returns::Record(BAR),
     ),
@@ -748,12 +801,12 @@ pub const BUILTINS: &[Builtin] = &[
         11,
         &[
             TF,
-            named("symbol", SYMBOL, "s"),
-            named("forming", BOOL, "false"),
+            optional("symbol", SYMBOL, "s"),
+            optional("forming", BOOL, "false"),
         ],
         GIVES_BOOL,
     ),
-    function("intrabars", 11, &[TF], Returns::ListOf(BAR)),
+    function("intrabars", 11, &[TF], Returns::ListOfRecords(BAR)),
     function("intrabar_delta", 11, &[TF], GIVES_NUMBER),
     function("intrabar_high_time", 11, &[TF], GIVES_NUMBER),
     function("symbol", 11, &[arg("text", TEXT)], Returns::Value(Symbol)),
@@ -775,12 +828,12 @@ pub const BUILTINS: &[Builtin] = &[
         "plot",
         13,
         &[
-            arg("value", NUMBER),
+            arg("value", AMOUNT),
             TITLE,
-            named("color", COLOR, "accent"),
-            named("width", NUMBER, "1"),
-            named("kind", ParamType::Value(Kind), "line"),
-            named("dash", ParamType::Value(Dash), "solid"),
+            optional("color", COLOR, "accent"),
+            optional("width", NUMBER, "1"),
+            optional("kind", PLOT_KIND, "line"),
+            optional("dash", DASH, "solid"),
             OFFSET,
         ],
         GIVES_NOTHING,
@@ -791,8 +844,8 @@ pub const BUILTINS: &[Builtin] = &[
         &[
             arg("price", NUMBER),
             TITLE,
-            named("color", COLOR, "muted"),
-            named("dash", ParamType::Value(Dash), "dashed"),
+            optional("color", COLOR, "muted"),
+            optional("dash", DASH, "dashed"),
         ],
         GIVES_NOTHING,
     ),
@@ -802,11 +855,11 @@ pub const BUILTINS: &[Builtin] = &[
         &[
             arg("cond", BOOL),
             TITLE,
-            named("shape", ParamType::Value(Shape), "circle"),
-            named("place", ParamType::Value(Place), "above"),
-            named("at", NUMBER, "na"),
-            named("color", COLOR, "accent"),
-            named("text", TEXT, "\"\""),
+            optional("shape", SHAPE, "circle"),
+            optional("place", PLACE, "above"),
+            optional("at", NUMBER, "na"),
+            optional("color", COLOR, "accent"),
+            optional("text", TEXT, "\"\""),
             OFFSET,
         ],
         GIVES_NOTHING,
@@ -817,8 +870,8 @@ pub const BUILTINS: &[Builtin] = &[
         &[
             arg("a", NUMBER),
             arg("b", NUMBER),
-            named("color", COLOR, "accent"),
-            named("opacity", FRACTION, "10%"),
+            optional("color", COLOR, "accent"),
+            optional("opacity", FRACTION, "10%"),
         ],
         GIVES_NOTHING,
     ),
@@ -826,7 +879,7 @@ pub const BUILTINS: &[Builtin] = &[
     function(
         "paint_background",
         13,
-        &[arg("color", COLOR), named("opacity", FRACTION, "8%")],
+        &[arg("color", COLOR), optional("opacity", FRACTION, "8%")],
         GIVES_NOTHING,
     ),
     function(
@@ -836,7 +889,7 @@ pub const BUILTINS: &[Builtin] = &[
             arg("row", TEXT),
             arg("column", TEXT),
             arg("value", SHOWN),
-            named("color", COLOR, "na"),
+            optional("color", COLOR, "na"),
         ],
         GIVES_NOTHING,
     ),
@@ -848,8 +901,8 @@ pub const BUILTINS: &[Builtin] = &[
         &[
             arg("text", TEXT),
             OFFSET,
-            named("at", NUMBER, "close"),
-            named("color", COLOR, "accent"),
+            optional("at", NUMBER, "close"),
+            optional("color", COLOR, "accent"),
         ],
         GIVES_NOTHING,
     ),
@@ -861,9 +914,9 @@ pub const BUILTINS: &[Builtin] = &[
             arg("from", NUMBER),
             arg("to_bar", NUMBER),
             arg("to", NUMBER),
-            named("color", COLOR, "accent"),
-            named("dash", ParamType::Value(Dash), "solid"),
-            named("width", NUMBER, "1"),
+            optional("color", COLOR, "accent"),
+            optional("dash", DASH, "solid"),
+            optional("width", NUMBER, "1"),
             KEY,
         ],
         GIVES_NOTHING,
@@ -876,8 +929,8 @@ pub const BUILTINS: &[Builtin] = &[
             arg("top", NUMBER),
             arg("to_bar", NUMBER),
             arg("bottom", NUMBER),
-            named("color", COLOR, "accent"),
-            named("opacity", FRACTION, "15%"),
+            optional("color", COLOR, "accent"),
+            optional("opacity", FRACTION, "15%"),
             KEY,
         ],
         GIVES_NOTHING,
@@ -888,19 +941,22 @@ pub const BUILTINS: &[Builtin] = &[
         &[
             arg("side", SIDE),
             required("size", AMOUNT),
-            named("stop", AMOUNT, "na"),
-            named("take", TARGET, "na"),
-            named("stop_price", NUMBER, "na"),
-            named("take_price", NUMBER, "na"),
-            named("trail", TARGET, "na"),
-            named("limit", NUMBER, "na"),
+            optional("stop", AMOUNT, "na"),
+            optional("take", TARGET, "na"),
+            optional("stop_price", NUMBER, "na"),
+            optional("take_price", NUMBER, "na"),
+            optional("trail", TARGET, "na"),
+            optional("limit", NUMBER, "na"),
         ],
         GIVES_NOTHING,
     ),
     function(
         "exit",
         14,
-        &[arg("side", SIDE), named("size", AMOUNT, "100%")],
+        &[
+            arg("side", ParamType::Constant(&["long", "short", "all"])),
+            optional("size", AMOUNT, "100%"),
+        ],
         GIVES_NOTHING,
     ),
     function("cancel", 14, &[], GIVES_NOTHING),
@@ -947,8 +1003,8 @@ mod tests {
     use chartscript_syntax::LanguageVersion;
 
     use super::{
-        BUILTINS, Builtin, BuiltinKind, ConstantType, DocFile, DocSection, Returns, ValueType,
-        builtin,
+        BUILTINS, Builtin, BuiltinKind, ConstantType, DocFile, DocSection, Returns, TYPE_KEYWORDS,
+        ValueType, builtin,
     };
 
     #[test]
@@ -994,7 +1050,7 @@ mod tests {
         let cases = [
             ("up", ValueType::Color),
             ("dashed", ValueType::Dash),
-            ("line", ValueType::Kind),
+            ("line", ValueType::PlotKind),
             ("circle", ValueType::Shape),
             ("above", ValueType::Place),
             ("long", ValueType::Side),
@@ -1013,6 +1069,15 @@ mod tests {
             let entry = builtin(name, LanguageVersion::V1).unwrap();
             assert_eq!(entry.signature, None, "`{name}` has no type of its own");
         }
+    }
+
+    // LANGUAGE.md §5: each value type has one keyword.
+    #[test]
+    fn each_type_has_one_keyword() {
+        let types: BTreeSet<ValueType> = TYPE_KEYWORDS.iter().map(|(_, ty)| *ty).collect();
+        let names: BTreeSet<&str> = TYPE_KEYWORDS.iter().map(|(name, _)| *name).collect();
+        assert_eq!(types.len(), TYPE_KEYWORDS.len(), "every type once");
+        assert_eq!(names.len(), TYPE_KEYWORDS.len(), "every keyword once");
     }
 
     #[test]

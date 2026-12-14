@@ -29,8 +29,8 @@ impl core::panic::unwind_safe::UnwindSafe for chartscript_check::builtins::Built
 #[non_exhaustive] pub enum chartscript_check::builtins::ConstantType
 pub chartscript_check::builtins::ConstantType::Color
 pub chartscript_check::builtins::ConstantType::Dash
-pub chartscript_check::builtins::ConstantType::Kind
 pub chartscript_check::builtins::ConstantType::Place
+pub chartscript_check::builtins::ConstantType::PlotKind
 pub chartscript_check::builtins::ConstantType::Shape
 pub chartscript_check::builtins::ConstantType::Side
 impl chartscript_check::builtins::ConstantType
@@ -79,9 +79,10 @@ impl core::marker::UnsafeUnpin for chartscript_check::builtins::DocFile
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::builtins::DocFile
 impl core::panic::unwind_safe::UnwindSafe for chartscript_check::builtins::DocFile
 #[non_exhaustive] pub enum chartscript_check::builtins::ParamType
-pub chartscript_check::builtins::ParamType::Any
+pub chartscript_check::builtins::ParamType::Constant(&'static [&'static str])
 pub chartscript_check::builtins::ParamType::Item
 pub chartscript_check::builtins::ParamType::OneOf(&'static [chartscript_check::builtins::ValueType])
+pub chartscript_check::builtins::ParamType::Series
 pub chartscript_check::builtins::ParamType::Value(chartscript_check::builtins::ValueType)
 impl core::clone::Clone for chartscript_check::builtins::ParamType
 pub fn chartscript_check::builtins::ParamType::clone(&self) -> Self
@@ -103,8 +104,9 @@ impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::builtins::Pa
 impl core::panic::unwind_safe::UnwindSafe for chartscript_check::builtins::ParamType
 #[non_exhaustive] pub enum chartscript_check::builtins::Passing
 pub chartscript_check::builtins::Passing::ByName
-pub chartscript_check::builtins::Passing::Default(&'static str)
 pub chartscript_check::builtins::Passing::InOrder
+pub chartscript_check::builtins::Passing::Optional
+pub chartscript_check::builtins::Passing::Optional::default: &'static str
 impl core::clone::Clone for chartscript_check::builtins::Passing
 pub fn chartscript_check::builtins::Passing::clone(&self) -> Self
 impl core::cmp::Eq for chartscript_check::builtins::Passing
@@ -125,12 +127,12 @@ impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::builtins::Pa
 impl core::panic::unwind_safe::UnwindSafe for chartscript_check::builtins::Passing
 #[non_exhaustive] pub enum chartscript_check::builtins::Returns
 pub chartscript_check::builtins::Returns::Item
-pub chartscript_check::builtins::Returns::ListOf(&'static [(&'static str, chartscript_check::builtins::ValueType)])
+pub chartscript_check::builtins::Returns::ListOfRecords(&'static [(&'static str, chartscript_check::builtins::ValueType)])
 pub chartscript_check::builtins::Returns::NewList
 pub chartscript_check::builtins::Returns::NewRecord
 pub chartscript_check::builtins::Returns::Nothing
 pub chartscript_check::builtins::Returns::Record(&'static [(&'static str, chartscript_check::builtins::ValueType)])
-pub chartscript_check::builtins::Returns::SameAs(usize)
+pub chartscript_check::builtins::Returns::SameAsArgument(usize)
 pub chartscript_check::builtins::Returns::Value(chartscript_check::builtins::ValueType)
 impl core::clone::Clone for chartscript_check::builtins::Returns
 pub fn chartscript_check::builtins::Returns::clone(&self) -> Self
@@ -155,9 +157,9 @@ pub chartscript_check::builtins::ValueType::Bool
 pub chartscript_check::builtins::ValueType::Color
 pub chartscript_check::builtins::ValueType::Dash
 pub chartscript_check::builtins::ValueType::Fraction
-pub chartscript_check::builtins::ValueType::Kind
 pub chartscript_check::builtins::ValueType::Number
 pub chartscript_check::builtins::ValueType::Place
+pub chartscript_check::builtins::ValueType::PlotKind
 pub chartscript_check::builtins::ValueType::Risk
 pub chartscript_check::builtins::ValueType::Shape
 pub chartscript_check::builtins::ValueType::Side
@@ -290,6 +292,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::builtins::Si
 impl core::panic::unwind_safe::UnwindSafe for chartscript_check::builtins::Signature
 pub const chartscript_check::builtins::BUILTINS: &[chartscript_check::builtins::Builtin]
 pub const chartscript_check::builtins::STRATEGY_OPTIONS: chartscript_check::builtins::Signature
+pub const chartscript_check::builtins::TYPE_KEYWORDS: [(&str, chartscript_check::builtins::ValueType); 13]
 pub fn chartscript_check::builtins::builtin(&str, chartscript_syntax::version_line::LanguageVersion) -> core::option::Option<&'static chartscript_check::builtins::Builtin>
 #[non_exhaustive] pub enum chartscript_check::CheckErrorKind
 pub chartscript_check::CheckErrorKind::DeclaredTwice
