@@ -35,7 +35,7 @@ pub enum SyntaxKind {
     /// Source the lexer couldn't read, such as `1.5h` or a `)` with no `(`. An error says why.
     ///
     /// It's a node kind too: a node of tokens the parser couldn't fit into the grammar, such as
-    /// the rest of a script after the parser stopped because of a bug (ADR 0015, "Progress").
+    /// the rest of a script after the parser stopped because of a bug (ADR 0015, "Limits").
     Error,
 
     /// A name, such as `fast_len`. After `.` every word is one, keywords included.
@@ -208,6 +208,8 @@ pub enum SyntaxKind {
     Param,
     /// `input length = 14 from 1 to 100 "Length"`.
     InputDecl,
+    /// `= 14`, an input's default.
+    InputDefault,
     /// `from 1`, an input's lower bound.
     InputFrom,
     /// `to 100`, an input's upper bound.
@@ -353,7 +355,7 @@ const SYMBOLS: [(SyntaxKind, &str); 27] = [
 
 /// The kinds a syntax tree node can have, [`SyntaxKind::Error`] among them. A table, so the
 /// tests can check each one.
-pub(crate) const NODE_KINDS: [SyntaxKind; 45] = [
+pub(crate) const NODE_KINDS: [SyntaxKind; 46] = [
     SyntaxKind::Error,
     SyntaxKind::Script,
     SyntaxKind::VersionLine,
@@ -366,6 +368,7 @@ pub(crate) const NODE_KINDS: [SyntaxKind; 45] = [
     SyntaxKind::ParamList,
     SyntaxKind::Param,
     SyntaxKind::InputDecl,
+    SyntaxKind::InputDefault,
     SyntaxKind::InputFrom,
     SyntaxKind::InputTo,
     SyntaxKind::InputStep,

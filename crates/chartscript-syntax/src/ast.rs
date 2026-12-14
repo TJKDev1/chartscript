@@ -6,8 +6,15 @@
 //! missing.
 //!
 //! Views find a part by its kind where it's the only one of that kind, and by the token that
-//! separates it otherwise: an `if` branch's value is the expression after `then`. So a missing
-//! part never makes a view return the wrong one.
+//! separates it otherwise: a `let`'s value is the expression after `=`. Where neither would do,
+//! the part has a node of its own, as an input's default has [`InputDefault`]. So a missing part
+//! never makes a view return the wrong one.
+//!
+//! One view falls back to order: an `if` expression's branch with no `then`, as in `if a b else c`
+//! (GRAMMAR.md §7, "Recovery"). There [`IfExprBranch::condition`] is the first expression and
+//! [`IfExprBranch::value`] the second. Order can't pick the wrong part there, because the parser
+//! reads a branch's condition before its value, and with no `then` it reads a value only after a
+//! condition.
 //!
 //! A chain is one flat node (ADR 0015): `a + b - c` is a [`BinaryExpr`] whose
 //! [`first`](BinaryExpr::first) operand is `a` and whose [`steps`](BinaryExpr::steps) are `+ b`
@@ -18,9 +25,9 @@ mod expressions;
 mod statements;
 
 pub use declarations::{
-    FnBody, FnDecl, GroupDecl, Header, IndicatorHeader, InputChoices, InputDecl, InputFrom,
-    InputStep, InputTo, Item, LibraryHeader, Param, ParamList, Placement, Script, StrategyHeader,
-    UseDecl, VersionLine,
+    FnBody, FnDecl, GroupDecl, Header, IndicatorHeader, InputChoices, InputDecl, InputDefault,
+    InputFrom, InputStep, InputTo, Item, LibraryHeader, Param, ParamList, Placement, Script,
+    StrategyHeader, UseDecl, VersionLine,
 };
 pub use expressions::{
     Arg, BinaryExpr, BinaryOp, BinaryStep, CallSuffix, ElseExprBranch, Expr, FieldSuffix, IfExpr,
@@ -35,13 +42,19 @@ pub use statements::{
 use crate::token::SyntaxKind;
 use crate::tree::{Element, SyntaxNode, SyntaxToken};
 
-/// A typed view of a node.
-pub trait AstNode<'a>: Sized + Copy + 'a {
+/// A typed view of a node. It's sealed: only this module's views implement it, so a view always
+/// covers a node kind the tree can hold.
+pub trait AstNode<'a>: sealed::Sealed + Sized + Copy + 'a {
     /// The view of `node`, if `node` is of a kind this view covers.
     fn cast(node: SyntaxNode<'a>) -> Option<Self>;
 
     /// The node under the view.
     fn syntax(self) -> SyntaxNode<'a>;
+}
+
+mod sealed {
+    /// Keeps [`AstNode`](super::AstNode) to this module's views.
+    pub trait Sealed {}
 }
 
 /// Declares a view of each node kind named: a struct of the kind's name over a node of it.
@@ -50,6 +63,8 @@ macro_rules! views {
         $(#[$doc])*
         #[derive(Clone, Copy, Debug)]
         pub struct $name<'a>(SyntaxNode<'a>);
+
+        impl $crate::ast::sealed::Sealed for $name<'_> {}
 
         impl<'a> $crate::ast::AstNode<'a> for $name<'a> {
             fn cast(node: SyntaxNode<'a>) -> Option<Self> {
@@ -75,6 +90,8 @@ macro_rules! view_enum {
         pub enum $name<'a> {
             $($(#[$variant_doc])* $variant($view<'a>),)*
         }
+
+        impl $crate::ast::sealed::Sealed for $name<'_> {}
 
         impl<'a> $crate::ast::AstNode<'a> for $name<'a> {
             fn cast(node: SyntaxNode<'a>) -> Option<Self> {
@@ -125,6 +142,18 @@ fn token_of<'a>(node: SyntaxNode<'a>, kinds: &[SyntaxKind]) -> Option<SyntaxToke
     own_tokens(node).find(|token| kinds.contains(&token.kind()))
 }
 
+/// The first token of `node` of `kind` before its first token of `before`, or before its end if
+/// it has none, in no child: the name before the `:` of a parameter.
+fn token_before(
+    node: SyntaxNode<'_>,
+    before: SyntaxKind,
+    kind: SyntaxKind,
+) -> Option<SyntaxToken<'_>> {
+    own_tokens(node)
+        .take_while(|token| token.kind() != before)
+        .find(|token| token.kind() == kind)
+}
+
 /// The first token of `node` of `kind` after its first token of `after`, in no child: the type
 /// after the `:` of a parameter.
 fn token_after(
@@ -135,6 +164,14 @@ fn token_after(
     own_tokens(node)
         .skip_while(|token| token.kind() != after)
         .find(|token| token.kind() == kind)
+}
+
+/// The value `table` pairs with `kind`, such as the operator of a token.
+fn op_of<T: Copy>(table: &[(SyntaxKind, T)], kind: SyntaxKind) -> Option<T> {
+    table
+        .iter()
+        .find(|(op_kind, _)| *op_kind == kind)
+        .map(|(_, op)| *op)
 }
 
 /// The first child `T` of `node` before and the first after its first own token whose kind is in
@@ -161,7 +198,7 @@ fn sides<'a, T: AstNode<'a>>(
 
 #[cfg(test)]
 mod tests {
-    use super::{AstNode, Expr, LetDecl, sides, token_after};
+    use super::{AstNode, Expr, LetDecl, op_of, sides, token_after, token_before};
     use crate::testing::tree;
     use crate::token::SyntaxKind as K;
 
@@ -213,5 +250,28 @@ mod tests {
         let found = token_after(node, K::Colon, K::Ident).unwrap();
         assert_eq!(found.text(), "c", "after the `:`");
         assert!(token_after(node, K::Comma, K::Ident).is_none(), "no `,`");
+    }
+
+    #[test]
+    fn tokens_before_a_separator() {
+        let named = tree("b : c", "(Param b : c)");
+        let node = named.root().children().next().unwrap();
+        let found = token_before(node, K::Colon, K::Ident).unwrap();
+        assert_eq!(found.text(), "b", "before the `:`");
+        let unnamed_tree = tree(": c", "(Param : c)");
+        let unnamed = unnamed_tree.root().children().next().unwrap();
+        assert!(
+            token_before(unnamed, K::Colon, K::Ident).is_none(),
+            "nothing before the `:`"
+        );
+        let found_all = token_before(node, K::Comma, K::Ident).unwrap();
+        assert_eq!(found_all.text(), "b", "no `,`, so the whole node");
+    }
+
+    #[test]
+    fn op_of_finds_the_pair() {
+        let table = [(K::Plus, 1), (K::Minus, 2)];
+        assert_eq!(op_of(&table, K::Minus), Some(2), "found");
+        assert_eq!(op_of(&table, K::Star), None, "not in the table");
     }
 }

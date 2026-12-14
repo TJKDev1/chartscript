@@ -1,7 +1,7 @@
 //! Views of statements and blocks (GRAMMAR.md §4, "Statements").
 
 use super::expressions::Expr;
-use super::{child, children, own_tokens, sides, token, token_of, view_enum, views};
+use super::{child, children, op_of, own_tokens, sides, token, token_of, view_enum, views};
 use crate::token::SyntaxKind;
 use crate::tree::{SyntaxNode, SyntaxToken};
 
@@ -64,7 +64,7 @@ impl<'a> LetDecl<'a> {
     /// The value after `=`.
     #[must_use]
     pub fn value(self) -> Option<Expr<'a>> {
-        child(self.0)
+        sides(self.0, &[SyntaxKind::Equals]).and_then(|(_, value)| value)
     }
 }
 
@@ -78,7 +78,7 @@ impl<'a> StateDecl<'a> {
     /// The initial value after `=`.
     #[must_use]
     pub fn value(self) -> Option<Expr<'a>> {
-        child(self.0)
+        sides(self.0, &[SyntaxKind::Equals]).and_then(|(_, value)| value)
     }
 }
 
@@ -168,6 +168,9 @@ impl WhenTiming<'_> {
     }
 }
 
+/// The operators of a range, `..` and `..=`.
+const RANGE_OPERATORS: [SyntaxKind; 2] = [SyntaxKind::DotDot, SyntaxKind::DotDotEquals];
+
 impl<'a> ForStmt<'a> {
     /// The name each round binds.
     #[must_use]
@@ -175,10 +178,19 @@ impl<'a> ForStmt<'a> {
         token(self.0, SyntaxKind::Ident)
     }
 
-    /// The list looped over, or the start of the range.
+    /// The list looped over, for a loop with no `..` or `..=`.
     #[must_use]
-    pub fn iterable(self) -> Option<Expr<'a>> {
+    pub fn list(self) -> Option<Expr<'a>> {
+        if self.range_operator().is_some() {
+            return None;
+        }
         child(self.0)
+    }
+
+    /// The start of the range, before `..` or `..=`.
+    #[must_use]
+    pub fn range_start(self) -> Option<Expr<'a>> {
+        sides(self.0, &RANGE_OPERATORS).and_then(|(start, _)| start)
     }
 
     /// `..` or `..=`, if the loop is over a range.
@@ -199,8 +211,6 @@ impl<'a> ForStmt<'a> {
         child(self.0)
     }
 }
-
-const RANGE_OPERATORS: [SyntaxKind; 2] = [SyntaxKind::DotDot, SyntaxKind::DotDotEquals];
 
 impl<'a> ReturnStmt<'a> {
     /// The value returned.
@@ -235,33 +245,34 @@ const ASSIGN_OPS: [(SyntaxKind, AssignOp); 5] = [
     (SyntaxKind::SlashEquals, AssignOp::Divide),
 ];
 
+/// The tokens of the assignment operators.
+fn assign_kinds() -> [SyntaxKind; 5] {
+    ASSIGN_OPS.map(|(kind, _)| kind)
+}
+
 impl<'a> AssignStmt<'a> {
-    /// The name assigned to.
+    /// What's assigned to: a name, or a field or item of one (`postfix`).
     #[must_use]
     pub fn target(self) -> Option<Expr<'a>> {
-        sides(self.0, &ASSIGN_OPS.map(|(kind, _)| kind)).and_then(|(target, _)| target)
+        sides(self.0, &assign_kinds()).and_then(|(target, _)| target)
     }
 
     /// The operator's token.
     #[must_use]
     pub fn operator(self) -> Option<SyntaxToken<'a>> {
-        token_of(self.0, &ASSIGN_OPS.map(|(kind, _)| kind))
+        token_of(self.0, &assign_kinds())
     }
 
     /// The operator.
     #[must_use]
     pub fn op(self) -> Option<AssignOp> {
-        let kind = self.operator()?.kind();
-        ASSIGN_OPS
-            .iter()
-            .find(|(op_kind, _)| *op_kind == kind)
-            .map(|(_, op)| *op)
+        op_of(&ASSIGN_OPS, self.operator()?.kind())
     }
 
     /// The value after the operator.
     #[must_use]
     pub fn value(self) -> Option<Expr<'a>> {
-        sides(self.0, &ASSIGN_OPS.map(|(kind, _)| kind)).and_then(|(_, value)| value)
+        sides(self.0, &assign_kinds()).and_then(|(_, value)| value)
     }
 }
 
@@ -286,7 +297,7 @@ mod tests {
 
     use super::{AssignOp, Stmt, Timing};
     use crate::ast::{AstNode, Expr, Item, Script};
-    use crate::testing::tree;
+    use crate::testing::{text, tree};
     use crate::tree::SyntaxTree;
 
     /// The first statement of the script.
@@ -298,25 +309,26 @@ mod tests {
         }
     }
 
-    fn text<'a>(view: Option<impl AstNode<'a>>) -> Option<&'a str> {
-        view.map(|found| found.syntax().text())
-    }
-
-    // GRAMMAR.md §4: `let_decl` and `state_decl`.
+    // GRAMMAR.md §4: `let_decl`.
     #[test]
-    fn declarations() {
+    fn a_let() {
         let built = tree("let a = 1", "(LetDecl let a = (Literal 1))");
         let Stmt::Let(decl) = statement(&built) else {
             panic!("a `let`");
         };
         assert_eq!(decl.name().unwrap().text(), "a", "the name");
         assert_eq!(text(decl.value()), Some("1"), "the value");
-        let built_2 = tree("state n = 0", "(StateDecl state n = (Literal 0))");
-        let Stmt::State(decl_2) = statement(&built_2) else {
+    }
+
+    // GRAMMAR.md §4: `state_decl`.
+    #[test]
+    fn a_state() {
+        let built = tree("state n = 0", "(StateDecl state n = (Literal 0))");
+        let Stmt::State(decl) = statement(&built) else {
             panic!("a `state`");
         };
-        assert_eq!(decl_2.name().unwrap().text(), "n", "the name");
-        assert_eq!(text(decl_2.value()), Some("0"), "the value");
+        assert_eq!(decl.name().unwrap().text(), "n", "the name");
+        assert_eq!(text(decl.value()), Some("0"), "the value");
     }
 
     // ADR 0015: a missing part is `None`.
@@ -327,6 +339,32 @@ mod tests {
             panic!("a `let`");
         };
         assert!(decl.value().is_none(), "no value");
+    }
+
+    // ADR 0015: the value is the expression after `=`, never one before it.
+    #[test]
+    fn a_declaration_value_comes_after_the_equals() {
+        let built = tree(
+            "let (a) =",
+            "(LetDecl let (ParenExpr '(' (NameExpr a) ')') =)",
+        );
+        let Stmt::Let(decl) = statement(&built) else {
+            panic!("a `let`");
+        };
+        assert!(decl.value().is_none(), "nothing after `=`");
+        let built_state = tree(
+            "state (a) =",
+            "(StateDecl state (ParenExpr '(' (NameExpr a) ')') =)",
+        );
+        let Stmt::State(state) = statement(&built_state) else {
+            panic!("a `state`");
+        };
+        assert!(state.value().is_none(), "nothing after `=` either");
+        let built_missing = tree("let a 1", "(LetDecl let a (Literal 1))");
+        let Stmt::Let(no_equals) = statement(&built_missing) else {
+            panic!("a `let`");
+        };
+        assert!(no_equals.value().is_none(), "no `=` to find the value by");
     }
 
     // GRAMMAR.md §4: `if_stmt`, its else-if chain flat (ADR 0015).
@@ -395,9 +433,9 @@ mod tests {
         assert!(when.timing().is_none(), "no timing");
     }
 
-    // GRAMMAR.md §4: `for_stmt` over a range and over a list.
+    // GRAMMAR.md §4: `for_stmt` over a range.
     #[test]
-    fn for_loops() {
+    fn a_for_over_a_range() {
         let built = tree(
             "for i in 0..=n { }",
             "(ForStmt for i in (Literal 0) ..= (NameExpr n) (Block { }))",
@@ -406,35 +444,62 @@ mod tests {
             panic!("a `for`");
         };
         assert_eq!(range.variable().unwrap().text(), "i", "the variable");
-        assert_eq!(text(range.iterable()), Some("0"), "the start");
+        assert_eq!(text(range.range_start()), Some("0"), "the start");
         assert_eq!(range.range_operator().unwrap().text(), "..=", "inclusive");
         assert_eq!(text(range.range_end()), Some("n"), "the end");
+        assert!(range.list().is_none(), "not a list");
         assert_eq!(text(range.block()), Some("{ }"), "the block");
-        let built_2 = tree(
+    }
+
+    // GRAMMAR.md §4: `for_stmt` over a list.
+    #[test]
+    fn a_for_over_a_list() {
+        let built = tree(
             "for p in ps { }",
             "(ForStmt for p in (NameExpr ps) (Block { }))",
         );
-        let Stmt::For(list) = statement(&built_2) else {
+        let Stmt::For(list) = statement(&built) else {
             panic!("a `for`");
         };
-        assert_eq!(text(list.iterable()), Some("ps"), "the list");
+        assert_eq!(text(list.list()), Some("ps"), "the list");
         assert!(list.range_operator().is_none(), "no range");
+        assert!(list.range_start().is_none(), "no start");
         assert!(list.range_end().is_none(), "no end");
     }
 
-    // GRAMMAR.md §4: `return_stmt` and `name_stmt`.
+    // ADR 0015: a range with no start has none, not its end.
     #[test]
-    fn return_and_calls() {
+    fn a_range_without_a_start() {
+        let built = tree(
+            "for i in ..10 { }",
+            "(ForStmt for i in .. (Literal 10) (Block { }))",
+        );
+        let Stmt::For(range) = statement(&built) else {
+            panic!("a `for`");
+        };
+        assert!(range.range_start().is_none(), "no start");
+        assert!(range.list().is_none(), "not a list either");
+        assert_eq!(text(range.range_end()), Some("10"), "the end");
+    }
+
+    // GRAMMAR.md §4: `return_stmt`.
+    #[test]
+    fn a_return() {
         let built = tree("return 1", "(ReturnStmt return (Literal 1))");
         let Stmt::Return(ret) = statement(&built) else {
             panic!("a `return`");
         };
         assert_eq!(text(ret.value()), Some("1"), "the value");
-        let built_2 = tree(
+    }
+
+    // GRAMMAR.md §4: `name_stmt` without an `assign_op`, a call.
+    #[test]
+    fn a_call_statement() {
+        let built = tree(
             "f()",
             "(ExprStmt (PostfixExpr (NameExpr f) (CallSuffix '(' ')')))",
         );
-        let Stmt::Expr(call) = statement(&built_2) else {
+        let Stmt::Expr(call) = statement(&built) else {
             panic!("a call");
         };
         assert!(matches!(call.expr(), Some(Expr::Postfix(_))), "the call");
@@ -464,6 +529,7 @@ mod tests {
         }
     }
 
+    // ADR 0015: a missing part is `None`.
     #[test]
     fn an_assignment_without_a_value() {
         let built = tree("x =", "(AssignStmt (NameExpr x) =)");
@@ -472,13 +538,18 @@ mod tests {
         };
         assert_eq!(text(assign.target()), Some("x"), "the target");
         assert!(assign.value().is_none(), "no value");
-        let built_2 = tree("x", "(AssignStmt (NameExpr x))");
-        let Stmt::Assign(assign_2) = statement(&built_2) else {
+    }
+
+    // ADR 0015: with no operator there's nothing to tell the target from the value.
+    #[test]
+    fn an_assignment_without_an_operator() {
+        let built = tree("x", "(AssignStmt (NameExpr x))");
+        let Stmt::Assign(assign) = statement(&built) else {
             panic!("an assignment");
         };
-        assert!(assign_2.op().is_none(), "no operator");
+        assert!(assign.op().is_none(), "no operator");
         assert!(
-            assign_2.target().is_none(),
+            assign.target().is_none(),
             "no operator to find the target by"
         );
     }

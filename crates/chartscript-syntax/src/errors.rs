@@ -75,9 +75,10 @@ pub enum SyntaxErrorKind {
         /// The script's length in bytes.
         bytes: usize,
     },
-    /// Reading stopped because of a bug in ChartScript, not in the script: a step made no
-    /// progress. The rest of the script is one `Error` token, so reading can't loop forever
-    /// (ADR 0015, "Progress"). No script should cause it.
+    /// Reading stopped because of a bug in ChartScript, not in the script: the lexer or the parser
+    /// stopped making progress, or the parser wrote what doesn't fit. The rest of the script is one
+    /// `Error` token or node, so reading can't loop forever (ADR 0015, "Limits"). No script should
+    /// cause it, and the error is always reported, past the 100 too.
     Internal,
     /// The version line is wrong or missing (LANGUAGE.md §2).
     Version(VersionErrorKind),

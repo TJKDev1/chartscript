@@ -493,9 +493,10 @@ impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::FnDec
 pub struct chartscript_syntax::ast::ForStmt<'a>(_)
 impl<'a> chartscript_syntax::ast::ForStmt<'a>
 pub fn chartscript_syntax::ast::ForStmt<'a>::block(self) -> core::option::Option<chartscript_syntax::ast::Block<'a>>
-pub fn chartscript_syntax::ast::ForStmt<'a>::iterable(self) -> core::option::Option<chartscript_syntax::ast::Expr<'a>>
+pub fn chartscript_syntax::ast::ForStmt<'a>::list(self) -> core::option::Option<chartscript_syntax::ast::Expr<'a>>
 pub fn chartscript_syntax::ast::ForStmt<'a>::range_end(self) -> core::option::Option<chartscript_syntax::ast::Expr<'a>>
 pub fn chartscript_syntax::ast::ForStmt<'a>::range_operator(self) -> core::option::Option<chartscript_syntax::SyntaxToken<'a>>
+pub fn chartscript_syntax::ast::ForStmt<'a>::range_start(self) -> core::option::Option<chartscript_syntax::ast::Expr<'a>>
 pub fn chartscript_syntax::ast::ForStmt<'a>::variable(self) -> core::option::Option<chartscript_syntax::SyntaxToken<'a>>
 impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::ForStmt<'a>
 pub fn chartscript_syntax::ast::ForStmt<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
@@ -683,7 +684,7 @@ impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::Input
 pub struct chartscript_syntax::ast::InputDecl<'a>(_)
 impl<'a> chartscript_syntax::ast::InputDecl<'a>
 pub fn chartscript_syntax::ast::InputDecl<'a>::choices(self) -> core::option::Option<chartscript_syntax::ast::InputChoices<'a>>
-pub fn chartscript_syntax::ast::InputDecl<'a>::default(self) -> core::option::Option<chartscript_syntax::ast::Expr<'a>>
+pub fn chartscript_syntax::ast::InputDecl<'a>::default(self) -> core::option::Option<chartscript_syntax::ast::InputDefault<'a>>
 pub fn chartscript_syntax::ast::InputDecl<'a>::from(self) -> core::option::Option<chartscript_syntax::ast::InputFrom<'a>>
 pub fn chartscript_syntax::ast::InputDecl<'a>::label(self) -> core::option::Option<chartscript_syntax::ast::Text<'a>>
 pub fn chartscript_syntax::ast::InputDecl<'a>::name(self) -> core::option::Option<chartscript_syntax::SyntaxToken<'a>>
@@ -706,6 +707,26 @@ impl<'a> core::marker::Unpin for chartscript_syntax::ast::InputDecl<'a>
 impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::InputDecl<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::InputDecl<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::InputDecl<'a>
+pub struct chartscript_syntax::ast::InputDefault<'a>(_)
+impl<'a> chartscript_syntax::ast::InputDefault<'a>
+pub fn chartscript_syntax::ast::InputDefault<'a>::value(self) -> core::option::Option<chartscript_syntax::ast::Expr<'a>>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::InputDefault<'a>
+pub fn chartscript_syntax::ast::InputDefault<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::InputDefault<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::InputDefault<'a>
+pub fn chartscript_syntax::ast::InputDefault<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::InputDefault<'a>
+pub fn chartscript_syntax::ast::InputDefault<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::InputDefault<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::InputDefault<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::InputDefault<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::InputDefault<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::InputDefault<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::InputDefault<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::InputDefault<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::InputDefault<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::InputDefault<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::InputDefault<'a>
 pub struct chartscript_syntax::ast::InputFrom<'a>(_)
 impl<'a> chartscript_syntax::ast::InputFrom<'a>
 pub fn chartscript_syntax::ast::InputFrom<'a>::value(self) -> core::option::Option<chartscript_syntax::ast::Expr<'a>>
@@ -1204,7 +1225,7 @@ impl<'a> core::marker::Unpin for chartscript_syntax::ast::WhenTiming<'a>
 impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::WhenTiming<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::WhenTiming<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::WhenTiming<'a>
-pub trait chartscript_syntax::ast::AstNode<'a>: core::marker::Sized + core::marker::Copy + 'a
+pub trait chartscript_syntax::ast::AstNode<'a>: chartscript_syntax::ast::sealed::Sealed + core::marker::Sized + core::marker::Copy + 'a
 pub fn chartscript_syntax::ast::AstNode::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
 pub fn chartscript_syntax::ast::AstNode::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
 impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::Arg<'a>
@@ -1276,6 +1297,9 @@ pub fn chartscript_syntax::ast::InputChoices<'a>::syntax(self) -> chartscript_sy
 impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::InputDecl<'a>
 pub fn chartscript_syntax::ast::InputDecl<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
 pub fn chartscript_syntax::ast::InputDecl<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::InputDefault<'a>
+pub fn chartscript_syntax::ast::InputDefault<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::InputDefault<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
 impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::InputFrom<'a>
 pub fn chartscript_syntax::ast::InputFrom<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
 pub fn chartscript_syntax::ast::InputFrom<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
@@ -1531,6 +1555,7 @@ pub chartscript_syntax::SyntaxKind::IndicatorHeader
 pub chartscript_syntax::SyntaxKind::IndicatorKw
 pub chartscript_syntax::SyntaxKind::InputChoices
 pub chartscript_syntax::SyntaxKind::InputDecl
+pub chartscript_syntax::SyntaxKind::InputDefault
 pub chartscript_syntax::SyntaxKind::InputFrom
 pub chartscript_syntax::SyntaxKind::InputKw
 pub chartscript_syntax::SyntaxKind::InputStep
@@ -1967,6 +1992,7 @@ pub struct chartscript_syntax::SyntaxTree
 impl chartscript_syntax::SyntaxTree
 pub fn chartscript_syntax::SyntaxTree::dump(&self) -> impl core::fmt::Display + '_
 pub fn chartscript_syntax::SyntaxTree::errors(&self) -> &[chartscript_syntax::SyntaxError]
+pub const fn chartscript_syntax::SyntaxTree::more_errors(&self) -> usize
 pub fn chartscript_syntax::SyntaxTree::node(&self, chartscript_syntax::NodeId) -> core::option::Option<chartscript_syntax::SyntaxNode<'_>>
 pub const fn chartscript_syntax::SyntaxTree::node_limit(usize) -> usize
 pub fn chartscript_syntax::SyntaxTree::nodes(&self) -> &[chartscript_syntax::Node]
@@ -2043,6 +2069,7 @@ impl core::marker::Unpin for chartscript_syntax::VersionError
 impl core::marker::UnsafeUnpin for chartscript_syntax::VersionError
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::VersionError
 impl core::panic::unwind_safe::UnwindSafe for chartscript_syntax::VersionError
+pub const chartscript_syntax::MAX_ERRORS: usize
 pub const chartscript_syntax::MAX_NESTING: usize
 pub const chartscript_syntax::MAX_SCRIPT_BYTES: usize
 pub fn chartscript_syntax::lex(&str) -> core::result::Result<chartscript_syntax::Lexed, chartscript_syntax::SyntaxError>

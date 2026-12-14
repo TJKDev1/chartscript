@@ -31,8 +31,8 @@ pub struct Lexed {
     /// Every error but the version line's points at a token of its own: an `Error` token, an
     /// opening bracket, or the `"` of a text that's never closed.
     ///
-    /// They aren't yet limited to one per statement and 100 per script (GRAMMAR.md §7). The parser
-    /// does that, because it knows where statements end.
+    /// They aren't yet limited to one per statement and 100 per script (GRAMMAR.md §7). The
+    /// syntax tree does that, because it knows where statements end.
     pub errors: Vec<SyntaxError>,
     /// The language version the version line names, or `None` if the line is wrong or missing,
     /// or names a version this compiler doesn't support. Then an error says why.
@@ -147,7 +147,7 @@ impl<'a> Lexer<'a> {
 
     /// Reads tokens up to `end`. Each token takes at least one byte. If one ever doesn't, which
     /// would be a bug, the rest goes in one `Error` token, so the lexer can't loop forever
-    /// (ADR 0015, "Progress").
+    /// (ADR 0015, "Limits").
     fn lex_to_end(&mut self) {
         while self.pos < self.end {
             let before = self.pos;
@@ -665,7 +665,7 @@ mod tests {
         assert_eq!(starts, [15, 18], "the `(` before the `@`");
     }
 
-    // ADR 0015, "Progress": if reading ever stopped moving, the rest would be one `Error` token
+    // ADR 0015, "Limits": if reading ever stopped moving, the rest would be one `Error` token
     // with an error asking for a bug report, so the lexer can't loop forever.
     #[test]
     fn stopping_puts_the_rest_in_one_error_token() {
@@ -685,7 +685,7 @@ mod tests {
         assert_eq!(error.kind, SyntaxErrorKind::Internal, "an internal error");
     }
 
-    // ADR 0015, "Progress": the guard stops only a step that took no bytes.
+    // ADR 0015, "Limits": the guard stops only a step that took no bytes.
     #[test]
     fn reading_stops_only_without_progress() {
         let source = script("x");

@@ -2,7 +2,7 @@
 
 use super::expressions::{Arg, Expr, Text};
 use super::statements::{Block, Stmt};
-use super::{AstNode, child, children, nth_child, token, token_after, view_enum, views};
+use super::{child, children, token, token_after, token_before, view_enum, views};
 use crate::token::SyntaxKind;
 use crate::tree::{SyntaxNode, SyntaxToken};
 
@@ -30,6 +30,8 @@ views! {
     Param;
     /// `input length = 14 from 1 to 100 "Length"`: `input_decl` (GRAMMAR.md §4).
     InputDecl;
+    /// `= 14`, an input's default.
+    InputDefault;
     /// `from 1`, an input's lower bound.
     InputFrom;
     /// `to 100`, an input's upper bound.
@@ -220,10 +222,10 @@ impl<'a> ParamList<'a> {
 }
 
 impl<'a> Param<'a> {
-    /// The parameter's name.
+    /// The parameter's name, before the `:`.
     #[must_use]
     pub fn name(self) -> Option<SyntaxToken<'a>> {
-        token(self.0, SyntaxKind::Ident)
+        token_before(self.0, SyntaxKind::Colon, SyntaxKind::Ident)
     }
 
     /// The type after `:`, such as `number`, if it's written.
@@ -240,19 +242,19 @@ impl<'a> InputDecl<'a> {
         token(self.0, SyntaxKind::Ident)
     }
 
-    /// The default after `=`.
-    ///
-    /// The bounds, step and choices are nodes of their own, so the default and the label are the
-    /// input's only expressions.
+    /// `= …`, the default.
     #[must_use]
-    pub fn default(self) -> Option<Expr<'a>> {
-        nth_child(self.0, 0)
+    pub fn default(self) -> Option<InputDefault<'a>> {
+        child(self.0)
     }
 
     /// The label, the text after the default and the limits.
+    ///
+    /// The default, the bounds, the step and the choices are nodes of their own, so the label is
+    /// the input's only expression.
     #[must_use]
     pub fn label(self) -> Option<Text<'a>> {
-        nth_child::<Expr<'a>>(self.0, 1).and_then(|label| Text::cast(label.syntax()))
+        child(self.0)
     }
 
     /// `from …`, the lower bound.
@@ -276,6 +278,14 @@ impl<'a> InputDecl<'a> {
     /// `from […]`, the choices.
     #[must_use]
     pub fn choices(self) -> Option<InputChoices<'a>> {
+        child(self.0)
+    }
+}
+
+impl<'a> InputDefault<'a> {
+    /// The value after `=`.
+    #[must_use]
+    pub fn value(self) -> Option<Expr<'a>> {
         child(self.0)
     }
 }
@@ -324,29 +334,24 @@ impl<'a> GroupDecl<'a> {
     }
 }
 
-/// Tests build trees from the events a parser would write (`testing::tree`), so they cover the
-/// views before the parser exists.
 #[cfg(test)]
 mod tests {
     use alloc::vec::Vec;
 
     use super::{FnBody, Header, Item, Script};
     use crate::ast::{AstNode, Stmt};
-    use crate::testing::tree;
+    use crate::testing::{text, tree};
     use crate::tree::SyntaxTree;
 
     fn script(built: &SyntaxTree) -> Script<'_> {
         Script::cast(built.root()).expect("the root is a script")
     }
 
-    fn text<'a>(view: Option<impl AstNode<'a>>) -> Option<&'a str> {
-        view.map(|found| found.syntax().text())
-    }
-
     // GRAMMAR.md §3: a script is the version line, the header, the `use` lines and the items.
     #[test]
     fn a_script_and_its_parts() {
-        let source = "chartscript 1\nindicator \"RSI\" in pane\nuse \"lv\" 1.x as lv\nlet x = 1\n";
+        let source = "chartscript 1\nindicator \"RSI\" in pane\nuse \"lv\" 1.x as lv\n\
+                      let x = 1\n";
         let shape = "(VersionLine chartscript 1 ;) \
                      (IndicatorHeader indicator (Text \" RSI \") (Placement in pane)) ; \
                      (UseDecl use (Text \" lv \") 1.x as lv) ; \
@@ -464,19 +469,39 @@ mod tests {
         assert_eq!(block.statements().count(), 1, "one statement");
     }
 
+    // ADR 0015: a parameter with no name has none, not its type.
+    #[test]
+    fn a_parameter_without_a_name() {
+        let built = tree(
+            "fn f(: number) = 1",
+            "(FnDecl fn f (ParamList '(' (Param : number) ')') = (Literal 1))",
+        );
+        let Some(Item::Fn(function)) = script(&built).items().next() else {
+            panic!("a function");
+        };
+        let param = function.params().next().unwrap();
+        assert!(param.name().is_none(), "no name");
+        assert_eq!(param.type_name().unwrap().text(), "number", "the type");
+    }
+
     // GRAMMAR.md §4: `input_decl` with bounds and a step.
     #[test]
     fn an_input_with_bounds() {
         let built = tree(
             "input n = 14 from 1 to 99 step 2 \"N\"",
-            "(InputDecl input n = (Literal 14) (InputFrom from (Literal 1)) \
+            "(InputDecl input n (InputDefault = (Literal 14)) (InputFrom from (Literal 1)) \
              (InputTo to (Literal 99)) (InputStep step (Literal 2)) (Text \" N \"))",
         );
         let Some(Item::Input(input)) = script(&built).items().next() else {
             panic!("an input");
         };
         assert_eq!(input.name().unwrap().text(), "n", "the name");
-        assert_eq!(text(input.default()), Some("14"), "the default");
+        assert_eq!(text(input.default()), Some("= 14"), "the default");
+        assert_eq!(
+            text(input.default().unwrap().value()),
+            Some("14"),
+            "its value"
+        );
         assert_eq!(text(input.from().unwrap().value()), Some("1"), "from");
         assert_eq!(text(input.to().unwrap().value()), Some("99"), "to");
         assert_eq!(text(input.step().unwrap().value()), Some("2"), "step");
@@ -489,7 +514,8 @@ mod tests {
     fn an_input_with_choices_and_no_label() {
         let built = tree(
             "input s = 1 from [1, 2]",
-            "(InputDecl input s = (Literal 1) (InputChoices from [ (Literal 1) , (Literal 2) ]))",
+            "(InputDecl input s (InputDefault = (Literal 1)) \
+             (InputChoices from [ (Literal 1) , (Literal 2) ]))",
         );
         let Some(Item::Input(input)) = script(&built).items().next() else {
             panic!("an input");
@@ -506,7 +532,7 @@ mod tests {
     fn a_label_is_a_text() {
         let built = tree(
             "input s = 1 2",
-            "(InputDecl input s = (Literal 1) (Literal 2))",
+            "(InputDecl input s (InputDefault = (Literal 1)) (Literal 2))",
         );
         let Some(Item::Input(input)) = script(&built).items().next() else {
             panic!("an input");
@@ -514,12 +540,45 @@ mod tests {
         assert!(input.label().is_none(), "a number isn't a label");
     }
 
+    // ADR 0015: with the default missing, the label is still the label, never the default.
+    #[test]
+    fn an_input_without_a_default() {
+        let built = tree(
+            "input x = from 1 \"L\"",
+            "(InputDecl input x (InputDefault =) (InputFrom from (Literal 1)) (Text \" L \"))",
+        );
+        let Some(Item::Input(input)) = script(&built).items().next() else {
+            panic!("an input");
+        };
+        assert!(input.default().unwrap().value().is_none(), "no default");
+        assert_eq!(text(input.label()), Some("\"L\""), "the label");
+    }
+
+    // ADR 0015: a text default stays the default, and the label is missing.
+    #[test]
+    fn a_text_default_is_not_a_label() {
+        let built = tree(
+            "input t = \"a\"",
+            "(InputDecl input t (InputDefault = (Text \" a \")))",
+        );
+        let Some(Item::Input(input)) = script(&built).items().next() else {
+            panic!("an input");
+        };
+        assert_eq!(
+            text(input.default().unwrap().value()),
+            Some("\"a\""),
+            "the default"
+        );
+        assert!(input.label().is_none(), "no label");
+    }
+
     // GRAMMAR.md §4: `group_decl`.
     #[test]
     fn a_group_of_inputs() {
         let built = tree(
             "group \"G\" { input a = 1 \"A\" }",
-            "(GroupDecl group (Text \" G \") { (InputDecl input a = (Literal 1) (Text \" A \")) })",
+            "(GroupDecl group (Text \" G \") \
+             { (InputDecl input a (InputDefault = (Literal 1)) (Text \" A \")) })",
         );
         let Some(Item::Group(group)) = script(&built).items().next() else {
             panic!("a group");

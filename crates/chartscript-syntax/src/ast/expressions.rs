@@ -1,7 +1,7 @@
 //! Views of expressions (GRAMMAR.md §4, "Expressions").
 
 use super::{
-    AstNode, child, children, nth_child, own_tokens, sides, token, token_of, view_enum, views,
+    AstNode, child, children, nth_child, op_of, own_tokens, sides, token, view_enum, views,
 };
 use crate::token::SyntaxKind;
 use crate::tree::{Element, SyntaxNode, SyntaxToken};
@@ -145,11 +145,7 @@ impl BinaryStep<'_> {
     /// The operator, if the token is one.
     #[must_use]
     pub fn op(&self) -> Option<BinaryOp> {
-        let kind = self.operator.kind();
-        BINARY_OPS
-            .iter()
-            .find(|(op_kind, _)| *op_kind == kind)
-            .map(|(_, op)| *op)
+        op_of(&BINARY_OPS, self.operator.kind())
     }
 }
 
@@ -200,6 +196,12 @@ pub enum UnaryOp {
     Not,
 }
 
+/// Each unary operator and its token.
+const UNARY_OPS: [(SyntaxKind, UnaryOp); 2] = [
+    (SyntaxKind::Minus, UnaryOp::Negate),
+    (SyntaxKind::NotKw, UnaryOp::Not),
+];
+
 impl<'a> UnaryExpr<'a> {
     /// The operator's token.
     #[must_use]
@@ -210,14 +212,7 @@ impl<'a> UnaryExpr<'a> {
     /// The operator, if the token is one.
     #[must_use]
     pub fn op(self) -> Option<UnaryOp> {
-        let kind = self.operator()?.kind();
-        if kind == SyntaxKind::Minus {
-            Some(UnaryOp::Negate)
-        } else if kind == SyntaxKind::NotKw {
-            Some(UnaryOp::Not)
-        } else {
-            None
-        }
+        op_of(&UNARY_OPS, self.operator()?.kind())
     }
 
     /// The operand.
@@ -259,7 +254,8 @@ impl<'a> IfExprBranch<'a> {
     ///
     /// When `then` is missing, as in `if a b else c`, the parser reads on as if it were there
     /// (GRAMMAR.md §7, "Recovery"), so the condition is the first expression and the value the
-    /// second.
+    /// second. This is the one view that goes by order; the [module docs](super) say why it's
+    /// safe.
     #[must_use]
     pub fn condition(self) -> Option<Expr<'a>> {
         sides(self.0, &[SyntaxKind::ThenKw]).map_or_else(|| nth_child(self.0, 0), |(c, _)| c)
@@ -320,6 +316,8 @@ impl<'a> Arg<'a> {
     /// The name before `:`, for a named argument.
     #[must_use]
     pub fn name(self) -> Option<SyntaxToken<'a>> {
+        // Only a named argument has a `:`. A positional one's value is a node, so a bare `Ident`
+        // without a `:` can only be left over from a broken argument, and it isn't a name.
         token(self.0, SyntaxKind::Colon)?;
         token(self.0, SyntaxKind::Ident)
     }
@@ -388,7 +386,7 @@ impl<'a> Interpolation<'a> {
     /// The decimals, such as `:1`, if they're written.
     #[must_use]
     pub fn decimals(self) -> Option<SyntaxToken<'a>> {
-        token_of(self.0, &[SyntaxKind::InterpolationFormat])
+        token(self.0, SyntaxKind::InterpolationFormat)
     }
 }
 
@@ -396,19 +394,12 @@ impl<'a> Interpolation<'a> {
 mod tests {
     use alloc::vec::Vec;
 
-    use super::{BinaryOp, Expr, Suffix, TextPart, UnaryOp};
-    use crate::ast::{AstNode, Item, LetDecl, Script, Stmt};
-    use crate::testing::tree;
+    use super::{
+        BinaryExpr, BinaryOp, IfExpr, IsNaExpr, Literal, NameExpr, ParenExpr, PostfixExpr, Suffix,
+        Text, TextPart, UnaryExpr, UnaryOp,
+    };
+    use crate::testing::{text, tree, value_as};
     use crate::tree::{SyntaxToken, SyntaxTree};
-
-    /// The value of the script's first statement, `let v = …`.
-    fn value(built: &SyntaxTree) -> Expr<'_> {
-        let script = Script::cast(built.root()).unwrap();
-        let Some(Item::Stmt(Stmt::Let(decl))) = script.items().next() else {
-            panic!("a `let`");
-        };
-        LetDecl::value(decl).expect("a value")
-    }
 
     /// `let v = code`, with `shape` as the value's shape.
     fn let_tree(code: &str, shape: &str) -> SyntaxTree {
@@ -418,10 +409,6 @@ mod tests {
         )
     }
 
-    fn text<'a>(view: Option<impl AstNode<'a>>) -> Option<&'a str> {
-        view.map(|found| found.syntax().text())
-    }
-
     // GRAMMAR.md §4: a chain is flat, and its steps fold from the left (ADR 0015).
     #[test]
     fn a_chain_is_flat() {
@@ -429,9 +416,7 @@ mod tests {
             "a + b - c",
             "(BinaryExpr (NameExpr a) + (NameExpr b) - (NameExpr c))",
         );
-        let Expr::Binary(chain) = value(&built) else {
-            panic!("a chain");
-        };
+        let chain: BinaryExpr<'_> = value_as(&built);
         assert_eq!(text(chain.first()), Some("a"), "the first operand");
         let steps: Vec<_> = chain
             .steps()
@@ -471,43 +456,47 @@ mod tests {
                 &alloc::format!("a {operator} b"),
                 &alloc::format!("(BinaryExpr (NameExpr a) {operator} (NameExpr b))"),
             );
-            let Expr::Binary(chain) = value(&built) else {
-                panic!("a chain");
-            };
+            let chain: BinaryExpr<'_> = value_as(&built);
             let step = chain.steps().next().unwrap();
             assert_eq!(step.op(), Some(expected), "{operator}");
             assert_eq!(step.operator.text(), operator, "its token");
         }
     }
 
-    // GRAMMAR.md §7, "Messages": `x = a +` at the end of the script has no operand after `+`,
-    // and `&&` stands for `and` as an `Error` token.
+    // GRAMMAR.md §7, "Messages": `x = a +` at the end of the script has no operand after `+`.
     #[test]
-    fn broken_chains() {
+    fn a_chain_missing_its_last_operand() {
         let built = let_tree("a +", "(BinaryExpr (NameExpr a) +)");
-        let Expr::Binary(chain) = value(&built) else {
-            panic!("a chain");
-        };
+        let chain: BinaryExpr<'_> = value_as(&built);
         let steps: Vec<_> = chain.steps().collect();
         assert_eq!(steps.len(), 1, "one step");
         assert!(steps[0].operand.is_none(), "no operand");
-        let built_2 = let_tree("a && b", "(BinaryExpr (NameExpr a) && (NameExpr b))");
-        let Expr::Binary(chain_2) = value(&built_2) else {
-            panic!("a chain");
-        };
-        let step = chain_2.steps().next().unwrap();
+    }
+
+    // GRAMMAR.md §7, "Messages": `&&` stands for `and` as an `Error` token.
+    #[test]
+    fn a_chain_with_a_wrong_operator() {
+        let built = let_tree("a && b", "(BinaryExpr (NameExpr a) && (NameExpr b))");
+        let chain: BinaryExpr<'_> = value_as(&built);
+        let step = chain.steps().next().unwrap();
         assert_eq!(step.op(), None, "`&&` isn't an operator");
         assert_eq!(text(step.operand), Some("b"), "the operand is still read");
-        let built_3 = let_tree("+ b", "(BinaryExpr + (NameExpr b))");
-        let Expr::Binary(chain_3) = value(&built_3) else {
-            panic!("a chain");
-        };
-        assert!(chain_3.first().is_none(), "no first operand");
-        let built_4 = let_tree("a + + b", "(BinaryExpr (NameExpr a) + + (NameExpr b))");
-        let Expr::Binary(chain_4) = value(&built_4) else {
-            panic!("a chain");
-        };
-        let operands: Vec<_> = chain_4.steps().map(|later| text(later.operand)).collect();
+    }
+
+    // ADR 0015: a missing part is `None`.
+    #[test]
+    fn a_chain_missing_its_first_operand() {
+        let built = let_tree("+ b", "(BinaryExpr + (NameExpr b))");
+        let chain: BinaryExpr<'_> = value_as(&built);
+        assert!(chain.first().is_none(), "no first operand");
+    }
+
+    // ADR 0015: an operator with no operand after it, followed by another one.
+    #[test]
+    fn a_chain_with_two_operators_in_a_row() {
+        let built = let_tree("a + + b", "(BinaryExpr (NameExpr a) + + (NameExpr b))");
+        let chain: BinaryExpr<'_> = value_as(&built);
+        let operands: Vec<_> = chain.steps().map(|step| text(step.operand)).collect();
         assert_eq!(operands, [None, Some("b")], "the first `+` has none");
     }
 
@@ -519,34 +508,31 @@ mod tests {
                 &alloc::format!("{operator} a"),
                 &alloc::format!("(UnaryExpr {operator} (NameExpr a))"),
             );
-            let Expr::Unary(unary) = value(&built) else {
-                panic!("a unary operator");
-            };
+            let unary: UnaryExpr<'_> = value_as(&built);
             assert_eq!(unary.op(), Some(expected), "{operator}");
             assert_eq!(unary.operator().unwrap().text(), operator, "its token");
             assert_eq!(text(unary.operand()), Some("a"), "the operand");
         }
         let built = let_tree("! a", "(UnaryExpr ! (NameExpr a))");
-        let Expr::Unary(unary) = value(&built) else {
-            panic!("a unary operator");
-        };
+        let unary: UnaryExpr<'_> = value_as(&built);
         assert_eq!(unary.op(), None, "`!` isn't one");
     }
 
-    // GRAMMAR.md §4: `comparison` with `is na` and `is not na`.
+    // GRAMMAR.md §4: `comparison` with `is na`.
     #[test]
     fn is_na() {
         let built = let_tree("a is na", "(IsNaExpr (NameExpr a) is na)");
-        let Expr::IsNa(test) = value(&built) else {
-            panic!("an `is na`");
-        };
+        let test: IsNaExpr<'_> = value_as(&built);
         assert_eq!(text(test.operand()), Some("a"), "the operand");
         assert!(!test.is_negated(), "is na");
-        let built_2 = let_tree("a is not na", "(IsNaExpr (NameExpr a) is not na)");
-        let Expr::IsNa(test_2) = value(&built_2) else {
-            panic!("an `is not na`");
-        };
-        assert!(test_2.is_negated(), "is not na");
+    }
+
+    // GRAMMAR.md §4: `comparison` with `is not na`.
+    #[test]
+    fn is_not_na() {
+        let built = let_tree("a is not na", "(IsNaExpr (NameExpr a) is not na)");
+        let test: IsNaExpr<'_> = value_as(&built);
+        assert!(test.is_negated(), "is not na");
     }
 
     // GRAMMAR.md §4: `if` expressions, their else-if chain flat (ADR 0015).
@@ -558,9 +544,7 @@ mod tests {
              (IfExprBranch else if (NameExpr b) then (Literal 2)) \
              (ElseExprBranch else (Literal 3)))",
         );
-        let Expr::If(chain) = value(&built) else {
-            panic!("an `if`");
-        };
+        let chain: IfExpr<'_> = value_as(&built);
         let branches: Vec<_> = chain
             .branches()
             .map(|branch| (text(branch.condition()), text(branch.value())))
@@ -574,28 +558,39 @@ mod tests {
         assert_eq!(text(otherwise.value()), Some("3"), "the else value");
     }
 
-    // GRAMMAR.md §7, "Recovery": `if a b else c` reads as if `then` were there, and
-    // `if then b` has no condition.
+    // GRAMMAR.md §7, "Recovery": `if a b else c` reads as if `then` were there.
     #[test]
-    fn if_expressions_with_missing_parts() {
+    fn an_if_expression_without_then() {
         let built = let_tree(
             "if a b else c",
-            "(IfExpr (IfExprBranch if (NameExpr a) (NameExpr b)) (ElseExprBranch else (NameExpr c)))",
+            "(IfExpr (IfExprBranch if (NameExpr a) (NameExpr b)) \
+             (ElseExprBranch else (NameExpr c)))",
         );
-        let Expr::If(chain) = value(&built) else {
-            panic!("an `if`");
-        };
+        let chain: IfExpr<'_> = value_as(&built);
         let branch = chain.branches().next().unwrap();
         assert_eq!(text(branch.condition()), Some("a"), "the condition");
         assert_eq!(text(branch.value()), Some("b"), "the value");
-        let built_2 = let_tree("if then b", "(IfExpr (IfExprBranch if then (NameExpr b)))");
-        let Expr::If(chain_2) = value(&built_2) else {
-            panic!("an `if`");
-        };
-        let branch_2 = chain_2.branches().next().unwrap();
-        assert!(branch_2.condition().is_none(), "no condition");
-        assert_eq!(text(branch_2.value()), Some("b"), "the value");
-        assert!(chain_2.else_branch().is_none(), "no else");
+    }
+
+    // ADR 0015: with no `then` and one expression, that expression is the condition.
+    #[test]
+    fn an_if_expression_with_only_a_condition() {
+        let built = let_tree("if a", "(IfExpr (IfExprBranch if (NameExpr a)))");
+        let chain: IfExpr<'_> = value_as(&built);
+        let branch = chain.branches().next().unwrap();
+        assert_eq!(text(branch.condition()), Some("a"), "the condition");
+        assert!(branch.value().is_none(), "no value");
+    }
+
+    // ADR 0015: `if then b` has no condition.
+    #[test]
+    fn an_if_expression_without_a_condition() {
+        let built = let_tree("if then b", "(IfExpr (IfExprBranch if then (NameExpr b)))");
+        let chain: IfExpr<'_> = value_as(&built);
+        let branch = chain.branches().next().unwrap();
+        assert!(branch.condition().is_none(), "no condition");
+        assert_eq!(text(branch.value()), Some("b"), "the value");
+        assert!(chain.else_branch().is_none(), "no else");
     }
 
     // GRAMMAR.md §4: `postfix`, flat, and `args`.
@@ -607,9 +602,7 @@ mod tests {
              (CallSuffix '(' (Arg (NameExpr h)) , (Arg at : (Literal 1)) ')') \
              (IndexSuffix [ (Literal 2) ]))",
         );
-        let Expr::Postfix(postfix) = value(&built) else {
-            panic!("a postfix chain");
-        };
+        let postfix: PostfixExpr<'_> = value_as(&built);
         assert_eq!(text(postfix.base()), Some("p"), "the base");
         let suffixes: Vec<_> = postfix.suffixes().collect();
         assert_eq!(suffixes.len(), 3, "three suffixes");
@@ -635,24 +628,28 @@ mod tests {
         assert_eq!(text(index.index()), Some("2"), "the index");
     }
 
-    // GRAMMAR.md §4: `primary`.
+    // GRAMMAR.md §4: `primary`, an expression in brackets.
     #[test]
-    fn primaries() {
+    fn brackets() {
         let built = let_tree("(a)", "(ParenExpr '(' (NameExpr a) ')')");
-        let Expr::Paren(paren) = value(&built) else {
-            panic!("brackets");
-        };
+        let paren: ParenExpr<'_> = value_as(&built);
         assert_eq!(text(paren.expr()), Some("a"), "inside");
-        let built_2 = let_tree("a", "(NameExpr a)");
-        let Expr::Name(name) = value(&built_2) else {
-            panic!("a name");
-        };
+    }
+
+    // GRAMMAR.md §4: `primary`, a name.
+    #[test]
+    fn names() {
+        let built = let_tree("a", "(NameExpr a)");
+        let name: NameExpr<'_> = value_as(&built);
         assert_eq!(name.name().unwrap().text(), "a", "the name");
+    }
+
+    // GRAMMAR.md §4: `primary`, each kind of literal.
+    #[test]
+    fn literals() {
         for literal in ["14", "25%", "3R", "4h", "#7c5cff", "true", "false", "na"] {
             let literal_tree = let_tree(literal, &alloc::format!("(Literal {literal})"));
-            let Expr::Literal(found) = value(&literal_tree) else {
-                panic!("a literal");
-            };
+            let found: Literal<'_> = value_as(&literal_tree);
             assert_eq!(found.token().unwrap().text(), literal, "{literal}");
         }
     }
@@ -662,11 +659,10 @@ mod tests {
     fn texts() {
         let built = let_tree(
             "\"RSI {r:1} on {tf}\"",
-            "(Text \" _ (Interpolation { (NameExpr r) :1 }) _ (Interpolation { (NameExpr tf) }) \")",
+            "(Text \" _ (Interpolation { (NameExpr r) :1 }) _ \
+             (Interpolation { (NameExpr tf) }) \")",
         );
-        let Expr::Text(text_view) = value(&built) else {
-            panic!("a text");
-        };
+        let text_view: Text<'_> = value_as(&built);
         let parts: Vec<_> = text_view
             .parts()
             .map(|part| match part {

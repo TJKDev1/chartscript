@@ -32,8 +32,13 @@ pub struct SyntaxTree {
     /// Pre-order: a node comes before its descendants. The root, a [`SyntaxKind::Script`], is
     /// first and covers every token.
     nodes: Vec<Node>,
-    /// In the order of their spans' starts.
+    /// In the order of their spans' starts, at most one per statement and [`MAX_ERRORS`] in all,
+    /// past which only internal errors are kept.
+    ///
+    /// [`MAX_ERRORS`]: crate::MAX_ERRORS
     errors: Vec<SyntaxError>,
+    /// How many errors past [`MAX_ERRORS`](crate::MAX_ERRORS) were left out.
+    more_errors: usize,
     version: Option<LanguageVersion>,
 }
 
@@ -54,12 +59,6 @@ pub struct Node {
     pub subtree_end: u32,
 }
 
-/// The deepest a tree from the parser goes: 3 tree levels for each of [`MAX_NESTING`] levels of
-/// the language, plus the root and its top-level item (ADR 0015, "Limits").
-///
-/// [`MAX_NESTING`]: crate::MAX_NESTING
-pub(crate) const MAX_TREE_DEPTH: usize = crate::MAX_NESTING.saturating_mul(3).saturating_add(2);
-
 /// A node's index in [`SyntaxTree::nodes`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NodeId(u32);
@@ -79,7 +78,7 @@ impl NodeId {
 
 impl SyntaxTree {
     /// The most nodes a tree of `tokens` tokens may have: four per token plus 1,024, four for each
-    /// of the 256 levels of nesting (ADR 0015, "Nodes and errors").
+    /// of the 256 levels of nesting (ADR 0015, "Limits").
     ///
     /// The builder checks it as it goes and stops with an internal error rather than break it.
     #[must_use]
@@ -105,10 +104,20 @@ impl SyntaxTree {
         &self.nodes
     }
 
-    /// The errors the lexer and the parser found, in the order of their spans' starts.
+    /// The errors the lexer and the parser found, in the order of their spans' starts, as
+    /// GRAMMAR.md §7, "How many errors", limits them: the first in each statement, and the first
+    /// [`MAX_ERRORS`](crate::MAX_ERRORS) of those. An internal error, a bug in ChartScript, is
+    /// kept past them, so it's never hidden.
     #[must_use]
     pub fn errors(&self) -> &[SyntaxError] {
         &self.errors
+    }
+
+    /// How many errors past the first [`MAX_ERRORS`](crate::MAX_ERRORS) were left out: the 37 of
+    /// `and 37 more errors` (GRAMMAR.md §7).
+    #[must_use]
+    pub const fn more_errors(&self) -> usize {
+        self.more_errors
     }
 
     /// The language version the version line names, if it's right and supported.
@@ -145,9 +154,9 @@ impl SyntaxTree {
     }
 
     /// The tree in a form for tests and debugging: a line per node and token, indented by depth,
-    /// with byte ranges, then a line per error.
+    /// with byte ranges, then a line per error and a line for the errors left out.
     ///
-    /// Lines stop indenting further at the deepest a parsed tree goes, 770 levels, so even a tree
+    /// Lines stop indenting further at the deepest a parsed tree goes, 772 levels, so even a tree
     /// a parser bug made deeper dumps in space linear in its size.
     ///
     /// ```text
@@ -390,11 +399,12 @@ impl<'a> Iterator for Elements<'a> {
     type Item = Element<'a>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let child = (self.child < self.child_end)
-            .then(|| self.tree.node(NodeId(self.child)))
-            .flatten()
+        // The next child comes first if it starts at or before the next token. A child with no
+        // tokens starts at the token after it, so with `<=` it comes before that token.
+        let next_child = self
+            .next_child()
             .filter(|child| child.node.first_token <= self.token);
-        if let Some(node) = child {
+        if let Some(node) = next_child {
             // `max` keeps the walk moving even if a range were wrong.
             self.token = self.token.max(node.node.end_token);
             self.child = node.node.subtree_end.max(self.child.saturating_add(1));
@@ -406,6 +416,16 @@ impl<'a> Iterator for Elements<'a> {
         let token = self.tree.token(self.token)?;
         self.token = self.token.saturating_add(1);
         Some(Element::Token(token))
+    }
+}
+
+impl<'a> Elements<'a> {
+    /// The next child, if any is left.
+    fn next_child(&self) -> Option<SyntaxNode<'a>> {
+        if self.child >= self.child_end {
+            return None;
+        }
+        self.tree.node(NodeId(self.child))
     }
 }
 
@@ -449,9 +469,21 @@ impl fmt::Display for Dump<'_> {
             let message = error.message(&self.tree.source);
             writeln!(f, "error@{}..{}: {message}", span.start, span.end)?;
         }
+        if self.tree.more_errors > 0 {
+            writeln!(f, "and {} more errors", self.tree.more_errors)?;
+        }
         Ok(())
     }
 }
+
+/// The deepest a tree from the parser goes, in nodes from the root down: 3 for each of
+/// [`MAX_NESTING`] levels of the language, plus 4 for level 0 (ADR 0015, "Limits").
+///
+/// Level 0 can hold four nodes, as in `Script > InputDecl > InputFrom > PostfixExpr` and
+/// `Script > StrategyHeader > Arg > PostfixExpr`.
+///
+/// [`MAX_NESTING`]: crate::MAX_NESTING
+pub(crate) const MAX_TREE_DEPTH: usize = crate::MAX_NESTING.saturating_mul(3).saturating_add(4);
 
 /// Two spaces per level of `depth`, up to [`MAX_TREE_DEPTH`].
 fn indent(f: &mut fmt::Formatter<'_>, depth: usize) -> fmt::Result {
@@ -496,7 +528,8 @@ mod tests {
     }
 
     /// A script with every place a comment can be, and the events a parser would write for it.
-    const SOURCE: &str = "\u{feff}// top\nchartscript 1\n\n// about x\nlet x = a + b // sum\n\
+    const SOURCE: &str = "\u{feff}// top\nchartscript 1\n\n// about x\n\
+                          let x = a + b // sum\n\
                           if c {  // c\n  // own\n  y = 1 // one\n  // last\n}\n// end\n";
     const SHAPE: &str = "(VersionLine chartscript 1 ;) \
                          (LetDecl let x = (BinaryExpr (NameExpr a) + (NameExpr b))) ; \
@@ -608,7 +641,8 @@ mod tests {
         let source = "let x = f(\n  // the first\n  a)";
         let built = tree(
             source,
-            "(LetDecl let x = (PostfixExpr (NameExpr f) (CallSuffix '(' (Arg (NameExpr a)) ')')))",
+            "(LetDecl let x = \
+             (PostfixExpr (NameExpr f) (CallSuffix '(' (Arg (NameExpr a)) ')')))",
         );
         let owners = comment_owners(&built);
         assert_eq!(owners.len(), 1, "one comment");
@@ -741,12 +775,13 @@ mod tests {
     fn the_dump_lists_the_errors() {
         let built = tree("@", "@");
         let expected = "Script@0..1\n  Error@0..1 \"@\"\n\
-                        error@0..1: a script starts with the ChartScript version it's written for; add \
-                        `chartscript 1` as its first line\nerror@0..1: `@` can only appear in text and comments\n";
+                        error@0..1: a script starts with the ChartScript version it's written for; \
+                        add `chartscript 1` as its first line\n\
+                        error@0..1: `@` can only appear in text and comments\n";
         assert_eq!(built.dump().to_string(), expected, "the dump");
     }
 
-    // ADR 0015, "Nodes and errors": four nodes per token plus four per level of nesting.
+    // ADR 0015, "Limits": four nodes per token plus four per level of nesting.
     #[test]
     fn the_node_limit() {
         assert_eq!(SyntaxTree::node_limit(0), 1_024, "no tokens");
@@ -754,11 +789,11 @@ mod tests {
         assert_eq!(SyntaxTree::node_limit(usize::MAX), usize::MAX, "saturates");
     }
 
-    // ADR 0015, "Limits": a tree from the parser is at most 770 levels deep, and the dump indents
+    // ADR 0015, "Limits": a tree from the parser is at most 772 levels deep, and the dump indents
     // no further than that, so a deeper tree can't make it quadratic.
     #[test]
     fn the_dump_stops_indenting_at_the_deepest_parsed_tree() {
-        assert_eq!(MAX_TREE_DEPTH, 770, "3 × 256 + 2");
+        assert_eq!(MAX_TREE_DEPTH, 772, "3 × 256 + 4");
         let depth = MAX_TREE_DEPTH.saturating_add(5);
         let shape = alloc::format!("{}a{}", "(Block ".repeat(depth), ")".repeat(depth));
         let built = tree("a", &shape);
@@ -767,11 +802,11 @@ mod tests {
             .lines()
             .map(|line| line.len().saturating_sub(line.trim_start().len()))
             .max();
-        assert_eq!(widest, Some(1_540), "770 levels of two spaces");
+        assert_eq!(widest, Some(1_544), "772 levels of two spaces");
         let ident = dump.lines().find(|line| line.contains("Ident")).unwrap();
         assert_eq!(
             ident,
-            alloc::format!("{}Ident@0..1 \"a\"", " ".repeat(1_540)),
+            alloc::format!("{}Ident@0..1 \"a\"", " ".repeat(1_544)),
             "the token"
         );
     }

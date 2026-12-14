@@ -4,10 +4,11 @@ use alloc::borrow::ToOwned;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
+use crate::ast::{AstNode, Item, Script, Stmt};
 use crate::lexer::lex;
 use crate::parser::{Marker, Parser};
 use crate::token::{NODE_KINDS, SyntaxKind};
-use crate::tree::SyntaxTree;
+use crate::tree::{MAX_TREE_DEPTH, NodeId, Step, SyntaxTree};
 
 /// How many significant tokens the version line `chartscript 1` and its line end are:
 /// `chartscript`, `1` and `NL`.
@@ -101,42 +102,26 @@ pub(crate) fn owned_tokens(tokens: &[(SyntaxKind, &str)]) -> Vec<(SyntaxKind, St
         .collect()
 }
 
-/// The tree of `source` built from `shape`, which spells out the events a parser would write.
+/// The tree of `source` built from `shape`, which spells out the events a parser would write, so
+/// tests cover the tree and the views before the parser exists.
 ///
-/// `(Kind` opens a node and `)` completes the innermost one; `(Kind)` is a node with no tokens. Any other word takes the next token,
-/// which must have that text: `;` stands for a `Newline`, `_` for any token, `<)>` for an empty
-/// `)` the lexer added, and `'('` and `')'` for brackets. `)`s may follow a word directly, as in
-/// `(NameExpr a)`.
+/// `(Kind` opens a node and `)` completes the innermost one; `(Kind)` is a node with no tokens.
+/// Any other word takes the next token, which must have that text: `;` stands for a `Newline`,
+/// `_` for any token, `<)>` for an empty `)` the lexer added, and `'('` and `')'` for brackets.
+/// `)`s may follow a word directly, as in `(NameExpr a)`.
 pub(crate) fn tree(source: &str, shape: &str) -> SyntaxTree {
     let mut parser = Parser::new(source, lex(source).expect("test scripts are small"));
     let mut open: Vec<(Marker, SyntaxKind)> = Vec::new();
     for word in shape.split_whitespace() {
-        if let Some(opened) = word
-            .strip_prefix('(')
-            .filter(|name| !name.starts_with('\''))
-        {
-            // `(Error)` opens a node and closes it at once.
-            let name = opened.trim_end_matches(')');
+        let Word {
+            opens,
+            text,
+            closes,
+        } = split_word(word);
+        if let Some(name) = opens {
             let kind = node_kind(name).unwrap_or_else(|| panic!("{name} is a node kind"));
             open.push((parser.start().expect("tests don't get stuck"), kind));
-            close(
-                &mut parser,
-                &mut open,
-                opened.len().saturating_sub(name.len()),
-            );
-            continue;
         }
-        // A quoted bracket is three characters, and `)`s after it close nodes.
-        let quoted = ["'('", "')'"]
-            .into_iter()
-            .find(|bracket| word.starts_with(bracket));
-        let (text, rest) = if let Some(bracket) = quoted {
-            (bracket.get(1..2).unwrap(), word.get(3..).unwrap())
-        } else {
-            let bare = word.trim_end_matches(')');
-            (bare, word.get(bare.len()..).unwrap())
-        };
-        let closes = rest.len();
         if !text.is_empty() {
             take(&mut parser, source, text);
         }
@@ -144,6 +129,45 @@ pub(crate) fn tree(source: &str, shape: &str) -> SyntaxTree {
     }
     assert!(open.is_empty(), "every node in {shape:?} is closed");
     parser.finish()
+}
+
+/// A word of a shape: the kind of node it opens, the text of the token it takes, and how many
+/// nodes it closes after that.
+struct Word<'a> {
+    opens: Option<&'a str>,
+    text: &'a str,
+    closes: usize,
+}
+
+/// Splits a word of a shape into its parts.
+fn split_word(word: &str) -> Word<'_> {
+    if let Some(opened) = word
+        .strip_prefix('(')
+        .filter(|name| !name.starts_with('\''))
+    {
+        // A word like `(Kind)` or `(Kind))` also closes nodes.
+        let name = opened.trim_end_matches(')');
+        return Word {
+            opens: Some(name),
+            text: "",
+            closes: opened.len().saturating_sub(name.len()),
+        };
+    }
+    // A quoted bracket is three characters, and `)`s after it close nodes.
+    let quoted = ["'('", "')'"]
+        .into_iter()
+        .find(|bracket| word.starts_with(bracket));
+    let (text, rest) = if let Some(bracket) = quoted {
+        (bracket.get(1..2).unwrap(), word.get(3..).unwrap())
+    } else {
+        let bare = word.trim_end_matches(')');
+        (bare, word.get(bare.len()..).unwrap())
+    };
+    Word {
+        opens: None,
+        text,
+        closes: rest.len(),
+    }
 }
 
 /// Completes the `count` innermost open nodes.
@@ -182,10 +206,41 @@ fn node_kind(name: &str) -> Option<SyntaxKind> {
         .find(|kind| alloc::format!("{kind:?}") == name)
 }
 
-/// Checks what every tree promises, whatever events built it (ADR 0015): one root over every
-/// token, nodes in pre-order whose ranges nest, at most [`SyntaxTree::node_limit`] nodes, errors
-/// in source order, and printing gives the source back.
+/// Checks what a tree promises (ADR 0015): [`check_tree_of_any_depth`]'s checks, and at most
+/// [`MAX_TREE_DEPTH`] levels of nodes, the most the parser makes.
 pub(crate) fn check_tree(tree: &SyntaxTree) {
+    check_tree_of_any_depth(tree);
+    assert!(
+        depth(tree) <= MAX_TREE_DEPTH,
+        "at most {MAX_TREE_DEPTH} levels in {:?}",
+        tree.source()
+    );
+}
+
+/// The most nodes on a path from the root down, the root included.
+pub(crate) fn depth(tree: &SyntaxTree) -> usize {
+    let mut depth: usize = 0;
+    let mut deepest: usize = 0;
+    tree.root()
+        .walk(|step| {
+            match step {
+                Step::Enter(_) => {
+                    depth = depth.saturating_add(1);
+                    deepest = deepest.max(depth);
+                }
+                Step::Leave => depth = depth.saturating_sub(1),
+                Step::Token(_) => {}
+            }
+            Ok::<(), ()>(())
+        })
+        .unwrap();
+    deepest
+}
+
+/// Checks what every tree promises, whatever events built it, however deep (ADR 0015): one root
+/// over every token, nodes in pre-order whose ranges nest, at most [`SyntaxTree::node_limit`]
+/// nodes, errors in source order, and printing gives the source back.
+pub(crate) fn check_tree_of_any_depth(tree: &SyntaxTree) {
     let source = tree.source();
     let nodes = tree.nodes();
     let tokens = u32::try_from(tree.tokens().len()).unwrap();
@@ -205,7 +260,7 @@ pub(crate) fn check_tree(tree: &SyntaxTree) {
     let mut printed = String::new();
     tree.root()
         .walk(|step| {
-            if let crate::tree::Step::Token(token) = step {
+            if let Step::Token(token) = step {
                 printed.push_str(token.text());
             }
             Ok::<(), ()>(())
@@ -243,7 +298,7 @@ fn check_nodes(tree: &SyntaxTree) {
             id < node.subtree_end && node.subtree_end <= count,
             "{node:?} has a range of nodes"
         );
-        let parent = tree.node(crate::tree::NodeId::for_tests(id)).unwrap();
+        let parent = tree.node(NodeId::for_tests(id)).unwrap();
         let mut end = node.first_token;
         for child in parent.children() {
             let child_node = nodes[usize::try_from(child.id().get()).unwrap()];
@@ -258,6 +313,38 @@ fn check_nodes(tree: &SyntaxTree) {
             end = child_node.end_token;
         }
     }
+}
+
+/// The text of the node under `view`, if there is one.
+pub(crate) fn text<'a>(view: Option<impl AstNode<'a>>) -> Option<&'a str> {
+    view.map(|found| found.syntax().text())
+}
+
+/// The kinds of the root's children and their texts.
+pub(crate) fn children(tree: &SyntaxTree) -> Vec<(SyntaxKind, &str)> {
+    tree.root()
+        .children()
+        .map(|child| (child.kind(), child.text()))
+        .collect()
+}
+
+/// The spans of the tree's internal errors.
+pub(crate) fn internal_errors(tree: &SyntaxTree) -> Vec<crate::span::Span> {
+    tree.errors()
+        .iter()
+        .filter(|error| error.kind == crate::errors::SyntaxErrorKind::Internal)
+        .map(|error| error.span)
+        .collect()
+}
+
+/// The value of the script's first item, which is a `let`, as a `T`.
+pub(crate) fn value_as<'a, T: AstNode<'a>>(built: &'a SyntaxTree) -> T {
+    let script = Script::cast(built.root()).expect("the root is a script");
+    let Some(Item::Stmt(Stmt::Let(decl))) = script.items().next() else {
+        panic!("a `let` comes first");
+    };
+    let value = decl.value().expect("a value");
+    T::cast(value.syntax()).unwrap_or_else(|| panic!("{value:?} isn't the view asked for"))
 }
 
 /// A small xorshift generator, so every run checks the same cases.

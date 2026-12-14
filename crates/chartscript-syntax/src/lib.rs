@@ -71,3 +71,8 @@ pub const MAX_SCRIPT_BYTES: usize = 1_048_576;
 /// Levels count the language's brackets, `if`s, operator chains, `-` and `not`, not tree nodes. The
 /// parser costs at most 3 tree levels per level, so later passes may recurse over the tree.
 pub const MAX_NESTING: usize = 256;
+
+/// The most errors a script reports: 100 (GRAMMAR.md §7, "How many errors"). A
+/// [`SyntaxTree`] keeps at most this many and counts the rest in
+/// [`more_errors`](SyntaxTree::more_errors).
+pub const MAX_ERRORS: usize = 100;
