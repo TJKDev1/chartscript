@@ -28,13 +28,14 @@ IDENT                 a token from §2, in capitals
 ## 2. Tokens
 
 Source is UTF-8. Names, keywords and numbers are ASCII; text and comments may hold any character.
+A byte order mark (U+FEFF) at the very start is skipped.
 
 ### Spaces, comments and line ends
 
 - Spaces and tabs separate tokens and are otherwise ignored.
 - `//` starts a comment that runs to the end of the line.
 - A line end is LF or CRLF. A run of line ends, including blank and comment-only lines between
-  them, is one `NL` token.
+  them, is one `NL` token. A CR on its own is an error (§7).
 
 The lexer drops an `NL`:
 
@@ -67,6 +68,10 @@ if then else when on for in and or not is mod na true false
 These words have a meaning only where the grammar names them, and are ordinary names elsewhere:
 `chartscript` `chart` `pane` `tick` `close` `every` `bar` `from` `to` `step`.
 
+After `.`, the lexer reads any word as an `IDENT`, keywords included. So a function that a library
+exports stays callable as `lv.select(…)` from a script whose language version made `select` a
+keyword.
+
 ### Numbers and unit literals
 
 ```
@@ -89,7 +94,7 @@ decides by what it read:
 | `%` | `PERCENT` |
 | `R` | `RISK` |
 | `m` `h` `d` `w` `mo`, after a number with no `.` or exponent | `TIMEFRAME` |
-| anything else | An error. `1.5h` gets "timeframes are whole numbers: write 90m", and `5mod` gets "put a space before `mod`" |
+| anything else | An error. `1.5h` gets "timeframes are whole numbers; write `90m`", and `5mod` gets "put a space before `mod`" |
 
 `10_000` is ten thousand. A `_` must sit between two digits: `1__0` and `1_` are errors, and `_1` is a
 name. A `%` that doesn't follow a number is an error that suggests `mod`.
@@ -107,11 +112,13 @@ The lexer reads a `VERSION` when the previous token is `version`, and a `VERSION
 previous two are `use` and a `TEXT`. Anywhere else, `1.10` is the number 1.1.
 
 ```
-LANGUAGE = "1"…"9" digit*
+LANGUAGE_VERSION = "1"…"9" digit*
 ```
 
-`LANGUAGE` is the language version on the script's first line (§3). The lexer reads one only after
-the `chartscript` that starts the script. `0`, `01`, `1_0` and `1.0` in that place are errors
+`LANGUAGE_VERSION` is the version of the language on the script's first line (§3), not a library's
+`VERSION`. The lexer reads one only after `chartscript` as the script's first word. Anything else
+there, up to a comment or the line end, is an error: `0`, `01`, `1_0`, `2.0` and `1 indicator` all
+are. LANGUAGE.md §2 gives the errors for a version line that's wrong or missing
 ([ADR 0016](adr/0016-language-version-line.md)).
 
 ### Text
@@ -149,7 +156,7 @@ Six digits are red, green and blue; eight add opacity. Theme roles such as `up` 
 
 ```
 script         = version_line ( run_script | library_script )
-version_line   = "chartscript" LANGUAGE NL      // the same in every language version
+version_line   = "chartscript" LANGUAGE_VERSION NL     // the same in every language version
 
 run_script     = run_header uses ( NL top_item )* NL? EOF
 run_header     = "indicator" TEXT placement?
@@ -360,17 +367,35 @@ alert("RSI {r:1} on {tf}")
 
 ## 7. Limits and errors
 
-These hold in every script, and the parser enforces them
-([ADR 0015](adr/0015-hand-written-parser.md)):
+These hold in every script and every language version, and the parser enforces them
+([ADR 0015](adr/0015-hand-written-parser.md)).
+
+### Limits
 
 - **Size.** A script is at most 1,048,576 bytes (1 MiB).
-- **Nesting.** The syntax tree is at most 256 levels deep. Brackets, blocks, `if` expressions,
-  operators and calls each add a level, and so does each operator in a chain such as `a + b + c`.
-  So a sum of about 250 terms hits the limit too. A deeper script is an error that suggests
-  moving part of it into a `let`.
+- **Nesting.** A script nests at most 256 levels. The top level of the script is level 0, and each
+  of these adds one level to what is inside it:
+  - a pair of brackets: `( )`, `[ ]` or `{ }`, which includes a call's arguments, an index, a block
+    and a `{…}` in text;
+  - an `if`, statement or expression, together with all its `else if` branches;
+  - a chain of operators of the same precedence (§4), such as `a + b - c` or `a and b and c`,
+    however long it is, and a comparison;
+  - each `-` or `not` in front of a value.
+
+  `.` and the name after it add nothing. So `f(a + b * c)` reaches level 3: the call's brackets,
+  the `+` chain, then the `*` chain. A 1,000-term sum is one level, and so is an `if` with 1,000
+  `else if` branches. A script that goes past 256 levels is an error at the first token that does.
+
+### Positions
+
+Errors give a line and a column, both counted from 1. A line ends at LF or CRLF. A CR on its own
+is an error and doesn't end the line. Columns count Unicode scalar values, so a tab, an `é` and an
+emoji are one column each.
+
+### Recovery
 
 After a syntax error the parser recovers and reads on, so one pass reports errors in several
-statements. It reports at most one error per statement. To recover, it applies these rules:
+statements. To recover, it applies these rules:
 
 1. A broken statement ends at the next `NL` at its own depth, or at the `}` that closes its block.
 2. A broken argument or index ends at the next `,` or at the bracket that closes it.
@@ -378,10 +403,36 @@ statements. It reports at most one error per statement. To recover, it applies t
    follow it.
 4. A `{` with no `}` runs to the end of the script, and the error points at the `{`.
 
-The lexer helps rule 1. It ends an open `(` or `[` before a `}`, and before a line that starts with
-`let`, `state`, `input`, `group`, `fn`, `export`, `use`, `when`, `for` or `return`. None of these can
-appear inside brackets in a valid script, so valid scripts are unaffected. A missing `)` then ends
-its own statement instead of swallowing the rest of the file.
+Before the parser reads, the lexer closes brackets left open, so that a missing `)` ends its own
+statement instead of swallowing the rest of the file:
+
+- An open `(` or `[` is closed before a `}` that closes a `{` outside it, and before a line whose
+  first token is `let`, `state`, `input`, `group`, `fn`, `export`, `use`, `when`, `for` or
+  `return`. None of these can appear inside brackets in a valid script, so valid scripts are
+  unaffected.
+- A `{…}` in text isn't a bracket here. Its closing `}` doesn't close anything else, and a `(` or
+  `[` opened inside it is closed at the end of the `{…}`.
+- To close a bracket, the lexer adds the matching closing bracket, holding no text, right after the
+  last token before the place where it closes. The parser reads it like one the script wrote, and
+  the error points at the opening bracket.
+- Brackets are closed before §2's rules for line ends apply, so the line end before such a `let` is
+  outside the brackets and ends the statement.
+
+### How many errors
+
+- **One per statement.** A statement reports at most one syntax error, whether it comes from the
+  lexer, such as `1.5h`, or from the parser. Later ones in the same statement are dropped, because
+  they usually follow from the first. A statement inside a block is a statement of its own, so each
+  statement in a block can report one. The header, the version line and each `use` count as
+  statements.
+- **100 per script.** A script reports at most 100 errors, syntax and type errors together, in the
+  order they appear in the script. If there are more, a last line says how many: `and 37 more
+  errors`.
+- **No knock-on errors.** The type checker skips the smallest statement that holds a syntax error
+  and checks the rest. A name such a statement declares is still declared, and its uses give no
+  errors of their own.
+
+### Messages
 
 The messages for the common syntax errors, which tests check in full:
 
@@ -389,15 +440,19 @@ The messages for the common syntax errors, which tests check in full:
 |---|---|
 | `plot(r, "RSI"`, then a line starting with `let` | this `(` is never closed; add `)` after `"RSI"` |
 | `x = 2)` | this `)` has no `(` to close; remove it |
-| `let t = if a b else c` | an `if` expression needs `then`: write `if a then b else c` |
-| `let t = if a then b` | an `if` expression needs `else`, so it has a value on every bar: write `if a then b else c` |
+| `let t = if a b else c` | an `if` expression needs `then`; add `then` after `a` |
+| `let t = if a then b` | an `if` expression needs `else`, so it has a value on every bar; add `else` and a value, such as `else na` |
 | `if a = b {` | `=` assigns a value; write `==` to compare |
 | `let in = 3` | `in` is a keyword, so it can't be a name; pick another name |
 | `a < b < c` | comparisons don't chain; write `a < b and b < c` |
 | `x % 2` | `%` only makes fractions such as `25%`; write `x mod 2` for the remainder |
-| `1.5h` | timeframes are whole numbers: write `90m` |
+| `1.5h` | timeframes are whole numbers; write `90m` |
 | `5mod 2` | put a space before `mod` |
 | `x = a +` at the end of the script | expected a value after `+`, found the end of the script |
+| A CR on its own | a line ends with LF or CRLF, not CR alone; save the script with other line ends |
 | 300 nested `(` | this nests more than 256 levels deep; move part of it into a `let` |
+| 300 nested blocks | this nests more than 256 levels deep; move part of it into a function |
 | A 2 MB script | this script is 2000000 bytes, and a script can be at most 1048576 (1 MiB) |
 | A parser bug | the parser stopped here because of a bug in ChartScript; please report it with this script |
+
+LANGUAGE.md §2 gives the messages for the version line.

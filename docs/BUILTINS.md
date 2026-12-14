@@ -23,7 +23,7 @@ compare the two. Where TradingView's behaviour is unclear or awkward, such as `n
 series, the rule below is ChartScript's own.
 
 This page describes the newest language version. A built-in added after version 1 says which version
-added it, and one that a later version removed says which version removed it
+added it, and one that a later version removed stays listed and says which version removed it
 ([ADR 0016](adr/0016-language-version-line.md)).
 
 ## 2. Rules for every built-in

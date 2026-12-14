@@ -98,9 +98,11 @@ without locale, in the shortest exact form (LANGUAGE.md §4).
 
 Once version 1 is released (#50), it and every later version never change
 ([ADR 0016](adr/0016-language-version-line.md)). A change, even one that only adds a built-in, goes
-into the next version: give it a `since` version or a `Change` variant in the code, add it to the
-version table in LANGUAGE.md §2, and test it under the new version and the one before it. A fix that makes the compiler do
-what the docs already say applies to every version.
+into the next version: give it a `since` version or a `Change` variant in the code
+([ADR 0016, "In the compiler"](adr/0016-language-version-line.md#in-the-compiler)), add it to the
+version table in LANGUAGE.md §2, and test it under the new version and the one before it. An engine
+change that alters a built-in's values is a change too. A fix that makes the compiler do what the
+docs already say applies to every version.
 
 Code that does something the docs don't describe is a bug, even when the behaviour is useful.
 
@@ -108,8 +110,8 @@ Code that does something the docs don't describe is a bug, even when the behavio
 
 - Every rule in the docs has a test for a script that follows it and one that breaks it, with a
   comment citing the section (`// LANGUAGE.md §9`).
-- Every `chartscript` code block in the docs compiles in a test. A block that starts with the version
-  line is a whole script, and any other block is a fragment of one.
+- Every `chartscript` code block in the docs compiles in a test. A block that starts with the
+  version line is a whole script, and any other block is a fragment of one.
 - Every error the user can see has a line, a column and, where one is likely, the fix, in the
   style of LANGUAGE.md §12. It uses the language's words, never Rust's or the compiler's. A test
   checks its full text and span.
