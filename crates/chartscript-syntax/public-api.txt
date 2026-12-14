@@ -1426,6 +1426,7 @@ impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::Element<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::Element<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::Element<'a>
 #[non_exhaustive] pub enum chartscript_syntax::Expected
+pub chartscript_syntax::Expected::EveryTiming
 pub chartscript_syntax::Expected::FnBody
 pub chartscript_syntax::Expected::Label
 pub chartscript_syntax::Expected::LibraryVersion
@@ -1493,6 +1494,7 @@ pub chartscript_syntax::SyntaxErrorKind::BadColor
 pub chartscript_syntax::SyntaxErrorKind::BadLibraryVersion
 pub chartscript_syntax::SyntaxErrorKind::BadUnicodeEscape
 pub chartscript_syntax::SyntaxErrorKind::BadVersionRange
+pub chartscript_syntax::SyntaxErrorKind::BraceOnNextLine
 pub chartscript_syntax::SyntaxErrorKind::BracketNotClosed
 pub chartscript_syntax::SyntaxErrorKind::BracketNotClosed::after: chartscript_syntax::Span
 pub chartscript_syntax::SyntaxErrorKind::BracketNotClosed::bracket: chartscript_syntax::Bracket
@@ -1523,6 +1525,7 @@ pub chartscript_syntax::SyntaxErrorKind::MissingHeader
 pub chartscript_syntax::SyntaxErrorKind::MissingThen
 pub chartscript_syntax::SyntaxErrorKind::MissingThen::after: chartscript_syntax::Span
 pub chartscript_syntax::SyntaxErrorKind::NameStartsWithUnderscore
+pub chartscript_syntax::SyntaxErrorKind::NamedArgumentWithEquals
 pub chartscript_syntax::SyntaxErrorKind::NestedTooDeep
 pub chartscript_syntax::SyntaxErrorKind::NestedTooDeep::nesting: chartscript_syntax::Nesting
 pub chartscript_syntax::SyntaxErrorKind::NotAFunctionInLibrary
@@ -1549,6 +1552,8 @@ pub chartscript_syntax::SyntaxErrorKind::UnknownUnit
 pub chartscript_syntax::SyntaxErrorKind::UnknownUnit::unit: alloc::string::String
 pub chartscript_syntax::SyntaxErrorKind::ValueAsStatement
 pub chartscript_syntax::SyntaxErrorKind::Version(chartscript_syntax::VersionErrorKind)
+pub chartscript_syntax::SyntaxErrorKind::WordForKeyword
+pub chartscript_syntax::SyntaxErrorKind::WordForKeyword::keyword: &'static str
 impl core::clone::Clone for chartscript_syntax::SyntaxErrorKind
 pub fn chartscript_syntax::SyntaxErrorKind::clone(&self) -> Self
 impl core::cmp::Eq for chartscript_syntax::SyntaxErrorKind

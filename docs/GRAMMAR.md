@@ -444,6 +444,10 @@ statements. To recover, it applies these rules:
 3. A missing token is reported, and the parser goes on as if it were there when the next token could
    follow it.
 4. A `{` with no `}` runs to the end of the script, and the error points at the `{`.
+5. A block's `{` at the start of the line after its statement is reported, and the block read as
+   if the `{` ended the line before. When a statement that needs a block ends its line with no
+   `{`, the lines after it that are indented deeper are read as its block, and a `}` with no `{`
+   right after them ends it, so the mistake gives one error.
 
 Before the parser reads, the lexer closes brackets left open, so that a missing `)` ends its own
 statement instead of swallowing the rest of the file:
@@ -520,6 +524,12 @@ The messages for the common syntax errors, which tests check in full:
 | `a is na == b` | comparisons don't chain; write `a is na and a == b` |
 | `x[1] = 2` | only a name can be assigned with `=`, as in `peak = high` |
 | `close`, a statement | a value on its own does nothing; assign it with `=`, or pass it to a function such as `plot` |
+| `plot(r, title = "RSI")` | a named argument is written `name: value`, as in `title: "RSI"` |
+| `float x = 1.0`, and so for any word before a name and `=` | write `let` instead of `float`; a name takes its type from its value |
+| `var x = 1` | write `state` instead of `var` |
+| `elif a {` | write `else if` instead of `elif` |
+| `function f(a)`, and so for `def` and `func` | write `fn` instead of `function` |
+| `if a`, then `{` on the next line | put `{` at the end of the line before |
 | `input` in a block, and so for `group`, `fn` and `export` | `input` only goes at the top level of a script, outside every block |
 | `use` after another item, or in a block | a `use` goes right after the header, before the rest of the script |
 | No header after the version line | after the version line comes the header: `indicator "…"`, `strategy "…"` or `library "…" version 1.0` |
@@ -533,8 +543,8 @@ The messages for the common syntax errors, which tests check in full:
 | A 2 MB script | this script is 2000000 bytes, and a script can be at most 1048576 (1 MiB) |
 | A parser bug | the parser stopped here because of a bug in ChartScript; please report it with this script |
 
-Anything else the grammar needs and doesn't find gets an error in the form of `let = 1`'s:
-`expected`, what goes there, the token before it and what's there instead. The token before is left
-out where a statement goes, and a text shows whole, as `"RSI"`.
+Anything else the grammar needs and doesn't find gets an error like `let = 1`'s: `expected`, what
+goes there, the token before it and what's there instead. The token before is left out where a
+statement goes, and a text shows whole, as `"RSI"`.
 
 LANGUAGE.md §2 gives the messages for the version line.

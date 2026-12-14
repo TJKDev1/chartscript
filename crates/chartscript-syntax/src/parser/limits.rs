@@ -198,6 +198,8 @@ mod tests {
         );
     }
 
+    // GRAMMAR.md §7, "Limits": the top level of the script is level 0, and there's none below it,
+    // so leaving one more level than was entered keeps the count at 0.
     #[test]
     fn leaving_the_top_level_stays_there() {
         let mut depth = Depth::default();
@@ -219,7 +221,7 @@ mod tests {
     }
 
     // GRAMMAR.md §7, "Limits": a chain is a level around its first operand, read before the
-    // operator, so the depth counts it for the deepest token read since the region began.
+    // operator, so the depth adds a level to everything read since the region began.
     #[test]
     fn wrapping_counts_a_level_for_what_was_read() {
         let mut depth = Depth::default();

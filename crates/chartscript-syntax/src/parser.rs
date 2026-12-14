@@ -20,7 +20,8 @@
 //! such as a bracket or an `if`, is read inside [`nested`](Parser::nested), which counts it. A
 //! chain's level holds its first operand too, which the parser read before it knew, so
 //! [`wrap`](Parser::wrap) counts the level for that operand before `nested` counts it for the
-//! rest: the deepest token read since [`begin_region`](Parser::begin_region) gets a level deeper.
+//! rest: it adds a level to everything read of the operand since
+//! [`begin_region`](Parser::begin_region).
 //!
 //! The parser sees only the tokens that aren't trivia. [`finish`](Parser::finish) hands its events
 //! to the [`builder`](crate::tree::builder), which puts the trivia back and keeps the errors
@@ -57,7 +58,7 @@ use alloc::vec::Vec;
 use limits::{Depth, Peak};
 pub(crate) use limits::{Progress, Stuck};
 
-use crate::errors::{Nesting, SyntaxError};
+use crate::errors::{Expected, Nesting, SyntaxError, SyntaxErrorKind};
 use crate::lexer::{Lexed, lex};
 use crate::span::{Span, span_or_end, to_u32, to_usize};
 use crate::token::{SyntaxKind, Token};
@@ -204,6 +205,53 @@ impl<'a> Parser<'a> {
         Ok(self.nth(0)? == Some(kind))
     }
 
+    /// Whether the next token is the word `word`, one with a meaning only where the grammar names
+    /// it, such as `from` or `chart` (GRAMMAR.md §2).
+    ///
+    /// # Errors
+    ///
+    /// [`Stuck`], as for [`nth_token`](Self::nth_token).
+    pub(crate) fn at_word(&mut self, word: &str) -> Result<bool, Stuck> {
+        let token = self.nth_token(0)?;
+        Ok(token.is_some_and(|found| found.kind == SyntaxKind::Ident && self.text(found) == word))
+    }
+
+    /// Whether the next token can start a value.
+    ///
+    /// # Errors
+    ///
+    /// [`Stuck`], as for [`nth_token`](Self::nth_token).
+    pub(crate) fn at_value(&mut self) -> Result<bool, Stuck> {
+        Ok(self.nth(0)?.is_some_and(starts_value))
+    }
+
+    /// Takes the next token if it's a `kind`, and says whether it was.
+    ///
+    /// # Errors
+    ///
+    /// [`Stuck`], as for [`nth_token`](Self::nth_token).
+    pub(crate) fn eat(&mut self, kind: SyntaxKind) -> Result<bool, Stuck> {
+        let found = self.at(kind)?;
+        if found {
+            self.bump();
+        }
+        Ok(found)
+    }
+
+    /// Takes the next token if it's a `kind`, and reports that it's missing otherwise. Says
+    /// whether it was there.
+    ///
+    /// # Errors
+    ///
+    /// [`Stuck`], as for [`nth_token`](Self::nth_token).
+    pub(crate) fn expect(&mut self, kind: SyntaxKind) -> Result<bool, Stuck> {
+        if self.eat(kind)? {
+            return Ok(true);
+        }
+        recovery::expected(self, Expected::Token(kind.text().unwrap_or("")))?;
+        Ok(false)
+    }
+
     /// The text of `token`, such as a contextual word like `from` (GRAMMAR.md §2).
     pub(crate) fn text(&self, token: Token) -> &'a str {
         token.span.text(self.source)
@@ -241,6 +289,48 @@ impl<'a> Parser<'a> {
     /// the whole text for the `"` that ends a text. `None` before the first token.
     pub(crate) const fn last(&self) -> Option<Span> {
         self.last
+    }
+
+    /// The span from `start` to the end of the last token taken, for an error to quote what the
+    /// parser just read.
+    pub(crate) fn read_since(&self, start: u32) -> Span {
+        let end = self.last.map_or(start, |last| last.end.max(start));
+        Span::new(start, end)
+    }
+
+    /// Reads a name. A keyword where a name goes is reported and read as the name when the token
+    /// after it is in `follow`, what comes after the name, as in `let in = 3`. Otherwise a missing
+    /// name is reported and nothing is read.
+    ///
+    /// # Errors
+    ///
+    /// [`Stuck`], as for [`nth_token`](Self::nth_token).
+    pub(crate) fn name(&mut self, follow: &[SyntaxKind]) -> Result<(), Stuck> {
+        match self.nth(0)? {
+            Some(SyntaxKind::Ident) => self.bump(),
+            Some(keyword)
+                if is_keyword(keyword)
+                    && self.nth(1)?.is_none_or(|next| follow.contains(&next)) =>
+            {
+                recovery::error_here(self, SyntaxErrorKind::KeywordAsName { keyword })?;
+                self.bump();
+            }
+            _ => recovery::expected(self, Expected::Name)?,
+        }
+        Ok(())
+    }
+
+    /// How far the line holding the byte at `offset` is indented: the spaces and tabs it starts
+    /// with, each counted once.
+    pub(crate) fn indentation(&self, offset: u32) -> usize {
+        let before = self.source.get(..to_usize(offset)).unwrap_or("");
+        let line = before
+            .rfind('\n')
+            .and_then(|end| before.get(end.saturating_add(1)..))
+            .unwrap_or(before);
+        line.bytes()
+            .take_while(|byte| matches!(byte, b' ' | b'\t'))
+            .count()
     }
 
     /// The span of the next token, or an empty span at the end of the script.
@@ -281,11 +371,13 @@ impl<'a> Parser<'a> {
             .len()
             .saturating_add(self.completed)
             .saturating_add(3);
-        let fits = nodes <= SyntaxTree::node_limit(self.lexed.tokens.len()) && self.write();
+        if nodes > SyntaxTree::node_limit(self.lexed.tokens.len()) || !self.write() {
+            self.stop();
+            return Err(Stuck);
+        }
         // The write limit keeps the events far below `u32::MAX`, so this never fails. If it did,
         // a wrong index would make `complete` set another node's kind, so it stops instead.
-        let index = u32::try_from(self.events.len());
-        let (true, Ok(start)) = (fits, index) else {
+        let Ok(start) = u32::try_from(self.events.len()) else {
             self.stop();
             return Err(Stuck);
         };
@@ -429,6 +521,33 @@ impl<'a> Parser<'a> {
     }
 }
 
+/// Whether `kind` is one of GRAMMAR.md §2's reserved words.
+fn is_keyword(kind: SyntaxKind) -> bool {
+    kind.text()
+        .is_some_and(|text| crate::token::keyword(text) == Some(kind))
+}
+
+/// Whether a token of `kind` can start a value: an expression (GRAMMAR.md §4).
+const fn starts_value(kind: SyntaxKind) -> bool {
+    matches!(
+        kind,
+        SyntaxKind::Number
+            | SyntaxKind::Percent
+            | SyntaxKind::Risk
+            | SyntaxKind::Timeframe
+            | SyntaxKind::Color
+            | SyntaxKind::TrueKw
+            | SyntaxKind::FalseKw
+            | SyntaxKind::NaKw
+            | SyntaxKind::TextStart
+            | SyntaxKind::Ident
+            | SyntaxKind::OpenParen
+            | SyntaxKind::Minus
+            | SyntaxKind::NotKw
+            | SyntaxKind::IfKw
+    )
+}
+
 /// A node the parser has opened and not yet completed. Dropping it, as `?` does when the parser
 /// is stuck, leaves the node out of the tree. Dropping it otherwise is a bug in the rules, which
 /// stops the parser when its parent is completed.
@@ -459,6 +578,22 @@ impl Marker {
             kind,
             parent: p.open.last().copied(),
         }
+    }
+
+    /// Completes the node as a `kind` if the rule took a token since `from`, its
+    /// [`position`](Parser::position) when the node was opened, and abandons it otherwise, so the
+    /// tree has no empty node for a part that's missing.
+    pub(crate) fn complete_if_any(
+        self,
+        p: &mut Parser<'_>,
+        from: usize,
+        kind: SyntaxKind,
+    ) -> Option<CompletedMarker> {
+        if p.position() == from {
+            self.abandon(p);
+            return None;
+        }
+        Some(self.complete(p, kind))
     }
 
     /// Leaves the node out of the tree: what it read goes to its parent. The node must be the

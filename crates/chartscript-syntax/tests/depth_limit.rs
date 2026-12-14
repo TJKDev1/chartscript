@@ -12,9 +12,9 @@
 mod tests {
     use chartscript_syntax::{MAX_NESTING, PLUGIN_STACK_SIZE, SyntaxNode, SyntaxTree, parse};
 
-    /// The deepest a parsed tree may be: 3 nodes per level of nesting, and 4 at the top level
-    /// (ADR 0015, "Limits").
-    const MAX_TREE_DEPTH: usize = MAX_NESTING * 3 + 4;
+    /// The deepest a parsed tree may be: 3 nodes per level of nesting, 4 at the top level and a
+    /// postfix chain's base at the deepest (ADR 0015, "Limits").
+    const MAX_TREE_DEPTH: usize = MAX_NESTING * 3 + 5;
 
     /// Runs `work` in a stack of `PLUGIN_STACK_SIZE` bytes: the program's own on WASM, which the
     /// tests are linked with, and a thread's elsewhere.
@@ -48,9 +48,13 @@ mod tests {
     }
 
     /// Parses `code` after a version line and a header, in the plugin's stack.
-    fn parse_in_plugin_stack(code: String) -> Parsed {
+    fn parse_in_plugin_stack(code: &str) -> Parsed {
+        parse_script_in_plugin_stack(format!("chartscript 1\nindicator \"deep\"\n{code}\n"))
+    }
+
+    /// Parses a whole script, `source`, in the plugin's stack.
+    fn parse_script_in_plugin_stack(source: String) -> Parsed {
         in_plugin_stack(move || {
-            let source = format!("chartscript 1\nindicator \"deep\"\n{code}\n");
             let tree: SyntaxTree = parse(&source).unwrap();
             assert_eq!(tree.to_string(), source, "printing gives the source back");
             let errors = tree
@@ -81,21 +85,120 @@ mod tests {
     }
 
     /// Checks a script of `levels(256)` parses with no error within the tree's depth, and one of
-    /// `levels(257)` reports `too_deep`.
-    fn check_kind(levels: impl Fn(usize) -> String, too_deep: &[(String, String)]) {
-        let at_limit = parse_in_plugin_stack(levels(MAX_NESTING));
+    /// `levels(257)` reports `too_deep`. Returns the depth of the tree at the limit.
+    fn check_kind(levels: impl Fn(usize) -> String, too_deep: &[(String, String)]) -> usize {
+        check_scripts(
+            |n| format!("chartscript 1\nindicator \"deep\"\n{}\n", levels(n)),
+            too_deep,
+        )
+    }
+
+    /// Checks a whole script of `levels(256)`, as [`check_kind`] does for code after a header.
+    fn check_scripts(levels: impl Fn(usize) -> String, too_deep: &[(String, String)]) -> usize {
+        let at_limit = parse_script_in_plugin_stack(levels(MAX_NESTING));
         assert_eq!(at_limit.errors, [], "256 levels are allowed");
         assert!(
             at_limit.depth <= MAX_TREE_DEPTH,
             "{} levels of nodes",
             at_limit.depth
         );
-        let past = parse_in_plugin_stack(levels(MAX_NESTING + 1));
+        let past = parse_script_in_plugin_stack(levels(MAX_NESTING + 1));
         assert_eq!(past.errors, too_deep, "257 levels aren't");
         assert!(
             past.depth <= MAX_TREE_DEPTH,
             "{} levels of nodes",
             past.depth
+        );
+        at_limit.depth
+    }
+
+    /// `n` levels of calls around a field, `f(f(…a.b…))`: the deepest level holds a postfix
+    /// chain's base, a node below the level's own three.
+    fn calls_around_a_field(n: usize) -> String {
+        format!("{}a.b{}", "f(".repeat(n), ")".repeat(n))
+    }
+
+    // GRAMMAR.md §7, "Limits": an input's default, bounds and step are parts of a top-level item,
+    // the deepest place level 0 holds, and a field at the deepest level adds its base: so these
+    // reach the tree's whole depth, 3 × 256 + 5 (ADR 0015, "Limits").
+    #[test]
+    fn input_parts() {
+        for part in [
+            "input x = {} \"L\"",
+            "input x = 1 from {} to 2 \"L\"",
+            "input x = 1 from 0 to {} \"L\"",
+            "input x = 1 step {} \"L\"",
+        ] {
+            let depth = check_kind(
+                |n| part.replace("{}", &calls_around_a_field(n)),
+                &too_deep_in_expression("("),
+            );
+            assert_eq!(depth, MAX_TREE_DEPTH, "the deepest tree, for {part}");
+        }
+    }
+
+    // GRAMMAR.md §7, "Limits": a strategy's option is a part of the header, as deep as an input's.
+    #[test]
+    fn header_arguments() {
+        let depth = check_scripts(
+            |n| {
+                format!(
+                    "chartscript 1\nstrategy \"deep\", capital: {}\n",
+                    calls_around_a_field(n)
+                )
+            },
+            &too_deep_in_expression("("),
+        );
+        assert_eq!(depth, MAX_TREE_DEPTH, "the deepest tree");
+    }
+
+    // GRAMMAR.md §7, "Limits": a `{…}` in text is a level, in a statement, an input's default or
+    // label, and a header's title or option.
+    #[test]
+    fn interpolations() {
+        let inside = |n: usize| format!("\"{{{}}}\"", calls_around_a_field(n - 1));
+        check_kind(
+            |n| format!("let x = {}", inside(n)),
+            &too_deep_in_expression("("),
+        );
+        check_kind(
+            |n| format!("input x = {} \"L\"", inside(n)),
+            &too_deep_in_expression("("),
+        );
+        check_kind(
+            |n| format!("input x = 1 {}", inside(n)),
+            &too_deep_in_expression("("),
+        );
+        check_scripts(
+            |n| format!("chartscript 1\nindicator {}\n", inside(n)),
+            &too_deep_in_expression("("),
+        );
+        check_scripts(
+            |n| format!("chartscript 1\nstrategy \"s\", capital: {}\n", inside(n)),
+            &too_deep_in_expression("("),
+        );
+    }
+
+    // GRAMMAR.md §7, "Limits": an input's choices are in brackets, a level.
+    #[test]
+    fn choices() {
+        check_kind(
+            |n| format!("input x = 1 from [{}] \"L\"", calls_around_a_field(n - 1)),
+            &too_deep_in_expression("("),
+        );
+    }
+
+    // GRAMMAR.md §7, "Limits": a group's braces are a level, like a block's.
+    #[test]
+    fn group_braces() {
+        check_kind(
+            |n| {
+                format!(
+                    "group \"G\" {{\ninput x = {} \"L\"\n}}",
+                    calls_around_a_field(n - 1)
+                )
+            },
+            &too_deep_in_expression("("),
         );
     }
 
@@ -250,7 +353,7 @@ mod tests {
         let mut code: String = opened.iter().map(|(open, _)| *open).collect();
         code.push('1');
         code.extend(opened.iter().rev().map(|(_, close)| *close));
-        let parsed = parse_in_plugin_stack(code);
+        let parsed = parse_in_plugin_stack(&code);
         assert_eq!(parsed.errors, [], "256 levels are allowed");
         assert!(
             parsed.depth <= MAX_TREE_DEPTH,
@@ -273,7 +376,7 @@ mod tests {
     fn one_error_however_deep() {
         let deep = 10_000;
         let code = format!("let x = {}1{}", "(".repeat(deep), ")".repeat(deep));
-        let parsed = parse_in_plugin_stack(code);
+        let parsed = parse_in_plugin_stack(&code);
         assert_eq!(parsed.errors, too_deep_in_expression("("), "one error");
     }
 }

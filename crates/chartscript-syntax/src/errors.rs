@@ -68,6 +68,9 @@ impl SyntaxError {
             | SyntaxErrorKind::AssignInComparison
             | SyntaxErrorKind::KeywordAsName { .. }
             | SyntaxErrorKind::ChainedComparison { .. }
+            | SyntaxErrorKind::NamedArgumentWithEquals
+            | SyntaxErrorKind::WordForKeyword { .. }
+            | SyntaxErrorKind::BraceOnNextLine
             | SyntaxErrorKind::MissingHeader
             | SyntaxErrorKind::ExtraHeader
             | SyntaxErrorKind::ValueAsStatement
@@ -213,6 +216,18 @@ pub enum SyntaxErrorKind {
         /// The second comparison's operator and what follows it: `< c`.
         rest: Span,
     },
+    /// A named argument written with `=`, as other languages write it: `title = "RSI"`.
+    NamedArgumentWithEquals,
+    /// A word that another language uses where ChartScript has a keyword, followed by a name, as
+    /// in `float x = 1.0`, `var x = 1`, `elif a {` or `function f(a)`. The error points at the
+    /// word.
+    WordForKeyword {
+        /// The keyword to write instead: `let`, `state`, `else if` or `fn`.
+        keyword: &'static str,
+    },
+    /// A block's `{` at the start of the line after its statement, rather than at the end of the
+    /// statement's line.
+    BraceOnNextLine,
     /// No `indicator`, `strategy` or `library` header after the version line.
     MissingHeader,
     /// A header after the script's first one.
@@ -272,6 +287,8 @@ pub enum Expected {
     VersionRange,
     /// When a `when` runs, after `on`: `tick`, `close`, `every bar` or `every tick`.
     Timing,
+    /// What follows `on every`: `bar` or `tick`.
+    EveryTiming,
 }
 
 /// What nests too deep, for [`SyntaxErrorKind::NestedTooDeep`].
@@ -492,6 +509,20 @@ impl fmt::Display for Message<'_> {
                 middle.text(self.source),
                 rest.text(self.source)
             ),
+            SyntaxErrorKind::NamedArgumentWithEquals => f.write_str(
+                "a named argument is written `name: value`, as in `title: \"RSI\"`",
+            ),
+            SyntaxErrorKind::WordForKeyword { keyword } => {
+                let word = self.error.span.text(self.source);
+                write!(f, "write `{keyword}` instead of `{word}`")?;
+                if *keyword == "let" {
+                    f.write_str("; a name takes its type from its value")?;
+                }
+                Ok(())
+            }
+            SyntaxErrorKind::BraceOnNextLine => {
+                f.write_str("put `{` at the end of the line before")
+            }
             SyntaxErrorKind::MissingHeader => f.write_str(
                 "after the version line comes the header: `indicator \"…\"`, `strategy \"…\"` or \
                  `library \"…\" version 1.0`",
@@ -543,6 +574,7 @@ impl fmt::Display for Expected {
             Self::LibraryVersion => f.write_str("the library's version"),
             Self::VersionRange => f.write_str("a version range"),
             Self::Timing => f.write_str("`tick`, `close`, `every bar` or `every tick`"),
+            Self::EveryTiming => f.write_str("`bar` or `tick`"),
         }
     }
 }
@@ -794,6 +826,7 @@ mod tests {
                 Expected::Timing,
                 "`tick`, `close`, `every bar` or `every tick`",
             ),
+            (Expected::EveryTiming, "`bar` or `tick`"),
         ];
         for (expected, what) in cases {
             let message = expected_in(

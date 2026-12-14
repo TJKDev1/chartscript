@@ -438,40 +438,21 @@ fn token_shape(token: crate::tree::SyntaxToken<'_>) -> String {
     text.to_owned()
 }
 
+/// How many of the root's elements [`in_indicator`] puts before the code: the version line, the
+/// header and the line end after it.
+const HEADER_ELEMENTS: usize = 3;
+
 /// The shapes of what the parser reads in `code` after the version line and the header, as
 /// [`shape_of`] shows them, separated by spaces.
 pub(crate) fn parsed(code: &str) -> String {
-    let source = in_indicator(code);
-    let tree = crate::parse(&source).expect("test scripts are small");
-    check_tree(&tree);
-    let shown: Vec<String> = tree
-        .root()
-        .elements()
-        .filter_map(|element| match element {
-            crate::tree::Element::Node(child) => Some(shape_of(child)),
-            crate::tree::Element::Token(token) if !token.kind().is_trivia() => {
-                Some(token_shape(token))
-            }
-            crate::tree::Element::Token(_) => None,
-        })
-        .skip(3)
-        .collect();
-    shown.join(" ")
+    let shapes = top_level_shapes(&in_indicator(code));
+    shapes.get(HEADER_ELEMENTS..).unwrap_or_default().join(" ")
 }
 
 /// The errors the parser reports in `code` after the version line and the header, as the text
 /// each points at and its message.
 pub(crate) fn parse_errors(code: &str) -> Vec<(String, String)> {
-    let source = in_indicator(code);
-    let tree = crate::parse(&source).expect("test scripts are small");
-    check_tree(&tree);
-    tree.errors()
-        .iter()
-        .map(|error| {
-            let text = error.span.text(&source).to_owned();
-            (text, error.message(&source).to_string())
-        })
-        .collect()
+    script_errors(&in_indicator(code))
 }
 
 /// A case for [`check_parses`]: code, the shape [`parsed`] shows, and the errors
@@ -489,10 +470,15 @@ pub(crate) fn check_parses(cases: &[Case<'_>]) {
 
 /// The shapes of a whole script's top-level nodes and tokens, as [`shape_of`] shows them.
 pub(crate) fn parsed_script(source: &str) -> String {
+    top_level_shapes(source).join(" ")
+}
+
+/// The shapes of the nodes and tokens at the top level of `source`'s tree, as [`shape_of`] shows
+/// them, trivia left out. Checks the tree first.
+fn top_level_shapes(source: &str) -> Vec<String> {
     let tree = crate::parse(source).expect("test scripts are small");
     check_tree(&tree);
-    let shown: Vec<String> = tree
-        .root()
+    tree.root()
         .elements()
         .filter_map(|element| match element {
             crate::tree::Element::Node(child) => Some(shape_of(child)),
@@ -501,13 +487,14 @@ pub(crate) fn parsed_script(source: &str) -> String {
             }
             crate::tree::Element::Token(_) => None,
         })
-        .collect();
-    shown.join(" ")
+        .collect()
 }
 
-/// The errors of a whole script, as the text each points at and its message.
+/// The errors of a whole script, as the text each points at and its message. Checks the tree
+/// first.
 pub(crate) fn script_errors(source: &str) -> Vec<(String, String)> {
     let tree = crate::parse(source).expect("test scripts are small");
+    check_tree(&tree);
     tree.errors()
         .iter()
         .map(|error| {

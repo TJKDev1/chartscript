@@ -73,15 +73,20 @@ after an error, and the messages. This ADR gives the reasons, and how the parser
 - **Depth.** A script nests at most 256 levels, counted in the language's terms: brackets, `if`,
   operator chains, `-` and `not` (GRAMMAR.md §7). The parser counts exactly those, not tree nodes,
   so adding a wrapper node to the tree never changes which scripts compile. A chain holds its first
-  operand, which the parser has read by the time it sees the operator, so the parser counts the
-  chain's level for that operand then: the deepest token read since the operand began gets a level
-  deeper. The parser reads expressions by precedence climbing, and is written so one level costs at
-  most 3 tree levels and a few parser stack frames. So the tree is at most 3 × 256 + 4 = 772 nodes
-  deep, and later passes may recurse over it. The 4 are what level 0 can hold: the script, a
-  top-level item, a part of it such as an input's `from` or a header's argument, and a postfix
-  chain. That needs one promise from the parser: an `input`, `group` or `fn` inside a block is an
-  error, and its tokens go in an `Error` node with no declaration node under it, because a
-  declaration there would add its own parts to the block's level. A test builds a script at the
+  operand, which the parser has read by the time it sees the operator, so when the parser sees the
+  operator, it adds a level to everything it has read of that operand.
+
+  The parser reads expressions by precedence climbing, and is written so one level costs at most 3
+  tree levels and 12 parser stack frames: a call's arguments, the costliest level, take 12 frames
+  in a build that inlines nothing, a bracket or a block 8. So the tree is at most
+  3 × 256 + 5 = 773 nodes deep, and later passes over it (the checker, #14) may recurse. Four of
+  the 5 are what level 0 can hold: the script, a top-level item, a part of it such as an input's
+  `from` or a header's argument, and a postfix chain. The fifth is at the deepest level: a postfix
+  chain's base, `a` in `a.b`, is a node below the level's own three, because no deeper level's
+  call sits beside it, so `input x = f(f(…a.b…)) "L"` with 256 calls is 773 nodes deep. That needs
+  one promise from the parser: an `input`, `group` or `fn` inside a block is an error, and its
+  tokens go in an `Error` node with no declaration node under it, because a declaration there
+  would add its own parts to the block's level. A test builds a script at the
   limit from each kind of level, parses it and runs the checker over it on `wasm32` in a stack of
   `PLUGIN_STACK_SIZE` bytes, the constant the plugin is linked with, so the kind that costs the most
   stack is covered. The same test checks the tree's depth.
@@ -194,7 +199,9 @@ be missing in a broken script returns an `Option`. A view finds a part by its ki
 before it, so a missing part never makes it return the wrong one. A part neither would find gets a
 node of its own, as an input's default does: in `input x = from 1 "L"` the default is missing, and
 `"L"` is still the label. The one view that goes by order is an `if` expression's branch with no
-`then`: its condition is the first expression, because the parser reads that first.
+`then`: its condition is the first child node and its value the second, because the parser reads
+the condition first. An `Error` node counts in that order, so in `if 1.5h b` the condition is
+missing, not `b`.
 
 ### Errors and recovery
 

@@ -18,9 +18,9 @@ mod tests {
         MAX_ERRORS, MAX_NESTING, SyntaxErrorKind, SyntaxKind, SyntaxNode, SyntaxTree, parse,
     };
 
-    /// The deepest a parsed tree may be: 3 nodes per level of nesting, and 4 at the top level
-    /// (ADR 0015, "Limits").
-    const MAX_TREE_DEPTH: usize = MAX_NESTING * 3 + 4;
+    /// The deepest a parsed tree may be: 3 nodes per level of nesting, 4 at the top level and a
+    /// postfix chain's base at the deepest (ADR 0015, "Limits").
+    const MAX_TREE_DEPTH: usize = MAX_NESTING * 3 + 5;
 
     /// A small xorshift generator, so every run checks the same cases.
     struct Random(u64);
