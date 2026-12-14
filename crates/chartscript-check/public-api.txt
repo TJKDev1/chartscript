@@ -384,6 +384,31 @@ impl core::marker::Unpin for chartscript_check::DeclarationKind
 impl core::marker::UnsafeUnpin for chartscript_check::DeclarationKind
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::DeclarationKind
 impl core::panic::unwind_safe::UnwindSafe for chartscript_check::DeclarationKind
+#[non_exhaustive] pub enum chartscript_check::InputPart
+pub chartscript_check::InputPart::Choice
+pub chartscript_check::InputPart::From
+pub chartscript_check::InputPart::Step
+pub chartscript_check::InputPart::To
+impl core::clone::Clone for chartscript_check::InputPart
+pub fn chartscript_check::InputPart::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_check::InputPart
+impl core::cmp::PartialEq for chartscript_check::InputPart
+pub fn chartscript_check::InputPart::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_check::InputPart
+pub fn chartscript_check::InputPart::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for chartscript_check::InputPart
+pub fn chartscript_check::InputPart::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for chartscript_check::InputPart
+impl core::marker::StructuralPartialEq for chartscript_check::InputPart
+impl core::marker::Forget for chartscript_check::InputPart
+impl core::marker::Freeze for chartscript_check::InputPart
+impl core::marker::Move for chartscript_check::InputPart
+impl core::marker::Send for chartscript_check::InputPart
+impl core::marker::Sync for chartscript_check::InputPart
+impl core::marker::Unpin for chartscript_check::InputPart
+impl core::marker::UnsafeUnpin for chartscript_check::InputPart
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::InputPart
+impl core::panic::unwind_safe::UnwindSafe for chartscript_check::InputPart
 #[non_exhaustive] pub enum chartscript_check::Keyword
 pub chartscript_check::Keyword::If
 pub chartscript_check::Keyword::When
@@ -534,15 +559,34 @@ pub chartscript_check::TypeError::ConstantName
 pub chartscript_check::TypeError::ConstantName::builtin: &'static chartscript_check::builtins::Builtin
 pub chartscript_check::TypeError::DecimalsOnNonNumber
 pub chartscript_check::TypeError::DecimalsOnNonNumber::found: chartscript_check::TypeName
+pub chartscript_check::TypeError::DistanceAndPrice
+pub chartscript_check::TypeError::DistanceAndPrice::distance: &'static str
+pub chartscript_check::TypeError::DistanceAndPrice::price: &'static str
 pub chartscript_check::TypeError::DivideByFraction
+pub chartscript_check::TypeError::ExtraArgument
+pub chartscript_check::TypeError::ExtraArgument::function: alloc::string::String
+pub chartscript_check::TypeError::ExtraArgument::signature: alloc::string::String
 pub chartscript_check::TypeError::ForOverNonList
 pub chartscript_check::TypeError::ForOverNonList::found: chartscript_check::TypeName
 pub chartscript_check::TypeError::FractionAndNumber
 pub chartscript_check::TypeError::FractionProduct
 pub chartscript_check::TypeError::FunctionAsValue
 pub chartscript_check::TypeError::FunctionAsValue::arguments: chartscript_check::Arity
+pub chartscript_check::TypeError::InOrderAfterNamed
+pub chartscript_check::TypeError::InOrderAfterNamed::named: alloc::string::String
 pub chartscript_check::TypeError::IndexNotNumber
 pub chartscript_check::TypeError::IndexNotNumber::found: chartscript_check::TypeName
+pub chartscript_check::TypeError::InputDefaultNotWrittenOut
+pub chartscript_check::TypeError::InputHasNoChoices
+pub chartscript_check::TypeError::InputHasNoChoices::input: chartscript_check::builtins::ValueType
+pub chartscript_check::TypeError::InputHasNoRange
+pub chartscript_check::TypeError::InputHasNoRange::input: chartscript_check::builtins::ValueType
+pub chartscript_check::TypeError::InputLimitType
+pub chartscript_check::TypeError::InputLimitType::found: chartscript_check::TypeName
+pub chartscript_check::TypeError::InputLimitType::input: chartscript_check::builtins::ValueType
+pub chartscript_check::TypeError::InputLimitType::part: chartscript_check::InputPart
+pub chartscript_check::TypeError::InputLimitType::written: chartscript_check::WrittenAs
+pub chartscript_check::TypeError::LabelNeedsAt
 pub chartscript_check::TypeError::LibraryAsValue
 pub chartscript_check::TypeError::ListAsSeries
 pub chartscript_check::TypeError::ListAsSeries::function: alloc::string::String
@@ -554,10 +598,24 @@ pub chartscript_check::TypeError::ListItemType
 pub chartscript_check::TypeError::ListItemType::found: chartscript_check::TypeName
 pub chartscript_check::TypeError::ListItemType::holds: chartscript_check::TypeName
 pub chartscript_check::TypeError::MethodNotCalled
+pub chartscript_check::TypeError::MissingArgument
+pub chartscript_check::TypeError::MissingArgument::function: alloc::string::String
+pub chartscript_check::TypeError::MissingArgument::parameter: alloc::string::String
+pub chartscript_check::TypeError::MissingArgument::signature: alloc::string::String
 pub chartscript_check::TypeError::NaForUntypedParameter
 pub chartscript_check::TypeError::NaForUntypedParameter::function: alloc::string::String
 pub chartscript_check::TypeError::NaForUntypedParameter::parameter: alloc::string::String
+pub chartscript_check::TypeError::NameNotTaken
+pub chartscript_check::TypeError::NameNotTaken::function: alloc::string::String
+pub chartscript_check::TypeError::NameNotTaken::parameter: alloc::string::String
+pub chartscript_check::TypeError::NameNotTaken::value: chartscript_syntax::span::Span
 pub chartscript_check::TypeError::NamedTwice
+pub chartscript_check::TypeError::NeedsName
+pub chartscript_check::TypeError::NeedsName::function: alloc::string::String
+pub chartscript_check::TypeError::NeedsName::parameter: alloc::string::String
+pub chartscript_check::TypeError::NeedsNameAmongOptional
+pub chartscript_check::TypeError::NeedsNameAmongOptional::function: alloc::string::String
+pub chartscript_check::TypeError::NeedsNameAmongOptional::parameter: alloc::string::String
 pub chartscript_check::TypeError::NeverNa
 pub chartscript_check::TypeError::NeverNa::found: chartscript_check::TypeName
 pub chartscript_check::TypeError::NeverNa::operator: chartscript_check::Operator
@@ -600,11 +658,16 @@ pub chartscript_check::TypeError::ReturnTypeDiffers
 pub chartscript_check::TypeError::ReturnTypeDiffers::found: chartscript_check::TypeName
 pub chartscript_check::TypeError::ReturnTypeDiffers::returns: chartscript_check::TypeName
 pub chartscript_check::TypeError::RiskOutsideOrder
+pub chartscript_check::TypeError::RiskWithoutStop
 pub chartscript_check::TypeError::SidesDiffer
 pub chartscript_check::TypeError::SidesDiffer::left: chartscript_check::TypeName
 pub chartscript_check::TypeError::SidesDiffer::operator: chartscript_check::Operator
 pub chartscript_check::TypeError::SidesDiffer::right: chartscript_check::TypeName
 pub chartscript_check::TypeError::TextJoin
+pub chartscript_check::TypeError::UnknownArgument
+pub chartscript_check::TypeError::UnknownArgument::function: alloc::string::String
+pub chartscript_check::TypeError::UnknownArgument::signature: alloc::string::String
+pub chartscript_check::TypeError::UnknownArgument::suggestion: core::option::Option<alloc::string::String>
 pub chartscript_check::TypeError::UnknownType
 pub chartscript_check::TypeError::UnknownType::suggestion: core::option::Option<&'static str>
 pub chartscript_check::TypeError::UnusedValue
@@ -676,6 +739,29 @@ impl core::marker::Unpin for chartscript_check::TypeName
 impl core::marker::UnsafeUnpin for chartscript_check::TypeName
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::TypeName
 impl core::panic::unwind_safe::UnwindSafe for chartscript_check::TypeName
+#[non_exhaustive] pub enum chartscript_check::WrittenAs
+pub chartscript_check::WrittenAs::Number
+pub chartscript_check::WrittenAs::Other
+impl core::clone::Clone for chartscript_check::WrittenAs
+pub fn chartscript_check::WrittenAs::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_check::WrittenAs
+impl core::cmp::PartialEq for chartscript_check::WrittenAs
+pub fn chartscript_check::WrittenAs::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_check::WrittenAs
+pub fn chartscript_check::WrittenAs::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for chartscript_check::WrittenAs
+pub fn chartscript_check::WrittenAs::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for chartscript_check::WrittenAs
+impl core::marker::StructuralPartialEq for chartscript_check::WrittenAs
+impl core::marker::Forget for chartscript_check::WrittenAs
+impl core::marker::Freeze for chartscript_check::WrittenAs
+impl core::marker::Move for chartscript_check::WrittenAs
+impl core::marker::Send for chartscript_check::WrittenAs
+impl core::marker::Sync for chartscript_check::WrittenAs
+impl core::marker::Unpin for chartscript_check::WrittenAs
+impl core::marker::UnsafeUnpin for chartscript_check::WrittenAs
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::WrittenAs
+impl core::panic::unwind_safe::UnwindSafe for chartscript_check::WrittenAs
 #[non_exhaustive] pub struct chartscript_check::CheckError
 pub chartscript_check::CheckError::kind: chartscript_check::CheckErrorKind
 pub chartscript_check::CheckError::span: chartscript_syntax::span::Span

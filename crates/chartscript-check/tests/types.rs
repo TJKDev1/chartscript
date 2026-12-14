@@ -161,6 +161,12 @@ mod tests {
             "`show`'s `value` takes a number, text or a bool; this is a colour",
         ),
         (
+            "strategy \"s\", fees: 0.1",
+            "0.1",
+            "`strategy`'s `fees:` takes a fraction; this is a number; write a fraction with `%`, \
+             such as `10%`",
+        ),
+        (
             "fn mid(a, b) = (a + b) / 2\nlet m = mid(\"a\", 1)",
             "\"a\"",
             "`mid`'s `a` takes a number; this is text",
@@ -398,6 +404,77 @@ mod tests {
             "push",
             "`push` is a list method, and this is `na`",
         ),
+        // BUILTINS.md §1: arguments.
+        (
+            "plot(close, \"Close\", linewidth: 2)",
+            "linewidth",
+            "`plot` has no `linewidth:`; did you mean `width:`?",
+        ),
+        (
+            "plot(close, \"Close\", style: histogram)",
+            "style",
+            "`plot` has no `style:`; did you mean `kind:`?",
+        ),
+        (
+            "let s = sma(close, 14, offset: 1)",
+            "offset",
+            "`sma` has no `offset:`; it takes `(src, length)`",
+        ),
+        (
+            "let s = sma(close)",
+            "sma(close)",
+            "`sma` needs `length`; it takes `(src, length)`",
+        ),
+        (
+            "when close > open {\n    enter(long)\n}",
+            "enter(long)",
+            "`enter` needs `size:`; it takes `(side, size:, stop: na, take: na, stop_price: na, \
+             take_price: na, trail: na, limit: na)`",
+        ),
+        (
+            "let s = sma(close, 14, 2)",
+            "2",
+            "`sma` takes `(src, length)`; remove this value",
+        ),
+        (
+            "let b = bbands(close, 20)",
+            "20",
+            "`bbands` has more than one optional parameter, so it takes `length:` by name; write \
+             `length: 20`",
+        ),
+        (
+            "let xs = list(5)",
+            "5",
+            "`list` takes `capacity:` by name; write `capacity: 5`",
+        ),
+        (
+            "let s = sma(close, length: 14)",
+            "length: 14",
+            "`sma` takes `length` in order, without its name; write `14`",
+        ),
+        (
+            "plot(close, \"Close\", color: up, color: down)",
+            "color",
+            "`color:` is given twice; remove one",
+        ),
+        (
+            "plot(close, color: up, \"Close\")",
+            "\"Close\"",
+            "values in order come before named ones; move this one before `color:`",
+        ),
+        // GRAMMAR.md §5: a pane script's labels say where they go.
+        (
+            "indicator \"x\" in pane\nwhen close > open {\n    label(\"Up\")\n}",
+            "label(\"Up\")",
+            "`label` in a pane needs `at:`, because its default, `close`, is on the chart's price \
+             scale",
+        ),
+        // BUILTINS.md §14: a distance or a price, not both.
+        (
+            "when close > open {\n    enter(long, size: 25%, stop: 10, stop_price: 90)\n}",
+            "stop_price: 90",
+            "`stop:` and `stop_price:` are two ways to set one thing; keep one",
+        ),
         // ADR 0020: multiples of the stop.
         (
             "let x = 3R",
@@ -409,6 +486,54 @@ mod tests {
             "reward",
             "`reward` is a multiple of the stop, so it can only be the value of `take:` or \
              `trail:`",
+        ),
+        (
+            "when close > open {\n    enter(long, size: 25%, take: 3R)\n}",
+            "3R",
+            "`3R` is a multiple of the stop, so this call needs `stop:` or `stop_price:` \
+             too",
+        ),
+        // LANGUAGE.md §6: inputs.
+        (
+            "input n = 2 * 7 \"N\"",
+            "2 * 7",
+            "an input's default is written out, such as `14`, `25%`, `\"EMA\"`, `up` or `close`; \
+             work out other values in a `let` below the input",
+        ),
+        (
+            "input n = 14 from 1% to 50 \"N\"",
+            "1%",
+            "the lower bound of a number input is a number; this is a fraction",
+        ),
+        (
+            "input reward = 3R from 1R to 10R step 0.5 \"Target\"",
+            "0.5",
+            "the step of a risk input is a multiple of R; write `0.5R`",
+        ),
+        (
+            "input share = 5% from 1% to 50% step 0.1 \"Share\"",
+            "0.1",
+            "the step of a fraction input is a fraction; write it with `%`, as in `0.1%`",
+        ),
+        (
+            "input kind = \"EMA\" from [\"SMA\", 2] \"Average\"",
+            "2",
+            "each choice of a text input is text; this is a number",
+        ),
+        (
+            "input kind = \"EMA\" from 1 to 2 \"Average\"",
+            "1",
+            "a text input has no range; list its choices instead, as in `from [\"A\", \"B\"]`",
+        ),
+        (
+            "input tint = up from [up, down] \"Colour\"",
+            "up",
+            "a colour input has no choices",
+        ),
+        (
+            "input enabled = true from 0 to 1 \"On\"",
+            "0",
+            "a bool input has no range",
         ),
         // LANGUAGE.md §7: text.
         (
@@ -775,10 +900,18 @@ mod tests {
     #[test]
     fn arguments_in_order_and_by_name() {
         checks("let b = bbands(close, length: 20, mult: 2)");
-        checks("let r = round(1.005, digits: 2)");
+        checks("let r = round(1.005, digits: 2)\nlet s = round(1.005, 2)");
+        checks("let c = change(close, 2)\nlet v = value_when(close > open, close, 1)");
+        checks("let m = mfi(20)\nexit(long, 50%)\npaint_background(up, 20%)");
         checks("let m = min(1, 2, 3, 4)");
         checks("let c = cci()\nlet s = stoch(k: 3)");
         checks("when close > open {\n    enter(long, size: 25%, stop: atr(14) * 2, take: 3R)\n}");
+        checks("strategy \"s\", capital: 10_000, fees: 0.05%, slippage: 0.02%, pyramiding: 2");
+        fails(
+            "strategy \"s\", fee: 0.1%",
+            "fee",
+            "`strategy` has no `fee:`; did you mean `fees:`?",
+        );
         fails(
             "let m = min(1, 2, \"a\")",
             "\"a\"",
@@ -793,6 +926,14 @@ mod tests {
             "let r = record(a: 1, a: 2)",
             "a",
             "`a:` is given twice; remove one",
+        );
+        checks("indicator \"x\" in pane\nwhen close > open {\n    label(\"Up\", at: 1)\n}");
+        checks("indicator \"x\" on chart\nwhen close > open {\n    label(\"Up\")\n}");
+        // Two values passed in order for parameters passed by name give an error each.
+        assert_eq!(
+            errors("let b = bbands(close, 20, 2)").len(),
+            2,
+            "`length:` and `mult:`"
         );
     }
 
@@ -929,10 +1070,11 @@ mod tests {
             "Fraction",
             "a negative number is written out"
         );
-        assert_eq!(
-            type_of("input s = -close \"S\"\nlet x = 25% * s", "x"),
-            "Number",
-            "`-close` isn't"
+        fails(
+            "input s = -close \"S\"",
+            "-close",
+            "an input's default is written out, such as `14`, `25%`, `\"EMA\"`, `up` or \
+             `close`; work out other values in a `let` below the input",
         );
     }
 
@@ -1203,5 +1345,144 @@ mod tests {
             "clearr",
             "a list has no `clearr`; did you mean `clear`?",
         );
+    }
+
+    // BUILTINS.md §1: Pine's names for arguments get the one the function takes.
+    #[test]
+    fn pine_argument_names() {
+        let cases = [
+            ("hline(1, \"L\", style: dashed)", "style", "hline", "dash"),
+            (
+                "marker(true, \"M\", style: circle)",
+                "style",
+                "marker",
+                "shape",
+            ),
+            (
+                "hline(1, \"L\", linestyle: dashed)",
+                "linestyle",
+                "hline",
+                "dash",
+            ),
+            (
+                "fill(open, close, transp: 50%)",
+                "transp",
+                "fill",
+                "opacity",
+            ),
+            (
+                "marker(true, \"M\", location: below)",
+                "location",
+                "marker",
+                "place",
+            ),
+            ("let c = cci(source: close)", "source", "cci", "src"),
+        ];
+        for (code, written, function, meant) in cases {
+            fails(
+                code,
+                written,
+                &format!("`{function}` has no `{written}:`; did you mean `{meant}:`?"),
+            );
+        }
+    }
+
+    // LANGUAGE.md §6: an input's default is written out.
+    #[test]
+    fn input_defaults() {
+        checks("input b = up \"B\"\ninput s = close \"S\"\ninput n = -2 \"N\"");
+        checks("input sym = symbol(\"ETH/USD\") \"Symbol\"");
+        let message = "an input's default is written out, such as `14`, `25%`, `\"EMA\"`, `up` or \
+                       `close`; work out other values in a `let` below the input";
+        fails("input n = rsi \"N\"", "rsi", message);
+        fails("input n = rsi(close, 14) \"N\"", "rsi(close, 14)", message);
+        fails(
+            "input n = symbol(\"ETH/USD\").x \"N\"",
+            "symbol(\"ETH/USD\").x",
+            message,
+        );
+    }
+
+    // ADR 0020: only a number written out gets the fix that adds `R`.
+    #[test]
+    fn only_a_written_number_gets_the_r_fix() {
+        fails(
+            "input r = 3R from 1R to 10R step -0.5 \"R\"",
+            "-0.5",
+            "the step of a risk input is a multiple of R; write `-0.5R`",
+        );
+        fails(
+            "input r = 3R from 1R to 10R step 1% \"R\"",
+            "1%",
+            "the step of a risk input is a multiple of the stop; this is a fraction",
+        );
+        assert_eq!(
+            errors("input r = 3R from 1R to 10R step not 1 \"R\""),
+            [
+                (
+                    String::from("not 1"),
+                    String::from(
+                        "the step of a risk input is a multiple of the stop; this is a bool"
+                    )
+                ),
+                (
+                    String::from("1"),
+                    String::from("`not` takes bools, such as `close > open`; this is a number")
+                ),
+            ],
+            "no `R` after `not 1`"
+        );
+    }
+
+    // BUILTINS.md §1: a built-in's one optional parameter may take a value in order when it comes
+    // last, and only once; with more than one, each goes by name.
+    #[test]
+    fn the_one_optional_parameter_in_order() {
+        fails(
+            "let r = round(1.005, 2, 3)",
+            "3",
+            "`round` takes `(x, digits: 0)`; remove this value",
+        );
+        fails(
+            "let r = round(1.005, 2, digits: 3)",
+            "digits",
+            "`digits:` is given twice; remove one",
+        );
+        fails(
+            "let v = vwap(hl2)",
+            "hl2",
+            "`vwap` has more than one optional parameter, so it takes `src:` by name; write \
+             `src: hl2`",
+        );
+    }
+
+    // LANGUAGE.md §7: an error lists at most 8 parameters, the first two and the last after
+    // more.
+    #[test]
+    fn a_long_signature_is_shortened() {
+        let params: Vec<String> = (0..10).map(|n| format!("a{n}")).collect();
+        fails(
+            &format!("fn f({}) = 1\nlet x = f()", params.join(", ")),
+            "f()",
+            "`f` needs `a0`; it takes `(a0, a1, …, a9)`",
+        );
+        let eight: Vec<String> = (0..8).map(|n| format!("a{n}")).collect();
+        fails(
+            &format!("fn f({}) = 1\nlet x = f()", eight.join(", ")),
+            "f()",
+            "`f` needs `a0`; it takes `(a0, a1, a2, a3, a4, a5, a6, a7)`",
+        );
+        checks(&format!(
+            "fn f({}) = 1\nlet x = f({})",
+            params.join(", "),
+            ["1"; 10].join(", ")
+        ));
+    }
+
+    // BUILTINS.md §14: the rules on a stop and a target are `enter`'s, not those of a function the
+    // script declares with parameters of the same names.
+    #[test]
+    fn a_declared_function_s_parameters_named_like_enter_s() {
+        checks("fn f(stop, stop_price) = stop + stop_price\nlet x = f(1, 2)");
     }
 }

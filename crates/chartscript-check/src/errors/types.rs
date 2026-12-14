@@ -171,10 +171,100 @@ pub enum TypeError {
         /// What the value is.
         found: TypeName,
     },
+    /// A named argument the function doesn't take.
+    UnknownArgument {
+        /// The function or header.
+        function: String,
+        /// A parameter a few letters away, or the one Pine's name stands for.
+        suggestion: Option<String>,
+        /// The parameters, as BUILTINS.md writes them: `(src, length)`.
+        signature: String,
+    },
+    /// A required argument left out.
+    MissingArgument {
+        /// The function.
+        function: String,
+        /// The parameter, with `:` after it for one passed by name.
+        parameter: String,
+        /// The parameters, as BUILTINS.md writes them.
+        signature: String,
+    },
+    /// More arguments than the function takes.
+    ExtraArgument {
+        /// The function.
+        function: String,
+        /// The parameters, as BUILTINS.md writes them.
+        signature: String,
+    },
+    /// A value passed in order for a required parameter passed by name, such as `list`'s
+    /// `capacity:`.
+    NeedsName {
+        /// The function.
+        function: String,
+        /// The parameter.
+        parameter: String,
+    },
+    /// A value passed in order for an optional parameter of a built-in with several, as Pine
+    /// passes `ta.bb(close, 20, 2)` (BUILTINS.md §1).
+    NeedsNameAmongOptional {
+        /// The function.
+        function: String,
+        /// The parameter.
+        parameter: String,
+    },
+    /// A value passed by name for a parameter passed in order.
+    NameNotTaken {
+        /// The function.
+        function: String,
+        /// The parameter.
+        parameter: String,
+        /// The value after the name.
+        value: Span,
+    },
     /// A named argument given twice, or a field of `record` named twice.
     NamedTwice,
+    /// A value in order after a named one.
+    InOrderAfterNamed {
+        /// The first named argument's name.
+        named: String,
+    },
     /// A multiple of the stop outside `take:` and `trail:` (ADR 0020).
     RiskOutsideOrder,
+    /// `take:` or `trail:` in R, in a call with no stop (ADR 0020).
+    RiskWithoutStop,
+    /// A distance and a price for the same stop or target (BUILTINS.md §14).
+    DistanceAndPrice {
+        /// The distance's parameter: `stop` or `take`.
+        distance: &'static str,
+        /// The price's parameter: `stop_price` or `take_price`.
+        price: &'static str,
+    },
+    /// A `label` without `at:` in a script `in pane` (GRAMMAR.md §5).
+    LabelNeedsAt,
+    /// An input's default that isn't written out.
+    InputDefaultNotWrittenOut,
+    /// An input's bound, step or choice of another type than its default.
+    InputLimitType {
+        /// Which it is.
+        part: InputPart,
+        /// The input's type.
+        input: ValueType,
+        /// What this one is.
+        found: TypeName,
+        /// How the value is written, which for a number written out names the fix: a `%` or
+        /// an `R` after it.
+        written: WrittenAs,
+    },
+    /// A range on an input whose type has none.
+    InputHasNoRange {
+        /// The input's type.
+        input: ValueType,
+    },
+    /// Choices on an input whose type has none.
+    InputHasNoChoices {
+        /// The input's type.
+        input: ValueType,
+    },
     /// Decimals in text for a value that isn't a number, as in `{name:2}`.
     DecimalsOnNonNumber {
         /// What the value is.
@@ -230,6 +320,16 @@ pub enum TypeError {
         /// What the item is.
         found: TypeName,
     },
+}
+
+/// How an input's bound, step or choice is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum WrittenAs {
+    /// As a number, such as `0.5`.
+    Number,
+    /// Some other way.
+    Other,
 }
 
 /// Whether a function takes arguments.
@@ -292,6 +392,20 @@ pub enum Operator {
     IsNa,
     /// `is not na`
     IsNotNa,
+}
+
+/// A part of an input after its default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum InputPart {
+    /// `from 1`
+    From,
+    /// `to 100`
+    To,
+    /// `step 5`
+    Step,
+    /// A choice in `from [...]`.
+    Choice,
 }
 
 impl TypeError {
@@ -467,12 +581,106 @@ impl TypeError {
                 )
             }
             Self::NotAList { found } => write!(f, "`{text}` is a list method, and this is {found}"),
+            Self::UnknownArgument {
+                function,
+                suggestion,
+                signature,
+            } => match suggestion {
+                Some(meant) => write!(f, "`{function}` has no `{text}:`; did you mean `{meant}:`?"),
+                None => write!(f, "`{function}` has no `{text}:`; it takes `{signature}`"),
+            },
+            Self::MissingArgument {
+                function,
+                parameter,
+                signature,
+            } => write!(
+                f,
+                "`{function}` needs `{parameter}`; it takes `{signature}`"
+            ),
+            Self::ExtraArgument {
+                function,
+                signature,
+            } => write!(f, "`{function}` takes `{signature}`; remove this value"),
+            Self::NeedsName {
+                function,
+                parameter,
+            } => write!(
+                f,
+                "`{function}` takes `{parameter}:` by name; write `{parameter}: {text}`"
+            ),
+            Self::NeedsNameAmongOptional {
+                function,
+                parameter,
+            } => write!(
+                f,
+                "`{function}` has more than one optional parameter, so it takes `{parameter}:` by \
+                 name; write `{parameter}: {text}`"
+            ),
+            Self::NameNotTaken {
+                function,
+                parameter,
+                value,
+            } => write!(
+                f,
+                "`{function}` takes `{parameter}` in order, without its name; write `{}`",
+                value.text(source)
+            ),
             Self::NamedTwice => write!(f, "`{text}:` is given twice; remove one"),
+            Self::InOrderAfterNamed { named } => write!(
+                f,
+                "values in order come before named ones; move this one before `{named}:`"
+            ),
             Self::RiskOutsideOrder => write!(
                 f,
                 "`{text}` is a multiple of the stop, so it can only be the value of `take:` or \
                  `trail:`"
             ),
+            Self::RiskWithoutStop => write!(
+                f,
+                "`{text}` is a multiple of the stop, so this call needs `stop:` or \
+                 `stop_price:` too"
+            ),
+            Self::DistanceAndPrice { distance, price } => write!(
+                f,
+                "`{distance}:` and `{price}:` are two ways to set one thing; keep one"
+            ),
+            Self::LabelNeedsAt => f.write_str(
+                "`label` in a pane needs `at:`, because its default, `close`, is on the chart's \
+                 price scale",
+            ),
+            Self::InputDefaultNotWrittenOut => f.write_str(
+                "an input's default is written out, such as `14`, `25%`, `\"EMA\"`, `up` or \
+                 `close`; work out other values in a `let` below the input",
+            ),
+            Self::InputLimitType {
+                part,
+                input,
+                found,
+                written,
+            } => {
+                let part_text = input_part_text(*part);
+                match (input, written) {
+                    (ValueType::Risk, WrittenAs::Number) => write!(
+                        f,
+                        "{part_text} of a risk input is a multiple of R; write `{text}R`"
+                    ),
+                    (ValueType::Fraction, WrittenAs::Number) => write!(
+                        f,
+                        "{part_text} of a fraction input is a fraction; write it with `%`, as in \
+                         `{text}%`"
+                    ),
+                    _ => write!(
+                        f,
+                        "{part_text} of a {} input is {}; this is {found}",
+                        input_name(*input),
+                        TypeName::Value(*input),
+                    ),
+                }
+            }
+            Self::InputHasNoRange { input } => write_no_range(f, *input),
+            Self::InputHasNoChoices { input } => {
+                write!(f, "{} input has no choices", TypeName::Value(*input))
+            }
             Self::DecimalsOnNonNumber { found } => write!(
                 f,
                 "`{text}` sets how many decimals a number prints with; this is {found}"
@@ -520,6 +728,16 @@ impl TypeError {
             ),
             Self::UnknownType { suggestion } => write_unknown_type(f, text, *suggestion),
         }
+    }
+}
+
+fn write_no_range(f: &mut fmt::Formatter<'_>, input: ValueType) -> fmt::Result {
+    if input == ValueType::Text {
+        f.write_str(
+            "a text input has no range; list its choices instead, as in `from [\"A\", \"B\"]`",
+        )
+    } else {
+        write!(f, "{} input has no range", TypeName::Value(input))
     }
 }
 
@@ -677,6 +895,35 @@ fn write_no_field(
     match suggestion {
         Some(meant) => write!(f, "did you mean `{meant}`?"),
         None => write!(f, "its fields are {}", Names(fields, false)),
+    }
+}
+
+/// How a message names a part of an input.
+const fn input_part_text(part: InputPart) -> &'static str {
+    match part {
+        InputPart::From => "the lower bound",
+        InputPart::To => "the upper bound",
+        InputPart::Step => "the step",
+        InputPart::Choice => "each choice",
+    }
+}
+
+/// What an input of type `value` is called: "a risk input", "a number input".
+const fn input_name(value: ValueType) -> &'static str {
+    match value {
+        ValueType::Risk => "risk",
+        ValueType::Number
+        | ValueType::Bool
+        | ValueType::Text
+        | ValueType::Color
+        | ValueType::Dash
+        | ValueType::PlotKind
+        | ValueType::Shape
+        | ValueType::Place
+        | ValueType::Side
+        | ValueType::Timeframe
+        | ValueType::Fraction
+        | ValueType::Symbol => value_name(value),
     }
 }
 
