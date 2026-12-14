@@ -12,7 +12,10 @@
 mod tests {
     use core::fmt::Write as _;
 
-    use chartscript_check::{CheckErrorKind, Names, check_history, check_types, resolve_names};
+    use chartscript_check::{
+        CheckErrorKind, Names, Placement, check_history, check_placement, check_types,
+        resolve_names,
+    };
     use chartscript_syntax::{MAX_NESTING, MAX_SCRIPT_BYTES, PLUGIN_STACK_SIZE, parse};
 
     /// Runs `work` in a stack of `PLUGIN_STACK_SIZE` bytes.
@@ -741,5 +744,243 @@ mod tests {
         });
         assert_eq!(history.errors(), [], "no history errors");
         assert_eq!(history.reads().len(), count, "every read");
+    }
+
+    /// The errors of every pass for `code`, after a version line and a strategy's header, which
+    /// must parse, and what the placement pass found.
+    fn check_placement_in_plugin_stack(code: String) -> (Vec<(String, String)>, Placement) {
+        in_plugin_stack(move || {
+            let source = format!("chartscript 1\nstrategy \"deep\"\n{code}\n");
+            assert!(source.len() <= MAX_SCRIPT_BYTES, "within the limit");
+            let tree = parse(&source).unwrap();
+            assert_eq!(tree.errors(), [], "parses");
+            let names = resolve_names(&tree);
+            let types = check_types(&tree, &names);
+            let history = check_history(&tree, &names, &types);
+            let placement = check_placement(&tree, &names, &history);
+            let errors = names
+                .errors()
+                .iter()
+                .chain(types.errors())
+                .chain(history.errors())
+                .chain(placement.errors())
+                .map(|error| {
+                    let text = error.span.text(&source).to_owned();
+                    (text, error.message(&source).to_string())
+                })
+                .collect();
+            (errors, placement)
+        })
+    }
+
+    /// The message for a stateful call `name` in a block of `keyword`.
+    fn in_block(name: &str, keyword: &str) -> String {
+        format!(
+            "`{name}` keeps state, so it can't be called inside `{keyword}`, which doesn't run on \
+             every bar; put it in a `let` above the `{keyword}`"
+        )
+    }
+
+    // GRAMMAR.md §7, "Limits": blocks nested to the limit, with a stateful call, an output, an
+    // effect, a `when` and a `state` in the innermost. Each error names the outermost block.
+    #[test]
+    fn placement_in_blocks_at_the_limit() {
+        let ifs = MAX_NESTING.checked_div(2).unwrap() - 1;
+        let code = format!(
+            "{}let y = ema(close, 3)\nplot(close, \"Close\")\nalert(\"x\")\nstate s = 0\n\
+             when true {{\n}}\n{}",
+            "if true {\n".repeat(ifs),
+            "}\n".repeat(ifs),
+        );
+        let (errors, _) = check_placement_in_plugin_stack(code);
+        let texts: Vec<&str> = errors.iter().map(|(text, _)| text.as_str()).collect();
+        assert_eq!(
+            texts,
+            ["ema", "plot", "alert", "state", "when"],
+            "{errors:?}"
+        );
+        assert_eq!(errors[0].1, in_block("ema", "if"), "the outermost `if`");
+    }
+
+    // GRAMMAR.md §7, "Limits": `and` nested to the limit, with a stateful call at the bottom,
+    // which gets one error.
+    #[test]
+    fn placement_under_and_at_the_limit() {
+        let deep = MAX_NESTING.checked_div(2).unwrap() - 2;
+        let code = format!(
+            "let y = {}crossover(close, open){}",
+            "(true and ".repeat(deep),
+            ")".repeat(deep)
+        );
+        let (errors, placement) = check_placement_in_plugin_stack(code);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].0, "crossover", "at the call");
+        assert_eq!(placement.stateful_calls().len(), 1, "one call");
+    }
+
+    // GRAMMAR.md §7, "Limits": `if` expressions nested to the limit, with a stateful call at the
+    // bottom, which gets one error.
+    #[test]
+    fn placement_in_if_expressions_at_the_limit() {
+        let deep = MAX_NESTING.checked_div(2).unwrap() - 2;
+        let code = format!(
+            "let y = {}ema(close, 3){}",
+            "(if true then ".repeat(deep),
+            " else 0)".repeat(deep)
+        );
+        let (errors, _) = check_placement_in_plugin_stack(code);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].0, "ema", "at the call");
+    }
+
+    // GRAMMAR.md §7, "Limits": a loop's bound in brackets and under `-` to the limit is still a
+    // constant.
+    #[test]
+    fn a_loop_bound_at_the_limit() {
+        let deep = MAX_NESTING - 3;
+        let bound = format!("{}--5{}", "(".repeat(deep - 2), ")".repeat(deep - 2));
+        let code = format!("let t = 0\nfor i in 0..{bound} {{\n    t += ema(close, 3)\n}}");
+        let (errors, placement) = check_placement_in_plugin_stack(code);
+        assert_eq!(errors, [], "a constant through every bracket");
+        assert_eq!(placement.unrolled_loops().len(), 1, "unrolled");
+    }
+
+    // GRAMMAR.md §7, "Limits": loops nested to the limit, with a stateful call in the innermost,
+    // which unrolls every one of them.
+    #[test]
+    fn loops_at_the_limit() {
+        let loops = MAX_NESTING.checked_div(2).unwrap() - 1;
+        let mut opened = String::new();
+        for n in 0..loops {
+            writeln!(opened, "for i{n} in 0..2 {{").unwrap();
+        }
+        let code = format!(
+            "let t = 0\n{opened}t += ema(close, 3)\n{}",
+            "}\n".repeat(loops)
+        );
+        let (errors, placement) = check_placement_in_plugin_stack(code);
+        assert_eq!(errors, [], "constant bounds");
+        assert_eq!(placement.unrolled_loops().len(), loops, "every loop");
+    }
+
+    // ADR 0001, "Hostile input": 1 MiB of stateful calls in `if` blocks keeps the first 100
+    // errors and counts the rest, in time linear in the script.
+    #[test]
+    fn a_mebibyte_of_misplaced_stateful_calls() {
+        let mut code = String::new();
+        let mut count = 0_usize;
+        while code.len() < MAX_SCRIPT_BYTES - 1_000 {
+            writeln!(code, "if true {{\n    let a{count} = ema(close, 3)\n}}").unwrap();
+            count += 1;
+        }
+        let (errors, placement) = within(core::time::Duration::from_secs(30), || {
+            check_placement_in_plugin_stack(code)
+        });
+        assert_eq!(errors.len(), 100, "100 kept");
+        assert_eq!(placement.more_errors(), count - 100, "the rest counted");
+        assert_eq!(errors[0].1, in_block("ema", "if"), "each in its block");
+        assert_eq!(placement.stateful_calls().len(), count, "every call");
+    }
+
+    // ADR 0001, "Hostile input", ADR 0006: 1 MiB of functions, each passing its parameter on to
+    // the one above, whose loop holds a stateful call. Every parameter needs a constant, so the
+    // last call's value gets the error, found in one walk.
+    #[test]
+    fn a_long_chain_of_loop_bounds() {
+        let mut code = String::from(
+            "fn f0(n) {\n    let t = 0\n    for i in 0..n {\n        t += ema(close, 3)\n    \
+             }\n    return t\n}\n",
+        );
+        let mut count = 1_usize;
+        while code.len() < MAX_SCRIPT_BYTES - 1_000 {
+            writeln!(code, "fn f{count}(n) = f{}(n + 1)", count - 1).unwrap();
+            count += 1;
+        }
+        let last = count - 1;
+        writeln!(code, "let a = f{last}(close)").unwrap();
+        let (errors, placement) = within(core::time::Duration::from_secs(30), || {
+            check_placement_in_plugin_stack(code)
+        });
+        assert_eq!(
+            errors,
+            [(
+                String::from("close"),
+                format!(
+                    "`f{last}`'s `n` sets the bounds of a `for` that keeps state, so every call \
+                     passes a constant for it; `close` isn't one"
+                )
+            )],
+            "at the last call"
+        );
+        assert_eq!(
+            placement.stateful_calls().len(),
+            count + 1,
+            "`ema`, and each function's call of the one before"
+        );
+    }
+
+    // ADR 0001, "Hostile input", ADR 0006: a loop whose bound reads one parameter 40,000 times,
+    // with a stateful call on every line after it. The bound's parameters are listed once, and
+    // passed on once per loop, so the check takes time linear in the script.
+    #[test]
+    fn a_long_bound_and_many_stateful_calls() {
+        let mut code = format!(
+            "fn f(n) {{\nlet t = 0\nfor i in 0..n{} {{\n",
+            "+n".repeat(40_000)
+        );
+        let mut count = 0_usize;
+        while code.len() < MAX_SCRIPT_BYTES - 1_000 {
+            code.push_str("t += ema(close, 3)\n");
+            count += 1;
+        }
+        code.push_str("}\nreturn t\n}\nlet a = f(2)\nlet b = f(bar_index)\n");
+        let (errors, placement) = within(core::time::Duration::from_secs(30), || {
+            check_placement_in_plugin_stack(code)
+        });
+        assert_eq!(
+            errors,
+            [(
+                String::from("bar_index"),
+                String::from(
+                    "`f`'s `n` sets the bounds of a `for` that keeps state, so every call passes \
+                     a constant for it; `bar_index` isn't one"
+                )
+            )],
+            "at the call that passes no constant"
+        );
+        assert_eq!(
+            placement.stateful_calls().len(),
+            count + 2,
+            "each `ema`, and each `f`"
+        );
+    }
+
+    // ADR 0001, "Hostile input", ADR 0006: a function with 20,000 parameters, all in one loop's
+    // bound, with a stateful call on every line after it.
+    #[test]
+    fn many_parameters_in_a_bound() {
+        let params: Vec<String> = (0..20_000).map(|n| format!("a{n}")).collect();
+        let mut code = format!(
+            "fn f({}) {{\nlet t = 0\nfor i in 0..0+{} {{\n",
+            params.join(", "),
+            params.join("+")
+        );
+        let constants = vec!["1"; params.len()].join(",");
+        let tail = format!("}}\nreturn t\n}}\nlet a = f({constants})\n");
+        let mut count = 0_usize;
+        while code.len() + tail.len() < MAX_SCRIPT_BYTES - 1_000 {
+            code.push_str("t += ema(close, 3)\n");
+            count += 1;
+        }
+        code.push_str(&tail);
+        let (errors, placement) = within(core::time::Duration::from_secs(30), || {
+            check_placement_in_plugin_stack(code)
+        });
+        assert_eq!(errors, Vec::<(String, String)>::new(), "constants for each");
+        assert_eq!(
+            placement.stateful_calls().len(),
+            count + 1,
+            "each `ema`, and `f`"
+        );
     }
 }

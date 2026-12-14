@@ -6,7 +6,7 @@
 #[cfg(test)]
 mod tests {
     use chartscript_check::builtins::{
-        BUILTINS, Builtin, BuiltinKind, DocFile, ParamType, Returns, STRATEGY_OPTIONS,
+        BUILTINS, Builtin, BuiltinKind, DocFile, Gap, ParamType, Returns, Role, STRATEGY_OPTIONS,
         TYPE_KEYWORDS, ValueType, builtin,
     };
     use chartscript_syntax::LanguageVersion;
@@ -162,6 +162,101 @@ mod tests {
                 builtin(name, LanguageVersion::V1).is_some(),
                 "`{name}` is built in"
             );
+        }
+    }
+
+    /// The names of the built-ins whose role `role` accepts, sorted.
+    fn with_role(role: fn(Role) -> bool) -> Vec<&'static str> {
+        let mut names: Vec<&str> = BUILTINS
+            .iter()
+            .filter(|entry| role(entry.role))
+            .map(|entry| entry.name)
+            .collect();
+        names.sort_unstable();
+        names
+    }
+
+    /// The names in BUILTINS.md's tables in `sections`, sorted.
+    fn documented_in(sections: core::ops::RangeInclusive<u8>) -> Vec<String> {
+        let mut names: Vec<String> = documented()
+            .into_iter()
+            .filter(|entry| sections.contains(&entry.section))
+            .map(|entry| entry.name)
+            .collect();
+        names.sort_unstable();
+        names
+    }
+
+    /// The names in the second column of the row of LANGUAGE.md §10's table that starts `group`.
+    fn language_group(group: &str) -> Vec<&'static str> {
+        let row = LANGUAGE_MD
+            .lines()
+            .find(|line| line.starts_with(&format!("| {group} |")))
+            .unwrap();
+        let mut names: Vec<&str> = code_spans(row.split('|').nth(2).unwrap())
+            .into_iter()
+            .filter_map(name_in)
+            .map(|(name, _, _)| name)
+            .collect();
+        names.sort_unstable();
+        names
+    }
+
+    // BUILTINS.md §2: `heikin_ashi` and every built-in of §6 to §10 but `tr` keep state, and no
+    // other. Each row of §6 to §9 that says `Plain` is `tr`'s.
+    #[test]
+    fn stateful_builtins_match_builtins_md() {
+        assert!(
+            BUILTINS_MD.contains(
+                "`heikin_ashi` and every built-in in §6 to §10 except `tr()` keep values from bar"
+            ),
+            "BUILTINS.md §2 lists the stateful built-ins"
+        );
+        let heikin_ashi = rows()
+            .into_iter()
+            .find(|(first, _)| first.contains("`heikin_ashi()`"))
+            .unwrap();
+        assert!(heikin_ashi.1.ends_with("Stateful |"), "its row says so");
+        let mut expected = documented_in(6..=10);
+        expected.retain(|name| name != "tr");
+        expected.push(String::from("heikin_ashi"));
+        expected.sort_unstable();
+        assert_eq!(
+            with_role(|role| role == Role::Stateful),
+            expected,
+            "the stateful built-ins"
+        );
+        let plain: Vec<String> = rows()
+            .into_iter()
+            .filter(|(_, row)| row.contains("| Plain |"))
+            .map(|(first, _)| first)
+            .collect();
+        assert_eq!(plain, [" `tr()` "], "the one plain row of §6 to §10");
+    }
+
+    // BUILTINS.md §13 and §14, LANGUAGE.md §10: the outputs and the effects.
+    #[test]
+    fn outputs_and_effects_match_the_docs() {
+        let outputs = with_role(|role| matches!(role, Role::Output(_)));
+        assert_eq!(outputs, documented_in(13..=13), "BUILTINS.md §13");
+        assert_eq!(outputs, language_group("Output"), "LANGUAGE.md §10");
+        let effects = with_role(|role| role == Role::Effect);
+        assert_eq!(effects, documented_in(14..=14), "BUILTINS.md §14");
+        assert_eq!(effects, language_group("Effects"), "LANGUAGE.md §10");
+        // BUILTINS.md §13: a `plot` draws a gap where its value is `na`, a `marker` only where
+        // its condition holds, and a colour of `na` leaves a gap.
+        let gaps = [
+            ("plot", Gap::NaValue),
+            ("marker", Gap::Condition),
+            ("fill", Gap::NaColor),
+            ("paint_candles", Gap::NaColor),
+            ("paint_background", Gap::NaColor),
+            ("hline", Gap::None),
+            ("show", Gap::None),
+        ];
+        for (name, gap) in gaps {
+            let entry = builtin(name, LanguageVersion::V1).unwrap();
+            assert_eq!(entry.role, Role::Output(gap), "`{name}`");
         }
     }
 

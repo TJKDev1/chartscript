@@ -1,0 +1,730 @@
+//! Every rule for where a statement or a call may go, with scripts that follow it and scripts
+//! that break it, and the full text of each error (LANGUAGE.md §8 and §9; GRAMMAR.md §5, "Where
+//! things may appear" and "Effects and state"; BUILTINS.md §2, §13 and §14; ADR 0003, ADR 0006
+//! and ADR 0021). Then what the pass gives the compiler: each stateful call, each stateful
+//! function and each loop it unrolls (ADR 0014, "Compiling").
+//!
+//! The code of each case goes after a version line and a strategy's header, so effects of every
+//! kind may be used, and its first line is line 3.
+
+// Clippy's `tests_outside_test_module` wants tests in a `#[cfg(test)]` module, and inside it the
+// helpers may use `unwrap`, `panic!` and indexing, as clippy.toml allows in tests.
+#[cfg(test)]
+mod tests {
+    use chartscript_check::builtins::BUILTINS;
+    use chartscript_check::{
+        CheckErrorKind, DeclarationId, Names, Placement, StatefulKind, check_history,
+        check_placement, check_types, resolve_names,
+    };
+    use chartscript_syntax::{NodeId, SyntaxKind, SyntaxTree, parse};
+
+    const LANGUAGE_MD: &str = include_str!("../../../docs/LANGUAGE.md");
+
+    /// What the passes give for a case.
+    struct Checked {
+        /// The case's code after a version line and a header.
+        source: String,
+        tree: SyntaxTree,
+        names: Names,
+        placement: Placement,
+        /// Every error of every pass, as the text each points at and its message.
+        errors: Vec<(String, String)>,
+    }
+
+    /// What the passes give for `code`, after a version line and a header. It must parse.
+    fn passes(code: &str) -> Checked {
+        let source = format!("chartscript 1\nstrategy \"x\"\n{code}\n");
+        let tree = parse(&source).unwrap();
+        assert_eq!(tree.errors(), [], "{code} parses");
+        let names = resolve_names(&tree);
+        let types = check_types(&tree, &names);
+        let history = check_history(&tree, &names, &types);
+        let placement = check_placement(&tree, &names, &history);
+        let errors = names
+            .errors()
+            .iter()
+            .chain(types.errors())
+            .chain(history.errors())
+            .chain(placement.errors())
+            .map(|error| {
+                let text = error.span.text(&source).to_owned();
+                (text, error.message(&source).to_string())
+            })
+            .collect();
+        Checked {
+            source,
+            tree,
+            names,
+            placement,
+            errors,
+        }
+    }
+
+    /// Every error of `code`, of every pass, as the text each points at and its message.
+    fn errors(code: &str) -> Vec<(String, String)> {
+        passes(code).errors
+    }
+
+    /// Checks `code` has no error.
+    fn checks(code: &str) {
+        assert_eq!(errors(code), [], "{code} checks");
+    }
+
+    /// Checks `code` has exactly the one error `(text, message)`.
+    fn fails(code: &str, text: &str, message: &str) {
+        assert_eq!(
+            errors(code),
+            [(text.to_owned(), message.to_owned())],
+            "for {code}"
+        );
+    }
+
+    /// The declaration named `name` in `names`.
+    fn declaration(source: &str, names: &Names, name: &str) -> DeclarationId {
+        let index = names
+            .declarations()
+            .iter()
+            .position(|declaration| declaration.name.text(source) == name)
+            .unwrap();
+        names.declared_by(names.declarations()[index].node).unwrap()
+    }
+
+    /// The text of the node `id`.
+    fn text(tree: &SyntaxTree, id: NodeId) -> &str {
+        tree.node(id).unwrap().text()
+    }
+
+    const IF_EFFECT: &str = "`alert` can only be used inside `when`, not `if`; write `when` in \
+                             place of `if`, and add `on every bar` to run it on every bar where \
+                             the condition holds";
+
+    // LANGUAGE.md §8: effects go inside `when`, at any depth.
+    #[test]
+    fn effects_go_inside_when() {
+        checks("when close > open {\n    alert(\"Up\")\n}");
+        checks(
+            "when close > open {\n    if volume > 0 {\n        enter(long, size: 25%)\n    }\n    \
+             for i in 0..3 {\n        label(\"L\")\n    }\n}",
+        );
+        fails(
+            "alert(\"Up\")",
+            "alert",
+            "`alert` can only be used inside `when`; put it in a `when` block, with the condition \
+             it should run on",
+        );
+        fails(
+            "if close > open {\n    alert(\"Up\")\n}",
+            "alert",
+            IF_EFFECT,
+        );
+        // Pine's `strategy.entry` in an `if`, and in an `else` block.
+        fails(
+            "if close > open {\n    let a = 1\n} else {\n    alert(\"Down\")\n}",
+            "alert",
+            IF_EFFECT,
+        );
+        fails(
+            "for i in 0..3 {\n    cancel()\n}",
+            "cancel",
+            "`cancel` can only be used inside `when`; put the `for` inside a `when` block",
+        );
+    }
+
+    // LANGUAGE.md §9: a function can't call outputs or effects.
+    #[test]
+    fn a_function_calls_no_output_or_effect() {
+        fails(
+            "fn f(a) {\n    alert(\"x\")\n    return a\n}",
+            "alert",
+            "`alert` is an effect, which a function can't call; return a value, and call `alert` \
+             in a `when` outside the function",
+        );
+        fails(
+            "fn f(a) {\n    plot(a, \"A\")\n    return a\n}",
+            "plot",
+            "`plot` is an output, which a function can't call; return the value, and call `plot` \
+             outside the function",
+        );
+    }
+
+    // BUILTINS.md §13: outputs go at the top level, outside every block.
+    #[test]
+    fn outputs_go_at_the_top_level() {
+        checks("plot(close, \"Close\")\nmarker(close > open, \"Up\")\nhline(50, \"Mid\")");
+        fails(
+            "if close > open {\n    plot(close, \"Close\")\n}",
+            "plot",
+            "`plot` goes outside every block, because it's a fixed entry in the settings window; \
+             move it out of the `if`, and give it `na` on the bars it shouldn't draw, as in `if c \
+             then x else na`",
+        );
+        fails(
+            "when close > open {\n    marker(true, \"Up\")\n}",
+            "marker",
+            "`marker` goes outside every block, because it's a fixed entry in the settings window; \
+             move it out of the `when`, and pass the condition as its first value",
+        );
+        fails(
+            "for i in 0..3 {\n    paint_candles(up)\n}",
+            "paint_candles",
+            "`paint_candles` goes outside every block, because it's a fixed entry in the settings \
+             window; move it out of the `for`, and give its colour `na` on the bars it shouldn't \
+             paint",
+        );
+        fails(
+            "if close > open {\n    hline(50, \"Mid\")\n}",
+            "hline",
+            "`hline` goes outside every block, because it's a fixed entry in the settings window; \
+             move it out of the `if`",
+        );
+    }
+
+    // GRAMMAR.md §5: `when` goes at the top level of a script.
+    #[test]
+    fn when_goes_at_the_top_level() {
+        fails(
+            "if close > open {\n    when volume > 0 {\n    }\n}",
+            "when",
+            "`when` only goes at the top level of a script, because each one remembers its \
+             condition from the bar before; move it out of the `if`, and join the conditions \
+             with `and`, as in `when a and b`",
+        );
+        fails(
+            "when close > open {\n    when volume > 0 {\n    }\n}",
+            "when",
+            "`when` only goes at the top level of a script, because each one remembers its \
+             condition from the bar before; move it out of the `when`, and join the conditions \
+             with `and`, as in `when a and b`",
+        );
+        fails(
+            "for i in 0..3 {\n    when volume > 0 {\n    }\n}",
+            "when",
+            "`when` only goes at the top level of a script, because each one remembers its \
+             condition from the bar before; move it out of the `for`",
+        );
+        fails(
+            "fn f(a) {\n    when a > 0 {\n    }\n    return a\n}",
+            "when",
+            "`when` only goes at the top level of a script, because each one remembers its \
+             condition from the bar before; return a value, and use it in a `when` outside the \
+             function",
+        );
+    }
+
+    // GRAMMAR.md §5: `state` goes at the top level of a script or of a function.
+    #[test]
+    fn state_goes_outside_blocks() {
+        checks("state s = 0\nfn f(a) {\n    state t = 0\n    t = t[1] + a\n    return t\n}");
+        fails(
+            "if close > open {\n    state s = 0\n}",
+            "state",
+            "`state` only goes at the top level of a script or of a function, because a `state` \
+             in a block would start on whichever bar the block first runs; declare it above the \
+             `if`, and assign it in the block",
+        );
+        fails(
+            "fn f(a) {\n    for i in 0..a {\n        state s = 0\n    }\n    return a\n}",
+            "state",
+            "`state` only goes at the top level of a script or of a function, because a `state` \
+             in a block would start on whichever bar the block first runs; declare it above the \
+             `for`, and assign it in the block",
+        );
+    }
+
+    // LANGUAGE.md §9: a function can't call itself. It can only call the functions above it, so
+    // two can't call each other either.
+    #[test]
+    fn a_function_calls_no_function_of_its_own() {
+        checks("fn f(a) = a + 1\nfn g(a) = f(a) * 2");
+        fails(
+            "fn f(a) = if a > 0 then f(a - 1) else 0",
+            "f",
+            "`f` can't call itself; loop with `for`, or keep a running value in a `state`",
+        );
+        fails(
+            "fn f(a) = g(a)\nfn g(a) = f(a)",
+            "g",
+            "`g` is used before its declaration on line 4; move the declaration above this line",
+        );
+    }
+
+    // LANGUAGE.md §9: a stateful call runs on every bar, so it goes outside `if` and `when`
+    // blocks. The condition of a `when`, and of the first `if` in a chain, run on every bar.
+    #[test]
+    fn stateful_calls_go_outside_blocks() {
+        checks(
+            "let r = rsi(close, 14)\nif crossover(r, 70) {\n    let a = r[1]\n}\nwhen \
+             crossunder(r, 30) {\n    alert(\"Down\")\n}",
+        );
+        fails(
+            "if close > open {\n    let a = ema(close, 10)\n}",
+            "ema",
+            "`ema` keeps state, so it can't be called inside `if`, which doesn't run on every bar; \
+             put it in a `let` above the `if`",
+        );
+        fails(
+            "if close > open {\n    let a = 1\n} else {\n    let b = sma(close, 5)\n}",
+            "sma",
+            "`sma` keeps state, so it can't be called inside `if`, which doesn't run on every bar; \
+             put it in a `let` above the `if`",
+        );
+        // LANGUAGE.md §11: `atr(14)` sits in a `let` above the `when`.
+        fails(
+            "when close > open {\n    enter(long, size: 25%, stop: atr(14) * 2)\n}",
+            "atr",
+            "`atr` keeps state, so it can't be called inside `when`, which doesn't run on every \
+             bar; put it in a `let` above the `when`",
+        );
+        // The outermost block is the one to move above.
+        fails(
+            "when close > open {\n    if volume > 0 {\n        let a = ema(close, 10)\n    }\n}",
+            "ema",
+            "`ema` keeps state, so it can't be called inside `when`, which doesn't run on every \
+             bar; put it in a `let` above the `when`",
+        );
+        // An `if` inside a block is in a branch, condition and all.
+        fails(
+            "if close > open {\n    if crossover(close, open) {\n    }\n}",
+            "crossover",
+            "`crossover` keeps state, so it can't be called inside `if`, which doesn't run on \
+             every bar; put it in a `let` above the `if`",
+        );
+    }
+
+    // ADR 0021: an `else if` condition runs only when the conditions before it were false.
+    #[test]
+    fn stateful_calls_go_outside_else_if_conditions() {
+        fails(
+            "state trend = flat\nif crossover(close, open) {\n    trend = long\n} else if \
+             crossunder(close, open) {\n    trend = short\n}",
+            "crossunder",
+            "`crossunder` keeps state, so it can't be called in an `else if` condition, which \
+             only runs when the conditions before it were false; put it in a `let` above the `if`",
+        );
+    }
+
+    // LANGUAGE.md §9: the branches of an `if` expression and the right side of `and` and `or`.
+    #[test]
+    fn stateful_calls_go_outside_branches() {
+        checks("let a = if crossover(close, open) then 1 else 0");
+        fails(
+            "let a = if close > open then ema(close, 5) else 0",
+            "ema",
+            "`ema` keeps state, so it can't be called in a branch of `if … then … else`, which \
+             only runs when it's chosen; put it in a `let` above this line",
+        );
+        fails(
+            "let a = if close > open then 1 else if rising(close, 3) then 2 else 0",
+            "rising",
+            "`rising` keeps state, so it can't be called in a branch of `if … then … else`, which \
+             only runs when it's chosen; put it in a `let` above this line",
+        );
+        fails(
+            "let a = close > open and crossover(close, open)",
+            "crossover",
+            "`crossover` keeps state, so it can't be called on the right of `and`, which only \
+             runs when the left side is true; put it in a `let` above this line",
+        );
+        fails(
+            "let a = close > open or crossover(close, open)",
+            "crossover",
+            "`crossover` keeps state, so it can't be called on the right of `or`, which only runs \
+             when the left side is false; put it in a `let` above this line",
+        );
+        checks("let a = crossover(close, open) and close > open");
+    }
+
+    // ADR 0003, GRAMMAR.md §5: history on a computed value is a stateful call, and history on a
+    // name, a bar field or a field of `bars(…)` isn't.
+    #[test]
+    fn computed_history_goes_where_stateful_calls_go() {
+        checks(
+            "let s = close + open\nlet daily = bars(1d)\nif close > open {\n    let a = s[1] + \
+             close[2] + daily.close[1] + bars(1d).close[1] + daily[1].close\n}",
+        );
+        fails(
+            "if close > open {\n    let a = (close + open)[1]\n}",
+            "(close + open)[1]",
+            "`(close + open)[1]` reads the history of a computed value, which is kept from bar to \
+             bar, so it can't be read inside `if`, which doesn't run on every bar; put the value \
+             in a `let` above the `if`, and read that name's history",
+        );
+    }
+
+    // LANGUAGE.md §9: history with `[0]` on a computed value counts too.
+    #[test]
+    fn computed_history_with_zero_is_stateful() {
+        fails(
+            "if close > open {\n    let a = (close + open)[0]\n}",
+            "(close + open)[0]",
+            "`(close + open)[0]` reads the history of a computed value, which is kept from bar to \
+             bar, so it can't be read inside `if`, which doesn't run on every bar; put the value \
+             in a `let` above the `if`, and read that name's history",
+        );
+    }
+
+    // LANGUAGE.md §9: history with `[0]` on a parameter makes the function stateful too.
+    #[test]
+    fn parameter_history_with_zero_makes_a_function_stateful() {
+        let checked = passes("fn f(a) = a[0]\nlet b = f(close)");
+        assert_eq!(checked.errors, [], "no errors");
+        assert!(
+            checked
+                .placement
+                .is_stateful(declaration(&checked.source, &checked.names, "f")),
+            "`f` reads its parameter's history"
+        );
+    }
+
+    // GRAMMAR.md §5: a `when` in a block gets its own error, and the effects in it none.
+    #[test]
+    fn a_misplaced_when_hides_the_errors_of_its_effects() {
+        let found =
+            errors("if close > open {\n    when volume > 0 {\n        alert(\"x\")\n    }\n}");
+        let texts: Vec<&str> = found.iter().map(|(text, _)| text.as_str()).collect();
+        assert_eq!(texts, ["when"], "{found:?}");
+    }
+
+    // LANGUAGE.md §9: one call's error covers the stateful calls in its arguments, which move with
+    // it.
+    #[test]
+    fn one_error_for_nested_stateful_calls() {
+        fails(
+            "if close > open {\n    let a = ema(rsi(close, 14), 5)[1]\n}",
+            "ema",
+            "`ema` keeps state, so it can't be called inside `if`, which doesn't run on every bar; \
+             put it in a `let` above the `if`",
+        );
+    }
+
+    // LANGUAGE.md §9: an error in a misplaced stateful call's arguments appears once the call is
+    // moved.
+    #[test]
+    fn errors_in_a_misplaced_calls_arguments_appear_once_it_moves() {
+        let inner = "ema(if close > open then rsi(close, 14) else 50, 5)";
+        fails(
+            &format!("if volume > 0 {{\n    let a = {inner}\n}}"),
+            "ema",
+            "`ema` keeps state, so it can't be called inside `if`, which doesn't run on every bar; \
+             put it in a `let` above the `if`",
+        );
+        fails(
+            &format!("let a = {inner}"),
+            "rsi",
+            "`rsi` keeps state, so it can't be called in a branch of `if … then … else`, which \
+             only runs when it's chosen; put it in a `let` above this line",
+        );
+    }
+
+    // LANGUAGE.md §9: each misplaced statement gets its own error.
+    #[test]
+    fn each_misplaced_statement_gets_its_own_error() {
+        let found =
+            errors("if close > open {\n    let a = ema(close, 5)\n    let b = sma(close, 5)\n}");
+        let texts: Vec<&str> = found.iter().map(|(text, _)| text.as_str()).collect();
+        assert_eq!(texts, ["ema", "sma"], "one for each statement: {found:?}");
+    }
+
+    // ADR 0006: a function is stateful when it declares `state`, calls something stateful, or
+    // reads the history of a parameter, of its own `let` or `state`, or of a computed value.
+    #[test]
+    fn stateful_functions_go_where_stateful_calls_go() {
+        checks("fn mid(a, b) = (a + b) / 2\nif close > open {\n    let m = mid(high, low)\n}");
+        let cases = [
+            (
+                "fn f(a) {\n    state s = 0\n    s = a\n    return s\n}",
+                "f",
+            ),
+            ("fn f(a) = ema(a, 5)", "f"),
+            ("fn f(a) = a[1]", "f"),
+            ("fn f(a) = (a * 2)[1]", "f"),
+            ("fn f(a) {\n    let b = a * 2\n    return b[1]\n}", "f"),
+            (
+                "fn f(a) {\n    let b = close * 2\n    return b[0] + a\n}",
+                "f",
+            ),
+            ("fn g(a) = ema(a, 5)\nfn f(a) = g(a) + 1", "f"),
+        ];
+        for (function, name) in cases {
+            let code = format!("{function}\nif close > open {{\n    let x = {name}(close)\n}}");
+            assert_eq!(
+                errors(&code),
+                [(
+                    name.to_owned(),
+                    format!(
+                        "`{name}` keeps state, so it can't be called inside `if`, which doesn't \
+                         run on every bar; put it in a `let` above the `if`"
+                    )
+                )],
+                "for {code}"
+            );
+        }
+    }
+
+    // LANGUAGE.md §9: inside `for`, a stateful call needs constant bounds: literals, inputs whose
+    // default isn't a series, and arithmetic on them.
+    #[test]
+    fn stateful_calls_in_loops_need_constant_bounds() {
+        checks(
+            "input n = 5 \"N\"\nlet total = 0\nfor i in 0..n * 2 + 1 {\n    total += ema(close, \
+             3)\n}\nfor i in -1..=(3 mod 2) {\n    total += sma(close, 2)\n}",
+        );
+        // Without a stateful call, any bounds do.
+        checks("let total = 0\nfor i in 0..bar_index {\n    total += close[i]\n}");
+        fails(
+            "let n = 3\nlet total = 0\nfor i in 0..n {\n    total += ema(close, 3)\n}",
+            "ema",
+            "`ema` keeps state, so it can't be called inside a `for` whose bounds aren't \
+             constants, which can't be unrolled; put it in a `let` above the `for`, or make the \
+             bounds constants",
+        );
+        // An input whose default is a series is a column, not a constant.
+        fails(
+            "input src = close \"Source\"\nlet total = 0\nfor i in 0..src {\n    total += \
+             ema(close, 3)\n}",
+            "ema",
+            "`ema` keeps state, so it can't be called inside a `for` whose bounds aren't \
+             constants, which can't be unrolled; put it in a `let` above the `for`, or make the \
+             bounds constants",
+        );
+        fails(
+            "state xs = list(capacity: 5)\nlet total = 0\nfor x in xs {\n    total += ema(x, \
+             3)\n}",
+            "ema",
+            "`ema` keeps state, so it can't be called inside a `for` over a list, whose number of \
+             items changes from bar to bar; put it in a `let` above the `for`, or loop over a \
+             range with constant bounds",
+        );
+    }
+
+    // ADR 0006: a parameter is a constant when every call passes one.
+    #[test]
+    fn a_parameter_bound_needs_constants_from_every_call() {
+        let rate = "fn rate(src, length) {\n    let total = 0\n    for i in 0..length {\n        \
+                    total += ema(src, 3)\n    }\n    return total\n}\n";
+        checks(&format!(
+            "{rate}input n = 9 \"N\"\nlet a = rate(close, 10)\nlet b = rate(close, n + 1)"
+        ));
+        fails(
+            &format!("{rate}let a = rate(close, bar_index)"),
+            "bar_index",
+            "`rate`'s `length` sets the bounds of a `for` that keeps state, so every call passes \
+             a constant for it; `bar_index` isn't one",
+        );
+        // Through another function, the error is at the call that passes the value in.
+        let outer = format!("{rate}fn outer(m) = rate(close, m * 2)\n");
+        checks(&format!("{outer}let a = outer(5)"));
+        fails(
+            &format!("{outer}let a = outer(close)"),
+            "close",
+            "`outer`'s `m` sets the bounds of a `for` that keeps state, so every call passes a \
+             constant for it; `close` isn't one",
+        );
+        // A loop's variable isn't a constant, even in a loop that's unrolled.
+        fails(
+            &format!("{rate}let t = 0\nfor i in 1..4 {{\n    t += rate(close, i)\n}}"),
+            "i",
+            "`rate`'s `length` sets the bounds of a `for` that keeps state, so every call passes \
+             a constant for it; `i` isn't one",
+        );
+    }
+
+    // BUILTINS.md §3: `all` goes only in `exit(all)`.
+    #[test]
+    fn all_goes_only_in_exit() {
+        checks("when close < open {\n    exit(all)\n}");
+        fails(
+            "let a = all",
+            "all",
+            "`all` only goes in `exit(all)`, where it means both sides",
+        );
+    }
+
+    // BUILTINS.md §3: `live` is the host's colour, so it goes nowhere, even where a call takes a
+    // colour.
+    #[test]
+    fn live_goes_nowhere() {
+        fails(
+            "paint_candles(live)",
+            "live",
+            "`live` is the host's colour for live values, which a script can't use; pick another \
+             colour, such as `accent`",
+        );
+        fails(
+            "plot(close, \"Close\", color: live)",
+            "live",
+            "`live` is the host's colour for live values, which a script can't use; pick another \
+             colour, such as `accent`",
+        );
+    }
+
+    // ADR 0014, "Compiling": the stateful calls, the stateful functions and the loops to unroll.
+    #[test]
+    fn placement_lists_stateful_calls_functions_and_unrolled_loops() {
+        let code = "fn plain(a) = a + 1\nfn kept(a) = ema(a, 5)\nlet a = kept(close) + \
+                    plain(close) + (close + open)[1] + bars(1d).close[1]\nfor i in 0..3 {\n    \
+                    let b = sma(close, 2)\n}\nfor i in 0..3 {\n    let c = close[i]\n}";
+        let Checked {
+            source,
+            tree,
+            names,
+            placement,
+            errors: found,
+        } = passes(code);
+        assert_eq!(found, [], "no errors");
+        let calls: Vec<(&str, StatefulKind)> = placement
+            .stateful_calls()
+            .iter()
+            .map(|call| (text(&tree, call.node), call.kind))
+            .collect();
+        let kept = declaration(&source, &names, "kept");
+        let builtin = |name: &str| {
+            StatefulKind::Builtin(BUILTINS.iter().find(|entry| entry.name == name).unwrap())
+        };
+        assert_eq!(
+            calls,
+            [
+                ("(a, 5)", builtin("ema")),
+                ("(close)", StatefulKind::Function(kept)),
+                ("[1]", StatefulKind::ComputedHistory),
+                ("(close, 2)", builtin("sma")),
+            ],
+            "in node order"
+        );
+        assert!(placement.is_stateful(kept), "`kept` calls `ema`");
+        let plain = declaration(&source, &names, "plain");
+        assert!(!placement.is_stateful(plain), "`plain` keeps nothing");
+        let loops: Vec<&str> = placement
+            .unrolled_loops()
+            .iter()
+            .map(|node| {
+                assert_eq!(tree.node(*node).unwrap().kind(), SyntaxKind::ForStmt);
+                text(&tree, *node)
+            })
+            .collect();
+        assert_eq!(
+            loops,
+            ["for i in 0..3 {\n    let b = sma(close, 2)\n}"],
+            "the loop with a stateful call"
+        );
+    }
+
+    // Each error of this pass is in LANGUAGE.md's tables, with its full text.
+    #[test]
+    fn every_message_is_in_the_docs() {
+        let cases = [
+            "alert(\"Up\")",
+            "if close > open {\n    alert(\"Up\")\n}",
+            "for i in 0..3 {\n    alert(\"Up\")\n}",
+            "fn f(a) {\n    alert(\"x\")\n    return a\n}",
+            "fn f(a) {\n    plot(a, \"A\")\n    return a\n}",
+            "if close > open {\n    plot(close, \"Close\")\n}",
+            "if close > open {\n    marker(true, \"Up\")\n}",
+            "if close > open {\n    paint_candles(up)\n}",
+            "if close > open {\n    hline(50, \"Mid\")\n}",
+            "if close > open {\n    when volume > 0 {\n    }\n}",
+            "for i in 0..3 {\n    when volume > 0 {\n    }\n}",
+            "fn f(a) {\n    when a > 0 {\n    }\n    return a\n}",
+            "if close > open {\n    state s = 0\n}",
+            "fn f(a) = f(a)",
+            "if close > open {\n    let a = ema(close, 10)\n}",
+            "when close > open {\n    let a = atr(14)\n}",
+            "if crossover(close, open) {\n} else if crossunder(close, open) {\n}",
+            "let a = if close > open then ema(close, 5) else 0",
+            "let a = close > open and crossover(close, open)",
+            "let a = close > open or crossover(close, open)",
+            "let n = 3\nfor i in 0..n {\n    let a = ema(close, 3)\n}",
+            "state xs = list(capacity: 5)\nfor x in xs {\n    let a = ema(x, 3)\n}",
+            "if close > open {\n    let a = (close + open)[1]\n}",
+            "fn rate(src, length) {\n    let total = 0\n    for i in 0..length {\n        total \
+             += ema(src, 3)\n    }\n    return total\n}\nlet a = rate(close, bar_index)",
+            "let a = all",
+            "plot(close, \"Close\", color: live)",
+        ];
+        for code in cases {
+            let found = errors(code);
+            assert_eq!(found.len(), 1, "{code}: {found:?}");
+            let message = &found[0].1;
+            assert!(
+                LANGUAGE_MD.contains(&format!("| {message} |")),
+                "LANGUAGE.md has `{message}`"
+            );
+        }
+    }
+
+    // ADR 0015: a statement with a syntax error is skipped, so it gives one error, the parser's.
+    #[test]
+    fn statements_with_syntax_errors_are_skipped() {
+        let source = "chartscript 1\nstrategy \"x\"\nalert(\"x\") y\nif close > open {\n    \
+                      state s = 0 z\n}\n";
+        let tree = parse(source).unwrap();
+        assert_eq!(tree.errors().len(), 2, "two syntax errors");
+        let names = resolve_names(&tree);
+        let types = check_types(&tree, &names);
+        let history = check_history(&tree, &names, &types);
+        let placement = check_placement(&tree, &names, &history);
+        assert_eq!(placement.errors(), [], "nothing more");
+    }
+
+    // LANGUAGE.md §9: history on a function's own `let` makes it stateful, because each call keeps
+    // its own copy of that history. History on an input or a bar field doesn't.
+    #[test]
+    fn history_of_a_functions_own_let_makes_it_stateful() {
+        let own = "fn h(x) {\n    let y = x * 2\n    return y[1]\n}\n";
+        checks(&format!("{own}let a = h(close)"));
+        fails(
+            &format!("{own}if close > open {{\n    let a = h(close)\n}}"),
+            "h",
+            "`h` keeps state, so it can't be called inside `if`, which doesn't run on every bar; \
+             put it in a `let` above the `if`",
+        );
+        fails(
+            "fn h2() {\n    let y = close * 2\n    return y[1]\n}\nlet a = close > open and h2() > 1",
+            "h2",
+            "`h2` keeps state, so it can't be called on the right of `and`, which only runs when \
+             the left side is true; put it in a `let` above this line",
+        );
+        checks(
+            "input n = 5 \"N\"\nfn f(a) = a + n[1] + close[1]\nif close > open {\n    let c = \
+             f(close)\n}",
+        );
+    }
+
+    // LANGUAGE.md §7: both sides of `??` run on every bar, so a stateful call may go on its right.
+    #[test]
+    fn stateful_calls_go_on_the_right_of_coalesce() {
+        let checked = passes("let a = close[1] ?? ema(close, 10)");
+        assert_eq!(checked.errors, [], "no errors");
+        assert_eq!(checked.placement.stateful_calls().len(), 1, "`ema`");
+    }
+
+    // BUILTINS.md §2: only arithmetic keeps a constant a constant, so `??` and `not` don't.
+    #[test]
+    fn only_arithmetic_keeps_a_bound_constant() {
+        let message = "`ema` keeps state, so it can't be called inside a `for` whose bounds \
+                       aren't constants, which can't be unrolled; put it in a `let` above the \
+                       `for`, or make the bounds constants";
+        fails(
+            "input n = 5 \"N\"\nlet t = 0\nfor i in 0..(n ?? 3) {\n    t += ema(close, 3)\n}",
+            "ema",
+            message,
+        );
+        let found = errors("let t = 0\nfor i in 0..(not true) {\n    t += ema(close, 3)\n}");
+        assert!(
+            found.contains(&(String::from("ema"), String::from(message))),
+            "{found:?}"
+        );
+    }
+
+    // Each error points at the placement pass's own kind, so a driver can tell them apart.
+    #[test]
+    fn placement_errors_have_their_own_kind() {
+        let placement = passes("alert(\"Up\")").placement;
+        assert!(
+            matches!(placement.errors()[0].kind, CheckErrorKind::Placement(_)),
+            "{:?}",
+            placement.errors()
+        );
+        assert_eq!(placement.more_errors(), 0, "one error");
+    }
+}

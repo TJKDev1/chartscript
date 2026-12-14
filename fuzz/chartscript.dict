@@ -1,6 +1,7 @@
 # libFuzzer dictionary for ChartScript: the reserved and contextual words and the symbols of
-# GRAMMAR.md §2, the version line, the literals' forms, and the inputs GRAMMAR.md §7 recovers from
-# with an error of its own. Used by both targets.
+# GRAMMAR.md §2, the version line, the literals' forms, the inputs GRAMMAR.md §7 recovers from
+# with an error of its own, and a call of each kind whose place the checker checks (LANGUAGE.md §8
+# and §9). Used by both targets.
 kw_chartscript="chartscript"
 kw_indicator="indicator"
 kw_strategy="strategy"
@@ -68,6 +69,7 @@ sym_26=".."
 sym_27="..="
 version_line="chartscript 1\x0a"
 header="indicator \"x\"\x0a"
+strategy_header="strategy \"x\"\x0a"
 newline="\x0a"
 quote="\""
 interpolation_open="\"{"
@@ -86,3 +88,9 @@ other_or="||"
 other_not="!"
 lone_cr="\x0d"
 bom="\xef\xbb\xbf"
+stateful_call="ema(close, 3)"
+computed_history="(close + 1)[1]"
+output_call="plot(close, \"p\")"
+effect_call="alert(\"a\")"
+exit_all="exit(all)"
+reserved_live="live"

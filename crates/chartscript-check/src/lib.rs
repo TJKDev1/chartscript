@@ -1,17 +1,18 @@
 //! ChartScript's checker: what a script means, past its syntax (ADR 0011).
 //!
 //! It reads the syntax tree from `chartscript-syntax` through its typed views and skips each
-//! statement that holds a syntax error, so a mistake gives one error (ADR 0015). Three passes run
+//! statement that holds a syntax error, so a mistake gives one error (ADR 0015). Four passes run
 //! so far. [`resolve_names`] finds the declaration or [built-in](builtins) each name means, with
 //! the errors LANGUAGE.md §6 lists for names. [`check_types`] then works out the type of every
 //! value and checks each call's arguments against the built-ins' signatures, with the errors
 //! LANGUAGE.md §7 lists for types and calls. [`check_history`] checks each read of history, of a
-//! `state` and of `na`, and gives how far back each value is read (LANGUAGE.md §5). Later passes
-//! check where each statement may go, and constants (#17 and #18).
+//! `state` and of `na`, and gives how far back each value is read (LANGUAGE.md §5).
+//! [`check_placement`] checks where effects, outputs, `when`, `state` and stateful calls go, and
+//! lists what keeps state (LANGUAGE.md §8 and §9). A later pass checks constants (#18).
 //!
 //! ```
 //! use chartscript_check::{
-//!     TypeKind, builtins::ValueType, check_history, check_types, resolve_names,
+//!     TypeKind, builtins::ValueType, check_history, check_placement, check_types, resolve_names,
 //! };
 //! use chartscript_syntax::parse;
 //!
@@ -28,6 +29,9 @@
 //! let history = check_history(&tree, &names, &types);
 //! assert!(history.errors().is_empty());
 //! assert_eq!(history.depth_of(fast), None, "nothing reads `fast[n]`");
+//! let placement = check_placement(&tree, &names, &history);
+//! assert!(placement.errors().is_empty());
+//! assert_eq!(placement.stateful_calls().len(), 1, "`ema` keeps state");
 //! ```
 #![no_std]
 
@@ -37,13 +41,15 @@ pub mod builtins;
 mod errors;
 mod history;
 mod names;
+mod placement;
 mod types;
 mod written;
 
 pub use errors::{
-    Arity, Brackets, CheckError, CheckErrorKind, HistoryError, InputPart, Keyword, NameKind,
-    Operator, ScriptValue, TypeError, TypeName, WrittenAs,
+    Arity, Brackets, CheckError, CheckErrorKind, Enclosing, HistoryError, InputPart, Keyword,
+    NameKind, Operator, PlacementError, ScriptValue, Skipped, TypeError, TypeName, WrittenAs,
 };
 pub use history::{Depth, History, HistoryOf, HistoryRead, check_history};
 pub use names::{Declaration, DeclarationId, DeclarationKind, Names, Resolution, resolve_names};
+pub use placement::{Placement, StatefulCall, StatefulKind, check_placement};
 pub use types::{Field, Type, TypeKind, Types, check_types};

@@ -9,7 +9,9 @@
 // Clippy's `tests_outside_test_module` wants tests in a `#[cfg(test)]` module, even here.
 #[cfg(test)]
 mod tests {
-    use chartscript_check::{CheckErrorKind, check_history, check_types, resolve_names};
+    use chartscript_check::{
+        CheckErrorKind, check_history, check_placement, check_types, resolve_names,
+    };
     use chartscript_syntax::parse;
 
     const DOCS: &[(&str, &str)] = &[
@@ -133,11 +135,13 @@ mod tests {
         let names = resolve_names(&tree);
         let types = check_types(&tree, &names);
         let history = check_history(&tree, &names, &types);
+        let placement = check_placement(&tree, &names, &history);
         names
             .errors()
             .iter()
             .chain(types.errors())
             .chain(history.errors())
+            .chain(placement.errors())
             .filter(|error| whole || !matches!(error.kind, CheckErrorKind::UnknownName { .. }))
             .map(|error| {
                 let text = error.span.text(script);

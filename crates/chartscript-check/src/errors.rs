@@ -1,8 +1,9 @@
 //! The checker's errors and their messages: those for names (LANGUAGE.md §6), for types and calls
-//! ([`TypeError`]), and for history and `na` ([`HistoryError`]), and how an error names a type
-//! ([`TypeName`]).
+//! ([`TypeError`]), for history and `na` ([`HistoryError`]), and for where a statement or a call
+//! may go ([`PlacementError`]), and how an error names a type ([`TypeName`]).
 
 mod history;
+mod placement;
 mod type_names;
 mod types;
 
@@ -16,6 +17,7 @@ use crate::builtins::{Builtin, BuiltinKind};
 use crate::names::DeclarationKind;
 
 pub use history::{Brackets, HistoryError};
+pub use placement::{Enclosing, PlacementError, Skipped};
 pub use type_names::TypeName;
 pub use types::{Arity, InputPart, Keyword, Operator, TypeError, WrittenAs};
 
@@ -170,6 +172,8 @@ pub enum CheckErrorKind {
     Type(TypeError),
     /// An error in a read of history, of a `state` or of `na` (LANGUAGE.md §5 and §6).
     History(HistoryError),
+    /// An error in where a statement or a call goes (LANGUAGE.md §8 and §9).
+    Placement(PlacementError),
 }
 
 /// How the script declared a value outside its functions.
@@ -257,6 +261,7 @@ impl fmt::Display for Message<'_> {
             ),
             CheckErrorKind::Type(error) => error.write(f, name, self.source),
             CheckErrorKind::History(error) => error.write(f, name, self.source),
+            CheckErrorKind::Placement(error) => error.write(f, name, self.source),
         }
     }
 }

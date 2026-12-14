@@ -151,6 +151,14 @@ input change replaces the node (engine ADR 0008), so it compiles again.
   `Line 8, column 5: functions call each other 33 deep here; the limit is 32`.
 - **A `for` loop whose body holds a stateful call is unrolled,** one copy of the body per pass,
   because each pass has state of its own. Its bounds are constants, so the count is known.
+- **The checker lists what keeps state** (#17): every stateful call, of a built-in or a function,
+  every read of a computed value's history, which functions are stateful, and each `for` over a
+  range whose body holds a stateful call. The compiler gives each call its own state and unrolls
+  those loops without working any of it out again. It numbers the slots itself, after expanding
+  (Memory, below), because a function's slots repeat in each copy.
+- **`??` evaluates both sides on every bar,** like Pine's `nz()`, so a stateful call on its right
+  keeps its state (LANGUAGE.md §7). Only `and`, `or` and `if` skip a side, and the checker keeps
+  stateful calls out of the sides they skip.
 - **A script has at most 250,000 operations** once every call is expanded and those loops are
   unrolled. Operations are what fuel counts (below): operators, history reads, calls, assignments
   and loops. An unrolled loop counts its body once per pass, and every expanded call counts at least
