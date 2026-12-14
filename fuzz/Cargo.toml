@@ -1,0 +1,30 @@
+# Fuzz targets for `cargo fuzz` (ADR 0011). The workspace leaves this crate out, because
+# `cargo fuzz` builds it with its own flags and a nightly toolchain.
+[package]
+name = "chartscript-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+chartscript-syntax = { path = "../crates/chartscript-syntax" }
+chartscript-check = { path = "../crates/chartscript-check" }
+
+[[bin]]
+name = "parse"
+path = "fuzz_targets/parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "check"
+path = "fuzz_targets/check.rs"
+test = false
+doc = false
+bench = false

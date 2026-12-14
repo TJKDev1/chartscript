@@ -5,8 +5,8 @@
 //! valid scripts, built from the grammar's productions, which must parse with no error; and those
 //! valid scripts broken by a token added, dropped or swapped, so recovery runs from every point of
 //! a real script. For every input the parser never panics, never reports a bug in itself, gives
-//! the source back when printed, and keeps to ADR 0015's limits. The fuzz target (#13) explores
-//! further.
+//! the source back when printed, parses that text to the same tree again, and keeps to ADR 0015's
+//! limits. The fuzz target `parse` (#13) explores further.
 
 // Clippy's `tests_outside_test_module` wants tests in a `#[cfg(test)]` module, and inside it the
 // helpers may use `unwrap`, `panic!` and indexing, as clippy.toml allows in tests.
@@ -164,7 +164,13 @@ mod tests {
             .iter()
             .find(|error| error.kind == SyntaxErrorKind::Internal);
         assert!(internal.is_none(), "a bug in the parser on {source:?}");
-        assert_eq!(tree.to_string(), source, "printing gives {source:?} back");
+        let printed = tree.to_string();
+        assert_eq!(printed, source, "printing gives {source:?} back");
+        assert_eq!(
+            parse(&printed).unwrap(),
+            tree,
+            "{source:?} printed parses to the same tree"
+        );
         assert!(
             tree.nodes().len() <= SyntaxTree::node_limit(tree.tokens().len()),
             "at most the node limit in {source:?}"
