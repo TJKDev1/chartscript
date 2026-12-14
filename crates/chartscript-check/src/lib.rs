@@ -24,6 +24,7 @@ extern crate alloc;
 pub mod builtins;
 mod errors;
 mod names;
+mod types;
 
-pub use errors::{CheckError, CheckErrorKind, NameKind, ScriptValue};
+pub use errors::{CheckError, CheckErrorKind, NameKind, ScriptValue, TypeName};
 pub use names::{Declaration, DeclarationId, DeclarationKind, Names, Resolution, resolve_names};

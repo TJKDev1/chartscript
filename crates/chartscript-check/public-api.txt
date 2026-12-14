@@ -428,6 +428,33 @@ impl core::marker::Unpin for chartscript_check::ScriptValue
 impl core::marker::UnsafeUnpin for chartscript_check::ScriptValue
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::ScriptValue
 impl core::panic::unwind_safe::UnwindSafe for chartscript_check::ScriptValue
+#[non_exhaustive] pub enum chartscript_check::TypeName
+pub chartscript_check::TypeName::List(core::option::Option<alloc::boxed::Box<chartscript_check::TypeName>>)
+pub chartscript_check::TypeName::Na
+pub chartscript_check::TypeName::Nothing
+pub chartscript_check::TypeName::OneOf(&'static [chartscript_check::builtins::ValueType])
+pub chartscript_check::TypeName::Record(alloc::vec::Vec<(alloc::string::String, chartscript_check::TypeName)>)
+pub chartscript_check::TypeName::Unknown
+pub chartscript_check::TypeName::Value(chartscript_check::builtins::ValueType)
+impl core::clone::Clone for chartscript_check::TypeName
+pub fn chartscript_check::TypeName::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_check::TypeName
+impl core::cmp::PartialEq for chartscript_check::TypeName
+pub fn chartscript_check::TypeName::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_check::TypeName
+pub fn chartscript_check::TypeName::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for chartscript_check::TypeName
+pub fn chartscript_check::TypeName::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for chartscript_check::TypeName
+impl core::marker::Forget for chartscript_check::TypeName
+impl core::marker::Freeze for chartscript_check::TypeName
+impl core::marker::Move for chartscript_check::TypeName
+impl core::marker::Send for chartscript_check::TypeName
+impl core::marker::Sync for chartscript_check::TypeName
+impl core::marker::Unpin for chartscript_check::TypeName
+impl core::marker::UnsafeUnpin for chartscript_check::TypeName
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::TypeName
+impl core::panic::unwind_safe::UnwindSafe for chartscript_check::TypeName
 #[non_exhaustive] pub struct chartscript_check::CheckError
 pub chartscript_check::CheckError::kind: chartscript_check::CheckErrorKind
 pub chartscript_check::CheckError::span: chartscript_syntax::span::Span
