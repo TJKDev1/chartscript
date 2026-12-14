@@ -6,6 +6,7 @@ with different widths and draws the second as a histogram around 50. Each bar is
 both agree and the first has left a narrow Bollinger Band.
 
 ```chartscript
+chartscript 1
 indicator "QQE MOD" in pane
 
 group "Primary QQE" {

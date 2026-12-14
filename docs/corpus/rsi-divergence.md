@@ -4,6 +4,7 @@ Regular divergence between price and the RSI. Bullish when price makes a lower l
 higher one, bearish the other way round. Both are found at confirmed pivots of the RSI.
 
 ```chartscript
+chartscript 1
 indicator "RSI Divergence" in pane
 
 input length = 14 from 2 to 200 "RSI length"

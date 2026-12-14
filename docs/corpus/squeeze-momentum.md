@@ -4,6 +4,7 @@ John Carter's TTM Squeeze idea: volatility is "squeezed" while the Bollinger Ban
 Keltner Channel. A histogram of momentum shows which way price is likely to break out.
 
 ```chartscript
+chartscript 1
 indicator "Squeeze Momentum" in pane
 
 group "Bollinger Bands" {

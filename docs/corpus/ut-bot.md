@@ -4,6 +4,7 @@ An ATR trailing stop that follows price and flips to the other side when the pri
 crosses are the buy and sell signals.
 
 ```chartscript
+chartscript 1
 indicator "UT Bot" on chart
 
 input sensitivity = 1.0 from 0.1 to 10 step 0.1 "Key value"

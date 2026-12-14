@@ -5,7 +5,8 @@ bar and compiles to a node in [AChartEngine](https://github.com/TJKDev1/acharten
 graph, so it runs sandboxed and gives the same results on every replay. It's made for AChart, and
 other apps on the engine can embed it.
 
-```
+```chartscript
+chartscript 1
 indicator "RSI signal" in pane
 
 input length = 14 from 2 to 200 "Length"

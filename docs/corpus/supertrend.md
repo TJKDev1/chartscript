@@ -4,6 +4,7 @@ A trailing band `factor × ATR` away from the middle of the bar. It flips sides 
 through it.
 
 ```chartscript
+chartscript 1
 indicator "Supertrend" on chart
 
 input factor     = 3.0 from 0.5 to 10 step 0.1 "Factor"

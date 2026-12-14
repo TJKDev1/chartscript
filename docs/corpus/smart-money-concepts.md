@@ -17,6 +17,7 @@ Traders define these terms in different ways, so this file fixes one version of 
   is a retest.
 
 ```chartscript
+chartscript 1
 indicator "Structure and order blocks" on chart
 
 input length = 10 from 2 to 50 "Swing length"

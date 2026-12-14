@@ -22,6 +22,10 @@ Each indicator gives the same values as AChart's indicator plugin of the same na
 compare the two. Where TradingView's behaviour is unclear or awkward, such as `na` in the middle of a
 series, the rule below is ChartScript's own.
 
+This page describes the newest language version. A built-in added after version 1 says which version
+added it, and one that a later version removed stays listed and says which version removed it
+([ADR 0016](adr/0016-language-version-line.md)).
+
 ## 2. Rules for every built-in
 
 **Stateful calls.** `heikin_ashi` and every built-in in §6 to §10 except `tr()` keep values from bar

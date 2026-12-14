@@ -5,6 +5,7 @@ trade has a stop a few ATRs away and a target a multiple of that stop. Shorts ar
 them, a cross down only closes the long.
 
 ```chartscript
+chartscript 1
 strategy "MA cross" on chart, capital: 10_000, fees: 0.05%, slippage: 0.02%
 
 input fast    = 20 from 1 to 200 "Fast length"

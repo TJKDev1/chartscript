@@ -5,6 +5,7 @@ bars. It steps once per daily bar, and only after that bar has closed, so it nev
 live chart didn't have at the time.
 
 ```chartscript
+chartscript 1
 indicator "Higher-timeframe average" on chart
 
 input tf      = 1d "Timeframe"
