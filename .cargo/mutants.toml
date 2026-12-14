@@ -7,4 +7,8 @@ cap_lints = true
 
 # Add a mutant here only when no test can tell it from the real code, with a comment that says
 # why. A mutant that survives because a test is missing gets the test instead.
-exclude_re = []
+exclude_re = [
+  # Merging two variables links the one with fewer merged into it to the other. With as many on
+  # each side, either way round keeps the chains as short, so no test can tell `>` from `>=`.
+  'replace > with >= in TypeTable::merge',
+]

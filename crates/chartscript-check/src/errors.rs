@@ -1,4 +1,7 @@
-//! The checker's errors and their messages (LANGUAGE.md §6, "Errors for names").
+//! The checker's errors and their messages (LANGUAGE.md §6, "Errors for names"), and how an
+//! error names a type ([`TypeName`]).
+
+mod type_names;
 
 use alloc::string::String;
 use core::fmt;
@@ -7,6 +10,8 @@ use chartscript_syntax::{LineColumn, Span};
 
 use crate::builtins::{Builtin, BuiltinKind};
 use crate::names::DeclarationKind;
+
+pub use type_names::TypeName;
 
 /// An error the checker found: where it is and what's wrong.
 ///
