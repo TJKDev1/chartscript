@@ -3,13 +3,14 @@
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::rc::Rc;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use core::fmt;
 
 use chartscript_syntax::ast::{Arg, AstNode, CallSuffix, Expr, FieldSuffix, PostfixExpr, Suffix};
 use chartscript_syntax::{Span, SyntaxKind, SyntaxToken};
 
-use super::checker::{Checker, Expect, Place, RISK_ALLOWED, Typed, span_of};
+use super::checker::{Checker, Expect, Place, Typed, span_of};
 use super::expressions::Operand;
 use super::table::{MAX_FIELDS, PendingField, Slot, TypeTable};
 use super::{Field, Type};
@@ -27,6 +28,9 @@ pub(super) struct Callee<'s> {
     /// Each parameter's place, by its name.
     places: BTreeMap<&'s str, usize>,
     repeats_last: bool,
+    /// The place of the built-in's one optional parameter, if it has one, it comes last and no
+    /// parameter is passed by name only, which a value in order may go to too (BUILTINS.md §1).
+    optional_in_order: Option<usize>,
 }
 
 struct CalleeParam<'s> {
@@ -73,18 +77,106 @@ impl<'s> Callee<'s> {
         for (index, param) in params.iter().enumerate() {
             places.entry(param.name).or_insert(index);
         }
+        let mut optional = params
+            .iter()
+            .enumerate()
+            .filter(|(_, param)| matches!(param.passing, Passing::Optional { .. }));
+        let by_name = params.iter().any(|param| param.passing == Passing::ByName);
+        let optional_in_order = match (optional.next(), optional.next()) {
+            (Some((index, _)), None) if index.saturating_add(1) == params.len() && !by_name => {
+                Some(index)
+            }
+            _ => None,
+        };
         Callee {
             name: String::from(name),
             params,
             places,
             repeats_last,
+            optional_in_order,
+        }
+    }
+
+    /// The parameters as BUILTINS.md writes them, in brackets: `(src, length)`. A function with
+    /// more than [`SHOWN_PARAMS`] shows the first two and the last, so a message stays short and
+    /// quick to write.
+    fn signature(&self) -> String {
+        let count = self.params.len();
+        let shown: Vec<&CalleeParam<'_>> = if count > SHOWN_PARAMS {
+            self.params
+                .iter()
+                .take(2)
+                .chain(self.params.last())
+                .collect()
+        } else {
+            self.params.iter().collect()
+        };
+        let mut text = String::from("(");
+        for (index, param) in shown.iter().enumerate() {
+            if index > 0 {
+                text.push_str(", ");
+            }
+            if count > SHOWN_PARAMS && index == 2 {
+                text.push_str("…, ");
+            }
+            text.push_str(&Written(param, Shown::WithDefault).to_string());
+        }
+        if self.repeats_last {
+            text.push_str(", …");
+        }
+        text.push(')');
+        text
+    }
+}
+
+/// How many parameters an error lists before it leaves some out: those of `enter`, the built-in
+/// with the most.
+const SHOWN_PARAMS: usize = 8;
+
+/// A parameter's name as an error writes it: `src`, or `size:` for one passed by name.
+fn written_name(param: &CalleeParam<'_>) -> String {
+    Written(param, Shown::WithoutDefault).to_string()
+}
+
+/// A parameter as BUILTINS.md writes it: `src`, `size:` or `color: accent`, with its default or
+/// without.
+struct Written<'p, 's>(&'p CalleeParam<'s>, Shown);
+
+/// Whether a written parameter shows its default.
+#[derive(Clone, Copy)]
+enum Shown {
+    WithDefault,
+    WithoutDefault,
+}
+
+impl fmt::Display for Written<'_, '_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self(param, shown) = self;
+        match (param.passing, shown) {
+            (Passing::InOrder, _) => f.write_str(param.name),
+            (Passing::ByName, _) | (Passing::Optional { .. }, Shown::WithoutDefault) => {
+                write!(f, "{}:", param.name)
+            }
+            (Passing::Optional { default }, Shown::WithDefault) => {
+                write!(f, "{}: {default}", param.name)
+            }
         }
     }
 }
 
-/// The type and the span of the value each parameter of a call got, by the parameter's place.
-/// A call names a few of a function's parameters, so it holds only those.
-pub(super) type Given = BTreeMap<usize, (Type, Span)>;
+/// The value each parameter of a call got, by the parameter's place. A call names a few of a
+/// function's parameters, so it holds only those.
+pub(super) type Given = BTreeMap<usize, GivenArgument>;
+
+/// The value a parameter got.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct GivenArgument {
+    ty: Type,
+    /// The whole argument, with its name.
+    argument: Span,
+    /// The value, without its name.
+    value: Span,
+}
 
 impl<'a> Checker<'a> {
     /// The value of a postfix expression, as a call on its own line or as a value. Only on its
@@ -223,7 +315,7 @@ impl<'a> Checker<'a> {
                     return Typed::unknown();
                 };
                 let (callee, result) = (Rc::clone(&function.callee), function.result);
-                self.arguments(&callee, args, None);
+                self.arguments(&callee, args, None, Some(span));
                 Typed::of(result)
             }
             Operand::Method { list, method } => {
@@ -232,7 +324,7 @@ impl<'a> Checker<'a> {
                     return Typed::unknown();
                 };
                 let callee = Callee::builtin(method.name, signature);
-                self.arguments(&callee, args, item);
+                self.arguments(&callee, args, item, Some(span));
                 if signature.returns == Returns::Item {
                     Typed::of(item.unwrap_or(TypeTable::unknown()))
                 } else {
@@ -270,11 +362,20 @@ impl<'a> Checker<'a> {
             return self.record_call(&args, span);
         }
         let callee = Callee::builtin(builtin.name, signature);
-        let given = self.arguments(&callee, args, None);
+        let given = self.arguments(&callee, args, None, Some(span));
+        // GRAMMAR.md §5: `label`'s default `at:` is `close`, a price, which a pane has no scale
+        // for.
+        let has_at = callee
+            .places
+            .get("at")
+            .is_some_and(|at| given.contains_key(at));
+        if builtin.name == "label" && self.in_pane && !has_at {
+            self.type_error(span, TypeError::LabelNeedsAt);
+        }
         let ty = if let Returns::SameAsArgument(index) = signature.returns {
             given
                 .get(&index)
-                .map_or(TypeTable::unknown(), |(ty, _)| *ty)
+                .map_or(TypeTable::unknown(), |argument| argument.ty)
         } else {
             self.returned(signature.returns)
         };
@@ -325,44 +426,160 @@ impl<'a> Checker<'a> {
         Typed::of(record)
     }
 
-    /// Matches `args` to `callee`'s parameters and checks each value, giving the type and the
-    /// span of the value each parameter got. A value in order goes to the next parameter passed
-    /// in order, or to the last again for `min(a, b, …)`, and a named one to the parameter of its
-    /// name. `item` is the type of the items of the list a method is called on.
+    /// Matches `args` to `callee`'s parameters and checks each value, giving the value each
+    /// parameter got. `item` is the type of the items of the list a method is called on. `call`
+    /// is the call with its callee, which an error for a missing argument points at; a header's
+    /// options have none.
     pub(super) fn arguments(
         &mut self,
         callee: &Callee<'_>,
         args: Vec<Arg<'a>>,
         item: Option<Type>,
+        call: Option<Span>,
     ) -> Given {
         let mut given = Given::new();
-        let mut in_order = callee
-            .params
-            .iter()
-            .enumerate()
-            .filter(|(_, param)| param.passing == Passing::InOrder)
-            .map(|(index, _)| index);
-        let mut last_in_order = None;
+        let mut matcher = Matcher::default();
         for arg in args {
             let value = arg.value();
-            let param = match arg.name() {
-                Some(name) => callee.places.get(name.text()).copied(),
-                None => match in_order.next() {
-                    Some(index) => {
-                        last_in_order = Some(index);
-                        Some(index)
-                    }
-                    None => last_in_order.filter(|_| callee.repeats_last),
-                },
-            };
-            let Some(index) = param else {
-                self.expr(value, RISK_ALLOWED);
+            let Some(param) = self.match_argument(callee, &mut matcher, arg, &given) else {
+                self.expr(value, Expect::default());
                 continue;
             };
-            let typed = self.argument(callee, index, value, item);
-            given.insert(index, (typed.ty, arg.syntax().span()));
+            let typed = self.argument(callee, param, value, item);
+            let argument = GivenArgument {
+                ty: typed.ty,
+                argument: arg.syntax().span(),
+                value: span_of(value),
+            };
+            given.insert(param, argument);
+        }
+        // A value in the wrong place was likely meant for the parameter that looks missing.
+        if let Some(whole) = call
+            && !matcher.misplaced
+        {
+            self.missing_argument(callee, &given, whole);
+        }
+        if callee
+            .params
+            .iter()
+            .all(|param| matches!(param.takes, Takes::Builtin(_)))
+        {
+            self.risk_needs_stop(callee, &given);
+            self.distance_or_price(callee, &given);
         }
         given
+    }
+
+    /// The parameter `arg` is for, with an error if it can't be matched or is passed the wrong
+    /// way.
+    fn match_argument(
+        &mut self,
+        callee: &Callee<'_>,
+        matcher: &mut Matcher,
+        arg: Arg<'a>,
+        given: &Given,
+    ) -> Option<usize> {
+        let span = arg.syntax().span();
+        let Some(name) = arg.name() else {
+            if let Some(first) = &matcher.first_named {
+                let named = first.clone();
+                matcher.misplaced = true;
+                self.type_error(span, TypeError::InOrderAfterNamed { named });
+                return None;
+            }
+            return self.in_order_argument(callee, matcher, span);
+        };
+        matcher
+            .first_named
+            .get_or_insert_with(|| String::from(name.text()));
+        let Some(index) = callee.places.get(name.text()).copied() else {
+            self.unknown_argument(callee, name);
+            return None;
+        };
+        if given.contains_key(&index) {
+            self.type_error(name.span(), TypeError::NamedTwice);
+            return None;
+        }
+        let param = callee.params.get(index)?;
+        if param.passing == Passing::InOrder {
+            let error = TypeError::NameNotTaken {
+                function: callee.name.clone(),
+                parameter: String::from(param.name),
+                value: span_of(arg.value()),
+            };
+            self.type_error(span, error);
+        }
+        Some(index)
+    }
+
+    /// `callee`'s parameters as an error at `span` writes them, or nothing for an error that
+    /// won't be kept: a call is checked in time that doesn't grow with the function's parameters.
+    fn signature_if_kept(&self, callee: &Callee<'_>, span: Span) -> String {
+        if self.keeps_error(span) {
+            callee.signature()
+        } else {
+            String::new()
+        }
+    }
+
+    /// Reports a named argument `callee` doesn't take, with the one Pine's name stands for or one
+    /// a few letters away. Working out the suggestion looks at every parameter, so it's done only
+    /// for an error that's kept.
+    fn unknown_argument(&mut self, callee: &Callee<'_>, name: SyntaxToken<'a>) {
+        let span = name.span();
+        let suggestion = if self.keeps_error(span) {
+            let names = callee.params.iter().map(|param| param.name);
+            pine_argument(name.text())
+                .iter()
+                .find(|meant| callee.places.contains_key(**meant))
+                .copied()
+                .or_else(|| closest(name.text(), names))
+                .map(String::from)
+        } else {
+            None
+        };
+        let error = TypeError::UnknownArgument {
+            function: callee.name.clone(),
+            suggestion,
+            signature: self.signature_if_kept(callee, span),
+        };
+        self.type_error(span, error);
+    }
+
+    /// The parameter a value in order is for: the next one passed in order, or the next passed by
+    /// name, which is an error that names it.
+    fn in_order_argument(
+        &mut self,
+        callee: &Callee<'_>,
+        matcher: &mut Matcher,
+        span: Span,
+    ) -> Option<usize> {
+        if let Some(index) = matcher.next_in_order(callee) {
+            return Some(index);
+        }
+        if let Some(index) = matcher.next_by_name(callee) {
+            let param = callee.params.get(index)?;
+            let function = callee.name.clone();
+            let parameter = String::from(param.name);
+            let error = match param.passing {
+                Passing::Optional { .. } => TypeError::NeedsNameAmongOptional {
+                    function,
+                    parameter,
+                },
+                Passing::InOrder | Passing::ByName => TypeError::NeedsName {
+                    function,
+                    parameter,
+                },
+            };
+            self.type_error(span, error);
+            return Some(index);
+        }
+        let error = TypeError::ExtraArgument {
+            function: callee.name.clone(),
+            signature: self.signature_if_kept(callee, span),
+        };
+        self.type_error(span, error);
+        None
     }
 
     /// Checks the value of an argument against its parameter.
@@ -533,6 +750,54 @@ impl<'a> Checker<'a> {
         }
         typed
     }
+
+    /// Reports the first required parameter no argument gave. Every parameter before it was
+    /// given, so this looks at no more parameters than the call has arguments.
+    fn missing_argument(&mut self, callee: &Callee<'_>, given: &Given, call: Span) {
+        let missing = callee.params.iter().enumerate().find(|(index, param)| {
+            !given.contains_key(index)
+                && matches!(param.passing, Passing::InOrder | Passing::ByName)
+        });
+        if let Some((_, param)) = missing {
+            let error = TypeError::MissingArgument {
+                function: callee.name.clone(),
+                parameter: written_name(param),
+                signature: self.signature_if_kept(callee, call),
+            };
+            self.type_error(call, error);
+        }
+    }
+
+    /// BUILTINS.md §14: the stop and the target each take a distance or a price, not both.
+    fn distance_or_price(&mut self, callee: &Callee<'_>, given: &Given) {
+        let given_at = |name: &str| callee.places.get(name).and_then(|at| given.get(at));
+        for (distance, price) in [("stop", "stop_price"), ("take", "take_price")] {
+            if given_at(distance).is_some()
+                && let Some(both) = given_at(price)
+            {
+                let span = both.argument;
+                self.type_error(span, TypeError::DistanceAndPrice { distance, price });
+            }
+        }
+    }
+
+    /// ADR 0020: `take:` or `trail:` in R needs a stop in the same call.
+    fn risk_needs_stop(&mut self, callee: &Callee<'_>, given: &Given) {
+        let has_stop = ["stop", "stop_price"].iter().any(|name| {
+            callee
+                .places
+                .get(name)
+                .is_some_and(|at| given.contains_key(at))
+        });
+        if has_stop {
+            return;
+        }
+        for argument in given.values() {
+            if self.table.is(argument.ty, ValueType::Risk) {
+                self.type_error(argument.value, TypeError::RiskWithoutStop);
+            }
+        }
+    }
 }
 
 /// What a parameter that takes `takes` expects of its value. `item` is the type of the items of
@@ -547,14 +812,6 @@ fn expects(takes: Takes, item: Option<Type>) -> Expect {
     };
     let risk = matches!(takes, Takes::Builtin(ParamType::OneOf(types)) if types.contains(&ValueType::Risk));
     Expect { ty, risk }
-}
-
-/// A parameter's name as an error writes it: with `:` after it for one passed by name.
-fn written_name(param: &CalleeParam<'_>) -> String {
-    match param.passing {
-        Passing::InOrder => String::from(param.name),
-        Passing::ByName | Passing::Optional { .. } => alloc::format!("{}:", param.name),
-    }
 }
 
 /// Whether `value` is `na` and nothing else, in brackets or not.
@@ -612,4 +869,79 @@ pub(super) fn list_methods() -> impl Iterator<Item = &'static str> {
         .iter()
         .filter(|builtin| builtin.kind == BuiltinKind::Method)
         .map(|builtin| builtin.name)
+}
+
+/// Which parameter the next argument in order is for. Each cursor only moves forward, so matching
+/// a call's arguments looks at each parameter at most once.
+#[derive(Default)]
+struct Matcher {
+    /// The place to look for the next parameter passed in order from.
+    in_order: usize,
+    /// The last parameter passed in order, which `min(a, b, …)` takes again.
+    last_in_order: Option<usize>,
+    /// Whether a value went to the one optional parameter, in order.
+    took_optional: bool,
+    /// The place to look for the next parameter passed by name from.
+    by_name: usize,
+    first_named: Option<String>,
+    /// Whether a value in order came after a named one.
+    misplaced: bool,
+}
+
+impl Matcher {
+    /// The next parameter passed in order, or the last again for `min(a, b, …)`, or the
+    /// built-in's one optional parameter when it comes last.
+    fn next_in_order(&mut self, callee: &Callee<'_>) -> Option<usize> {
+        let found = callee
+            .params
+            .iter()
+            .enumerate()
+            .skip(self.in_order)
+            .find(|(_, param)| param.passing == Passing::InOrder)
+            .map(|(index, _)| index);
+        if let Some(index) = found {
+            self.in_order = index.saturating_add(1);
+            self.last_in_order = Some(index);
+            return Some(index);
+        }
+        self.in_order = callee.params.len();
+        if callee.repeats_last {
+            return self.last_in_order;
+        }
+        if !self.took_optional
+            && let Some(optional) = callee.optional_in_order
+        {
+            self.took_optional = true;
+            // It's the last parameter, so no other can take a value by name after it.
+            self.by_name = callee.params.len();
+            return Some(optional);
+        }
+        None
+    }
+
+    /// The next parameter passed by name, for a value given in order past the last in order.
+    fn next_by_name(&mut self, callee: &Callee<'_>) -> Option<usize> {
+        let found = callee
+            .params
+            .iter()
+            .enumerate()
+            .skip(self.by_name)
+            .find(|(_, param)| param.passing != Passing::InOrder)
+            .map(|(index, _)| index);
+        self.by_name = found.map_or(callee.params.len(), |index| index.saturating_add(1));
+        found
+    }
+}
+
+/// The parameters Pine's argument name `name` may stand for, the likeliest first.
+fn pine_argument(name: &str) -> &'static [&'static str] {
+    match name {
+        "linewidth" => &["width"],
+        "linestyle" => &["dash"],
+        "style" => &["kind", "shape", "dash"],
+        "location" => &["place"],
+        "transp" => &["opacity"],
+        "source" => &["src"],
+        _ => &[],
+    }
 }

@@ -71,7 +71,15 @@ mod tests {
     ];
 
     /// The errors the examples are meant to have: the file, the block's number and the error.
-    const EXPECTED: &[(&str, usize, &str)] = &[];
+    const EXPECTED: &[(&str, usize, &str)] = &[
+        // The ZigZag shows how it would name each turn with a label on its own bar, which needs
+        // `bar:` on `label` (#78).
+        (
+            "corpus/zigzag.md",
+            2,
+            "\"bar\": `label` has no `bar:`; it takes `(text, offset: 0, at: close, color: accent)`",
+        ),
+    ];
 
     /// The `chartscript` code blocks of a Markdown file.
     fn blocks(markdown: &str) -> Vec<String> {

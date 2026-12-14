@@ -6,8 +6,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use chartscript_syntax::ast::{
-    AssignOp, AssignStmt, AstNode, Block, Expr, FnBody, FnDecl, ForStmt, IfStmt, InputChoices,
-    InputDecl, InputDefault, InputFrom, InputStep, InputTo, Item, Script, Stmt, UnaryOp,
+    Arg, AssignOp, AssignStmt, AstNode, Block, Expr, FnBody, FnDecl, ForStmt, Header, IfStmt,
+    InputDecl, InputDefault, InputFrom, InputStep, InputTo, Item, Placement, PostfixExpr, Script,
+    Stmt, Suffix, UnaryOp,
 };
 use chartscript_syntax::{
     LanguageVersion, MAX_ERRORS, NodeId, Span, SyntaxKind, SyntaxToken, SyntaxTree,
@@ -17,8 +18,10 @@ use super::calls::Callee;
 use super::expressions::{BinaryOperator, Spanned};
 use super::table::{Mismatch, Slot, TypeTable};
 use super::{Type, Types};
-use crate::builtins::{Builtin, BuiltinKind, TYPE_KEYWORDS, ValueType, builtin};
-use crate::errors::{CheckError, CheckErrorKind, Keyword, TypeError};
+use crate::builtins::{
+    BUILTINS, Builtin, BuiltinKind, STRATEGY_OPTIONS, TYPE_KEYWORDS, ValueType, builtin,
+};
+use crate::errors::{CheckError, CheckErrorKind, InputPart, Keyword, TypeError, WrittenAs};
 use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
 
 /// A value's type, and whether it's a constant: a literal, an input with one as its default, or
@@ -96,6 +99,8 @@ pub(super) struct Checker<'a> {
     errors: Vec<CheckError>,
     more_errors: usize,
     body: Option<Body>,
+    /// Whether the script starts `in pane`, where a `label` needs `at:`.
+    pub(super) in_pane: bool,
 }
 
 impl<'a> Checker<'a> {
@@ -115,11 +120,26 @@ impl<'a> Checker<'a> {
             errors: Vec::new(),
             more_errors: 0,
             body: None,
+            in_pane: false,
         }
     }
 
     pub(super) fn run(mut self) -> Types {
         if let Some(script) = Script::cast(self.tree.root()) {
+            let placement = match script.header() {
+                Some(Header::Indicator(header)) => header.placement(),
+                Some(Header::Strategy(header)) => header.placement(),
+                Some(_) | None => None,
+            };
+            self.in_pane = placement
+                .and_then(Placement::target)
+                .is_some_and(|target| target.text() == "pane");
+            if let Some(Header::Strategy(header)) = script.header()
+                && !self.is_broken(header.syntax().id())
+            {
+                let options: Vec<_> = header.options().collect();
+                self.arguments_of_header(options);
+            }
             for item in script.items() {
                 self.item(item);
             }
@@ -465,18 +485,31 @@ impl<'a> Checker<'a> {
         TypeTable::unknown()
     }
 
-    /// An input, which takes the type of its default (LANGUAGE.md §6).
     fn input(&mut self, input: InputDecl<'a>) {
         let default = input.default().and_then(InputDefault::value);
-        let typed = self.expr(default, RISK_ALLOWED);
-        let limits = [
-            input.from().and_then(InputFrom::value),
-            input.to().and_then(InputTo::value),
-            input.step().and_then(InputStep::value),
+        let typed = if default.is_some_and(is_written_out) {
+            self.expr(default, RISK_ALLOWED)
+        } else {
+            // Its parts aren't checked, so the one mistake gives one error.
+            if default.is_some() {
+                self.type_error(span_of(default), TypeError::InputDefaultNotWrittenOut);
+            }
+            Typed::unknown()
+        };
+        let parts = [
+            (InputPart::From, input.from().and_then(InputFrom::value)),
+            (InputPart::To, input.to().and_then(InputTo::value)),
+            (InputPart::Step, input.step().and_then(InputStep::value)),
         ];
-        let choices = input.choices().into_iter().flat_map(InputChoices::values);
-        for limit in limits.into_iter().flatten().chain(choices) {
-            self.expr(Some(limit), RISK_ALLOWED);
+        // An input with no range or choices gets one error, at the first.
+        let mut reported = false;
+        for (part, value) in parts {
+            if value.is_some() {
+                self.input_limit(typed.ty, part, value, &mut reported);
+            }
+        }
+        for choice in input.choices().iter().flat_map(|choices| choices.values()) {
+            self.input_limit(typed.ty, InputPart::Choice, Some(choice), &mut reported);
         }
         let constant = default.is_some_and(is_literal);
         self.declare(
@@ -488,6 +521,61 @@ impl<'a> Checker<'a> {
         );
     }
 
+    /// Checks an input's bound, step or choice has the type of its default, `input`. A number, a
+    /// fraction or a risk input has a range, and a number, a text or a risk input choices.
+    fn input_limit(
+        &mut self,
+        input: Type,
+        part: InputPart,
+        value: Option<Expr<'a>>,
+        reported: &mut bool,
+    ) {
+        let typed = self.expr(value, RISK_ALLOWED);
+        if self.table.is_unknown(input) {
+            return;
+        }
+        let input_type = self.value_type(input);
+        let allowed = match part {
+            InputPart::Choice => matches!(
+                input_type,
+                Some(ValueType::Number | ValueType::Text | ValueType::Risk)
+            ),
+            InputPart::From | InputPart::To | InputPart::Step => matches!(
+                input_type,
+                Some(ValueType::Number | ValueType::Fraction | ValueType::Risk)
+            ),
+        };
+        match input_type {
+            Some(expected) if allowed => {
+                if !self.accepts(typed.ty, expected) {
+                    let written = if value.is_some_and(is_number_literal) {
+                        WrittenAs::Number
+                    } else {
+                        WrittenAs::Other
+                    };
+                    let error = TypeError::InputLimitType {
+                        part,
+                        input: expected,
+                        found: self.table.describe(typed.ty),
+                        written,
+                    };
+                    self.type_error(span_of(value), error);
+                }
+            }
+            Some(_) | None if *reported => {}
+            Some(has_none) => {
+                *reported = true;
+                let error = if part == InputPart::Choice {
+                    TypeError::InputHasNoChoices { input: has_none }
+                } else {
+                    TypeError::InputHasNoRange { input: has_none }
+                };
+                self.type_error(span_of(value), error);
+            }
+            None => {}
+        }
+    }
+
     /// The value type `ty` is, if it's one.
     pub(super) fn value_type(&self, ty: Type) -> Option<ValueType> {
         if let Slot::Value(value) = self.table.slot(ty) {
@@ -495,6 +583,11 @@ impl<'a> Checker<'a> {
         } else {
             None
         }
+    }
+
+    fn arguments_of_header(&mut self, options: Vec<Arg<'a>>) {
+        let callee = Callee::builtin("strategy", &STRATEGY_OPTIONS);
+        self.arguments(&callee, options, None, None);
     }
 
     /// Gives the declaration `node` makes its type.
@@ -538,6 +631,15 @@ impl<'a> Checker<'a> {
         {
             *kept = error;
         }
+    }
+
+    /// Whether an error at `span` would be kept, for an error whose message takes work to make.
+    pub(super) fn keeps_error(&self, span: Span) -> bool {
+        self.errors.len() < MAX_ERRORS
+            || self
+                .latest_kept()
+                .and_then(|latest| self.errors.get(latest))
+                .is_some_and(|kept| span.start < kept.span.start)
     }
 
     /// The place of the kept error that starts last, the later one of two that start together.
@@ -633,9 +735,8 @@ impl<'a> Checker<'a> {
     }
 }
 
-/// An input's default, limits and choices may hold a multiple of the stop (ADR 0020), and so may
-/// an argument the checker can't match to a parameter yet (#15).
-pub(super) const RISK_ALLOWED: Expect = Expect {
+/// An input's default, limits and choices may hold a multiple of the stop (ADR 0020).
+const RISK_ALLOWED: Expect = Expect {
     ty: None,
     risk: true,
 };
@@ -670,6 +771,46 @@ pub(super) fn span_of(expr: Option<Expr<'_>>) -> Span {
     expr.map_or(Span::new(0, 0), |found| found.syntax().span())
 }
 
+/// Whether an input's default is written out (LANGUAGE.md §6): a literal or text, a negative
+/// number, a built-in constant, a bar field such as `close`, or `symbol("…")`.
+fn is_written_out(default: Expr<'_>) -> bool {
+    if is_literal(default) || matches!(default, Expr::Text(_)) {
+        return true;
+    }
+    match default {
+        Expr::Name(name) => name.name().is_some_and(|token| {
+            BUILTINS.iter().any(|builtin| {
+                builtin.name == token.text()
+                    && (matches!(builtin.kind, BuiltinKind::Constant(_))
+                        || BAR_FIELDS.contains(&builtin.name))
+            })
+        }),
+        Expr::Postfix(call) => is_symbol_call(call),
+        Expr::Binary(_)
+        | Expr::Unary(_)
+        | Expr::IsNa(_)
+        | Expr::If(_)
+        | Expr::Paren(_)
+        | Expr::Literal(_)
+        | Expr::Text(_)
+        | _ => false,
+    }
+}
+
+/// The bar fields an input may take as its default, which let the user pick a column.
+const BAR_FIELDS: [&str; 8] = [
+    "open", "high", "low", "close", "volume", "hl2", "hlc3", "ohlc4",
+];
+
+/// Whether `call` is `symbol("…")`.
+fn is_symbol_call(call: PostfixExpr<'_>) -> bool {
+    let named_symbol = matches!(call.base(), Some(Expr::Name(name))
+        if name.name().is_some_and(|token| token.text() == "symbol"));
+    let suffixes: Vec<_> = call.suffixes().collect();
+    let one_call = matches!(suffixes.as_slice(), [Suffix::Call(_)]);
+    named_symbol && one_call
+}
+
 /// Whether `expr` is a literal, or `-` before a number literal.
 fn is_literal(expr: Expr<'_>) -> bool {
     match expr {
@@ -688,4 +829,24 @@ fn is_literal(expr: Expr<'_>) -> bool {
         | Expr::Text(_)
         | _ => false,
     }
+}
+
+/// Whether `expr` is a number, a fraction or a multiple of R written out, or `-` before one.
+fn is_number_literal(expr: Expr<'_>) -> bool {
+    let token = match expr {
+        Expr::Literal(literal) => literal.token(),
+        Expr::Unary(unary) if unary.op() == Some(UnaryOp::Negate) => {
+            return unary.operand().is_some_and(is_number_literal);
+        }
+        Expr::Binary(_)
+        | Expr::Unary(_)
+        | Expr::IsNa(_)
+        | Expr::If(_)
+        | Expr::Postfix(_)
+        | Expr::Paren(_)
+        | Expr::Name(_)
+        | Expr::Text(_)
+        | _ => None,
+    };
+    token.is_some_and(|found| found.kind() == SyntaxKind::Number)
 }

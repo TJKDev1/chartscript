@@ -275,6 +275,11 @@ peak = max(peak[1] ?? high, high)
   choices, and a series default such as `close` lets the user pick a column. A `symbol(...)` default
   lets the user pick a market. The text at the end is the label in the settings window, and `group`
   puts inputs in a section.
+- An input's default is written out: a literal such as `14`, `25%`, `3R`, `"EMA"`, `1h`, `true` or
+  `#7c5cff`, a negative number, a built-in constant such as `up`, a bar field (`open`, `high`,
+  `low`, `close`, `volume`, `hl2`, `hlc3` or `ohlc4`), or `symbol("…")`. Only a number, a fraction
+  or a risk input has `from … to` and `step`, and only a number, a text or a risk input has choices.
+  Each bound, step and choice has the default's type.
 - **`let`** declares a variable that starts fresh on every bar. It can be assigned later in the same
   bar, which loops need.
 - **`state`** starts at its initial value on the first bar and carries what it was assigned over to the
@@ -341,10 +346,11 @@ Operators, from tightest to loosest:
 | `if … then … else …` | Conditional |
 
 Every argument list works the same way: positional arguments, then named ones written `name: value`,
-all separated by commas. A name followed by `:` starts a named argument.
+all separated by commas. A name followed by `:` starts a named argument. Built-ins pass each
+parameter as BUILTINS.md §1 says. A function the script declares takes every parameter in order.
 
-A call that gives a value can't stand on its own line: assign the value with `let` or pass it on. One
-that gives no value, such as `plot` or `push`, only stands on its own line.
+A call that gives a value can't stand on its own line: assign the value with `let` or pass it on.
+One that gives no value, such as `plot` or `push`, only stands on its own line.
 
 `+` joins text only to text. To put a value in text, write it in braces: `"RSI {r}"`. A value in
 braces is a number, text, a bool or a timeframe, and `{r:2}` sets the decimals of a number.
@@ -388,6 +394,7 @@ The errors for types and calls:
 | `bars("D")` | `bars`'s `tf` takes a timeframe; this is text; write a timeframe such as `1d` or `4h` |
 | `paint_candles("red")` | `paint_candles`'s `color` takes a colour; this is text; write a colour such as `up` or `#7c5cff` |
 | `show("RSI", "Now", up)` | `show`'s `value` takes a number, text or a bool; this is a colour |
+| `strategy "s", fees: 0.1` | `strategy`'s `fees:` takes a fraction; this is a number; write a fraction with `%`, such as `10%` |
 | `if volume {` | the condition of `if` is a bool, such as `close > open`; this is a number |
 | `when 1 {` | the condition of `when` is a bool, such as `close > open`; this is a number |
 | `close > open and 1` | `and` takes bools, such as `close > open`; this is a number |
@@ -431,8 +438,31 @@ The errors for types and calls:
 | `xs.first()` | a list has no `first`; its methods are `push`, `at`, `set`, `remove`, `size` and `clear` |
 | `close.push(1)` | `push` is a list method, and this is a number |
 | `xs.push(1)`, for `state xs = na` | `push` is a list method, and this is `na` |
+| `plot(r, "RSI", linewidth: 2)` | `plot` has no `linewidth:`; did you mean `width:`? |
+| `plot(r, "RSI", style: histogram)` | `plot` has no `style:`; did you mean `kind:`? |
+| `sma(close, 14, offset: 1)` | `sma` has no `offset:`; it takes `(src, length)` |
+| `sma(close)` | `sma` needs `length`; it takes `(src, length)` |
+| `enter(long)` | `enter` needs `size:`; it takes `(side, size:, stop: na, take: na, stop_price: na, take_price: na, trail: na, limit: na)` |
+| `sma(close, 14, 2)` | `sma` takes `(src, length)`; remove this value |
+| `bbands(close, 20)` | `bbands` has more than one optional parameter, so it takes `length:` by name; write `length: 20` |
+| `list(5)` | `list` takes `capacity:` by name; write `capacity: 5` |
+| `sma(close, length: 14)` | `sma` takes `length` in order, without its name; write `14` |
+| `plot(r, "RSI", color: up, color: down)` | `color:` is given twice; remove one |
+| `plot(r, color: up, "RSI")` | values in order come before named ones; move this one before `color:` |
 | `let x = 3R` | `3R` is a multiple of the stop, so it can only be the value of `take:` or `trail:` |
 | `"Target {reward}"`, for `input reward = 3R` | `reward` is a multiple of the stop, so it can only be the value of `take:` or `trail:` |
+| `enter(long, size: 25%, take: 3R)` | `3R` is a multiple of the stop, so this call needs `stop:` or `stop_price:` too |
+| `enter(long, size: 25%, stop: 10, stop_price: 90)` | `stop:` and `stop_price:` are two ways to set one thing; keep one |
+| `label("Up")` in a script `in pane` | `label` in a pane needs `at:`, because its default, `close`, is on the chart's price scale |
+| `input n = 2 * 7 "N"` | an input's default is written out, such as `14`, `25%`, `"EMA"`, `up` or `close`; work out other values in a `let` below the input |
+| `input n = 14 from 1% to 50 "N"` | the lower bound of a number input is a number; this is a fraction |
+| `input reward = 3R from 1R to 10R step 0.5 "Target"` | the step of a risk input is a multiple of R; write `0.5R` |
+| `input reward = 3R from 1R to 10R step 1% "Target"` | the step of a risk input is a multiple of the stop; this is a fraction |
+| `input share = 5% from 1% to 50% step 0.1 "Share"` | the step of a fraction input is a fraction; write it with `%`, as in `0.1%` |
+| `input kind = "EMA" from ["SMA", 2] "Average"` | each choice of a text input is text; this is a number |
+| `input kind = "EMA" from 1 to 2 "Average"` | a text input has no range; list its choices instead, as in `from ["A", "B"]` |
+| `input tint = up from [up, down] "Colour"` | a colour input has no choices |
+| `input enabled = true from 0 to 1 "On"` | a bool input has no range |
 | `"{hit:2}"`, for a bool `hit` | `:2` sets how many decimals a number prints with; this is a bool |
 | `"{up}"` | `{…}` in text prints a number, text, a bool or a timeframe; this is a colour |
 | `let up = #00ff00` | `up` is a built-in colour (BUILTINS.md §3), so a colour can't have that name; pick another name |
@@ -453,10 +483,23 @@ The errors for types and calls:
 | `fn f(r: risk)` | a parameter's type can't be `risk`, because a multiple of the stop only goes in `take:` and `trail:`; pass it to `enter` there |
 
 Pine's `int`, `series` and `simple` get `number` as their fix, as `float` does. A value passed to
-a function the script declares gets the first message with the function's name, as in
-`` `mid`'s `a` takes a number; this is text ``. A field's suggestion is the closest in spelling, as
-for names (§6). A list's `length`, `len` and `count` get `size`, and `unshift`, `append` and `add`
-get `push`.
+a function the script declares gets the argument message with the function's name, as in
+`` `mid`'s `a` takes a number; this is text ``. A message lists at most 8 parameters: past that,
+the first two, `…` and the last.
+
+Some of Pine's argument names get the one they stand for:
+
+| Pine | Fix |
+|---|---|
+| `linewidth:` | `width:` |
+| `linestyle:` | `dash:` |
+| `location:` | `place:` |
+| `transp:` | `opacity:` |
+| `source:` | `src:` |
+| `style:` | `kind:`, `shape:` or `dash:`, whichever the function takes |
+
+Any other argument or field gets the closest in spelling, as for names (§6). A list's `length`,
+`len` and `count` get `size`, and `unshift`, `append` and `add` get `push`.
 
 ## 8. Statements
 
@@ -764,7 +807,7 @@ pass reports errors in several statements (GRAMMAR.md §7).
 Errors look like this:
 
 ```
-Line 5, column 10: `ema` takes (src, length); this call has no `length`
+Line 5, column 10: `ema` needs `length`; it takes `(src, length)`
 Line 9, column 5: `alert` can only be used inside `when`
 Line 12, column 9: `atr` keeps state, so it can't be called inside `when`; put it in a `let` above
 Line 14, column 5: this `(` is never closed; add `)` after `"RSI"`

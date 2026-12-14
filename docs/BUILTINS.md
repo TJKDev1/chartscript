@@ -12,8 +12,11 @@ enter(side, size:, stop: na)
 ```
 
 - A parameter written `name: value` has that default and may be left out. One written `name:` with
-  nothing after it is required and passed by name. The rest are required and passed by position, in
-  order.
+  nothing after it is required. Both are passed by name, as in `bbands(close, length: 20)`, and a
+  value passed in order for one is an error that names it. The exception is a built-in's one
+  optional parameter when it comes last and none is written `name:`: it may also take the next
+  value in order, as in `round(x, 2)`, `change(src, 3)` or `exit(long, 50%)`. The rest are
+  required and passed by position, in order, without their names.
 - `src` is any number series: `close`, `hl2`, `rsi(close, 14)`.
 - Unless a row says otherwise, an `na` argument gives `na`.
 

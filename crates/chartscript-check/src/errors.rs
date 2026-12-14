@@ -13,7 +13,7 @@ use crate::builtins::{Builtin, BuiltinKind};
 use crate::names::DeclarationKind;
 
 pub use type_names::TypeName;
-pub use types::{Arity, Keyword, Operator, TypeError};
+pub use types::{Arity, InputPart, Keyword, Operator, TypeError, WrittenAs};
 
 /// An error the checker found: where it is and what's wrong.
 ///

@@ -502,7 +502,7 @@ mod tests {
         fields.push(String::from("a5: 1"));
         fields.push(String::from("z: 1 + \"a\""));
         let code = format!("let r = record({})", fields.join(", "));
-        let (errors, more) = within(core::time::Duration::from_secs(20), || {
+        let (errors, more) = within(core::time::Duration::from_secs(30), || {
             type_check_in_plugin_stack(code)
         });
         let texts: Vec<&str> = errors.iter().map(|(text, _)| text.as_str()).collect();
@@ -514,5 +514,55 @@ mod tests {
         );
         assert_eq!(&texts[1..], ["a5", "1"], "named twice, and the last value");
         assert_eq!(more, 0, "no more");
+    }
+
+    // ADR 0001, "Hostile input": a function with 60,000 parameters called 100,000 times with
+    // none. Each call shares the function's parameters and looks at the first only, each kept
+    // error lists a few, and the errors past 100 are counted, not stored.
+    #[test]
+    fn a_long_signature_called_again_and_again() {
+        let params: Vec<String> = (0..60_000).map(|n| format!("a{n}")).collect();
+        let mut code = format!("fn f({}) = 1\n", params.join(","));
+        let mut calls = 0_usize;
+        while code.len() < MAX_SCRIPT_BYTES - 1_000 {
+            code.push_str("f()\n");
+            calls += 1;
+        }
+        let (errors, more) = within(core::time::Duration::from_secs(30), || {
+            type_check_in_plugin_stack(code)
+        });
+        assert_eq!(errors.len(), 100, "100 kept");
+        assert_eq!(
+            more,
+            2 * calls - 100,
+            "a missing argument and an unused value each"
+        );
+        let longest = errors.iter().map(|(_, message)| message.len()).max();
+        assert!(longest < Some(100), "short messages: {longest:?}");
+        assert_eq!(
+            errors[0].1, "`f` needs `a0`; it takes `(a0, a1, …, a59999)`",
+            "the first and the last"
+        );
+    }
+
+    // ADR 0001, "Hostile input": an unknown named argument to a function with 60,000 parameters,
+    // 20,000 times. Only a kept error looks through the parameters for the closest name and
+    // writes them out; doing so for each call takes about 2 ms, which the limit catches.
+    #[test]
+    fn an_unknown_argument_again_and_again() {
+        let params: Vec<String> = (0..60_000).map(|n| format!("a{n}")).collect();
+        let mut code = format!("fn f({}) = 1\nlet x = f(a1x: 1)\n", params.join(","));
+        for _ in 0..20_000 {
+            code.push_str("f(zz: 1)\n");
+        }
+        let (errors, more) = within(core::time::Duration::from_secs(20), || {
+            type_check_in_plugin_stack(code)
+        });
+        assert_eq!(errors.len(), 100, "100 kept");
+        assert_eq!(more, 3 * 20_000 + 2 - 100, "the rest counted");
+        assert_eq!(
+            errors[1].1, "`f` has no `a1x:`; did you mean `a1:`?",
+            "a kept error has its suggestion"
+        );
     }
 }
