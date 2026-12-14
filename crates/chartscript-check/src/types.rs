@@ -57,8 +57,9 @@ pub struct Types {
 }
 
 impl Types {
-    /// The type of the expression `node`, or `None` if the walk skipped it. For a `[…]` suffix, it's
-    /// the type of the value the suffix reads the history of, which is the type of the read too.
+    /// The type of the expression `node`, or `None` if the walk skipped it. For a `[…]` suffix,
+    /// it's the type of the value the suffix reads the history of, which is the type of the read
+    /// too.
     #[must_use]
     pub fn of_expression(&self, node: NodeId) -> Option<Type> {
         let found = self.expressions.binary_search_by_key(&node, |(id, _)| *id);
@@ -71,8 +72,7 @@ impl Types {
     /// The type of the declaration `id`: of a function, what it returns.
     #[must_use]
     pub fn of_declaration(&self, id: DeclarationId) -> Option<Type> {
-        let index = usize::try_from(id.get()).ok()?;
-        self.declarations.get(index).copied().flatten()
+        self.declarations.get(id.index()).copied().flatten()
     }
 
     /// What `ty` is.

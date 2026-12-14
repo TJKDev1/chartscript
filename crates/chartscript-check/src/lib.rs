@@ -38,10 +38,11 @@ mod errors;
 mod history;
 mod names;
 mod types;
+mod written;
 
 pub use errors::{
-    Arity, CheckError, CheckErrorKind, HistoryError, InputPart, Keyword, NameKind, Operator,
-    ScriptValue, TypeError, TypeName, WrittenAs,
+    Arity, Brackets, CheckError, CheckErrorKind, HistoryError, InputPart, Keyword, NameKind,
+    Operator, ScriptValue, TypeError, TypeName, WrittenAs,
 };
 pub use history::{Depth, History, HistoryOf, HistoryRead, check_history};
 pub use names::{Declaration, DeclarationId, DeclarationKind, Names, Resolution, resolve_names};

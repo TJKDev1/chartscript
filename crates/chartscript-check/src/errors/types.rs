@@ -6,7 +6,7 @@ use core::fmt;
 
 use chartscript_syntax::{LineColumn, Span};
 
-use super::history::quoted;
+use super::quoted;
 use super::type_names::{Articled, Names, Plural, Shown, TypeName, value_name};
 use crate::builtins::{BUILTINS, Builtin, BuiltinKind, TYPE_KEYWORDS, ValueType};
 
@@ -148,6 +148,14 @@ pub enum TypeError {
     NaCalled {
         /// The value the call tests, when it passes one.
         tested: Option<Span>,
+    },
+    /// Pine's `nz(x)` or `nz(x, y)`, which ChartScript writes as `x ?? 0` or `x ?? y`
+    /// (LANGUAGE.md §5).
+    NzCalled {
+        /// The value the call replaces when it's `na`, when it passes one.
+        tested: Option<Span>,
+        /// The value it puts in its place, when it passes one.
+        replacement: Option<Span>,
     },
     /// A function used as a value instead of called.
     FunctionAsValue {
@@ -558,6 +566,26 @@ impl TypeError {
                 "`na` isn't a function; to test for it, write `{} is na`",
                 tested.map_or("x", |span| quoted(span.text(source)))
             ),
+            Self::NzCalled {
+                tested,
+                replacement,
+            } => {
+                let value = tested.map_or("x", |span| quoted(span.text(source)));
+                match replacement {
+                    Some(span) => {
+                        let instead = quoted(span.text(source));
+                        write!(
+                            f,
+                            "`nz` isn't built in; to replace `na` with `{instead}`, write \
+                             `{value} ?? {instead}`"
+                        )
+                    }
+                    None => write!(
+                        f,
+                        "`nz` isn't built in; to replace `na` with 0, write `{value} ?? 0`"
+                    ),
+                }
+            }
             Self::FunctionAsValue { arguments } => {
                 let args = match arguments {
                     Arity::None => "",

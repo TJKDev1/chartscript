@@ -266,6 +266,24 @@ mod tests {
         );
     }
 
+    // ADR 0001, "Hostile input": an unknown name above 100 errors the walk finds first keeps its
+    // suggestion, because its error starts before theirs.
+    #[test]
+    fn an_unknown_name_above_100_errors() {
+        let code = "let same = 1\n".repeat(200);
+        let source = format!("chartscript 1\nindicator \"x\"\nlet a = closx\n{code}");
+        let names = resolve_names(&parse(&source).unwrap());
+        assert_eq!(names.errors().len(), 100, "100 kept");
+        assert_eq!(names.more_errors(), 100, "the rest counted");
+        assert_eq!(
+            names.errors()[0].kind,
+            CheckErrorKind::UnknownName {
+                suggestion: Some(String::from("close"))
+            },
+            "the unknown name first, with its suggestion"
+        );
+    }
+
     // ADR 0001, "Hostile input": a name declared 80,000 times in one scope.
     #[test]
     fn one_name_declared_again_and_again() {
@@ -696,5 +714,32 @@ mod tests {
         assert_eq!(more, count + 1 - 100, "the rest counted");
         assert_eq!(errors[0].0, "s", "the read of `s` first");
         assert_eq!(errors[1].0, "-1", "then the indexes, in order");
+    }
+
+    // ADR 0001, "Hostile input": a record of 63 fields, nested ones included, read with history
+    // on every line of 1 MiB. The history pass checks its fields once, not on every read.
+    #[test]
+    fn a_mebibyte_of_reads_of_a_large_record() {
+        let inner: Vec<String> = (0..31).map(|n| format!("b{n}: close")).collect();
+        let mut outer: Vec<String> = (0..31).map(|n| format!("a{n}: close")).collect();
+        outer.push(format!("inner: record({})", inner.join(", ")));
+        let mut code = format!("let p = record({})\n", outer.join(", "));
+        let mut count = 0_usize;
+        while code.len() < MAX_SCRIPT_BYTES - 1_000 {
+            writeln!(code, "let q{count} = p[1]").unwrap();
+            count += 1;
+        }
+        let source = format!("chartscript 1\nindicator \"deep\"\n{code}\n");
+        let tree = parse(&source).unwrap();
+        assert_eq!(tree.errors(), [], "parses");
+        let names = resolve_names(&tree);
+        let types = check_types(&tree, &names);
+        assert_eq!(types.errors(), [], "no type errors");
+        // About 1 s in a debug build, where checking the fields on every read took 8 s.
+        let history = within(core::time::Duration::from_secs(5), || {
+            check_history(&tree, &names, &types)
+        });
+        assert_eq!(history.errors(), [], "no history errors");
+        assert_eq!(history.reads().len(), count, "every read");
     }
 }

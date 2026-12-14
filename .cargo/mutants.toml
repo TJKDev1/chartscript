@@ -11,17 +11,6 @@ exclude_re = [
   # Merging two variables links the one with fewer merged into it to the other. With as many on
   # each side, either way round keeps the chains as short, so no test can tell `>` from `>=`.
   'replace > with >= in TypeTable::merge',
-  # `keeps_error` only saves the work of a message for an error that won't be kept: answering
-  # true more often does the same work for nothing, and answering false for a kept error needs
-  # an argument error that starts before one of 100 errors kept already. The walk finds argument
-  # errors in source order, and every error found later starts after them, so no script reaches
-  # it. The limits tests bound the time a script takes, not this shortcut.
-  "Checker<.a>::keeps_error",
-  # Past 100 errors, the history pass replaces the latest kept one with an error that starts
-  # earlier. No two of its errors start at the same place: each points at its own name, `na` or
-  # index, and a chain of reads stops at the first value with no history. So `<` and `<=` keep
-  # the same errors.
-  'replace < with <= in Walker<.a>::error',
   # The history pass skips statements with a syntax error and `Error` nodes. Walking into them
   # finds nothing, because the earlier passes give nothing in them a name or a type, so skipping
   # one or both only saves the work.

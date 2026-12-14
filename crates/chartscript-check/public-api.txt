@@ -317,6 +317,29 @@ impl core::marker::Unpin for chartscript_check::Arity
 impl core::marker::UnsafeUnpin for chartscript_check::Arity
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::Arity
 impl core::panic::unwind_safe::UnwindSafe for chartscript_check::Arity
+#[non_exhaustive] pub enum chartscript_check::Brackets
+pub chartscript_check::Brackets::Needed
+pub chartscript_check::Brackets::NotNeeded
+impl core::clone::Clone for chartscript_check::Brackets
+pub fn chartscript_check::Brackets::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_check::Brackets
+impl core::cmp::PartialEq for chartscript_check::Brackets
+pub fn chartscript_check::Brackets::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_check::Brackets
+pub fn chartscript_check::Brackets::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for chartscript_check::Brackets
+pub fn chartscript_check::Brackets::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for chartscript_check::Brackets
+impl core::marker::StructuralPartialEq for chartscript_check::Brackets
+impl core::marker::Forget for chartscript_check::Brackets
+impl core::marker::Freeze for chartscript_check::Brackets
+impl core::marker::Move for chartscript_check::Brackets
+impl core::marker::Send for chartscript_check::Brackets
+impl core::marker::Sync for chartscript_check::Brackets
+impl core::marker::Unpin for chartscript_check::Brackets
+impl core::marker::UnsafeUnpin for chartscript_check::Brackets
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::Brackets
+impl core::panic::unwind_safe::UnwindSafe for chartscript_check::Brackets
 #[non_exhaustive] pub enum chartscript_check::CheckErrorKind
 pub chartscript_check::CheckErrorKind::DeclaredTwice
 pub chartscript_check::CheckErrorKind::DeclaredTwice::could_assign: bool
@@ -331,7 +354,6 @@ pub chartscript_check::CheckErrorKind::HidesName
 pub chartscript_check::CheckErrorKind::HidesName::outer: chartscript_syntax::span::Span
 pub chartscript_check::CheckErrorKind::History(chartscript_check::HistoryError)
 pub chartscript_check::CheckErrorKind::NameInHeader
-pub chartscript_check::CheckErrorKind::NoNz
 pub chartscript_check::CheckErrorKind::NotAssignable
 pub chartscript_check::CheckErrorKind::NotAssignable::what: chartscript_check::NameKind
 pub chartscript_check::CheckErrorKind::ReturnOutsideFunction
@@ -417,27 +439,29 @@ impl core::panic::unwind_safe::UnwindSafe for chartscript_check::Depth
 pub chartscript_check::HistoryError::ComparedWithNa
 pub chartscript_check::HistoryError::ComparedWithNa::operator: chartscript_check::Operator
 pub chartscript_check::HistoryError::ComparedWithNa::other: chartscript_syntax::span::Span
-pub chartscript_check::HistoryError::CompoundBeforeAssignment
-pub chartscript_check::HistoryError::CompoundBeforeAssignment::bracketed: bool
-pub chartscript_check::HistoryError::CompoundBeforeAssignment::operator: chartscript_check::Operator
-pub chartscript_check::HistoryError::CompoundBeforeAssignment::value: chartscript_syntax::span::Span
-pub chartscript_check::HistoryError::DeclaredInBlock
-pub chartscript_check::HistoryError::DeclaredInBlock::keyword: chartscript_check::Keyword
-pub chartscript_check::HistoryError::FieldWithoutHistory
-pub chartscript_check::HistoryError::FieldWithoutHistory::field: alloc::string::String
-pub chartscript_check::HistoryError::FieldWithoutHistory::found: chartscript_check::builtins::ValueType
-pub chartscript_check::HistoryError::FieldWithoutHistory::index: chartscript_syntax::span::Span
-pub chartscript_check::HistoryError::FieldWithoutHistory::other: core::option::Option<alloc::string::String>
+pub chartscript_check::HistoryError::CompoundFirstAssignment
+pub chartscript_check::HistoryError::CompoundFirstAssignment::brackets: chartscript_check::Brackets
+pub chartscript_check::HistoryError::CompoundFirstAssignment::operator: chartscript_check::Operator
+pub chartscript_check::HistoryError::CompoundFirstAssignment::value: chartscript_syntax::span::Span
 pub chartscript_check::HistoryError::FractionalIndex
-pub chartscript_check::HistoryError::ListHistory
-pub chartscript_check::HistoryError::ListHistory::index: chartscript_syntax::span::Span
-pub chartscript_check::HistoryError::ListHistory::list: chartscript_syntax::span::Span
-pub chartscript_check::HistoryError::LoopVariable
+pub chartscript_check::HistoryError::HistoryOfBlockName
+pub chartscript_check::HistoryError::HistoryOfBlockName::keyword: chartscript_check::Keyword
+pub chartscript_check::HistoryError::HistoryOfList
+pub chartscript_check::HistoryError::HistoryOfList::index: chartscript_syntax::span::Span
+pub chartscript_check::HistoryError::HistoryOfList::list: chartscript_syntax::span::Span
+pub chartscript_check::HistoryError::HistoryOfLoopVariable
+pub chartscript_check::HistoryError::HistoryOfRecordWithSetting
+pub chartscript_check::HistoryError::HistoryOfRecordWithSetting::field: alloc::string::String
+pub chartscript_check::HistoryError::HistoryOfRecordWithSetting::field_with_history: core::option::Option<alloc::string::String>
+pub chartscript_check::HistoryError::HistoryOfRecordWithSetting::found: chartscript_check::builtins::ValueType
+pub chartscript_check::HistoryError::HistoryOfRecordWithSetting::index: chartscript_syntax::span::Span
+pub chartscript_check::HistoryError::HistoryOfSetting
+pub chartscript_check::HistoryError::HistoryOfSetting::found: chartscript_check::builtins::ValueType
+pub chartscript_check::HistoryError::HistoryOfSetting::index: chartscript_syntax::span::Span
+pub chartscript_check::HistoryError::NaComparedWithNa
+pub chartscript_check::HistoryError::NaComparedWithNa::operator: chartscript_check::Operator
 pub chartscript_check::HistoryError::NaIndex
 pub chartscript_check::HistoryError::NegativeIndex
-pub chartscript_check::HistoryError::NoHistory
-pub chartscript_check::HistoryError::NoHistory::found: chartscript_check::builtins::ValueType
-pub chartscript_check::HistoryError::NoHistory::index: chartscript_syntax::span::Span
 pub chartscript_check::HistoryError::StateReadBeforeAssignment
 pub chartscript_check::HistoryError::StateReadBeforeAssignment::assigned: chartscript_syntax::span::Span
 impl core::clone::Clone for chartscript_check::HistoryError
@@ -739,6 +763,9 @@ pub chartscript_check::TypeError::NotOneOfConstants::function: alloc::string::St
 pub chartscript_check::TypeError::NotOneOfConstants::parameter: alloc::string::String
 pub chartscript_check::TypeError::NotPrintable
 pub chartscript_check::TypeError::NotPrintable::found: chartscript_check::TypeName
+pub chartscript_check::TypeError::NzCalled
+pub chartscript_check::TypeError::NzCalled::replacement: core::option::Option<chartscript_syntax::span::Span>
+pub chartscript_check::TypeError::NzCalled::tested: core::option::Option<chartscript_syntax::span::Span>
 pub chartscript_check::TypeError::OperandType
 pub chartscript_check::TypeError::OperandType::found: chartscript_check::TypeName
 pub chartscript_check::TypeError::OperandType::operator: chartscript_check::Operator
@@ -979,8 +1006,8 @@ impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::History
 impl core::panic::unwind_safe::UnwindSafe for chartscript_check::History
 #[non_exhaustive] pub struct chartscript_check::HistoryRead
 pub chartscript_check::HistoryRead::depth: chartscript_check::Depth
-pub chartscript_check::HistoryRead::index: chartscript_syntax::tree::NodeId
 pub chartscript_check::HistoryRead::of: chartscript_check::HistoryOf
+pub chartscript_check::HistoryRead::suffix: chartscript_syntax::tree::NodeId
 impl core::clone::Clone for chartscript_check::HistoryRead
 pub fn chartscript_check::HistoryRead::clone(&self) -> Self
 impl core::cmp::Eq for chartscript_check::HistoryRead

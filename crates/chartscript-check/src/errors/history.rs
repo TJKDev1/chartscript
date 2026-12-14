@@ -5,6 +5,7 @@ use core::fmt;
 
 use chartscript_syntax::{LineColumn, Span};
 
+use super::quoted;
 use super::type_names::{Articled, value_name};
 use super::types::{Keyword, Operator};
 use crate::builtins::ValueType;
@@ -20,38 +21,39 @@ pub enum HistoryError {
     /// `x[na]`, which counts no bars.
     NaIndex,
     /// History on a list, as in `pivots[1]` (LANGUAGE.md §5).
-    ListHistory {
+    HistoryOfList {
         /// The list, before `[`.
         list: Span,
         /// The index between the brackets.
         index: Span,
     },
-    /// History on a type that has none, such as a timeframe (ADR 0005).
-    NoHistory {
+    /// History on a setting, a type that has none, such as a timeframe (ADR 0005).
+    HistoryOfSetting {
         /// The value's type.
         found: ValueType,
         /// The index between the brackets.
         index: Span,
     },
-    /// History on a record with a field of a type that has none (ADR 0005, ADR 0007).
-    FieldWithoutHistory {
+    /// History on a record with a field that's a setting (ADR 0005, ADR 0007).
+    HistoryOfRecordWithSetting {
         /// The field, with the fields around it for one inside another record: `style` or
         /// `line.style`.
         field: String,
         /// The field's type.
         found: ValueType,
-        /// A field that has history, which the fix reads, if the record has one.
-        other: Option<String>,
+        /// A field that has history, which the fix reads, written the same way, if the record
+        /// has one.
+        field_with_history: Option<String>,
         /// The index between the brackets.
         index: Span,
     },
     /// History on a name declared inside an `if`, `when` or `for` block (GRAMMAR.md §5).
-    DeclaredInBlock {
+    HistoryOfBlockName {
         /// The block's keyword.
         keyword: Keyword,
     },
     /// History on a `for` loop's variable (GRAMMAR.md §5).
-    LoopVariable,
+    HistoryOfLoopVariable,
     /// A bare read of a `state` before the first statement that assigns it (ADR 0003).
     StateReadBeforeAssignment {
         /// That statement.
@@ -59,13 +61,13 @@ pub enum HistoryError {
     },
     /// `+=`, `-=`, `*=` or `/=` as the first assignment of a `state`, which reads it before it's
     /// assigned (ADR 0003, LANGUAGE.md §6).
-    CompoundBeforeAssignment {
+    CompoundFirstAssignment {
         /// `+`, `-`, `*` or `/`.
         operator: Operator,
         /// The value after the operator.
         value: Span,
-        /// Whether the value needs brackets after the operator, as `a + b` does after `*`.
-        bracketed: bool,
+        /// Whether the fix puts the value in brackets.
+        brackets: Brackets,
     },
     /// `==`, `!=`, `<`, `<=`, `>` or `>=` with `na` on one side, which never tests for `na`
     /// (LANGUAGE.md §5).
@@ -75,6 +77,23 @@ pub enum HistoryError {
         /// The other side.
         other: Span,
     },
+    /// A comparison with `na` on both sides, which is always `false`, or `true` for `!=`
+    /// (LANGUAGE.md §5).
+    NaComparedWithNa {
+        /// The comparison.
+        operator: Operator,
+    },
+}
+
+/// Whether a fix puts brackets around a value it quotes after an operator.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Brackets {
+    /// `total[1] * (close - open)`: an operator expression, an `if` or `is na`, whatever the
+    /// operator before it.
+    Needed,
+    /// `total[1] + 1`.
+    NotNeeded,
 }
 
 impl HistoryError {
@@ -98,41 +117,39 @@ impl HistoryError {
             ),
             Self::FractionalIndex => write!(
                 f,
-                "`[…]` counts whole bars back, and `{}` isn't a whole number; write one, such as \
-                 `1`",
+                "`[…]` counts whole bars back, and `{}` isn't a whole number; write a whole \
+                 number, such as `1`",
                 quoted(text)
             ),
             Self::NaIndex => f.write_str(
                 "`[na]` counts no bars, so it always gives the empty value; write a whole number \
                  of bars back, such as `1`",
             ),
-            Self::ListHistory { list, index } => write!(
+            Self::HistoryOfList { list, index } => write!(
                 f,
                 "a list has no history, so `[…]` can't read it; read an item with `{}.at({})`, \
                  or keep a value in a `state` to read it on later bars",
                 quoted(list.text(source)),
                 quoted(index.text(source)),
             ),
-            Self::NoHistory { found, index } => write!(
+            Self::HistoryOfSetting { found, index } => write!(
                 f,
-                "{} has no history, because it's a setting, not data from the bars; remove \
-                 `[{}]`",
+                "{} is a setting, which has no history; remove `[{}]`",
                 Articled(value_name(*found)),
                 quoted(index.text(source)),
             ),
-            Self::FieldWithoutHistory {
+            Self::HistoryOfRecordWithSetting {
                 field,
                 found,
-                other,
+                field_with_history,
                 index,
             } => {
                 write!(
                     f,
-                    "this record's `{field}` is {}, which has no history, because it's a setting, \
-                     not data from the bars; ",
+                    "this record's `{field}` is {}, a setting with no history; ",
                     Articled(value_name(*found))
                 )?;
-                match other {
+                match field_with_history {
                     Some(name) => write!(
                         f,
                         "read the history of a field that has it, as in `{}.{name}`",
@@ -141,44 +158,51 @@ impl HistoryError {
                     None => write!(f, "remove `[{}]`", quoted(index.text(source))),
                 }
             }
-            Self::DeclaredInBlock { keyword } => write!(
+            Self::HistoryOfBlockName { keyword } => write!(
                 f,
-                "`{text}` is declared inside `{block}`, so it has no value on bars where the \
-                 block doesn't run, and no history; declare it above the `{block}` with `let`, \
-                 and assign it in the block",
+                "`{text}` is declared inside `{block}`, so it has no history; declare it above \
+                 the `{block}` with `let`, and assign it in the block",
                 block = keyword.text()
             ),
-            Self::LoopVariable => write!(
+            Self::HistoryOfLoopVariable => write!(
                 f,
-                "`{text}` is a loop variable, which has no history; read the history of what it \
-                 counts, as in `close[{text}]`"
+                "`{text}` is a loop variable, which has no history; use it as an index instead, \
+                 as in `close[{text}]`"
             ),
             Self::StateReadBeforeAssignment { assigned } => write!(
                 f,
                 "`{text}` is a `state`, and this reads it before line {} assigns it; write \
-                 `{text}[1]` for last bar's value",
+                 `{text}[1]` for its value on the bar before",
                 LineColumn::of(source, assigned.start).line
             ),
-            Self::CompoundBeforeAssignment {
+            Self::CompoundFirstAssignment {
                 operator,
                 value,
-                bracketed,
-            } => write_compound(f, text, *operator, quoted(value.text(source)), *bracketed),
+                brackets,
+            } => write_compound(f, text, *operator, quoted(value.text(source)), *brackets),
             Self::ComparedWithNa { operator, other } => {
                 write_compared_with_na(f, *operator, quoted(other.text(source)))
+            }
+            Self::NaComparedWithNa { operator } => {
+                let always = *operator == Operator::NotEqual;
+                write!(
+                    f,
+                    "both sides of `{}` are `na`, so it's always `{always}`; write `{always}`",
+                    operator.text()
+                )
             }
         }
     }
 }
 
 /// The message for `name` changed by `operator` and `value`, as in `name += value`, before its
-/// first assignment. The value is in brackets when `bracketed`.
+/// first assignment.
 fn write_compound(
     f: &mut fmt::Formatter<'_>,
     name: &str,
     operator: Operator,
     value: &str,
-    bracketed: bool,
+    brackets: Brackets,
 ) -> fmt::Result {
     let symbol = operator.text();
     write!(
@@ -186,10 +210,9 @@ fn write_compound(
         "`{name}` is a `state`, and `{symbol}=` reads it before it's first assigned; write \
          `{name} = {name}[1] {symbol} "
     )?;
-    if bracketed {
-        write!(f, "({value})`")
-    } else {
-        write!(f, "{value}`")
+    match brackets {
+        Brackets::Needed => write!(f, "({value})`"),
+        Brackets::NotNeeded => write!(f, "{value}`"),
     }
 }
 
@@ -231,18 +254,5 @@ fn write_compared_with_na(
             "`{}` with `na` is always false; to test for `na`, write `{other} is na`",
             operator.text()
         ),
-    }
-}
-
-/// The longest source a message quotes in a fix. Longer source, or source over more than one
-/// line, is written `x`.
-const QUOTED_BYTES: usize = 40;
-
-/// `text` as a fix quotes it: itself when it's short and on one line, and `x` otherwise.
-pub(super) fn quoted(text: &str) -> &str {
-    if text.len() <= QUOTED_BYTES && !text.contains('\n') {
-        text
-    } else {
-        "x"
     }
 }

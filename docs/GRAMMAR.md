@@ -331,10 +331,10 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
   below 0 gives the type's empty value.
 - `x[n]` isn't allowed on a list, on a name declared inside an `if`, `when` or `for` block, on a
   loop's variable, or on a type with no history: `dash`, `kind`, `shape`, `place`, `timeframe`,
-  `fraction`, `risk`, `symbol` ([ADR 0005](adr/0005-values-of-every-type.md)). A record with a field
-  of one of those types is read with history a field at a time, as in `p[1].price`.
-- `==`, `!=`, `<`, `<=`, `>` and `>=` don't take a bare `na`, in brackets or not, beside a number or
-  a colour: `x == na` is never true. `is na` tests for it.
+  `fraction`, `risk`, `symbol` ([ADR 0005](adr/0005-values-of-every-type.md)), or on a record with
+  such a field (§5).
+- `==`, `!=`, `<`, `<=`, `>` and `>=` don't take a bare `na`, in brackets or after `-`, beside a
+  number or a colour, or beside another `na` (§5). `is na` tests for it.
 - On the first bar, `x[n]` on a `state` is its initial value, for any `n`.
 - Lengths, `capacity`, `occurrence` and `offset:` are constants: literals, inputs, or arithmetic on
   them. Each length is a whole number in its range, from 1 to 10,000 for most, and an input passed

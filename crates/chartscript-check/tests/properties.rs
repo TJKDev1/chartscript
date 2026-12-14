@@ -413,7 +413,7 @@ mod tests {
             assert!(!error.message(source).to_string().is_empty(), "a message");
         }
         for read in history.reads() {
-            let suffix = tree.node(read.index).unwrap();
+            let suffix = tree.node(read.suffix).unwrap();
             assert_eq!(
                 suffix.kind(),
                 SyntaxKind::IndexSuffix,
@@ -421,7 +421,7 @@ mod tests {
             );
         }
         assert!(
-            history.reads().is_sorted_by_key(|read| read.index),
+            history.reads().is_sorted_by_key(|read| read.suffix),
             "reads in source order in {source:?}"
         );
         assert_eq!(

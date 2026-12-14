@@ -165,7 +165,9 @@ impl DeclarationId {
         self.0
     }
 
-    fn index(self) -> usize {
+    /// The index in a table kept by declaration, or [`usize::MAX`], which no table reaches, on a
+    /// target where it doesn't fit.
+    pub(crate) fn index(self) -> usize {
         usize::try_from(self.0).unwrap_or(usize::MAX)
     }
 }

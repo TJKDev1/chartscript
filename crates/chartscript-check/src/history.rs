@@ -71,16 +71,14 @@ impl History {
     /// nothing reads its history. A read with a computed index makes it [`Depth::Computed`].
     #[must_use]
     pub fn depth_of(&self, id: DeclarationId) -> Option<Depth> {
-        let index = usize::try_from(id.get()).ok()?;
-        self.depths.get(index).copied().flatten()
+        self.depths.get(id.index()).copied().flatten()
     }
 
     /// The `AssignStmt` that first assigns the `state` `id` in source order, or `None` if nothing
     /// assigns it or it isn't a `state` (ADR 0003).
     #[must_use]
     pub fn first_assignment(&self, id: DeclarationId) -> Option<NodeId> {
-        let index = usize::try_from(id.get()).ok()?;
-        self.first_assignments.get(index).copied().flatten()
+        self.first_assignments.get(id.index()).copied().flatten()
     }
 
     /// The errors, in source order: the first [`MAX_ERRORS`](chartscript_syntax::MAX_ERRORS).
@@ -101,8 +99,8 @@ impl History {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct HistoryRead {
-    /// The `IndexSuffix` node, `[n]`.
-    pub index: NodeId,
+    /// The `[n]` suffix node, `IndexSuffix`.
+    pub suffix: NodeId,
     /// What it reads the history of.
     pub of: HistoryOf,
     /// How far back.
@@ -121,12 +119,13 @@ pub enum HistoryOf {
     Computed,
 }
 
-/// How far back a read of history goes.
+/// How far back a read of history goes, in bars of the value's own clock: `daily[1].close`, for
+/// `let daily = bars(1d)`, is one daily bar back, not one chart bar (ADR 0019).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum Depth {
-    /// A literal number of bars. One past [`u32::MAX`] is [`u32::MAX`], which no script has
-    /// memory for (ADR 0014, "Limits").
+    /// A literal number of bars, any number past [`u32::MAX`] counted as [`u32::MAX`], which no
+    /// script has memory for (ADR 0014, "Limits").
     Bars(u32),
     /// An index the script computes. The compiler bounds it by constants where it can, and keeps
     /// 5,000 bars where it can't (ADR 0006).
