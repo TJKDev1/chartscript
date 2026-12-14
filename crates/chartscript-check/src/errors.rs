@@ -1,7 +1,8 @@
-//! The checker's errors and their messages (LANGUAGE.md §6, "Errors for names"), and how an
-//! error names a type ([`TypeName`]).
+//! The checker's errors and their messages: those for names (LANGUAGE.md §6), and for types and
+//! calls ([`TypeError`]), and how an error names a type ([`TypeName`]).
 
 mod type_names;
+mod types;
 
 use alloc::string::String;
 use core::fmt;
@@ -12,6 +13,7 @@ use crate::builtins::{Builtin, BuiltinKind};
 use crate::names::DeclarationKind;
 
 pub use type_names::TypeName;
+pub use types::{Arity, Keyword, Operator, TypeError};
 
 /// An error the checker found: where it is and what's wrong.
 ///
@@ -93,6 +95,8 @@ pub enum CheckErrorKind {
     /// A name in the header that isn't built in. The header comes before every declaration, and
     /// its options take constants only (LANGUAGE.md §6).
     NameInHeader,
+    /// An error in the types of a script or in a call's arguments (LANGUAGE.md §5 to §7).
+    Type(TypeError),
 }
 
 /// How the script declared a value outside its functions.
@@ -178,6 +182,7 @@ impl fmt::Display for Message<'_> {
                 "`{name}` isn't built in, and the header's options take constants only; write \
                  the value itself, as in `capital: 10_000`"
             ),
+            CheckErrorKind::Type(error) => error.write(f, name, self.source),
         }
     }
 }

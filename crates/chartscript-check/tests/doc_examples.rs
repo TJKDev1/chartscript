@@ -1,13 +1,15 @@
-//! Every `chartscript` block in the docs and the corpus resolves its names (CONTRIBUTING.md,
-//! "Tests"). A block that starts with the version line is a whole script, and has no error. Any
-//! other block is a fragment of one: it's read after a version line and a header, an indicator's
-//! or, for a block of exported functions, a library's. A fragment may use names the rest of its
-//! script declares, so it has no error but unknown names.
+//! Every `chartscript` block in the docs and the corpus resolves its names and checks its types
+//! (CONTRIBUTING.md, "Tests"). A block that starts with the version line is a whole script, and
+//! has no error. Any other block is a fragment of one: it's read after a version line and a
+//! header, an indicator's or, for a block of exported functions, a library's. A fragment may use
+//! names the rest of its script declares, so it has no error but unknown names, whose types are
+//! unknown too. The few blocks that show code the language doesn't have yet list their errors in
+//! `EXPECTED`.
 
 // Clippy's `tests_outside_test_module` wants tests in a `#[cfg(test)]` module, even here.
 #[cfg(test)]
 mod tests {
-    use chartscript_check::{CheckErrorKind, resolve_names};
+    use chartscript_check::{CheckErrorKind, check_types, resolve_names};
     use chartscript_syntax::parse;
 
     const DOCS: &[(&str, &str)] = &[
@@ -68,6 +70,9 @@ mod tests {
         ),
     ];
 
+    /// The errors the examples are meant to have: the file, the block's number and the error.
+    const EXPECTED: &[(&str, usize, &str)] = &[];
+
     /// The `chartscript` code blocks of a Markdown file.
     fn blocks(markdown: &str) -> Vec<String> {
         let mut blocks = Vec::new();
@@ -118,9 +123,11 @@ mod tests {
         let tree = parse(script).expect("examples are small");
         assert!(tree.errors().is_empty(), "examples parse");
         let names = resolve_names(&tree);
+        let types = check_types(&tree, &names);
         names
             .errors()
             .iter()
+            .chain(types.errors())
             .filter(|error| whole || !matches!(error.kind, CheckErrorKind::UnknownName { .. }))
             .map(|error| {
                 let text = error.span.text(script);
@@ -129,7 +136,7 @@ mod tests {
             .collect()
     }
 
-    // LANGUAGE.md §6: every example in the docs follows the rules for names.
+    // LANGUAGE.md §5 to §7: every example in the docs follows the rules for names and types.
     #[test]
     fn every_example_resolves() {
         let mut whole_scripts = 0_usize;
@@ -137,11 +144,12 @@ mod tests {
             let block = blocks_of(file)[number - 1].clone();
             let whole = block.starts_with("chartscript ");
             whole_scripts += usize::from(whole);
-            assert_eq!(
-                errors(&script, whole),
-                Vec::<String>::new(),
-                "{file}, block {number}"
-            );
+            let expected: Vec<String> = EXPECTED
+                .iter()
+                .filter(|(in_file, in_block, _)| *in_file == file && *in_block == number)
+                .map(|(_, _, error)| String::from(*error))
+                .collect();
+            assert_eq!(errors(&script, whole), expected, "{file}, block {number}");
         }
         assert!(whole_scripts >= 15, "found {whole_scripts} whole scripts");
     }

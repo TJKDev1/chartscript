@@ -1,5 +1,6 @@
 //! The checker on hostile scripts: as large as a script may be, as deep as it may nest, and with
-//! names as long as fit (ADR 0001, "Hostile input"; GRAMMAR.md §7, "Limits").
+//! names as long as fit (ADR 0001, "Hostile input"; GRAMMAR.md §7, "Limits"). Each check runs
+//! after the names are resolved, so the types are checked too.
 //!
 //! Each finishes in time linear in the script, give or take a logarithm, and the deep ones run in
 //! `PLUGIN_STACK_SIZE` bytes of stack, the stack the plugin is linked with: the program's own on
@@ -11,7 +12,7 @@
 mod tests {
     use core::fmt::Write as _;
 
-    use chartscript_check::{CheckErrorKind, Names, resolve_names};
+    use chartscript_check::{CheckErrorKind, Names, check_types, resolve_names};
     use chartscript_syntax::{MAX_NESTING, MAX_SCRIPT_BYTES, PLUGIN_STACK_SIZE, parse};
 
     /// Runs `work` in a stack of `PLUGIN_STACK_SIZE` bytes.
@@ -273,5 +274,245 @@ mod tests {
         let names = resolve_names(&parse(&source).unwrap());
         assert_eq!(names.errors().len(), 100, "100 kept");
         assert_eq!(names.more_errors(), 80_000 - 1 - 100, "the rest counted");
+    }
+
+    /// The errors in `code` after a version line and a header, names' and types', as the text
+    /// each points at and its message, checked in `PLUGIN_STACK_SIZE` bytes of stack. Panics on a
+    /// syntax error.
+    fn type_check_in_plugin_stack(code: String) -> (Vec<(String, String)>, usize) {
+        in_plugin_stack(move || {
+            let source = format!("chartscript 1\nindicator \"deep\"\n{code}\n");
+            assert!(source.len() <= MAX_SCRIPT_BYTES, "within the limit");
+            let tree = parse(&source).unwrap();
+            assert_eq!(tree.errors(), [], "parses");
+            let names = resolve_names(&tree);
+            let types = check_types(&tree, &names);
+            let errors = names
+                .errors()
+                .iter()
+                .chain(types.errors())
+                .map(|error| {
+                    let text = error.span.text(&source).to_owned();
+                    (text, error.message(&source).to_string())
+                })
+                .collect();
+            (errors, types.more_errors())
+        })
+    }
+
+    /// The one error text joined to a number gives, at `at`.
+    fn join_error(at: &str) -> Vec<(String, String)> {
+        vec![(
+            String::from(at),
+            String::from(
+                "`+` joins text only to text; to put a value in text, write it in braces, as in \
+                 `\"RSI {r}\"`",
+            ),
+        )]
+    }
+
+    // GRAMMAR.md §7, "Limits": each kind of expression nested to the limit type-checks, and an
+    // error at the bottom is found. The `let` is level 0, and its value starts at level 1.
+    #[test]
+    fn types_of_expressions_at_the_limit() {
+        let half = MAX_NESTING.checked_div(2).unwrap();
+        let deep = MAX_NESTING - 1;
+        let cases = [
+            format!(
+                "fn f(a) = a\nlet y = {}\"a\" + 1{}",
+                "f(\"a\" + ".repeat(half - 1),
+                ")".repeat(half - 1)
+            ),
+            format!(
+                "let y = {}1 + \"a\"{}",
+                "(".repeat(deep - 1),
+                ")".repeat(deep - 1)
+            ),
+            format!("let y = {}(1 + \"a\")", "-".repeat(deep - 2)),
+            format!("let y = {}(1 + \"a\" == \"a\")", "not ".repeat(deep - 3)),
+            format!(
+                "let y = {}1 + \"a\"{}",
+                "if true then ".repeat(deep - 2),
+                " else 1".repeat(deep - 2)
+            ),
+        ];
+        for code in cases {
+            let (errors, _) = type_check_in_plugin_stack(code.clone());
+            assert_eq!(
+                errors,
+                join_error("1"),
+                "for {}",
+                code.get(..60).unwrap_or(&code)
+            );
+        }
+    }
+
+    // GRAMMAR.md §7, "Limits": blocks nested to half the limit, each `if` and its block two
+    // levels, with an expression nested to the rest of it at the bottom.
+    #[test]
+    fn types_of_blocks_at_the_limit() {
+        let quarter = MAX_NESTING.checked_div(4).unwrap();
+        let calls = MAX_NESTING - 2 * quarter - 2;
+        let code = format!(
+            "fn f(a) = a\n{}let y = {}1 + \"a\"{}\n{}",
+            "if true {\n".repeat(quarter),
+            "f(".repeat(calls),
+            ")".repeat(calls),
+            "}\n".repeat(quarter),
+        );
+        let (errors, _) = type_check_in_plugin_stack(code);
+        assert_eq!(errors, join_error("1"), "found at the bottom");
+    }
+
+    // ADR 0001, "Hostile input": a script of 1 MiB of declarations type-checks in one pass.
+    #[test]
+    fn types_of_a_mebibyte_of_declarations() {
+        let (code, _) = declarations(MAX_SCRIPT_BYTES - 1_000);
+        let (errors, more) = type_check_in_plugin_stack(code);
+        assert_eq!(errors, Vec::<(String, String)>::new(), "no errors");
+        assert_eq!(more, 0, "none left out");
+    }
+
+    // ADR 0001, "Hostile input": 1 MiB of type errors keeps 100 and counts the rest.
+    #[test]
+    fn a_mebibyte_of_type_errors() {
+        let mut code = String::new();
+        let mut count = 0_usize;
+        while code.len() < MAX_SCRIPT_BYTES - 1_000 {
+            writeln!(code, "let e{count} = 1 + \"a\"").unwrap();
+            count += 1;
+        }
+        let (errors, more) = type_check_in_plugin_stack(code);
+        assert_eq!(errors.len(), 100, "100 kept");
+        assert_eq!(more, count - 100, "the rest counted");
+    }
+
+    // ADR 0014: a record has at most 64 fields, counting those of the records inside it, so
+    // records nested 70 deep give one error, at the 64th.
+    #[test]
+    fn records_nested_past_the_limit() {
+        let mut code = String::from("let r0 = record(a: 1)\n");
+        for level in 1..70 {
+            writeln!(code, "let r{level} = record(a: r{})", level - 1).unwrap();
+        }
+        let (errors, _) = type_check_in_plugin_stack(code);
+        let message = "a record has at most 64 fields, counting those of the records inside it";
+        assert_eq!(
+            errors,
+            [(String::from("record(a: r63)"), String::from(message))],
+            "the record with 65 fields"
+        );
+    }
+
+    // ADR 0001, "Hostile input": records that double at each level through list items bound
+    // only after they're built. Each one is small when it's built, so `finish` finds the ones
+    // that grew past 64 fields, without walking the 2^200 fields of the largest.
+    #[test]
+    fn records_that_grow_after_they_are_built() {
+        let levels = 200;
+        let mut code = String::new();
+        for level in 0..=levels {
+            writeln!(code, "state l{level} = list(capacity: 1)").unwrap();
+        }
+        for level in 1..=levels {
+            let below = level - 1;
+            writeln!(
+                code,
+                "let r{level} = record(a: l{below}.at(0), b: l{below}.at(0))"
+            )
+            .unwrap();
+        }
+        for level in (1..=levels).rev() {
+            writeln!(code, "l{level}.push(r{level})").unwrap();
+        }
+        code.push_str("l0.push(1)\nlet deep = l3.at(0).a.b.a == 1\n");
+        let (errors, more) = type_check_in_plugin_stack(code);
+        // r1 has 2 fields, r2 6, r3 14, r4 30, r5 62 and r6 126.
+        assert_eq!(
+            errors.len() + more,
+            levels - 5,
+            "r6 and every record above it"
+        );
+        assert!(
+            errors
+                .iter()
+                .all(|(text, _)| text.starts_with("record(a: l")),
+            "each at its `record`"
+        );
+    }
+
+    // ADR 0001, "Hostile input": 1 MiB of list items made one type through each other, in the
+    // order that links each variable to the one after it, ends with every item a number.
+    #[test]
+    fn a_mebibyte_of_linked_list_items() {
+        let mut code = String::new();
+        let mut count = 0_usize;
+        while code.len() < MAX_SCRIPT_BYTES.checked_div(2).unwrap() {
+            writeln!(code, "state l{count} = list(capacity: 1)").unwrap();
+            count += 1;
+        }
+        for level in 1..count {
+            writeln!(code, "l{level}.push(l{}.at(0))", level - 1).unwrap();
+        }
+        writeln!(code, "l0.push(1)\nl{}.push(\"a\")", count - 1).unwrap();
+        let (errors, _) = type_check_in_plugin_stack(code);
+        assert_eq!(
+            errors,
+            [(
+                String::from("\"a\""),
+                String::from("this list holds numbers; this is text")
+            )],
+            "every item is a number"
+        );
+    }
+
+    // ADR 0001, "Hostile input": functions that each call the one before, so each parameter's
+    // type is linked to the next.
+    #[test]
+    fn a_long_chain_of_functions() {
+        let mut code = String::from("fn f0(a) = a\n");
+        let mut count = 1_usize;
+        while code.len() < MAX_SCRIPT_BYTES - 1_000 {
+            writeln!(code, "fn f{count}(a) = f{}(a)", count - 1).unwrap();
+            count += 1;
+        }
+        let (errors, _) = type_check_in_plugin_stack(code);
+        assert_eq!(errors, Vec::<(String, String)>::new(), "no errors");
+    }
+
+    /// Runs `work` and checks it took less than `limit`, which is far more than it takes, so
+    /// only work that grows faster than the script fails it.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a test's time limit, not a script's clock (LANGUAGE.md §1)"
+    )]
+    fn within<T>(limit: core::time::Duration, work: impl FnOnce() -> T) -> T {
+        let start = std::time::Instant::now();
+        let done = work();
+        let took = start.elapsed();
+        assert!(took < limit, "took {took:?}, over {limit:?}");
+        done
+    }
+
+    // ADR 0001, "Hostile input": a `record` with 80,000 fields stops collecting them past 64,
+    // finds a field named twice without comparing every pair, and checks every value.
+    #[test]
+    fn a_record_of_80_000_fields() {
+        let mut fields: Vec<String> = (0..80_000).map(|n| format!("a{n}: 1")).collect();
+        fields.push(String::from("a5: 1"));
+        fields.push(String::from("z: 1 + \"a\""));
+        let code = format!("let r = record({})", fields.join(", "));
+        let (errors, more) = within(core::time::Duration::from_secs(20), || {
+            type_check_in_plugin_stack(code)
+        });
+        let texts: Vec<&str> = errors.iter().map(|(text, _)| text.as_str()).collect();
+        assert_eq!(texts.len(), 3, "{texts:?}");
+        assert!(
+            texts[0].starts_with("record(a0: 1"),
+            "too large: {}",
+            texts[0]
+        );
+        assert_eq!(&texts[1..], ["a5", "1"], "named twice, and the last value");
+        assert_eq!(more, 0, "no more");
     }
 }
