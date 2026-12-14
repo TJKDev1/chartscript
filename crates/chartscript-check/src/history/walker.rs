@@ -527,7 +527,8 @@ impl<'a> Walker<'a> {
         let a_span = a.syntax().span();
         let b_span = b.syntax().span();
         match (bare_na(a).is_some(), bare_na(b).is_some()) {
-            (true, true) if self.can_be_na(a) => {
+            // A bare `na` is a number or a colour, so the type checker accepts this.
+            (true, true) => {
                 let both = Span::new(a_span.start, b_span.end);
                 self.push_error(both, HistoryError::NaComparedWithNa { operator });
             }

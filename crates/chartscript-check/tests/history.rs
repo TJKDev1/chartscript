@@ -337,6 +337,13 @@ mod tests {
             "`n` is a `state`, and this reads it before line 6 assigns it; write `n[1]` for its \
              value on the bar before",
         );
+        // A name `=` assigns to another is read.
+        fails(
+            "state s = 0\nlet x = 0\nx = s\ns = 1",
+            "s",
+            "`s` is a `state`, and this reads it before line 6 assigns it; write `s[1]` for its \
+             value on the bar before",
+        );
         // `x[0]` is this bar's value, so it's a bare read too.
         fails(
             "state s = 0\nlet a = (s)[0]\ns = 1",
@@ -418,7 +425,24 @@ mod tests {
             "`==` with `na` is always false, because `na` equals nothing, not even `na`; write \
              `close is na`",
         );
-        // With `na` on both sides, the fix is the answer.
+        // A side that can't be `na` gets the type checker's error alone, on either side.
+        assert_eq!(
+            errors("let hit = true\nlet a = na == hit").len(),
+            1,
+            "the type checker's error"
+        );
+        fails(
+            "let hit = true\nlet a = hit == na",
+            "hit == na",
+            "`==` compares two values of the same type; the sides are a bool and `na`; `na` is a \
+             missing number or colour, so write `false` instead",
+        );
+    }
+
+    // LANGUAGE.md §5, "`na`": with `na` on both sides, a comparison is always false, or always
+    // true for `!=`, so the fix is the answer.
+    #[test]
+    fn na_on_both_sides_of_a_comparison_is_an_error() {
         fails(
             "let a = na == (na)",
             "na == (na)",
@@ -433,13 +457,6 @@ mod tests {
             "let a = -na < na",
             "-na < na",
             "both sides of `<` are `na`, so it's always `false`; write `false`",
-        );
-        // A side that can't be `na` gets the type checker's error alone.
-        fails(
-            "let hit = true\nlet a = hit == na",
-            "hit == na",
-            "`==` compares two values of the same type; the sides are a bool and `na`; `na` is a \
-             missing number or colour, so write `false` instead",
         );
     }
 

@@ -11,6 +11,11 @@ exclude_re = [
   # Merging two variables links the one with fewer merged into it to the other. With as many on
   # each side, either way round keeps the chains as short, so no test can tell `>` from `>=`.
   'replace > with >= in TypeTable::merge',
+  # `KeptErrors::keeps` only saves the work of a message for an error that won't be kept.
+  # Answering true for an error that starts with the latest kept one does that work for nothing,
+  # because `push` keeps such an error only if it starts earlier, so `<` and `<=` keep the same
+  # errors.
+  'replace < with <= in KeptErrors::keeps',
   # The history pass skips statements with a syntax error and `Error` nodes. Walking into them
   # finds nothing, because the earlier passes give nothing in them a name or a type, so skipping
   # one or both only saves the work.
