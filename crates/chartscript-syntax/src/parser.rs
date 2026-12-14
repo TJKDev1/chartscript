@@ -553,6 +553,36 @@ mod tests {
         assert_eq!(name.span, Span::new(5, 6), "its span");
     }
 
+    // GRAMMAR.md §7, "Messages": an error quotes the last token taken, a whole text for its
+    // closing `"`, but never a line end or a closing bracket the lexer added, which have nothing
+    // to show.
+    #[test]
+    fn the_last_token_is_one_to_quote() {
+        let source = "f(\"RSI\"\nlet x";
+        let mut p = parser(source);
+        assert_eq!(p.last(), None, "nothing taken yet");
+        let mut quoted = Vec::new();
+        while p.nth(0).unwrap().is_some() {
+            p.bump();
+            quoted.push(p.last().map(|span| span.text(source)));
+        }
+        assert_eq!(
+            quoted,
+            [
+                Some("f"),
+                Some("("),
+                Some("\""),
+                Some("RSI"),
+                Some("\"RSI\""),
+                Some("\"RSI\""),
+                Some("\"RSI\""),
+                Some("let"),
+                Some("x"),
+            ],
+            "the `)` the lexer added and the line end leave the text quoted"
+        );
+    }
+
     // ADR 0015: taking a token at the end of the script does nothing.
     #[test]
     fn bump_at_the_end_does_nothing() {
