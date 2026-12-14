@@ -357,10 +357,11 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
   only when the loop's bounds are constants. Reading the history of a computed expression, such as
   `(a + b)[1]`, counts as a stateful call. History on a name doesn't: a bar field, an input, a `let`
   or `state` declared outside `if`, `when` and `for` blocks, or a field of `bars(…)`. The script keeps
-  that history anyway. History on a function's parameter isn't a stateful call either, but it makes
-  the function stateful, because the call keeps the history of what it passed.
-- A function is stateful when it declares `state`, calls something stateful, reads the history of a
-  computed expression, or reads the history of a parameter.
+  that history anyway. History on a function's parameter, or on its own `let` or `state`, isn't a
+  stateful call either, but it makes the function stateful, because each call keeps its own copy of
+  that history.
+- A function is stateful when it declares `state`, calls something stateful, or reads the history
+  of a computed expression, of a parameter, or of its own `let` or `state`.
 
 **Limits** ([ADR 0014](adr/0014-the-vm.md))
 - Functions call each other at most 32 deep.

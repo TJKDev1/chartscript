@@ -47,8 +47,7 @@ mod written;
 
 pub use errors::{
     Arity, Brackets, CheckError, CheckErrorKind, Enclosing, HistoryError, InputPart, Keyword,
-    NameKind, Operator, PlacementError, ScriptValue, Skipped, Stateful, TypeError, TypeName,
-    WrittenAs,
+    NameKind, Operator, PlacementError, ScriptValue, Skipped, TypeError, TypeName, WrittenAs,
 };
 pub use history::{Depth, History, HistoryOf, HistoryRead, check_history};
 pub use names::{Declaration, DeclarationId, DeclarationKind, Names, Resolution, resolve_names};

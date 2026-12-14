@@ -20,9 +20,19 @@ mod tests {
 
     const LANGUAGE_MD: &str = include_str!("../../../docs/LANGUAGE.md");
 
-    /// The source of `code` after a version line and a header, and what the passes give for it.
-    /// It must parse.
-    fn passes(code: &str) -> (String, SyntaxTree, Names, Placement, Vec<(String, String)>) {
+    /// What the passes give for a case.
+    struct Checked {
+        /// The case's code after a version line and a header.
+        source: String,
+        tree: SyntaxTree,
+        names: Names,
+        placement: Placement,
+        /// Every error of every pass, as the text each points at and its message.
+        errors: Vec<(String, String)>,
+    }
+
+    /// What the passes give for `code`, after a version line and a header. It must parse.
+    fn passes(code: &str) -> Checked {
         let source = format!("chartscript 1\nstrategy \"x\"\n{code}\n");
         let tree = parse(&source).unwrap();
         assert_eq!(tree.errors(), [], "{code} parses");
@@ -41,12 +51,18 @@ mod tests {
                 (text, error.message(&source).to_string())
             })
             .collect();
-        (source, tree, names, placement, errors)
+        Checked {
+            source,
+            tree,
+            names,
+            placement,
+            errors,
+        }
     }
 
     /// Every error of `code`, of every pass, as the text each points at and its message.
     fn errors(code: &str) -> Vec<(String, String)> {
-        passes(code).4
+        passes(code).errors
     }
 
     /// Checks `code` has no error.
@@ -138,29 +154,28 @@ mod tests {
         fails(
             "if close > open {\n    plot(close, \"Close\")\n}",
             "plot",
-            "`plot` is an output, a fixed entry in the settings window, so it only goes at the \
-             top level of a script, outside every block; move it out of the `if`, and give it \
-             `na` on the bars it shouldn't draw, as in `if c then x else na`",
+            "`plot` goes outside every block, because it's a fixed entry in the settings window; \
+             move it out of the `if`, and give it `na` on the bars it shouldn't draw, as in `if c \
+             then x else na`",
         );
         fails(
             "when close > open {\n    marker(true, \"Up\")\n}",
             "marker",
-            "`marker` is an output, a fixed entry in the settings window, so it only goes at the \
-             top level of a script, outside every block; move it out of the `when`, and pass the \
-             condition as its first value",
+            "`marker` goes outside every block, because it's a fixed entry in the settings window; \
+             move it out of the `when`, and pass the condition as its first value",
         );
         fails(
             "for i in 0..3 {\n    paint_candles(up)\n}",
             "paint_candles",
-            "`paint_candles` is an output, a fixed entry in the settings window, so it only goes \
-             at the top level of a script, outside every block; move it out of the `for`, and \
-             give its colour `na` on the bars it shouldn't paint",
+            "`paint_candles` goes outside every block, because it's a fixed entry in the settings \
+             window; move it out of the `for`, and give its colour `na` on the bars it shouldn't \
+             paint",
         );
         fails(
             "if close > open {\n    hline(50, \"Mid\")\n}",
             "hline",
-            "`hline` is an output, a fixed entry in the settings window, so it only goes at the \
-             top level of a script, outside every block; move it out of the `if`",
+            "`hline` goes outside every block, because it's a fixed entry in the settings window; \
+             move it out of the `if`",
         );
     }
 
@@ -191,8 +206,8 @@ mod tests {
             "fn f(a) {\n    when a > 0 {\n    }\n    return a\n}",
             "when",
             "`when` only goes at the top level of a script, because each one remembers its \
-             condition from the bar before; a function can't hold one, so return a value, and \
-             use it in a `when` outside the function",
+             condition from the bar before; return a value, and use it in a `when` outside the \
+             function",
         );
     }
 
@@ -224,8 +239,7 @@ mod tests {
         fails(
             "fn f(a) = if a > 0 then f(a - 1) else 0",
             "f",
-            "`f` can't call itself, because every call is expanded in place; loop with `for`, or \
-             keep a running value in a `state`",
+            "`f` can't call itself; loop with `for`, or keep a running value in a `state`",
         );
         fails(
             "fn f(a) = g(a)\nfn g(a) = f(a)",
@@ -337,9 +351,9 @@ mod tests {
         );
     }
 
-    // LANGUAGE.md §9: history with `[0]` on a computed value or a parameter counts too.
+    // LANGUAGE.md §9: history with `[0]` on a computed value counts too.
     #[test]
-    fn history_with_zero_counts() {
+    fn computed_history_with_zero_is_stateful() {
         fails(
             "if close > open {\n    let a = (close + open)[0]\n}",
             "(close + open)[0]",
@@ -347,24 +361,32 @@ mod tests {
              bar, so it can't be read inside `if`, which doesn't run on every bar; put the value \
              in a `let` above the `if`, and read that name's history",
         );
-        let (source, _, names, placement, found) = passes("fn f(a) = a[0]\nlet b = f(close)");
-        assert_eq!(found, [], "no errors");
+    }
+
+    // LANGUAGE.md §9: history with `[0]` on a parameter makes the function stateful too.
+    #[test]
+    fn parameter_history_with_zero_makes_a_function_stateful() {
+        let checked = passes("fn f(a) = a[0]\nlet b = f(close)");
+        assert_eq!(checked.errors, [], "no errors");
         assert!(
-            placement.is_stateful(declaration(&source, &names, "f")),
+            checked
+                .placement
+                .is_stateful(declaration(&checked.source, &checked.names, "f")),
             "`f` reads its parameter's history"
         );
     }
 
     // GRAMMAR.md §5: a `when` in a block gets its own error, and the effects in it none.
     #[test]
-    fn effects_in_a_misplaced_when() {
+    fn a_misplaced_when_hides_the_errors_of_its_effects() {
         let found =
             errors("if close > open {\n    when volume > 0 {\n        alert(\"x\")\n    }\n}");
         let texts: Vec<&str> = found.iter().map(|(text, _)| text.as_str()).collect();
         assert_eq!(texts, ["when"], "{found:?}");
     }
 
-    // One call's error covers the stateful calls in its arguments, which move with it.
+    // LANGUAGE.md §9: one call's error covers the stateful calls in its arguments, which move with
+    // it.
     #[test]
     fn one_error_for_nested_stateful_calls() {
         fails(
@@ -373,15 +395,40 @@ mod tests {
             "`ema` keeps state, so it can't be called inside `if`, which doesn't run on every bar; \
              put it in a `let` above the `if`",
         );
+    }
+
+    // LANGUAGE.md §9: an error in a misplaced stateful call's arguments appears once the call is
+    // moved.
+    #[test]
+    fn errors_in_a_misplaced_calls_arguments_appear_once_it_moves() {
+        let inner = "ema(if close > open then rsi(close, 14) else 50, 5)";
+        fails(
+            &format!("if volume > 0 {{\n    let a = {inner}\n}}"),
+            "ema",
+            "`ema` keeps state, so it can't be called inside `if`, which doesn't run on every bar; \
+             put it in a `let` above the `if`",
+        );
+        fails(
+            &format!("let a = {inner}"),
+            "rsi",
+            "`rsi` keeps state, so it can't be called in a branch of `if … then … else`, which \
+             only runs when it's chosen; put it in a `let` above this line",
+        );
+    }
+
+    // LANGUAGE.md §9: each misplaced statement gets its own error.
+    #[test]
+    fn each_misplaced_statement_gets_its_own_error() {
         let found =
             errors("if close > open {\n    let a = ema(close, 5)\n    let b = sma(close, 5)\n}");
-        assert_eq!(found.len(), 2, "one for each statement: {found:?}");
+        let texts: Vec<&str> = found.iter().map(|(text, _)| text.as_str()).collect();
+        assert_eq!(texts, ["ema", "sma"], "one for each statement: {found:?}");
     }
 
     // ADR 0006: a function is stateful when it declares `state`, calls something stateful, or
-    // reads the history of a parameter or of a computed value.
+    // reads the history of a parameter, of its own `let` or `state`, or of a computed value.
     #[test]
-    fn calls_of_stateful_functions() {
+    fn stateful_functions_go_where_stateful_calls_go() {
         checks("fn mid(a, b) = (a + b) / 2\nif close > open {\n    let m = mid(high, low)\n}");
         let cases = [
             (
@@ -391,6 +438,11 @@ mod tests {
             ("fn f(a) = ema(a, 5)", "f"),
             ("fn f(a) = a[1]", "f"),
             ("fn f(a) = (a * 2)[1]", "f"),
+            ("fn f(a) {\n    let b = a * 2\n    return b[1]\n}", "f"),
+            (
+                "fn f(a) {\n    let b = close * 2\n    return b[0] + a\n}",
+                "f",
+            ),
             ("fn g(a) = ema(a, 5)\nfn f(a) = g(a) + 1", "f"),
         ];
         for (function, name) in cases {
@@ -409,8 +461,8 @@ mod tests {
         }
     }
 
-    // LANGUAGE.md §9: inside `for`, a stateful call needs constant bounds: literals, inputs and
-    // arithmetic on them (BUILTINS.md §2).
+    // LANGUAGE.md §9: inside `for`, a stateful call needs constant bounds: literals, inputs whose
+    // default isn't a series, and arithmetic on them.
     #[test]
     fn stateful_calls_in_loops_need_constant_bounds() {
         checks(
@@ -423,8 +475,8 @@ mod tests {
             "let n = 3\nlet total = 0\nfor i in 0..n {\n    total += ema(close, 3)\n}",
             "ema",
             "`ema` keeps state, so it can't be called inside a `for` whose bounds aren't \
-             constants, where each pass needs a copy of the state; put it in a `let` above the \
-             `for`, or make the bounds literals, inputs or arithmetic on them",
+             constants, which can't be unrolled; put it in a `let` above the `for`, or make the \
+             bounds constants",
         );
         // An input whose default is a series is a column, not a constant.
         fails(
@@ -432,8 +484,8 @@ mod tests {
              ema(close, 3)\n}",
             "ema",
             "`ema` keeps state, so it can't be called inside a `for` whose bounds aren't \
-             constants, where each pass needs a copy of the state; put it in a `let` above the \
-             `for`, or make the bounds literals, inputs or arithmetic on them",
+             constants, which can't be unrolled; put it in a `let` above the `for`, or make the \
+             bounds constants",
         );
         fails(
             "state xs = list(capacity: 5)\nlet total = 0\nfor x in xs {\n    total += ema(x, \
@@ -457,7 +509,7 @@ mod tests {
             &format!("{rate}let a = rate(close, bar_index)"),
             "bar_index",
             "`rate`'s `length` sets the bounds of a `for` that keeps state, so every call passes \
-             a constant for it: a literal, an input, or arithmetic on them; `bar_index` isn't one",
+             a constant for it; `bar_index` isn't one",
         );
         // Through another function, the error is at the call that passes the value in.
         let outer = format!("{rate}fn outer(m) = rate(close, m * 2)\n");
@@ -466,18 +518,37 @@ mod tests {
             &format!("{outer}let a = outer(close)"),
             "close",
             "`outer`'s `m` sets the bounds of a `for` that keeps state, so every call passes a \
-             constant for it: a literal, an input, or arithmetic on them; `close` isn't one",
+             constant for it; `close` isn't one",
+        );
+        // A loop's variable isn't a constant, even in a loop that's unrolled.
+        fails(
+            &format!("{rate}let t = 0\nfor i in 1..4 {{\n    t += rate(close, i)\n}}"),
+            "i",
+            "`rate`'s `length` sets the bounds of a `for` that keeps state, so every call passes \
+             a constant for it; `i` isn't one",
         );
     }
 
-    // BUILTINS.md §3: `all` only in `exit(all)`, and `live` is the host's.
+    // BUILTINS.md §3: `all` goes only in `exit(all)`.
     #[test]
-    fn reserved_names() {
+    fn all_goes_only_in_exit() {
         checks("when close < open {\n    exit(all)\n}");
         fails(
             "let a = all",
             "all",
             "`all` only goes in `exit(all)`, where it means both sides",
+        );
+    }
+
+    // BUILTINS.md §3: `live` is the host's colour, so it goes nowhere, even where a call takes a
+    // colour.
+    #[test]
+    fn live_goes_nowhere() {
+        fails(
+            "paint_candles(live)",
+            "live",
+            "`live` is the host's colour for live values, which a script can't use; pick another \
+             colour, such as `accent`",
         );
         fails(
             "plot(close, \"Close\", color: live)",
@@ -489,11 +560,17 @@ mod tests {
 
     // ADR 0014, "Compiling": the stateful calls, the stateful functions and the loops to unroll.
     #[test]
-    fn what_the_compiler_gets() {
+    fn placement_lists_stateful_calls_functions_and_unrolled_loops() {
         let code = "fn plain(a) = a + 1\nfn kept(a) = ema(a, 5)\nlet a = kept(close) + \
                     plain(close) + (close + open)[1] + bars(1d).close[1]\nfor i in 0..3 {\n    \
                     let b = sma(close, 2)\n}\nfor i in 0..3 {\n    let c = close[i]\n}";
-        let (source, tree, names, placement, found) = passes(code);
+        let Checked {
+            source,
+            tree,
+            names,
+            placement,
+            errors: found,
+        } = passes(code);
         assert_eq!(found, [], "no errors");
         let calls: Vec<(&str, StatefulKind)> = placement
             .stateful_calls()
@@ -589,23 +666,44 @@ mod tests {
         assert_eq!(placement.errors(), [], "nothing more");
     }
 
-    // ADR 0006: history on a function's own `let` is history on a name, which doesn't make the
-    // function stateful.
+    // LANGUAGE.md §9: history on a function's own `let` makes it stateful, because each call keeps
+    // its own copy of that history. History on an input or a bar field doesn't.
     #[test]
-    fn history_of_a_local_name_is_no_stateful_call() {
+    fn history_of_a_functions_own_let_makes_it_stateful() {
+        let own = "fn h(x) {\n    let y = x * 2\n    return y[1]\n}\n";
+        checks(&format!("{own}let a = h(close)"));
+        fails(
+            &format!("{own}if close > open {{\n    let a = h(close)\n}}"),
+            "h",
+            "`h` keeps state, so it can't be called inside `if`, which doesn't run on every bar; \
+             put it in a `let` above the `if`",
+        );
+        fails(
+            "fn h2() {\n    let y = close * 2\n    return y[1]\n}\nlet a = close > open and h2() > 1",
+            "h2",
+            "`h2` keeps state, so it can't be called on the right of `and`, which only runs when \
+             the left side is true; put it in a `let` above this line",
+        );
         checks(
-            "fn f(a) {\n    let b = a + 1\n    return b[1]\n}\nif close > open {\n    let c = \
+            "input n = 5 \"N\"\nfn f(a) = a + n[1] + close[1]\nif close > open {\n    let c = \
              f(close)\n}",
         );
+    }
+
+    // LANGUAGE.md §7: both sides of `??` run on every bar, so a stateful call may go on its right.
+    #[test]
+    fn stateful_calls_go_on_the_right_of_coalesce() {
+        let checked = passes("let a = close[1] ?? ema(close, 10)");
+        assert_eq!(checked.errors, [], "no errors");
+        assert_eq!(checked.placement.stateful_calls().len(), 1, "`ema`");
     }
 
     // BUILTINS.md §2: only arithmetic keeps a constant a constant, so `??` and `not` don't.
     #[test]
     fn only_arithmetic_keeps_a_bound_constant() {
         let message = "`ema` keeps state, so it can't be called inside a `for` whose bounds \
-                       aren't constants, where each pass needs a copy of the state; put it in a \
-                       `let` above the `for`, or make the bounds literals, inputs or arithmetic \
-                       on them";
+                       aren't constants, which can't be unrolled; put it in a `let` above the \
+                       `for`, or make the bounds constants";
         fails(
             "input n = 5 \"N\"\nlet t = 0\nfor i in 0..(n ?? 3) {\n    t += ema(close, 3)\n}",
             "ema",
@@ -620,8 +718,8 @@ mod tests {
 
     // Each error points at the placement pass's own kind, so a driver can tell them apart.
     #[test]
-    fn errors_are_placement_errors() {
-        let (_, _, _, placement, _) = passes("alert(\"Up\")");
+    fn placement_errors_have_their_own_kind() {
+        let placement = passes("alert(\"Up\")").placement;
         assert!(
             matches!(placement.errors()[0].kind, CheckErrorKind::Placement(_)),
             "{:?}",

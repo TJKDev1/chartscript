@@ -8,6 +8,7 @@ use chartscript_syntax::Span;
 use super::quoted;
 use super::types::Keyword;
 use crate::builtins::Gap;
+use crate::placement::StatefulKind;
 
 /// An error in where a statement or a call goes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,7 +16,8 @@ use crate::builtins::Gap;
 pub enum PlacementError {
     /// An effect, such as `alert`, outside every `when` (LANGUAGE.md §8).
     EffectOutsideWhen {
-        /// The outermost `if` or `for` block it's in, if it's in one.
+        /// The outermost `if` or `for` block it's in, if it's in one; never `when`, as an effect
+        /// inside one is in place.
         block: Option<Keyword>,
     },
     /// An output, such as `plot`, inside a block (BUILTINS.md §13).
@@ -33,11 +35,12 @@ pub enum PlacementError {
     FunctionCallsItself,
     /// A stateful call, or a read of a computed value's history, where it doesn't run on every
     /// bar (LANGUAGE.md §9).
-    StatefulCallSkipped {
+    StatefulCallNotEveryBar {
         /// Where it is.
         place: Skipped,
-        /// What keeps state.
-        call: Stateful,
+        /// What keeps state. The error points at the name of a call, or at the whole read of a
+        /// computed value's history (ADR 0003).
+        kind: StatefulKind,
     },
     /// A value passed to a parameter that bounds a `for` holding a stateful call, which isn't a
     /// constant (ADR 0006).
@@ -59,8 +62,8 @@ pub enum PlacementError {
     },
     /// `all` anywhere but `exit(all)` (BUILTINS.md §3).
     AllOutsideExit,
-    /// `live`, the host's colour (LANGUAGE.md §4).
-    HostColor,
+    /// `live`, the host's colour, used in a script (BUILTINS.md §3).
+    HostColorUsed,
 }
 
 /// Where a stateful call doesn't run on every bar.
@@ -81,17 +84,6 @@ pub enum Skipped {
     LoopWithoutConstantBounds,
     /// Inside a `for` over a list.
     LoopOverList,
-}
-
-/// What keeps state, for an error about where it is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum Stateful {
-    /// A call of a stateful built-in or function, whose name the error points at.
-    Call,
-    /// A read of a computed value's history, such as `(a + b)[1]`, which the error points at
-    /// (ADR 0003).
-    ComputedHistory,
 }
 
 /// What a misplaced statement is inside.
@@ -124,6 +116,7 @@ impl PlacementError {
                         "; put it in a `when` block, with the condition it should run on",
                     ),
                     Some(Keyword::For) => f.write_str("; put the `for` inside a `when` block"),
+                    // Never `When`: an effect inside one is in place.
                     Some(Keyword::If | Keyword::When) => f.write_str(
                         ", not `if`; write `when` in place of `if`, and add `on every bar` to run \
                          it on every bar where the condition holds",
@@ -133,9 +126,8 @@ impl PlacementError {
             Self::OutputInBlock { block, gap } => {
                 write!(
                     f,
-                    "`{text}` is an output, a fixed entry in the settings window, so it only goes \
-                     at the top level of a script, outside every block; move it out of the \
-                     `{}`",
+                    "`{text}` goes outside every block, because it's a fixed entry in the settings \
+                     window; move it out of the `{}`",
                     block.text()
                 )?;
                 match gap {
@@ -162,17 +154,16 @@ impl PlacementError {
             ),
             Self::FunctionCallsItself => write!(
                 f,
-                "`{text}` can't call itself, because every call is expanded in place; loop with \
-                 `for`, or keep a running value in a `state`"
+                "`{text}` can't call itself; loop with `for`, or keep a running value in a `state`"
             ),
-            Self::StatefulCallSkipped { place, call } => write_skipped(f, text, *place, *call),
+            Self::StatefulCallNotEveryBar { place, kind } => write_skipped(f, text, *place, *kind),
             Self::LoopBoundNotConstant {
                 function,
                 parameter,
             } => write!(
                 f,
                 "`{}`'s `{}` sets the bounds of a `for` that keeps state, so every call passes a \
-                 constant for it: a literal, an input, or arithmetic on them; `{}` isn't one",
+                 constant for it; `{}` isn't one",
                 function.text(source),
                 parameter.text(source),
                 quoted(text)
@@ -190,10 +181,9 @@ impl PlacementError {
                         keyword.text()
                     ),
                     Enclosing::Block(Keyword::For) => f.write_str("move it out of the `for`"),
-                    Enclosing::Function => f.write_str(
-                        "a function can't hold one, so return a value, and use it in a `when` \
-                         outside the function",
-                    ),
+                    Enclosing::Function => {
+                        f.write_str("return a value, and use it in a `when` outside the function")
+                    }
                 }
             }
             Self::StateInBlock { block } => write!(
@@ -206,7 +196,7 @@ impl PlacementError {
             Self::AllOutsideExit => {
                 f.write_str("`all` only goes in `exit(all)`, where it means both sides")
             }
-            Self::HostColor => f.write_str(
+            Self::HostColorUsed => f.write_str(
                 "`live` is the host's colour for live values, which a script can't use; pick \
                  another colour, such as `accent`",
             ),
@@ -214,19 +204,20 @@ impl PlacementError {
     }
 }
 
-/// The message for what keeps state, `call`, written `text`, where it doesn't run on every bar.
+/// The message for what keeps state, of kind `kind` and written `text`, at `place`, where it
+/// doesn't run on every bar.
 fn write_skipped(
     f: &mut fmt::Formatter<'_>,
     text: &str,
     place: Skipped,
-    call: Stateful,
+    kind: StatefulKind,
 ) -> fmt::Result {
-    let verb = match call {
-        Stateful::Call => {
+    let verb = match kind {
+        StatefulKind::Builtin(_) | StatefulKind::Function(_) => {
             write!(f, "`{text}` keeps state")?;
             "called"
         }
-        Stateful::ComputedHistory => {
+        StatefulKind::ComputedHistory => {
             write!(
                 f,
                 "`{}` reads the history of a computed value, which is kept from bar to bar",
@@ -235,29 +226,24 @@ fn write_skipped(
             "read"
         }
     };
-    let (place_text, reason) = where_and_why(place);
-    write!(f, ", so it can't be {verb} {place_text}, {reason}; ")?;
-    let above = match place {
-        Skipped::Block(keyword) => match keyword {
-            Keyword::If => "the `if`",
-            Keyword::When => "the `when`",
-            Keyword::For => "the `for`",
-        },
-        Skipped::ElseIfCondition => "the `if`",
-        Skipped::IfExpression | Skipped::RightOfAnd | Skipped::RightOfOr => "this line",
-        Skipped::LoopWithoutConstantBounds | Skipped::LoopOverList => "the `for`",
-    };
-    match call {
-        Stateful::Call => write!(f, "put it in a `let` above {above}")?,
-        Stateful::ComputedHistory => write!(
-            f,
-            "put the value in a `let` above {above}, and read that name's history"
-        )?,
+    write!(f, ", so it can't be {verb} ")?;
+    write_place(f, place)?;
+    write!(f, ", {}; ", reason(place))?;
+    match kind {
+        StatefulKind::Builtin(_) | StatefulKind::Function(_) => {
+            f.write_str("put it in a `let` above ")?;
+        }
+        StatefulKind::ComputedHistory => f.write_str("put the value in a `let` above ")?,
+    }
+    match above(place) {
+        Some(keyword) => write!(f, "the `{}`", keyword.text())?,
+        None => f.write_str("this line")?,
+    }
+    if kind == StatefulKind::ComputedHistory {
+        f.write_str(", and read that name's history")?;
     }
     match place {
-        Skipped::LoopWithoutConstantBounds => {
-            f.write_str(", or make the bounds literals, inputs or arithmetic on them")
-        }
+        Skipped::LoopWithoutConstantBounds => f.write_str(", or make the bounds constants"),
         Skipped::LoopOverList => f.write_str(", or loop over a range with constant bounds"),
         Skipped::Block(_)
         | Skipped::ElseIfCondition
@@ -267,40 +253,41 @@ fn write_skipped(
     }
 }
 
-/// Where `place` is, and why a stateful call there doesn't run on every bar.
-const fn where_and_why(place: Skipped) -> (&'static str, &'static str) {
+/// Writes where `place` is, as in "inside `if`".
+fn write_place(f: &mut fmt::Formatter<'_>, place: Skipped) -> fmt::Result {
     match place {
-        Skipped::Block(keyword) => (
-            match keyword {
-                Keyword::If => "inside `if`",
-                Keyword::When => "inside `when`",
-                Keyword::For => "inside `for`",
-            },
-            "which doesn't run on every bar",
-        ),
-        Skipped::ElseIfCondition => (
-            "in an `else if` condition",
-            "which only runs when the conditions before it were false",
-        ),
-        Skipped::IfExpression => (
-            "in a branch of `if … then … else`",
-            "which only runs when it's chosen",
-        ),
-        Skipped::RightOfOr => (
-            "on the right of `or`",
-            "which only runs when the left side is false",
-        ),
-        Skipped::RightOfAnd => (
-            "on the right of `and`",
-            "which only runs when the left side is true",
-        ),
-        Skipped::LoopWithoutConstantBounds => (
-            "inside a `for` whose bounds aren't constants",
-            "where each pass needs a copy of the state",
-        ),
-        Skipped::LoopOverList => (
-            "inside a `for` over a list",
-            "whose number of items changes from bar to bar",
-        ),
+        Skipped::Block(keyword) => write!(f, "inside `{}`", keyword.text()),
+        Skipped::ElseIfCondition => f.write_str("in an `else if` condition"),
+        Skipped::IfExpression => f.write_str("in a branch of `if … then … else`"),
+        Skipped::RightOfAnd => f.write_str("on the right of `and`"),
+        Skipped::RightOfOr => f.write_str("on the right of `or`"),
+        Skipped::LoopWithoutConstantBounds => {
+            f.write_str("inside a `for` whose bounds aren't constants")
+        }
+        Skipped::LoopOverList => f.write_str("inside a `for` over a list"),
+    }
+}
+
+/// Why a stateful call at `place` doesn't run on every bar.
+const fn reason(place: Skipped) -> &'static str {
+    match place {
+        Skipped::Block(_) => "which doesn't run on every bar",
+        Skipped::ElseIfCondition => "which only runs when the conditions before it were false",
+        Skipped::IfExpression => "which only runs when it's chosen",
+        Skipped::RightOfAnd => "which only runs when the left side is true",
+        Skipped::RightOfOr => "which only runs when the left side is false",
+        Skipped::LoopWithoutConstantBounds => "which can't be unrolled",
+        Skipped::LoopOverList => "whose number of items changes from bar to bar",
+    }
+}
+
+/// The statement to put a `let` above, to move a stateful call out of `place`; `None` for the
+/// line the call is on.
+const fn above(place: Skipped) -> Option<Keyword> {
+    match place {
+        Skipped::Block(keyword) => Some(keyword),
+        Skipped::ElseIfCondition => Some(Keyword::If),
+        Skipped::IfExpression | Skipped::RightOfAnd | Skipped::RightOfOr => None,
+        Skipped::LoopWithoutConstantBounds | Skipped::LoopOverList => Some(Keyword::For),
     }
 }

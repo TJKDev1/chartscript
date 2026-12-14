@@ -19,27 +19,42 @@ mod tests {
 
     const LANGUAGE_MD: &str = include_str!("../../../docs/LANGUAGE.md");
 
-    /// The source of `code` after a version line and a header, and what each pass gives for it.
-    /// It must parse.
-    fn passes(code: &str) -> (String, SyntaxTree, Names, Types, History) {
+    /// What the passes give for a case.
+    struct Checked {
+        /// The case's code after a version line and a header.
+        source: String,
+        tree: SyntaxTree,
+        names: Names,
+        types: Types,
+        history: History,
+    }
+
+    /// What the passes give for `code`, after a version line and a header. It must parse.
+    fn passes(code: &str) -> Checked {
         let source = format!("chartscript 1\nindicator \"x\"\n{code}\n");
         let tree = parse(&source).unwrap();
         assert_eq!(tree.errors(), [], "{code} parses");
         let names = resolve_names(&tree);
         let types = check_types(&tree, &names);
         let history = check_history(&tree, &names, &types);
-        (source, tree, names, types, history)
-    }
-
-    /// The tree, names and history of `code` after a version line and a header. It must parse.
-    fn checked(code: &str) -> (String, SyntaxTree, Names, History) {
-        let (source, tree, names, _, history) = passes(code);
-        (source, tree, names, history)
+        Checked {
+            source,
+            tree,
+            names,
+            types,
+            history,
+        }
     }
 
     /// Every error of `code`, of every pass, as the text each points at and its message.
     fn errors(code: &str) -> Vec<(String, String)> {
-        let (source, _, names, types, history) = passes(code);
+        let Checked {
+            source,
+            names,
+            types,
+            history,
+            ..
+        } = passes(code);
         names
             .errors()
             .iter()
@@ -531,7 +546,7 @@ mod tests {
     // `not` isn't `-`: `close[not 1]` gets the type checker's errors alone.
     #[test]
     fn only_minus_negates_an_index() {
-        let (_, _, _, history) = checked("let a = close[not 1]");
+        let history = passes("let a = close[not 1]").history;
         assert_eq!(history.errors(), [], "no history error");
     }
 
@@ -559,7 +574,12 @@ mod tests {
     /// The depth of each read of history in `code`, in source order, as the text read and its
     /// depth.
     fn reads(code: &str) -> Vec<(String, Depth)> {
-        let (source, tree, _, history) = checked(code);
+        let Checked {
+            source,
+            tree,
+            history,
+            ..
+        } = passes(code);
         history
             .reads()
             .iter()
@@ -600,7 +620,12 @@ mod tests {
     fn what_each_read_reads() {
         let code = "let daily = bars(1d)\nlet a = close[1] + daily.close[2] + (close + 1)[3]\n\
                     let b = sma(close, 3)[1] + a[1][2] + ((a))[4]";
-        let (source, _, names, history) = checked(code);
+        let Checked {
+            source,
+            names,
+            history,
+            ..
+        } = passes(code);
         let daily = declaration(&source, &names, "daily");
         let a = declaration(&source, &names, "a");
         let of: Vec<_> = history.reads().iter().map(|read| read.of).collect();
@@ -627,7 +652,12 @@ mod tests {
         let code = "input n = 3 \"N\"\nlet a = close\nlet b = a[2] + a[5] + a[1]\n\
                     let c = close\nlet d = c[1] + c[n] + c[2]\nlet e = b\n\
                     let r = record(a: close)\nlet f = (r)[2].a + (r).a[1]";
-        let (source, _, names, history) = checked(code);
+        let Checked {
+            source,
+            names,
+            history,
+            ..
+        } = passes(code);
         let depth = |name| history.depth_of(declaration(&source, &names, name));
         assert_eq!(depth("a"), Some(Depth::Bars(5)), "the furthest");
         assert_eq!(depth("c"), Some(Depth::Computed), "a computed index");
@@ -641,7 +671,13 @@ mod tests {
     fn the_first_assignment_of_each_state() {
         let code = "state a = 0\nstate b = 0\nlet c = 0\nif close > open {\n    a = 1\n}\n\
                     a = 2\nc = 1";
-        let (source, tree, names, history) = checked(code);
+        let Checked {
+            source,
+            tree,
+            names,
+            history,
+            ..
+        } = passes(code);
         let first = history
             .first_assignment(declaration(&source, &names, "a"))
             .unwrap();
@@ -693,7 +729,7 @@ mod tests {
     // Each error points at the history pass's own kind, so a driver can tell them apart.
     #[test]
     fn errors_are_history_errors() {
-        let (_, _, _, history) = checked("let a = close[-1]");
+        let history = passes("let a = close[-1]").history;
         assert!(
             matches!(history.errors()[0].kind, CheckErrorKind::History(_)),
             "{:?}",

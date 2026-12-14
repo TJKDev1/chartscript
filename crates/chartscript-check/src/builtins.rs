@@ -129,7 +129,7 @@ pub enum BuiltinKind {
     Reserved,
 }
 
-/// What a call of a [`Builtin`] does besides giving a value, which decides where it may go
+/// What a [`Builtin`] does besides giving a value, which decides where it may go
 /// (LANGUAGE.md §8 and §9).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -145,6 +145,18 @@ pub enum Role {
     Output(Gap),
     /// An effect, which goes inside `when` and never in a function (BUILTINS.md §14).
     Effect,
+    /// A reserved name, which goes only where `ReservedUse` says (BUILTINS.md §3).
+    Reserved(ReservedUse),
+}
+
+/// Where a reserved name may go (BUILTINS.md §3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ReservedUse {
+    /// Only where a call takes it, as `all` in `exit(all)`.
+    InExit,
+    /// Nowhere: `live` is the host's colour.
+    HostOnly,
 }
 
 /// How an output leaves out the bars it shouldn't draw, for the fix that moves it out of a block.
@@ -461,8 +473,8 @@ const fn method(name: &'static str, params: &'static [Param], returns: Returns) 
     v1(name, BuiltinKind::Method, 12, signature)
 }
 
-/// A name kept for one use (BUILTINS.md §3).
-const fn reserved(name: &'static str) -> Builtin {
+/// A name kept for the use `reserved_use` (BUILTINS.md §3).
+const fn reserved(name: &'static str, reserved_use: ReservedUse) -> Builtin {
     Builtin {
         name,
         kind: BuiltinKind::Reserved,
@@ -473,7 +485,7 @@ const fn reserved(name: &'static str) -> Builtin {
         since: LanguageVersion::V1,
         until: None,
         signature: None,
-        role: Role::Plain,
+        role: Role::Reserved(reserved_use),
     }
 }
 
@@ -575,7 +587,7 @@ pub const BUILTINS: &[Builtin] = &[
     constant("muted", ConstantType::Color),
     constant("warning", ConstantType::Color),
     constant("paper", ConstantType::Color),
-    reserved("live"),
+    reserved("live", ReservedUse::HostOnly),
     constant("solid", ConstantType::Dash),
     constant("dashed", ConstantType::Dash),
     constant("dotted", ConstantType::Dash),
@@ -597,7 +609,7 @@ pub const BUILTINS: &[Builtin] = &[
     constant("long", ConstantType::Side),
     constant("short", ConstantType::Side),
     constant("flat", ConstantType::Side),
-    reserved("all"),
+    reserved("all", ReservedUse::InExit),
     // §4. The bar.
     value("open", 4, Number),
     value("high", 4, Number),

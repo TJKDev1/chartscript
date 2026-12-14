@@ -156,6 +156,9 @@ input change replaces the node (engine ADR 0008), so it compiles again.
   range whose body holds a stateful call. The compiler gives each call its own state and unrolls
   those loops without working any of it out again. It numbers the slots itself, after expanding
   (Memory, below), because a function's slots repeat in each copy.
+- **`??` evaluates both sides on every bar,** like Pine's `nz()`, so a stateful call on its right
+  keeps its state (LANGUAGE.md §7). Only `and`, `or` and `if` skip a side, and the checker keeps
+  stateful calls out of the sides they skip.
 - **A script has at most 250,000 operations** once every call is expanded and those loops are
   unrolled. Operations are what fuel counts (below): operators, history reads, calls, assignments
   and loops. An unrolled loop counts its body once per pass, and every expanded call counts at least

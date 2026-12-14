@@ -16,8 +16,8 @@
 //!   `if` expression, an `else if` condition (ADR 0021), the right side of `and` or `or`, or a
 //!   `for` whose bounds aren't constants (LANGUAGE.md §9). A read of a computed value's history,
 //!   such as `(a + b)[1]`, counts as a stateful call, and so does a call of a stateful function:
-//!   one that declares `state`, calls something stateful, or reads the history of a parameter or
-//!   of a computed value (ADR 0003, ADR 0006);
+//!   one that declares `state`, calls something stateful, or reads the history of a parameter, of
+//!   its own `let` or `state`, or of a computed value (ADR 0003, ADR 0006);
 //! - that every call passes a constant to a parameter that bounds a `for` holding a stateful call,
 //!   directly or through the functions it calls (ADR 0006);
 //! - that `all` goes only in `exit(all)`, and `live` nowhere (BUILTINS.md §3).
@@ -28,9 +28,9 @@
 //! walked the function's body and knows whether it's stateful and which parameters need constants.
 //! One walk in source order is enough.
 //!
-//! The result is [`Placement`]: each stateful call, each stateful function and each `for` that
-//! holds a stateful call, for the compiler, which gives each call its own state and unrolls those
-//! loops ([ADR 0014](../../docs/adr/0014-the-vm.md), "Compiling"), and the errors.
+//! The result is [`Placement`]: the errors, and for the compiler each stateful call, each stateful
+//! function and each `for` that holds a stateful call. The compiler gives each call its own state
+//! and unrolls those loops ([ADR 0014](../../docs/adr/0014-the-vm.md), "Compiling").
 //!
 //! A call of a library's function isn't checked here: the checker doesn't read the library yet
 //! (#41).
@@ -85,7 +85,8 @@ impl Placement {
     }
 
     /// Whether the function `id` is stateful: it declares `state`, calls something stateful, or
-    /// reads the history of a parameter or of a computed value (ADR 0006).
+    /// reads the history of a parameter, of its own `let` or `state`, or of a computed value
+    /// (ADR 0006).
     #[must_use]
     pub fn is_stateful(&self, id: DeclarationId) -> bool {
         self.stateful_functions.binary_search(&id).is_ok()

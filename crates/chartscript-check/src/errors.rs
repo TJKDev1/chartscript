@@ -17,7 +17,7 @@ use crate::builtins::{Builtin, BuiltinKind};
 use crate::names::DeclarationKind;
 
 pub use history::{Brackets, HistoryError};
-pub use placement::{Enclosing, PlacementError, Skipped, Stateful};
+pub use placement::{Enclosing, PlacementError, Skipped};
 pub use type_names::TypeName;
 pub use types::{Arity, InputPart, Keyword, Operator, TypeError, WrittenAs};
 

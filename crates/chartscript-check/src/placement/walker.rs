@@ -11,9 +11,9 @@ use chartscript_syntax::ast::{
 use chartscript_syntax::{Children, NodeId, Span, SyntaxKind, SyntaxNode, SyntaxToken, SyntaxTree};
 
 use super::{Placement, StatefulCall, StatefulKind};
-use crate::builtins::{Builtin, BuiltinKind, Gap, ParamType, Role};
+use crate::builtins::{Builtin, BuiltinKind, Gap, ParamType, ReservedUse, Role};
 use crate::errors::{
-    CheckError, CheckErrorKind, Enclosing, KeptErrors, Keyword, PlacementError, Skipped, Stateful,
+    CheckError, CheckErrorKind, Enclosing, KeptErrors, Keyword, PlacementError, Skipped,
 };
 use crate::history::{History, HistoryOf};
 use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
@@ -30,7 +30,7 @@ pub(super) struct Walker<'a> {
     /// What the walk found in each function's body, once it's left the body.
     functions: BTreeMap<DeclarationId, Function>,
     /// The function whose body the walk is in, and what it found there so far.
-    current: Option<(Option<DeclarationId>, Function)>,
+    current: Option<Function>,
     /// The bare names `all` that a call passes where it takes `all`, as in `exit(all)`.
     allowed_constants: BTreeSet<NodeId>,
     stateful_calls: Vec<StatefulCall>,
@@ -74,25 +74,40 @@ enum Place {
 /// A `for` loop's bounds.
 #[derive(Clone, Debug)]
 enum Bounds {
-    /// Constants, given the parameters they read are (ADR 0006).
-    Constant(Vec<DeclarationId>),
-    NotConstant,
+    /// A range, whose ends are both constants or not.
+    Range(Constness),
     /// A loop over a list.
     List,
 }
 
 /// Whether an expression is a constant: a literal, an input whose default isn't a series, or
-/// arithmetic on them (BUILTINS.md §2).
+/// arithmetic on them (LANGUAGE.md §9).
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Constness {
-    /// A constant, given the parameters it reads are (ADR 0006).
-    Constant(Vec<DeclarationId>),
+    /// A constant, given the parameters it reads are (ADR 0006). Each is listed once, so a bound
+    /// that reads one parameter many times costs no more to pass on.
+    Constant(BTreeSet<DeclarationId>),
     NotConstant,
+}
+
+impl Constness {
+    /// Whether two values are both constants, given the parameters either reads are.
+    fn and(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Constant(mut params), Self::Constant(more)) => {
+                params.extend(more);
+                Self::Constant(params)
+            }
+            (Self::NotConstant, _) | (_, Self::NotConstant) => Self::NotConstant,
+        }
+    }
 }
 
 /// What the walk found in a function's body.
 #[derive(Clone, Debug, Default)]
 struct Function {
+    /// The function's declaration, `None` if the names pass didn't declare it.
+    id: Option<DeclarationId>,
     /// Its parameters in order, `None` for one the names pass didn't declare.
     params: Vec<Option<DeclarationId>>,
     stateful: bool,
@@ -156,7 +171,7 @@ impl<'a> Walker<'a> {
             });
         }
         if let Some(function) = FnDecl::cast(node) {
-            self.enter_function(function);
+            self.open_function(function);
         } else if let Some(statement) = IfStmt::cast(node) {
             self.open_if(statement);
         } else if let Some(expression) = IfExpr::cast(node) {
@@ -187,24 +202,24 @@ impl<'a> Walker<'a> {
             self.frames.pop();
         }
         if node.kind() == SyntaxKind::FnDecl
-            && let Some((Some(id), function)) = self.current.take()
+            && let Some(function) = self.current.take()
+            && let Some(id) = function.id
         {
             self.functions.insert(id, function);
         }
     }
 
     /// Opens the body of `function`.
-    fn enter_function(&mut self, function: FnDecl<'a>) {
-        let id = self.names.declared_by(function.syntax().id());
+    fn open_function(&mut self, function: FnDecl<'a>) {
         let params = function
             .params()
             .map(|param| self.names.declared_by(param.syntax().id()))
             .collect();
-        let found = Function {
+        self.current = Some(Function {
+            id: self.names.declared_by(function.syntax().id()),
             params,
             ..Function::default()
-        };
-        self.current = Some((id, found));
+        });
         self.frames.push(Frame {
             node: function.syntax().id(),
             place: Place::Function,
@@ -278,22 +293,13 @@ impl<'a> Walker<'a> {
     /// Works out the bounds of a `for`, and marks its block.
     fn open_loop(&mut self, statement: ForStmt<'a>) {
         let bounds = if statement.range_operator().is_some() {
-            let mut params = Vec::new();
-            let mut constant = true;
-            for bound in [statement.range_start(), statement.range_end()]
+            let ends = [statement.range_start(), statement.range_end()];
+            let constness = ends
                 .into_iter()
                 .flatten()
-            {
-                match self.constness(bound) {
-                    Constness::Constant(found) => params.extend(found),
-                    Constness::NotConstant => constant = false,
-                }
-            }
-            if constant {
-                Bounds::Constant(params)
-            } else {
-                Bounds::NotConstant
-            }
+                .map(|end| self.constness(end))
+                .fold(Constness::Constant(BTreeSet::new()), Constness::and);
+            Bounds::Range(constness)
         } else {
             Bounds::List
         };
@@ -321,7 +327,7 @@ impl<'a> Walker<'a> {
     /// Checks that the `state` `node` is outside `if`, `when` and `for` blocks (GRAMMAR.md §5).
     /// One in a function makes the function stateful.
     fn check_state(&mut self, node: SyntaxNode<'a>) {
-        if let Some((_, function)) = &mut self.current {
+        if let Some(function) = &mut self.current {
             function.stateful = true;
         }
         let found = self
@@ -354,13 +360,14 @@ impl<'a> Walker<'a> {
             Some(Resolution::Builtin(builtin)) => {
                 self.allow_constants(builtin, call);
                 match builtin.role {
-                    Role::Plain => {}
+                    // A reserved name's error is at the name, from `check_reserved`.
+                    Role::Plain | Role::Reserved(_) => {}
                     Role::Stateful => {
                         let kind = StatefulKind::Builtin(builtin);
-                        self.place_stateful(span, call.syntax().id(), kind, postfix);
+                        self.check_stateful_call(span, call.syntax().id(), kind, postfix);
                     }
-                    Role::Output(gap) => self.place_output(span, gap),
-                    Role::Effect => self.place_effect(span),
+                    Role::Output(gap) => self.check_output(span, gap),
+                    Role::Effect => self.check_effect(span),
                 }
             }
             Some(Resolution::Declared(id)) => self.check_function_call(postfix, span, id, call),
@@ -399,7 +406,7 @@ impl<'a> Walker<'a> {
         if self
             .current
             .as_ref()
-            .is_some_and(|(current, _)| *current == Some(id))
+            .is_some_and(|current| current.id == Some(id))
         {
             self.push_error(span, PlacementError::FunctionCallsItself);
             return;
@@ -426,7 +433,7 @@ impl<'a> Walker<'a> {
         }
         if stateful {
             let kind = StatefulKind::Function(id);
-            self.place_stateful(span, call.syntax().id(), kind, postfix);
+            self.check_stateful_call(span, call.syntax().id(), kind, postfix);
         }
     }
 
@@ -441,7 +448,7 @@ impl<'a> Walker<'a> {
     ) {
         match self.constness(value) {
             Constness::Constant(params) => {
-                if let Some((_, current)) = &mut self.current {
+                if let Some(current) = &mut self.current {
                     current.needs_constant.extend(params);
                 }
             }
@@ -460,7 +467,8 @@ impl<'a> Walker<'a> {
     }
 
     /// Checks the read of history `index` in `postfix`: a computed value's is a stateful call
-    /// (ADR 0003), and a parameter's makes the function stateful (ADR 0006).
+    /// (ADR 0003), and that of a parameter, a `let` or a `state` in a function makes the function
+    /// stateful, because each call keeps its own copy of that history (ADR 0006).
     fn check_read(&mut self, postfix: PostfixExpr<'a>, index: IndexSuffix<'a>) {
         let node = index.syntax().id();
         let reads = self.history.reads();
@@ -476,10 +484,10 @@ impl<'a> Walker<'a> {
                 let start = postfix.syntax().span().start;
                 let span = Span::new(start, index.syntax().span().end);
                 let kind = StatefulKind::ComputedHistory;
-                self.place_stateful(span, node, kind, postfix);
+                self.check_stateful_call(span, node, kind, postfix);
             }
-            HistoryOf::Declaration(id) if self.is_parameter(id) => {
-                if let Some((_, function)) = &mut self.current {
+            HistoryOf::Declaration(id) if self.is_kept_per_call(id) => {
+                if let Some(function) = &mut self.current {
                     function.stateful = true;
                 }
             }
@@ -511,16 +519,21 @@ impl<'a> Walker<'a> {
         false
     }
 
-    /// Whether the declaration `id` is a function's parameter.
-    fn is_parameter(&self, id: DeclarationId) -> bool {
-        self.names
-            .declaration(id)
-            .is_some_and(|declaration| declaration.kind == DeclarationKind::Parameter)
+    /// Whether the declaration `id`, read in a function, is the function's own, so each call of it
+    /// keeps its own history: a parameter, a `let` or a `state`. A function can't see the script's
+    /// `let` and `state` (LANGUAGE.md §9), and an input's history is the script's.
+    fn is_kept_per_call(&self, id: DeclarationId) -> bool {
+        self.names.declaration(id).is_some_and(|declaration| {
+            matches!(
+                declaration.kind,
+                DeclarationKind::Parameter | DeclarationKind::Let | DeclarationKind::State
+            )
+        })
     }
 
     /// Records a stateful call `node` of `kind`, at `span`, and checks it runs on every bar
     /// (LANGUAGE.md §9). `postfix` is the expression it's in, whose arguments an error covers.
-    fn place_stateful(
+    fn check_stateful_call(
         &mut self,
         span: Span,
         node: NodeId,
@@ -529,10 +542,10 @@ impl<'a> Walker<'a> {
     ) {
         self.stateful_calls.push(StatefulCall { node, kind });
         let mut skipped = None;
-        let mut loops = Vec::new();
-        let mut needed = Vec::new();
-        for frame in self.in_scope() {
-            let place = match &frame.place {
+        let mut needed = BTreeSet::new();
+        let start = self.scope_start();
+        for frame in self.frames.get_mut(start..).unwrap_or_default() {
+            let place = match &mut frame.place {
                 Place::Function => continue,
                 Place::Block(keyword) => Skipped::Block(*keyword),
                 Place::ElseIfCondition => Skipped::ElseIfCondition,
@@ -543,36 +556,36 @@ impl<'a> Walker<'a> {
                     node: statement,
                     bounds,
                 } => match bounds {
-                    Bounds::Constant(params) => {
-                        loops.push(*statement);
-                        needed.extend(params.iter().copied());
+                    Bounds::Range(Constness::Constant(params)) => {
+                        self.unrolled_loops.insert(*statement);
+                        // The loop's first stateful call passes its parameters on, so each
+                        // later one in a long loop costs nothing more.
+                        needed.append(params);
                         continue;
                     }
-                    Bounds::NotConstant => Skipped::LoopWithoutConstantBounds,
+                    Bounds::Range(Constness::NotConstant) => Skipped::LoopWithoutConstantBounds,
                     Bounds::List => Skipped::LoopOverList,
                 },
             };
             skipped = skipped.or(Some(place));
         }
-        if let Some((_, function)) = &mut self.current {
+        if let Some(function) = &mut self.current {
             function.stateful = true;
-            function.needs_constant.extend(needed);
+            function.needs_constant.append(&mut needed);
         }
-        self.unrolled_loops.extend(loops);
-        let call = match kind {
-            StatefulKind::Builtin(_) | StatefulKind::Function(_) => Stateful::Call,
-            StatefulKind::ComputedHistory => Stateful::ComputedHistory,
-        };
         if let Some(place) = skipped
             && span.start >= self.quiet_until
         {
-            self.push_error(span, PlacementError::StatefulCallSkipped { place, call });
+            self.push_error(
+                span,
+                PlacementError::StatefulCallNotEveryBar { place, kind },
+            );
             self.quiet_until = postfix.syntax().span().end;
         }
     }
 
     /// Checks that the output at `span` is at the top level of the script (BUILTINS.md §13).
-    fn place_output(&mut self, span: Span, gap: Gap) {
+    fn check_output(&mut self, span: Span, gap: Gap) {
         if self.current.is_some() {
             self.push_error(span, PlacementError::FunctionCallsOutput);
         } else if let Some(block) = self
@@ -585,7 +598,7 @@ impl<'a> Walker<'a> {
     }
 
     /// Checks that the effect at `span` is inside `when` (BUILTINS.md §14).
-    fn place_effect(&mut self, span: Span) {
+    fn check_effect(&mut self, span: Span) {
         if self.current.is_some() {
             self.push_error(span, PlacementError::FunctionCallsEffect);
             return;
@@ -610,13 +623,13 @@ impl<'a> Walker<'a> {
         let Some(Resolution::Builtin(builtin)) = self.names.resolution(node) else {
             return;
         };
-        if builtin.kind != BuiltinKind::Reserved || self.allowed_constants.remove(&node) {
+        let Role::Reserved(reserved_use) = builtin.role else {
             return;
-        }
-        let error = if builtin.name == "live" {
-            PlacementError::HostColor
-        } else {
-            PlacementError::AllOutsideExit
+        };
+        let error = match reserved_use {
+            ReservedUse::InExit if self.allowed_constants.remove(&node) => return,
+            ReservedUse::InExit => PlacementError::AllOutsideExit,
+            ReservedUse::HostOnly => PlacementError::HostColorUsed,
         };
         self.push_error(name.syntax().span(), error);
     }
@@ -624,7 +637,7 @@ impl<'a> Walker<'a> {
     /// Whether `expr` is a constant, and the parameters it reads if it is (BUILTINS.md §2,
     /// ADR 0006). A loop over a stack, so brackets nested to the limit need no deep native stack.
     fn constness(&self, expr: Expr<'a>) -> Constness {
-        let mut params = Vec::new();
+        let mut params = BTreeSet::new();
         let mut stack = Vec::from([expr]);
         while let Some(found) = stack.pop() {
             let constant = match found {
@@ -662,7 +675,7 @@ impl<'a> Walker<'a> {
     /// Whether `name` is a constant: an input whose default isn't a series, or a parameter, which
     /// is added to `params`. A name with an error of its own counts as one, so it gets no second
     /// error.
-    fn is_constant_name(&self, name: NameExpr<'a>, params: &mut Vec<DeclarationId>) -> bool {
+    fn is_constant_name(&self, name: NameExpr<'a>, params: &mut BTreeSet<DeclarationId>) -> bool {
         let id = match self.names.resolution(name.syntax().id()) {
             Some(Resolution::Declared(id)) => id,
             Some(Resolution::Builtin(_)) => return false,
@@ -677,7 +690,7 @@ impl<'a> Walker<'a> {
         match declaration.kind {
             DeclarationKind::Input => !self.is_series_input(declaration.node),
             DeclarationKind::Parameter => {
-                params.push(id);
+                params.insert(id);
                 true
             }
             DeclarationKind::Let
@@ -720,12 +733,16 @@ impl<'a> Walker<'a> {
 
     /// The places open in the function the walk is in, or in the script outside its functions.
     fn in_scope(&self) -> &[Frame] {
-        let start = self
-            .frames
+        self.frames.get(self.scope_start()..).unwrap_or_default()
+    }
+
+    /// Where in `frames` the places open in the function the walk is in start, or those in the
+    /// script outside its functions.
+    fn scope_start(&self) -> usize {
+        self.frames
             .iter()
             .rposition(|frame| matches!(frame.place, Place::Function))
-            .map_or(0, |at| at.saturating_add(1));
-        self.frames.get(start..).unwrap_or_default()
+            .map_or(0, |at| at.saturating_add(1))
     }
 
     fn push_error(&mut self, span: Span, error: PlacementError) {

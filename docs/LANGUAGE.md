@@ -411,7 +411,9 @@ let tint = if r > upper then down else if r < lower then up else muted
 are different types. Two colours are equal when they're built the same way: the same role or hex
 value, the same opacity, and the same mix. A role never equals a hex value. `<`, `<=`, `>` and `>=`
 compare numbers and fractions, and a fraction compared with a number is its plain value. `??` takes
-two numbers or two colours, and `is na` a number or a colour, the types that can be `na`.
+two numbers or two colours, and `is na` a number or a colour, the types that can be `na`. Both
+sides of `??` run on every bar, as with Pine's `nz()`, so a stateful call may go on its right
+(§9).
 
 `record(name: value, …)` makes a record from named fields. Two records have the same type when they
 have the same field names and field types. History on a record is per field: `p[1].price` is
@@ -678,10 +680,13 @@ way. For that state to stay correct, a stateful call has to run on every bar:
 - Inside `for`, the loop's bounds must be constants, so the number of copies is fixed.
 
 A function is stateful when it declares `state`, calls something stateful, or reads the history of a
-parameter or of a computed expression. A parameter counts as a constant, for a loop bound or a
-length, when every call passes a constant for it: a literal, an input, or arithmetic on them. When
-every index into a series is bounded by constants, the script keeps just that much history.
-Otherwise it keeps 5,000 bars and warns ([ADR 0006](adr/0006-state-and-loops-in-functions.md)).
+parameter, of its own `let` or `state`, or of a computed expression, even with `[0]`, because each
+call keeps its own copy of that history. A parameter counts as a constant, for a loop bound or a
+length, when every call passes a constant for it: a literal, an input whose default isn't a series,
+or `+`, `-`, `*`, `/`, `mod`, a leading `-` and brackets on them. A call such as `floor(n / 2)`
+isn't one yet, and neither is a `let`. When every index into a series is bounded by constants, the
+script keeps just that much history. Otherwise it keeps 5,000 bars and warns
+([ADR 0006](adr/0006-state-and-loops-in-functions.md)).
 
 ```chartscript
 fn rate(src, length) {
@@ -694,17 +699,17 @@ fn rate(src, length) {
 let r = rate(close, 10)                 // keeps 11 bars of close
 ```
 
-A constant here is a literal, an input whose default isn't a series, or arithmetic on them: `+`,
-`-`, `*`, `/` and `mod`, a `-` in front and brackets. A call such as `floor(n / 2)` isn't one yet,
-and neither is a `let`. A `for` over a list has no constant bounds, so a stateful call can't go
-in one. A parameter that bounds a `for` holding a stateful call needs a constant from every call,
-and so does a parameter passed on to one, so the error is at the call that passes something else.
+A `for` over a list has no constant bounds, so a stateful call can't go in one. A parameter that
+bounds a `for` holding a stateful call needs a constant from every call, and so does a parameter
+passed on to one, so the error is at the call that passes something else. A loop's own variable
+isn't a constant either, even in a loop that's unrolled, where each copy has a value of its own:
+with a `rate` whose loop holds `total += ema(src, 3)`, `for i in 1..4 { t += rate(close, i) }` is
+an error. This rule may be loosened later.
 
 Reading the history of a computed value, such as `(a + b)[1]`, keeps that value from bar to bar,
-so it goes where a stateful call goes, even with `[0]`. History on a name doesn't: a bar field, an
-input, a `let` or `state`, or a field of `bars(…)`, as in `bars(1d).close[1]`, which the script
-keeps anyway ([ADR 0003](adr/0003-state-reads-before-assignment.md)). A function is stateful when
-it reads a parameter's history, even with `[0]`.
+so it goes where a stateful call goes, even with `[0]`. History on the script's names doesn't: a
+bar field, an input, a `let` or `state`, or a field of `bars(…)`, as in `bars(1d).close[1]`, which
+the script keeps anyway ([ADR 0003](adr/0003-state-reads-before-assignment.md)).
 
 A function can only call the functions declared above it (§6), so two functions can't call each
 other. A call of a library's function is checked once the compiler reads the library (#41).
@@ -718,31 +723,32 @@ The errors for where things go:
 | `alert("Up")` in a `for` block | `alert` can only be used inside `when`; put the `for` inside a `when` block |
 | `alert("x")` in a function | `alert` is an effect, which a function can't call; return a value, and call `alert` in a `when` outside the function |
 | `plot(a, "A")` in a function | `plot` is an output, which a function can't call; return the value, and call `plot` outside the function |
-| `plot(close, "Close")` in an `if` block | `plot` is an output, a fixed entry in the settings window, so it only goes at the top level of a script, outside every block; move it out of the `if`, and give it `na` on the bars it shouldn't draw, as in `if c then x else na` |
-| `marker(true, "Up")` in an `if` block | `marker` is an output, a fixed entry in the settings window, so it only goes at the top level of a script, outside every block; move it out of the `if`, and pass the condition as its first value |
-| `paint_candles(up)` in an `if` block, and so for `fill` and `paint_background` | `paint_candles` is an output, a fixed entry in the settings window, so it only goes at the top level of a script, outside every block; move it out of the `if`, and give its colour `na` on the bars it shouldn't paint |
-| `hline(50, "Mid")` in an `if` block, and so for `show` | `hline` is an output, a fixed entry in the settings window, so it only goes at the top level of a script, outside every block; move it out of the `if` |
+| `plot(close, "Close")` in an `if` block | `plot` goes outside every block, because it's a fixed entry in the settings window; move it out of the `if`, and give it `na` on the bars it shouldn't draw, as in `if c then x else na` |
+| `marker(true, "Up")` in an `if` block | `marker` goes outside every block, because it's a fixed entry in the settings window; move it out of the `if`, and pass the condition as its first value |
+| `paint_candles(up)` in an `if` block (also `fill`, `paint_background`) | `paint_candles` goes outside every block, because it's a fixed entry in the settings window; move it out of the `if`, and give its colour `na` on the bars it shouldn't paint |
+| `hline(50, "Mid")` in an `if` block (also `show`) | `hline` goes outside every block, because it's a fixed entry in the settings window; move it out of the `if` |
 | `when` in an `if` or `when` block | `when` only goes at the top level of a script, because each one remembers its condition from the bar before; move it out of the `if`, and join the conditions with `and`, as in `when a and b` |
 | `when` in a `for` block | `when` only goes at the top level of a script, because each one remembers its condition from the bar before; move it out of the `for` |
-| `when` in a function | `when` only goes at the top level of a script, because each one remembers its condition from the bar before; a function can't hold one, so return a value, and use it in a `when` outside the function |
+| `when` in a function | `when` only goes at the top level of a script, because each one remembers its condition from the bar before; return a value, and use it in a `when` outside the function |
 | `state s = 0` in an `if` block | `state` only goes at the top level of a script or of a function, because a `state` in a block would start on whichever bar the block first runs; declare it above the `if`, and assign it in the block |
-| `fn f(a) = f(a)` | `f` can't call itself, because every call is expanded in place; loop with `for`, or keep a running value in a `state` |
+| `fn f(a) = f(a)` | `f` can't call itself; loop with `for`, or keep a running value in a `state` |
 | `ema(close, 10)` in an `if` block | `ema` keeps state, so it can't be called inside `if`, which doesn't run on every bar; put it in a `let` above the `if` |
 | `atr(14)` in a `when` block | `atr` keeps state, so it can't be called inside `when`, which doesn't run on every bar; put it in a `let` above the `when` |
 | `else if crossunder(close, open) {` | `crossunder` keeps state, so it can't be called in an `else if` condition, which only runs when the conditions before it were false; put it in a `let` above the `if` |
 | `if c then ema(close, 5) else 0` | `ema` keeps state, so it can't be called in a branch of `if … then … else`, which only runs when it's chosen; put it in a `let` above this line |
 | `c and crossover(close, open)` | `crossover` keeps state, so it can't be called on the right of `and`, which only runs when the left side is true; put it in a `let` above this line |
 | `c or crossover(close, open)` | `crossover` keeps state, so it can't be called on the right of `or`, which only runs when the left side is false; put it in a `let` above this line |
-| `ema(close, 3)` in `for i in 0..n`, for `let n = 3` | `ema` keeps state, so it can't be called inside a `for` whose bounds aren't constants, where each pass needs a copy of the state; put it in a `let` above the `for`, or make the bounds literals, inputs or arithmetic on them |
+| `ema(close, 3)` in `for i in 0..n`, for `let n = 3` | `ema` keeps state, so it can't be called inside a `for` whose bounds aren't constants, which can't be unrolled; put it in a `let` above the `for`, or make the bounds constants |
 | `ema(x, 3)` in `for x in xs`, for a list `xs` | `ema` keeps state, so it can't be called inside a `for` over a list, whose number of items changes from bar to bar; put it in a `let` above the `for`, or loop over a range with constant bounds |
 | `(close + open)[1]` in an `if` block | `(close + open)[1]` reads the history of a computed value, which is kept from bar to bar, so it can't be read inside `if`, which doesn't run on every bar; put the value in a `let` above the `if`, and read that name's history |
-| `rate(close, bar_index)`, for the `rate` above | `rate`'s `length` sets the bounds of a `for` that keeps state, so every call passes a constant for it: a literal, an input, or arithmetic on them; `bar_index` isn't one |
+| `rate(close, bar_index)`, where `rate`'s loop holds `total += ema(src, 3)` | `rate`'s `length` sets the bounds of a `for` that keeps state, so every call passes a constant for it; `bar_index` isn't one |
 | `let a = all` | `all` only goes in `exit(all)`, where it means both sides |
 | `plot(close, "Close", color: live)` | `live` is the host's colour for live values, which a script can't use; pick another colour, such as `accent` |
 
 A stateful call nested in another's arguments, as in `ema(rsi(close, 14), 5)`, gets no error of its
-own, because moving the outer call moves it too. The `for` in the `rate` above has a stateful call
-when its body holds one, as `total += ema(src, 3)` would.
+own, because moving the outer call moves it too. The same goes for any other placement error in
+those arguments, such as the `rsi` in `ema(if c then rsi(close, 14) else 50, 5)`: it appears once
+the outer call is moved.
 
 Libraries share functions:
 
