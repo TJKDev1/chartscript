@@ -11,10 +11,12 @@
 //! never makes a view return the wrong one.
 //!
 //! One view falls back to order: an `if` expression's branch with no `then`, as in `if a b else c`
-//! (GRAMMAR.md §7, "Recovery"). There [`IfExprBranch::condition`] is the first expression and
-//! [`IfExprBranch::value`] the second. Order can't pick the wrong part there, because the parser
-//! reads a branch's condition before its value, and with no `then` it reads a value only after a
-//! condition.
+//! (GRAMMAR.md §7, "Recovery"). There [`IfExprBranch::condition`] is the first child node and
+//! [`IfExprBranch::value`] the second, each if it's an expression. Order can't pick the wrong
+//! part there, because the parser reads a branch's condition before its value, with no `then` it
+//! reads a value only after a condition, and an `Error` node counts in the order too: in
+//! `if 1.5h b`, the condition is the `Error` node for `1.5h`, so it's missing, and `b` is the
+//! value.
 //!
 //! A chain is one flat node (ADR 0015): `a + b - c` is a [`BinaryExpr`] whose
 //! [`first`](BinaryExpr::first) operand is `a` and whose [`steps`](BinaryExpr::steps) are `+ b`
@@ -117,11 +119,6 @@ fn child<'a, T: AstNode<'a>>(node: SyntaxNode<'a>) -> Option<T> {
 /// The children of `node` that are `T`s.
 fn children<'a, T: AstNode<'a>>(node: SyntaxNode<'a>) -> impl Iterator<Item = T> + 'a {
     node.children().filter_map(T::cast)
-}
-
-/// The `n`th child of `node` that is a `T`, from 0.
-fn nth_child<'a, T: AstNode<'a>>(node: SyntaxNode<'a>, n: usize) -> Option<T> {
-    children(node).nth(n)
 }
 
 /// The tokens of `node` in no child, trivia left out.

@@ -1,7 +1,7 @@
 //! Views of expressions (GRAMMAR.md §4, "Expressions").
 
 use super::{
-    AstNode, child, children, nth_child, op_of, own_tokens, sides, token, view_enum, views,
+    AstNode, child, children, op_of, own_tokens, sides, token, token_of, view_enum, views,
 };
 use crate::token::SyntaxKind;
 use crate::tree::{Element, SyntaxNode, SyntaxToken};
@@ -253,18 +253,25 @@ impl<'a> IfExprBranch<'a> {
     /// The condition, before `then`.
     ///
     /// When `then` is missing, as in `if a b else c`, the parser reads on as if it were there
-    /// (GRAMMAR.md §7, "Recovery"), so the condition is the first expression and the value the
+    /// (GRAMMAR.md §7, "Recovery"), so the condition is the first child node and the value the
     /// second. This is the one view that goes by order; the [module docs](super) say why it's
     /// safe.
     #[must_use]
     pub fn condition(self) -> Option<Expr<'a>> {
-        sides(self.0, &[SyntaxKind::ThenKw]).map_or_else(|| nth_child(self.0, 0), |(c, _)| c)
+        sides(self.0, &[SyntaxKind::ThenKw]).map_or_else(|| self.nth_part(0), |(c, _)| c)
     }
 
     /// The value after `then`.
     #[must_use]
     pub fn value(self) -> Option<Expr<'a>> {
-        sides(self.0, &[SyntaxKind::ThenKw]).map_or_else(|| nth_child(self.0, 1), |(_, v)| v)
+        sides(self.0, &[SyntaxKind::ThenKw]).map_or_else(|| self.nth_part(1), |(_, v)| v)
+    }
+
+    /// The `n`th child node, from 0, if it's an expression. Every child counts, an `Error` node
+    /// included, so a condition the lexer couldn't read, as in `if 1.5h b`, is never taken for
+    /// the value after it.
+    fn nth_part(self, n: usize) -> Option<Expr<'a>> {
+        self.0.children().nth(n).and_then(Expr::cast)
     }
 }
 
@@ -313,12 +320,14 @@ impl<'a> CallSuffix<'a> {
 }
 
 impl<'a> Arg<'a> {
-    /// The name before `:`, for a named argument.
+    /// The name before `:`, for a named argument, or before the `=` written for it, which is an
+    /// error (GRAMMAR.md §7, "Messages").
     #[must_use]
     pub fn name(self) -> Option<SyntaxToken<'a>> {
-        // Only a named argument has a `:`. A positional one's value is a node, so a bare `Ident`
-        // without a `:` can only be left over from a broken argument, and it isn't a name.
-        token(self.0, SyntaxKind::Colon)?;
+        // Only a named argument has a `:` or `=` of its own. A positional one's value is a node, so
+        // a bare `Ident` without one can only be left over from a broken argument, and it isn't a
+        // name.
+        token_of(self.0, &[SyntaxKind::Colon, SyntaxKind::Equals])?;
         token(self.0, SyntaxKind::Ident)
     }
 
@@ -582,6 +591,18 @@ mod tests {
         assert!(branch.value().is_none(), "no value");
     }
 
+    // ADR 0015: a condition the lexer couldn't read is an `Error` node, which counts in the order,
+    // so the value after it is never taken for the condition.
+    #[test]
+    fn an_if_expression_whose_condition_is_an_error() {
+        let built =
+            crate::parse("chartscript 1\nindicator \"t\"\nlet v = if 1.5h b else c").unwrap();
+        let chain: IfExpr<'_> = value_as(&built);
+        let branch = chain.branches().next().unwrap();
+        assert!(branch.condition().is_none(), "no condition");
+        assert_eq!(text(branch.value()), Some("b"), "the value");
+    }
+
     // ADR 0015: `if then b` has no condition.
     #[test]
     fn an_if_expression_without_a_condition() {
@@ -626,6 +647,23 @@ mod tests {
             panic!("an index");
         };
         assert_eq!(text(index.index()), Some("2"), "the index");
+    }
+
+    // GRAMMAR.md §7, "Messages": `name = value` reads as a named argument, so the name is still
+    // found.
+    #[test]
+    fn a_named_argument_written_with_equals() {
+        let built = let_tree(
+            "f(at = 1)",
+            "(PostfixExpr (NameExpr f) (CallSuffix '(' (Arg at = (Literal 1)) ')'))",
+        );
+        let postfix: PostfixExpr<'_> = value_as(&built);
+        let Some(Suffix::Call(call)) = postfix.suffixes().next() else {
+            panic!("a call");
+        };
+        let arg = call.args().next().unwrap();
+        assert_eq!(arg.name().map(SyntaxToken::text), Some("at"), "the name");
+        assert_eq!(text(arg.value()), Some("1"), "the value");
     }
 
     // GRAMMAR.md §4: `primary`, an expression in brackets.

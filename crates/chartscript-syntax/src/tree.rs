@@ -156,7 +156,7 @@ impl SyntaxTree {
     /// The tree in a form for tests and debugging: a line per node and token, indented by depth,
     /// with byte ranges, then a line per error and a line for the errors left out.
     ///
-    /// Lines stop indenting further at the deepest a parsed tree goes, 772 levels, so even a tree
+    /// Lines stop indenting further at the deepest a parsed tree goes, 773 levels, so even a tree
     /// a parser bug made deeper dumps in space linear in its size.
     ///
     /// ```text
@@ -477,13 +477,14 @@ impl fmt::Display for Dump<'_> {
 }
 
 /// The deepest a tree from the parser goes, in nodes from the root down: 3 for each of
-/// [`MAX_NESTING`] levels of the language, plus 4 for level 0 (ADR 0015, "Limits").
+/// [`MAX_NESTING`] levels of the language, plus 5 (ADR 0015, "Limits").
 ///
 /// Level 0 can hold four nodes, as in `Script > InputDecl > InputFrom > PostfixExpr` and
-/// `Script > StrategyHeader > Arg > PostfixExpr`.
+/// `Script > StrategyHeader > Arg > PostfixExpr`. The fifth is a postfix chain's base at the
+/// deepest level, `a` in `a.b`, which no level below it sits beside.
 ///
 /// [`MAX_NESTING`]: crate::MAX_NESTING
-pub(crate) const MAX_TREE_DEPTH: usize = crate::MAX_NESTING.saturating_mul(3).saturating_add(4);
+pub(crate) const MAX_TREE_DEPTH: usize = crate::MAX_NESTING.saturating_mul(3).saturating_add(5);
 
 /// Two spaces per level of `depth`, up to [`MAX_TREE_DEPTH`].
 fn indent(f: &mut fmt::Formatter<'_>, depth: usize) -> fmt::Result {
@@ -789,11 +790,11 @@ mod tests {
         assert_eq!(SyntaxTree::node_limit(usize::MAX), usize::MAX, "saturates");
     }
 
-    // ADR 0015, "Limits": a tree from the parser is at most 772 levels deep, and the dump indents
+    // ADR 0015, "Limits": a tree from the parser is at most 773 levels deep, and the dump indents
     // no further than that, so a deeper tree can't make it quadratic.
     #[test]
     fn the_dump_stops_indenting_at_the_deepest_parsed_tree() {
-        assert_eq!(MAX_TREE_DEPTH, 772, "3 × 256 + 4");
+        assert_eq!(MAX_TREE_DEPTH, 773, "3 × 256 + 5");
         let depth = MAX_TREE_DEPTH.saturating_add(5);
         let shape = alloc::format!("{}a{}", "(Block ".repeat(depth), ")".repeat(depth));
         let built = tree("a", &shape);
@@ -802,11 +803,11 @@ mod tests {
             .lines()
             .map(|line| line.len().saturating_sub(line.trim_start().len()))
             .max();
-        assert_eq!(widest, Some(1_544), "772 levels of two spaces");
+        assert_eq!(widest, Some(1_546), "773 levels of two spaces");
         let ident = dump.lines().find(|line| line.contains("Ident")).unwrap();
         assert_eq!(
             ident,
-            alloc::format!("{}Ident@0..1 \"a\"", " ".repeat(1_544)),
+            alloc::format!("{}Ident@0..1 \"a\"", " ".repeat(1_546)),
             "the token"
         );
     }

@@ -1,0 +1,14 @@
+chartscript 1
+indicator "Broken"
+
+let in = 3
+plot(r, "RSI"
+let t = if a b else c
+if a = b {
+    input x = 1 "X"
+    y = 2 3
+}
+let c = a < b < c
+let d = a
+    - b
+x = 2)

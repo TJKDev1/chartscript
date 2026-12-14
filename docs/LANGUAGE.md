@@ -542,8 +542,8 @@ bars after the high itself. It can't be confirmed earlier without looking ahead.
 chartscript 1
 strategy "MA cross" on chart, capital: 10_000, fees: 0.05%, slippage: 0.02%
 
-input fast = 20
-input slow = 50
+input fast = 20 "Fast"
+input slow = 50 "Slow"
 let f = ema(close, fast)
 let s = ema(close, slow)
 let stop_dist = atr(14) * 2

@@ -1,5 +1,5 @@
-//! ChartScript's syntax: its tokens and the lexer that reads them, the syntax tree, and later the
-//! parser ([ADR 0015]).
+//! ChartScript's syntax: its tokens and the lexer that reads them, the parser, and the syntax tree
+//! it builds ([ADR 0015]).
 //!
 //! [`lex`] turns a script's source into [`Token`]s, ready for the parser. Every byte of the source
 //! is in exactly one token, spaces and comments included, so printing the tokens gives the source
@@ -7,8 +7,9 @@
 //! an [`SyntaxKind::Error`] token, with a [`SyntaxError`] that says what's wrong in the language's
 //! words (GRAMMAR.md §7).
 //!
-//! The parser (#10, #11) builds a [`SyntaxTree`]: every token, trivia included, with nodes over
-//! them, so printing the tree gives the source back. Typed views in [`ast`], such as
+//! [`parse`] builds a [`SyntaxTree`]: every token, trivia included, with nodes over them, so
+//! printing the tree gives the source back. What doesn't fit the grammar is in `Error` nodes, and
+//! the tree's errors say what's wrong, at most one per statement. Typed views in [`ast`], such as
 //! [`ast::LetDecl`], read its parts for the checker.
 //!
 //! [`read_version`] reads only the version line that starts every script ([ADR 0016]), so a host
@@ -39,13 +40,6 @@ pub mod ast;
 mod bytes;
 mod errors;
 mod lexer;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the parser's rules (#10, #11) are its first users"
-    )
-)]
 mod parser;
 mod span;
 #[cfg(test)]
@@ -54,8 +48,9 @@ mod token;
 mod tree;
 mod version_line;
 
-pub use errors::{Bracket, Fix, Nesting, SyntaxError, SyntaxErrorKind};
+pub use errors::{Bracket, Expected, Fix, Nesting, SyntaxError, SyntaxErrorKind};
 pub use lexer::{Lexed, lex};
+pub use parser::parse;
 pub use span::{LineColumn, LineIndex, Span};
 pub use token::{SyntaxKind, Token};
 pub use tree::{Children, Element, Elements, Node, NodeId, SyntaxNode, SyntaxToken, SyntaxTree};
@@ -71,6 +66,14 @@ pub const MAX_SCRIPT_BYTES: usize = 1_048_576;
 /// Levels count the language's brackets, `if`s, operator chains, `-` and `not`, not tree nodes. The
 /// parser costs at most 3 tree levels per level, so later passes may recurse over the tree.
 pub const MAX_NESTING: usize = 256;
+
+/// The stack, in bytes, that the `script.chartscript` plugin is linked with: 1 MiB, the default
+/// for Rust's WASM targets (ADR 0015, "Limits").
+///
+/// The parser, and each pass after it, must handle a script at [`MAX_NESTING`] within this
+/// stack. The WASM tests are linked with the same stack (`scripts/check-no-std.sh`), and a test
+/// parses a script at the limit of each kind of nesting in them.
+pub const PLUGIN_STACK_SIZE: usize = 1_048_576;
 
 /// The most errors a script reports: 100 (GRAMMAR.md §7, "How many errors"). A
 /// [`SyntaxTree`] keeps at most this many and counts the rest in

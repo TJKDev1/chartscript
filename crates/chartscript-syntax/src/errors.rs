@@ -27,7 +27,7 @@ impl SyntaxError {
     #[must_use]
     pub fn message<'a>(&'a self, source: &'a str) -> impl fmt::Display + 'a {
         Message {
-            kind: &self.kind,
+            error: self,
             source,
         }
     }
@@ -61,7 +61,25 @@ impl SyntaxError {
             | SyntaxErrorKind::TooManyDecimals
             | SyntaxErrorKind::BracketNotClosed { .. }
             | SyntaxErrorKind::BracketNotOpened { .. }
-            | SyntaxErrorKind::NestedTooDeep { .. } => None,
+            | SyntaxErrorKind::NestedTooDeep { .. }
+            | SyntaxErrorKind::Expected { .. }
+            | SyntaxErrorKind::MissingThen { .. }
+            | SyntaxErrorKind::MissingElse
+            | SyntaxErrorKind::AssignInComparison
+            | SyntaxErrorKind::KeywordAsName { .. }
+            | SyntaxErrorKind::ChainedComparison { .. }
+            | SyntaxErrorKind::NamedArgumentWithEquals
+            | SyntaxErrorKind::WordForKeyword { .. }
+            | SyntaxErrorKind::BraceOnNextLine
+            | SyntaxErrorKind::MissingHeader
+            | SyntaxErrorKind::ExtraHeader
+            | SyntaxErrorKind::ValueAsStatement
+            | SyntaxErrorKind::AssignToNonName { .. }
+            | SyntaxErrorKind::TopLevelOnly { .. }
+            | SyntaxErrorKind::MisplacedUse
+            | SyntaxErrorKind::ExportOutsideLibrary
+            | SyntaxErrorKind::NotAFunctionInLibrary
+            | SyntaxErrorKind::NotAnInputInGroup => None,
         }
     }
 }
@@ -163,6 +181,114 @@ pub enum SyntaxErrorKind {
         /// What nests, which decides the fix the message suggests.
         nesting: Nesting,
     },
+    /// Something the grammar needs is missing, or something else is in its place. The error points
+    /// at what's there instead.
+    Expected {
+        /// What the grammar needs there.
+        expected: Expected,
+        /// The source just before, which the message quotes: the last token read, or a whole text.
+        /// `None` at the start of the script.
+        after: Option<Span>,
+        /// The kind of token found instead, or `None` at the end of the script.
+        found: Option<SyntaxKind>,
+    },
+    /// An `if` expression with no `then` after its condition, as in `if a b else c`.
+    MissingThen {
+        /// The source the condition ends with, after which `then` goes.
+        after: Span,
+    },
+    /// An `if` expression with no `else`, which would have no value on some bars.
+    MissingElse,
+    /// A `=` where a comparison goes, as in `if a = b {`.
+    AssignInComparison,
+    /// A keyword where a name goes, as in `let in = 3`.
+    KeywordAsName {
+        /// The keyword.
+        keyword: SyntaxKind,
+    },
+    /// A comparison of a comparison, as in `a < b < c`.
+    ChainedComparison {
+        /// The first comparison, `a < b`.
+        left: Span,
+        /// What the second compares, as its own comparison would: `b`, the first's last operand,
+        /// or `a` in `a is na == b`.
+        middle: Span,
+        /// The second comparison's operator and what follows it: `< c`.
+        rest: Span,
+    },
+    /// A named argument written with `=`, as other languages write it: `title = "RSI"`.
+    NamedArgumentWithEquals,
+    /// A word that another language uses where ChartScript has a keyword, followed by a name, as
+    /// in `float x = 1.0`, `var x = 1`, `elif a {` or `function f(a)`. The error points at the
+    /// word.
+    WordForKeyword {
+        /// The keyword to write instead: `let`, `state`, `else if` or `fn`.
+        keyword: &'static str,
+    },
+    /// A block's `{` at the start of the line after its statement, rather than at the end of the
+    /// statement's line.
+    BraceOnNextLine,
+    /// No `indicator`, `strategy` or `library` header after the version line.
+    MissingHeader,
+    /// A header after the script's first one.
+    ExtraHeader,
+    /// A statement that is a value on its own: it neither assigns nor ends in a call.
+    ValueAsStatement,
+    /// An assignment to something other than a plain name, as in `x[1] = 2`.
+    AssignToNonName {
+        /// The assignment's operator, such as `=` or `+=`.
+        operator: SyntaxKind,
+    },
+    /// An `input`, `group`, `fn` or `export` inside a block, where only statements go.
+    TopLevelOnly {
+        /// The keyword the declaration starts with.
+        keyword: SyntaxKind,
+    },
+    /// A `use` that isn't right after the header or another `use`.
+    MisplacedUse,
+    /// `export` in an indicator or a strategy, which export nothing.
+    ExportOutsideLibrary,
+    /// Something other than a function in a library.
+    NotAFunctionInLibrary,
+    /// Something other than an `input` in a `group`.
+    NotAnInputInGroup,
+}
+
+/// What a [`SyntaxErrorKind::Expected`] error says the grammar needs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Expected {
+    /// A value: an expression.
+    Value,
+    /// A name.
+    Name,
+    /// A type after the `:` of a parameter.
+    Type,
+    /// A statement.
+    Statement,
+    /// The end of the line, after a complete statement.
+    LineEnd,
+    /// One keyword, word or symbol, written as it appears: `=`, `{`, `in`, `to`.
+    Token(&'static str),
+    /// The `,` between the items of a list, or the bracket that closes it.
+    Separator {
+        /// The closing bracket.
+        bracket: Bracket,
+    },
+    /// The name in quotes of a script, a library or a group, as in `indicator "RSI"`.
+    Title,
+    /// An input's label in quotes, as in `"Length"`.
+    Label,
+    /// A function's body: `=` and a value, or a block.
+    FnBody,
+    /// A library's version after `version`, such as `1.0`.
+    LibraryVersion,
+    /// The versions a `use` accepts, such as `1.x`.
+    VersionRange,
+    /// When a `when` runs, after `on`: `tick`, `close`, `every bar` or `every tick`.
+    Timing,
+    /// What follows `on every`: `bar` or `tick`.
+    EveryTiming,
 }
 
 /// What nests too deep, for [`SyntaxErrorKind::NestedTooDeep`].
@@ -233,7 +359,7 @@ impl From<crate::version_line::VersionError> for SyntaxError {
 
 /// An error's message, with the source it quotes.
 struct Message<'a> {
-    kind: &'a SyntaxErrorKind,
+    error: &'a SyntaxError,
     source: &'a str,
 }
 
@@ -243,7 +369,7 @@ impl fmt::Display for Message<'_> {
         reason = "one arm per error, so each message sits next to its error"
     )]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.kind {
+        match &self.error.kind {
             SyntaxErrorKind::ScriptTooLarge { bytes } => write!(
                 f,
                 "this script is {bytes} bytes, and a script can be at most {} (1 MiB)",
@@ -347,7 +473,122 @@ impl fmt::Display for Message<'_> {
                     crate::MAX_NESTING
                 )
             }
+            SyntaxErrorKind::Expected {
+                expected,
+                after,
+                found,
+            } => {
+                write!(f, "expected {expected}")?;
+                if let Some(before) = after {
+                    write!(f, " after `{}`", before.text(self.source))?;
+                }
+                f.write_str(", found ")?;
+                write_found(f, *found, self.error.span.text(self.source))
+            }
+            SyntaxErrorKind::MissingThen { after } => write!(
+                f,
+                "an `if` expression needs `then`; add `then` after `{}`",
+                after.text(self.source)
+            ),
+            SyntaxErrorKind::MissingElse => f.write_str(
+                "an `if` expression needs `else`, so it has a value on every bar; add `else` and a \
+                 value, such as `else na`",
+            ),
+            SyntaxErrorKind::AssignInComparison => {
+                f.write_str("`=` assigns a value; write `==` to compare")
+            }
+            SyntaxErrorKind::KeywordAsName { keyword } => write!(
+                f,
+                "`{}` is a keyword, so it can't be a name; pick another name",
+                keyword.text().unwrap_or("")
+            ),
+            SyntaxErrorKind::ChainedComparison { left, middle, rest } => write!(
+                f,
+                "comparisons don't chain; write `{} and {} {}`",
+                left.text(self.source),
+                middle.text(self.source),
+                rest.text(self.source)
+            ),
+            SyntaxErrorKind::NamedArgumentWithEquals => f.write_str(
+                "a named argument is written `name: value`, as in `title: \"RSI\"`",
+            ),
+            SyntaxErrorKind::WordForKeyword { keyword } => {
+                let word = self.error.span.text(self.source);
+                write!(f, "write `{keyword}` instead of `{word}`")?;
+                if *keyword == "let" {
+                    f.write_str("; a name takes its type from its value")?;
+                }
+                Ok(())
+            }
+            SyntaxErrorKind::BraceOnNextLine => {
+                f.write_str("put `{` at the end of the line before")
+            }
+            SyntaxErrorKind::MissingHeader => f.write_str(
+                "after the version line comes the header: `indicator \"…\"`, `strategy \"…\"` or \
+                 `library \"…\" version 1.0`",
+            ),
+            SyntaxErrorKind::ExtraHeader => {
+                f.write_str("a script has one header, right after the version line; remove this one")
+            }
+            SyntaxErrorKind::ValueAsStatement => f.write_str(
+                "a value on its own does nothing; assign it with `=`, or pass it to a function such \
+                 as `plot`",
+            ),
+            SyntaxErrorKind::AssignToNonName { operator } => write!(
+                f,
+                "only a name can be assigned with `{}`, as in `peak = high`",
+                operator.text().unwrap_or("")
+            ),
+            SyntaxErrorKind::TopLevelOnly { keyword } => write!(
+                f,
+                "`{}` only goes at the top level of a script, outside every block",
+                keyword.text().unwrap_or("")
+            ),
+            SyntaxErrorKind::MisplacedUse => {
+                f.write_str("a `use` goes right after the header, before the rest of the script")
+            }
+            SyntaxErrorKind::ExportOutsideLibrary => {
+                f.write_str("only a library exports functions; remove `export`")
+            }
+            SyntaxErrorKind::NotAFunctionInLibrary => {
+                f.write_str("a library holds only functions, written `fn` or `export fn`")
+            }
+            SyntaxErrorKind::NotAnInputInGroup => f.write_str("a `group` holds only inputs"),
         }
+    }
+}
+
+impl fmt::Display for Expected {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Value => f.write_str("a value"),
+            Self::Name => f.write_str("a name"),
+            Self::Type => f.write_str("a type"),
+            Self::Statement => f.write_str("a statement"),
+            Self::LineEnd => f.write_str("the end of the line"),
+            Self::Token(written) => write!(f, "`{written}`"),
+            Self::Separator { bracket } => write!(f, "`,` or `{}`", bracket.close()),
+            Self::Title => f.write_str("a name in quotes"),
+            Self::Label => f.write_str("a label in quotes"),
+            Self::FnBody => f.write_str("`=` or `{`"),
+            Self::LibraryVersion => f.write_str("the library's version"),
+            Self::VersionRange => f.write_str("a version range"),
+            Self::Timing => f.write_str("`tick`, `close`, `every bar` or `every tick`"),
+            Self::EveryTiming => f.write_str("`bar` or `tick`"),
+        }
+    }
+}
+
+/// Writes what an [`SyntaxErrorKind::Expected`] error found: a token of `kind` whose text is
+/// `text`, or the end of the script.
+fn write_found(f: &mut fmt::Formatter<'_>, kind: Option<SyntaxKind>, text: &str) -> fmt::Result {
+    match kind {
+        None => f.write_str("the end of the script"),
+        Some(SyntaxKind::Newline) => f.write_str("the end of the line"),
+        Some(SyntaxKind::TextStart) => f.write_str("a text"),
+        // A closing bracket the lexer added holds no text, so it shows as the bracket.
+        Some(found) if text.is_empty() => write!(f, "`{}`", found.text().unwrap_or("")),
+        Some(_) => write!(f, "`{text}`"),
     }
 }
 
@@ -383,7 +624,7 @@ fn is_visible(character: char) -> bool {
 mod tests {
     use alloc::string::{String, ToString};
 
-    use super::{Bracket, Nesting, SyntaxError, SyntaxErrorKind};
+    use super::{Bracket, Expected, Nesting, SyntaxError, SyntaxErrorKind};
     use crate::span::Span;
     use crate::token::SyntaxKind;
 
@@ -533,5 +774,113 @@ mod tests {
             kind: SyntaxErrorKind::BadColor,
         };
         assert_eq!(error.fix(), None, "a bad colour has none yet");
+    }
+
+    /// The message of an `Expected` error at `found`, which is `span` in `source`, after `after`.
+    fn expected_in(
+        expected: Expected,
+        source: &str,
+        after: Option<Span>,
+        found: Option<SyntaxKind>,
+        span: Span,
+    ) -> String {
+        let error = SyntaxError {
+            span,
+            kind: SyntaxErrorKind::Expected {
+                expected,
+                after,
+                found,
+            },
+        };
+        error.message(source).to_string()
+    }
+
+    // GRAMMAR.md §7, "Messages": what the grammar needs, after what, and what's there instead.
+    #[test]
+    fn expected_names_what_goes_there() {
+        let source = "f(a b";
+        let cases = [
+            (Expected::Value, "a value"),
+            (Expected::Name, "a name"),
+            (Expected::Type, "a type"),
+            (Expected::LineEnd, "the end of the line"),
+            (Expected::Token("in"), "`in`"),
+            (
+                Expected::Separator {
+                    bracket: Bracket::Paren,
+                },
+                "`,` or `)`",
+            ),
+            (
+                Expected::Separator {
+                    bracket: Bracket::Square,
+                },
+                "`,` or `]`",
+            ),
+            (Expected::Title, "a name in quotes"),
+            (Expected::Label, "a label in quotes"),
+            (Expected::FnBody, "`=` or `{`"),
+            (Expected::LibraryVersion, "the library's version"),
+            (Expected::VersionRange, "a version range"),
+            (
+                Expected::Timing,
+                "`tick`, `close`, `every bar` or `every tick`",
+            ),
+            (Expected::EveryTiming, "`bar` or `tick`"),
+        ];
+        for (expected, what) in cases {
+            let message = expected_in(
+                expected,
+                source,
+                Some(Span::new(2, 3)),
+                Some(SyntaxKind::Ident),
+                Span::new(4, 5),
+            );
+            assert_eq!(
+                message,
+                alloc::format!("expected {what} after `a`, found `b`"),
+                "{expected:?}"
+            );
+        }
+        let statement = expected_in(
+            Expected::Statement,
+            source,
+            None,
+            Some(SyntaxKind::Ident),
+            Span::new(4, 5),
+        );
+        assert_eq!(
+            statement, "expected a statement, found `b`",
+            "with nothing before"
+        );
+    }
+
+    // GRAMMAR.md §7, "Messages": a line end, a text, the end of the script and a bracket the lexer
+    // added each show as what they are.
+    #[test]
+    fn expected_names_what_it_found() {
+        let found = |source: &str, kind: Option<SyntaxKind>, span: Span| {
+            expected_in(Expected::Value, source, Some(Span::new(0, 1)), kind, span)
+        };
+        assert_eq!(
+            found("+\n", Some(SyntaxKind::Newline), Span::new(1, 2)),
+            "expected a value after `+`, found the end of the line",
+            "a line end"
+        );
+        assert_eq!(
+            found("+\"t\"", Some(SyntaxKind::TextStart), Span::new(1, 2)),
+            "expected a value after `+`, found a text",
+            "a text"
+        );
+        assert_eq!(
+            found("+", None, Span::new(1, 1)),
+            "expected a value after `+`, found the end of the script",
+            "the end"
+        );
+        assert_eq!(
+            found("+", Some(SyntaxKind::CloseParen), Span::new(1, 1)),
+            "expected a value after `+`, found `)`",
+            "a bracket the lexer added"
+        );
     }
 }

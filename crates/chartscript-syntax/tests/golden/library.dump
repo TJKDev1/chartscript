@@ -1,0 +1,169 @@
+Script@0..272
+  VersionLine@0..14
+    ChartscriptKw@0..11 "chartscript"
+    Whitespace@11..12 " "
+    LanguageVersion@12..13 "1"
+    Newline@13..14 "\n"
+  LibraryHeader@14..44
+    LibraryKw@14..21 "library"
+    Whitespace@21..22 " "
+    Text@22..30
+      TextStart@22..23 "\""
+      TextChunk@23..29 "levels"
+      TextEnd@29..30 "\""
+    Whitespace@30..31 " "
+    VersionKw@31..38 "version"
+    Whitespace@38..39 " "
+    Version@39..44 "1.0.2"
+  Newline@44..45 "\n"
+  UseDecl@45..65
+    UseKw@45..48 "use"
+    Whitespace@48..49 " "
+    Text@49..56
+      TextStart@49..50 "\""
+      TextChunk@50..55 "maths"
+      TextEnd@55..56 "\""
+    Whitespace@56..57 " "
+    VersionRange@57..60 "1.x"
+    Whitespace@60..61 " "
+    AsKw@61..63 "as"
+    Whitespace@63..64 " "
+    Ident@64..65 "m"
+  Newline@65..66 "\n"
+  LineEnd@66..67 "\n"
+  FnDecl@67..145
+    Comment@67..95 "// The middle of two levels."
+    LineEnd@95..96 "\n"
+    ExportKw@96..102 "export"
+    Whitespace@102..103 " "
+    FnKw@103..105 "fn"
+    Whitespace@105..106 " "
+    Ident@106..109 "mid"
+    ParamList@109..131
+      OpenParen@109..110 "("
+      Param@110..119
+        Ident@110..111 "a"
+        Colon@111..112 ":"
+        Whitespace@112..113 " "
+        Ident@113..119 "number"
+      Comma@119..120 ","
+      Whitespace@120..121 " "
+      Param@121..130
+        Ident@121..122 "b"
+        Colon@122..123 ":"
+        Whitespace@123..124 " "
+        Ident@124..130 "number"
+      CloseParen@130..131 ")"
+    Whitespace@131..132 " "
+    Equals@132..133 "="
+    Whitespace@133..134 " "
+    BinaryExpr@134..145
+      ParenExpr@134..141
+        OpenParen@134..135 "("
+        BinaryExpr@135..140
+          NameExpr@135..136
+            Ident@135..136 "a"
+          Whitespace@136..137 " "
+          Plus@137..138 "+"
+          Whitespace@138..139 " "
+          NameExpr@139..140
+            Ident@139..140 "b"
+        CloseParen@140..141 ")"
+      Whitespace@141..142 " "
+      Slash@142..143 "/"
+      Whitespace@143..144 " "
+      Literal@144..145
+        Number@144..145 "2"
+  Newline@145..146 "\n"
+  LineEnd@146..147 "\n"
+  FnDecl@147..271
+    ExportKw@147..153 "export"
+    Whitespace@153..154 " "
+    FnKw@154..156 "fn"
+    Whitespace@156..157 " "
+    Ident@157..161 "band"
+    ParamList@161..172
+      OpenParen@161..162 "("
+      Param@162..165
+        Ident@162..165 "src"
+      Comma@165..166 ","
+      Whitespace@166..167 " "
+      Param@167..170
+        Ident@167..170 "len"
+      Comma@170..171 ","
+      CloseParen@171..172 ")"
+    Whitespace@172..173 " "
+    Block@173..271
+      OpenBrace@173..174 "{"
+      LineEnd@174..175 "\n"
+      Whitespace@175..179 "    "
+      LetDecl@179..212
+        LetKw@179..182 "let"
+        Whitespace@182..183 " "
+        Ident@183..188 "width"
+        Whitespace@188..189 " "
+        Equals@189..190 "="
+        Whitespace@190..191 " "
+        BinaryExpr@191..212
+          PostfixExpr@191..208
+            NameExpr@191..192
+              Ident@191..192 "m"
+            FieldSuffix@192..198
+              Dot@192..193 "."
+              Ident@193..198 "stdev"
+            CallSuffix@198..208
+              OpenParen@198..199 "("
+              Arg@199..202
+                NameExpr@199..202
+                  Ident@199..202 "src"
+              Comma@202..203 ","
+              Whitespace@203..204 " "
+              Arg@204..207
+                NameExpr@204..207
+                  Ident@204..207 "len"
+              CloseParen@207..208 ")"
+          Whitespace@208..209 " "
+          Star@209..210 "*"
+          Whitespace@210..211 " "
+          Literal@211..212
+            Number@211..212 "2"
+      Newline@212..213 "\n"
+      Whitespace@213..217 "    "
+      ReturnStmt@217..269
+        ReturnKw@217..223 "return"
+        Whitespace@223..224 " "
+        PostfixExpr@224..269
+          NameExpr@224..230
+            Ident@224..230 "record"
+          CallSuffix@230..269
+            OpenParen@230..231 "("
+            Arg@231..247
+              Ident@231..234 "top"
+              Colon@234..235 ":"
+              Whitespace@235..236 " "
+              BinaryExpr@236..247
+                NameExpr@236..239
+                  Ident@236..239 "src"
+                Whitespace@239..240 " "
+                Plus@240..241 "+"
+                Whitespace@241..242 " "
+                NameExpr@242..247
+                  Ident@242..247 "width"
+            Comma@247..248 ","
+            Whitespace@248..249 " "
+            Arg@249..268
+              Ident@249..255 "bottom"
+              Colon@255..256 ":"
+              Whitespace@256..257 " "
+              BinaryExpr@257..268
+                NameExpr@257..260
+                  Ident@257..260 "src"
+                Whitespace@260..261 " "
+                Minus@261..262 "-"
+                Whitespace@262..263 " "
+                NameExpr@263..268
+                  Ident@263..268 "width"
+            CloseParen@268..269 ")"
+      LineEnd@269..270 "\n"
+      CloseBrace@270..271 "}"
+  Newline@271..272 "\n"

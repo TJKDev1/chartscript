@@ -1,11 +1,12 @@
-//! Every `chartscript` block in the docs and the corpus lexes without an error (CONTRIBUTING.md,
-//! "Tests"). A block that starts with the version line is a whole script, and any other block is
-//! a fragment, read after one. #13 goes further and parses them.
+//! Every `chartscript` block in the docs and the corpus lexes and parses without an error, and
+//! printing its tree gives it back (CONTRIBUTING.md, "Tests"). A block that starts with the
+//! version line is a whole script, and any other block is a fragment of one: it's read after a
+//! version line and a header, an indicator's or, for a block of exported functions, a library's.
 
 // Clippy's `tests_outside_test_module` wants tests in a `#[cfg(test)]` module, even here.
 #[cfg(test)]
 mod tests {
-    use chartscript_syntax::lex;
+    use chartscript_syntax::{lex, parse};
 
     const DOCS: &[(&str, &str)] = &[
         ("LANGUAGE.md", include_str!("../../../docs/LANGUAGE.md")),
@@ -83,34 +84,72 @@ mod tests {
         blocks
     }
 
+    /// Every block of the docs as a whole script: the file, the block's number from 1 and the
+    /// script.
+    fn scripts() -> Vec<(&'static str, usize, String)> {
+        let mut scripts = Vec::new();
+        for (file, markdown) in DOCS {
+            for (index, block) in blocks(markdown).into_iter().enumerate() {
+                scripts.push((*file, index.saturating_add(1), whole_script(block)));
+            }
+        }
+        scripts
+    }
+
+    /// `block` as a whole script, with the version line and a header before it if it has none.
+    fn whole_script(block: String) -> String {
+        if block.starts_with("chartscript ") {
+            return block;
+        }
+        let first = block.split_whitespace().next().unwrap_or("");
+        if ["indicator", "strategy", "library"].contains(&first) {
+            format!("chartscript 1\n{block}")
+        } else if first == "export" {
+            format!("chartscript 1\nlibrary \"example\" version 1.0\n{block}")
+        } else {
+            format!("chartscript 1\nindicator \"example\"\n{block}")
+        }
+    }
+
     #[test]
     fn every_example_lexes() {
         let mut count = 0_usize;
-        for (file, markdown) in DOCS {
-            for (index, block) in blocks(markdown).iter().enumerate() {
-                let script = if block.starts_with("chartscript ") {
-                    block.clone()
-                } else {
-                    format!("chartscript 1\n{block}")
-                };
-                let lexed = lex(&script).expect("examples are small");
-                let errors: Vec<String> = lexed
-                    .errors
-                    .iter()
-                    .map(|error| {
-                        let text = error.span.text(&script);
-                        format!("{text:?}: {}", error.message(&script))
-                    })
-                    .collect();
-                assert_eq!(
-                    errors,
-                    Vec::<String>::new(),
-                    "{file}, block {}",
-                    index.saturating_add(1)
-                );
-                count = count.saturating_add(1);
-            }
+        for (file, number, script) in scripts() {
+            let lexed = lex(&script).expect("examples are small");
+            let errors: Vec<String> = lexed
+                .errors
+                .iter()
+                .map(|error| {
+                    let text = error.span.text(&script);
+                    format!("{text:?}: {}", error.message(&script))
+                })
+                .collect();
+            assert_eq!(errors, Vec::<String>::new(), "{file}, block {number}");
+            count = count.saturating_add(1);
         }
         assert!(count >= 30, "found {count} blocks");
+    }
+
+    // GRAMMAR.md §3 and §4: every example in the docs follows the grammar, and printing its tree
+    // gives it back (ADR 0015).
+    #[test]
+    fn every_example_parses() {
+        for (file, number, script) in scripts() {
+            let tree = parse(&script).expect("examples are small");
+            let errors: Vec<String> = tree
+                .errors()
+                .iter()
+                .map(|error| {
+                    let text = error.span.text(&script);
+                    format!("{text:?}: {}", error.message(&script))
+                })
+                .collect();
+            assert_eq!(errors, Vec::<String>::new(), "{file}, block {number}");
+            assert_eq!(
+                tree.to_string(),
+                script,
+                "{file}, block {number} prints back"
+            );
+        }
     }
 }

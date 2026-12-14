@@ -1,9 +1,11 @@
-//! What the parser reads and writes: the tokens it looks at, the events it writes for the
-//! builder, and its limits (ADR 0015, "Limits").
+//! The parser: [`parse`], the grammar's rules, and what they read and write: the tokens they
+//! look at, the events they write for the builder, and the limits (ADR 0015).
 //!
-//! The grammar's rules (#10, #11) are functions over a [`Parser`]. Each looks ahead with
-//! [`nth`](Parser::nth), takes tokens with [`bump`](Parser::bump), and wraps what it read in a
-//! node with a [`Marker`]:
+//! The rules are functions over a [`Parser`], one module per part of the grammar: `items` for a
+//! script's top level (GRAMMAR.md §3), `statements` for statements and blocks, and `expressions`
+//! (GRAMMAR.md §4). `recovery` holds what they share to report an error and read on
+//! (GRAMMAR.md §7). Each rule looks ahead with [`nth`](Parser::nth), takes tokens with
+//! [`bump`](Parser::bump), and wraps what it read in a node with a [`Marker`]:
 //!
 //! ```text
 //! let marker = p.start()?;
@@ -15,11 +17,17 @@
 //! A chain such as `a + b - c` only shows it is one after its first operand, so the rule reads the
 //! operand, then calls [`CompletedMarker::precede`] to wrap it in the chain's node, and goes on
 //! reading operators and operands into that node. A level of nesting in GRAMMAR.md §7's terms,
-//! such as a bracket or an `if`, is read inside [`nested`](Parser::nested), which counts it.
+//! such as a bracket or an `if`, is read inside [`nested`](Parser::nested), which counts it. A
+//! chain's level holds its first operand too, which the parser read before it knew, so
+//! [`wrap`](Parser::wrap) counts the level for that operand before `nested` counts it for the
+//! rest: it adds a level to everything read of the operand since
+//! [`begin_region`](Parser::begin_region).
 //!
 //! The parser sees only the tokens that aren't trivia. [`finish`](Parser::finish) hands its events
 //! to the [`builder`](crate::tree::builder), which puts the trivia back and keeps the errors
-//! GRAMMAR.md §7 allows: the first in each statement, and 100 in all.
+//! GRAMMAR.md §7 allows: the first in each statement, and 100 in all. So a rule reports every
+//! error it finds, while the statement the error belongs to is open, and the builder decides which
+//! to keep.
 //!
 //! Every look and every node opened without taking a token counts towards [`Progress::LIMIT`],
 //! and every node opened and every error reported counts towards
@@ -28,23 +36,30 @@
 //! still open then were never completed, so the builder leaves them out, and it puts the tokens
 //! not taken in one `Error` node.
 //!
-//! The rules keep two promises about the tree's shape:
+//! The rules keep three promises about the tree's shape:
 //!
-//! - An `input`, `group` or `fn` inside a block is an error. Its tokens go in an `Error` node with
-//!   no declaration node under it, so a level of nesting still costs at most 3 tree levels
-//!   (ADR 0015, "Limits").
+//! - An `input`, `group`, `fn`, `export` or `use` inside a block is an error. Its tokens go in an
+//!   `Error` node with no declaration node under it, so a level of nesting still costs at most 3
+//!   tree levels (ADR 0015, "Limits").
 //! - A line that reads as no statement goes in an `Error` node where the statement would be. There
 //!   it counts as a statement, so it gets the comment before it and one error of its own.
+//! - A part a view finds by order or by the token before it has a node of its own when a missing
+//!   part could make the view pick another: an input's default is in an `InputDefault`, and
+//!   tokens skipped after an error are in an `Error` node.
 
+mod expressions;
+mod items;
 mod limits;
+mod recovery;
+mod statements;
 
 use alloc::vec::Vec;
 
-use limits::Depth;
+use limits::{Depth, Peak};
 pub(crate) use limits::{Progress, Stuck};
 
-use crate::errors::{Nesting, SyntaxError};
-use crate::lexer::Lexed;
+use crate::errors::{Expected, Nesting, SyntaxError, SyntaxErrorKind};
+use crate::lexer::{Lexed, lex};
 use crate::span::{Span, span_or_end, to_u32, to_usize};
 use crate::token::{SyntaxKind, Token};
 use crate::tree::SyntaxTree;
@@ -77,6 +92,48 @@ pub(crate) struct Parser<'a> {
     /// Nodes opened, abandoned ones included, and errors reported, which
     /// [`write_limit`](Self::write_limit) bounds.
     writes: usize,
+    /// The source of the last token taken that isn't empty or a line end, for an error to quote:
+    /// the whole text for the `"` that ends a text.
+    last: Option<Span>,
+    /// Where the text being read started, while the parser reads one.
+    text_start: Option<u32>,
+}
+
+/// Parses `source` into a [`SyntaxTree`] (GRAMMAR.md §3, §4 and §7).
+///
+/// Parsing never fails on a script within [`MAX_SCRIPT_BYTES`](crate::MAX_SCRIPT_BYTES): the
+/// tree holds every byte of the source, and what doesn't fit the grammar is in `Error` nodes with
+/// [`SyntaxError`]s that say what's wrong, at most one per statement and
+/// [`MAX_ERRORS`](crate::MAX_ERRORS) in all. Printing the tree gives the source back.
+///
+/// ```
+/// use chartscript_syntax::ast::{AstNode, Item, Script, Stmt};
+/// use chartscript_syntax::parse;
+///
+/// let tree = parse("chartscript 1\nindicator \"RSI\"\nlet r = rsi(close, 14)\n")
+///     .expect("the script is under 1 MiB");
+/// assert!(tree.errors().is_empty());
+/// let script = Script::cast(tree.root()).expect("the root is a script");
+/// let Some(Item::Stmt(Stmt::Let(decl))) = script.items().next() else {
+///     panic!("a `let`");
+/// };
+/// assert_eq!(decl.name().map(|name| name.text()), Some("r"));
+/// assert_eq!(tree.to_string(), tree.source());
+/// ```
+///
+/// # Errors
+///
+/// A [`SyntaxErrorKind::ScriptTooLarge`](crate::SyntaxErrorKind::ScriptTooLarge) error if
+/// `source` is longer than [`MAX_SCRIPT_BYTES`](crate::MAX_SCRIPT_BYTES), as [`lex`] gives. Such
+/// a script isn't read at all.
+pub fn parse(source: &str) -> Result<SyntaxTree, SyntaxError> {
+    let mut parser = Parser::new(source, lex(source)?);
+    // A parser that got stuck has already recorded why, and the builder puts what it didn't read
+    // in an `Error` node, so the tree is built either way.
+    match items::script(&mut parser) {
+        Ok(()) | Err(Stuck) => {}
+    }
+    Ok(parser.finish())
 }
 
 impl<'a> Parser<'a> {
@@ -102,6 +159,8 @@ impl<'a> Parser<'a> {
             open: Vec::new(),
             completed: 0,
             writes: 0,
+            last: None,
+            text_start: None,
         }
     }
 
@@ -125,8 +184,7 @@ impl<'a> Parser<'a> {
     /// has stopped for another reason.
     pub(crate) fn nth_token(&mut self, n: usize) -> Result<Option<Token>, Stuck> {
         self.look()?;
-        let found = self.significant.get(self.next.saturating_add(n));
-        Ok(found.and_then(|index| self.lexed.tokens.get(to_usize(*index)).copied()))
+        Ok(self.token_at(self.next.saturating_add(n)))
     }
 
     /// The kind of the `n`th token from here, as [`nth_token`](Self::nth_token) finds it.
@@ -147,6 +205,53 @@ impl<'a> Parser<'a> {
         Ok(self.nth(0)? == Some(kind))
     }
 
+    /// Whether the next token is the word `word`, one with a meaning only where the grammar names
+    /// it, such as `from` or `chart` (GRAMMAR.md §2).
+    ///
+    /// # Errors
+    ///
+    /// [`Stuck`], as for [`nth_token`](Self::nth_token).
+    pub(crate) fn at_word(&mut self, word: &str) -> Result<bool, Stuck> {
+        let token = self.nth_token(0)?;
+        Ok(token.is_some_and(|found| found.kind == SyntaxKind::Ident && self.text(found) == word))
+    }
+
+    /// Whether the next token can start a value.
+    ///
+    /// # Errors
+    ///
+    /// [`Stuck`], as for [`nth_token`](Self::nth_token).
+    pub(crate) fn at_value(&mut self) -> Result<bool, Stuck> {
+        Ok(self.nth(0)?.is_some_and(starts_value))
+    }
+
+    /// Takes the next token if it's a `kind`, and says whether it was.
+    ///
+    /// # Errors
+    ///
+    /// [`Stuck`], as for [`nth_token`](Self::nth_token).
+    pub(crate) fn eat(&mut self, kind: SyntaxKind) -> Result<bool, Stuck> {
+        let found = self.at(kind)?;
+        if found {
+            self.bump();
+        }
+        Ok(found)
+    }
+
+    /// Takes the next token if it's a `kind`, and reports that it's missing otherwise. Says
+    /// whether it was there.
+    ///
+    /// # Errors
+    ///
+    /// [`Stuck`], as for [`nth_token`](Self::nth_token).
+    pub(crate) fn expect(&mut self, kind: SyntaxKind) -> Result<bool, Stuck> {
+        if self.eat(kind)? {
+            return Ok(true);
+        }
+        recovery::expected(self, Expected::Token(kind.text().unwrap_or("")))?;
+        Ok(false)
+    }
+
     /// The text of `token`, such as a contextual word like `from` (GRAMMAR.md §2).
     pub(crate) fn text(&self, token: Token) -> &'a str {
         token.span.text(self.source)
@@ -155,12 +260,93 @@ impl<'a> Parser<'a> {
     /// Takes the next token into the innermost open node. Does nothing at the end of the script
     /// or once the parser is stuck.
     pub(crate) fn bump(&mut self) {
-        if self.stuck_at.is_some() || self.next >= self.significant.len() {
+        if self.stuck_at.is_some() {
             return;
         }
+        let Some(token) = self.token_at(self.next) else {
+            return;
+        };
         self.events.push(Event::Token);
         self.next = self.next.saturating_add(1);
         self.progress.took_token();
+        if token.kind == SyntaxKind::TextStart {
+            self.text_start = Some(token.span.start);
+        }
+        if token.kind == SyntaxKind::TextEnd {
+            let start = self.text_start.take().unwrap_or(token.span.start);
+            self.last = Some(Span::new(start, token.span.end));
+        } else if !token.span.is_empty() && token.kind != SyntaxKind::Newline {
+            self.last = Some(token.span);
+        }
+    }
+
+    /// How many tokens the parser has taken, to tell whether a rule took any.
+    pub(crate) const fn position(&self) -> usize {
+        self.next
+    }
+
+    /// The source of the last token taken that isn't empty or a line end, for an error to quote:
+    /// the whole text for the `"` that ends a text. `None` before the first token.
+    pub(crate) const fn last(&self) -> Option<Span> {
+        self.last
+    }
+
+    /// The span from `start` to the end of the last token taken, for an error to quote what the
+    /// parser just read.
+    pub(crate) fn read_since(&self, start: u32) -> Span {
+        let end = self.last.map_or(start, |last| last.end.max(start));
+        Span::new(start, end)
+    }
+
+    /// Reads a name. A keyword where a name goes is reported and read as the name when the token
+    /// after it is in `follow`, what comes after the name, as in `let in = 3`. Otherwise a missing
+    /// name is reported and nothing is read.
+    ///
+    /// # Errors
+    ///
+    /// [`Stuck`], as for [`nth_token`](Self::nth_token).
+    pub(crate) fn name(&mut self, follow: &[SyntaxKind]) -> Result<(), Stuck> {
+        match self.nth(0)? {
+            Some(SyntaxKind::Ident) => self.bump(),
+            Some(keyword)
+                if is_keyword(keyword)
+                    && self.nth(1)?.is_none_or(|next| follow.contains(&next)) =>
+            {
+                recovery::error_here(self, SyntaxErrorKind::KeywordAsName { keyword })?;
+                self.bump();
+            }
+            _ => recovery::expected(self, Expected::Name)?,
+        }
+        Ok(())
+    }
+
+    /// How far the line holding the byte at `offset` is indented: the spaces and tabs it starts
+    /// with, each counted once.
+    pub(crate) fn indentation(&self, offset: u32) -> usize {
+        let before = self.source.get(..to_usize(offset)).unwrap_or("");
+        let line = before
+            .rfind('\n')
+            .and_then(|end| before.get(end.saturating_add(1)..))
+            .unwrap_or(before);
+        line.bytes()
+            .take_while(|byte| matches!(byte, b' ' | b'\t'))
+            .count()
+    }
+
+    /// The span of the next token, or an empty span at the end of the script.
+    ///
+    /// # Errors
+    ///
+    /// [`Stuck`], as for [`nth_token`](Self::nth_token).
+    pub(crate) fn next_span(&mut self) -> Result<Span, Stuck> {
+        let next = self.nth_token(0)?;
+        Ok(span_or_end(next.as_ref(), self.source))
+    }
+
+    /// The `index`th token that isn't trivia.
+    fn token_at(&self, index: usize) -> Option<Token> {
+        let at = self.significant.get(index)?;
+        self.lexed.tokens.get(to_usize(*at)).copied()
     }
 
     /// Opens a node at the next token. Its kind is set when it's completed.
@@ -185,11 +371,13 @@ impl<'a> Parser<'a> {
             .len()
             .saturating_add(self.completed)
             .saturating_add(3);
-        let fits = nodes <= SyntaxTree::node_limit(self.lexed.tokens.len()) && self.write();
+        if nodes > SyntaxTree::node_limit(self.lexed.tokens.len()) || !self.write() {
+            self.stop();
+            return Err(Stuck);
+        }
         // The write limit keeps the events far below `u32::MAX`, so this never fails. If it did,
         // a wrong index would make `complete` set another node's kind, so it stops instead.
-        let index = u32::try_from(self.events.len());
-        let (true, Ok(start)) = (fits, index) else {
+        let Ok(start) = u32::try_from(self.events.len()) else {
             self.stop();
             return Err(Stuck);
         };
@@ -241,6 +429,39 @@ impl<'a> Parser<'a> {
         let read = rule(self);
         self.depth.leave();
         read.map(Some)
+    }
+
+    /// Begins a region of an expression at the next token: an operand that a chain of operators
+    /// may later wrap. It returns the region around it, for [`end_region`](Self::end_region).
+    ///
+    /// # Errors
+    ///
+    /// [`Stuck`], as for [`nth_token`](Self::nth_token).
+    pub(crate) fn begin_region(&mut self) -> Result<Peak, Stuck> {
+        let at = self.next_span()?;
+        Ok(self.depth.begin(at))
+    }
+
+    /// Ends the region [`begin_region`](Self::begin_region) began, inside `outer`.
+    pub(crate) fn end_region(&mut self, outer: Peak) {
+        self.depth.end(outer);
+    }
+
+    /// Counts the level of a chain of operators or a comparison for its first operand, which the
+    /// parser read before it saw the operator: everything since the innermost region began
+    /// (GRAMMAR.md §7, "Limits"). The operands after the operator are read inside
+    /// [`nested`](Self::nested) as usual, which this makes room for.
+    ///
+    /// Returns whether there was room. If there wasn't, the error is reported at the first token
+    /// that goes past the limit, and the caller doesn't read the chain.
+    pub(crate) fn wrap(&mut self, nesting: Nesting) -> bool {
+        match self.depth.wrap(nesting) {
+            Ok(()) => true,
+            Err(error) => {
+                self.error(error);
+                false
+            }
+        }
     }
 
     /// Builds the tree from the events written.
@@ -300,6 +521,33 @@ impl<'a> Parser<'a> {
     }
 }
 
+/// Whether `kind` is one of GRAMMAR.md §2's reserved words.
+fn is_keyword(kind: SyntaxKind) -> bool {
+    kind.text()
+        .is_some_and(|text| crate::token::keyword(text) == Some(kind))
+}
+
+/// Whether a token of `kind` can start a value: an expression (GRAMMAR.md §4).
+const fn starts_value(kind: SyntaxKind) -> bool {
+    matches!(
+        kind,
+        SyntaxKind::Number
+            | SyntaxKind::Percent
+            | SyntaxKind::Risk
+            | SyntaxKind::Timeframe
+            | SyntaxKind::Color
+            | SyntaxKind::TrueKw
+            | SyntaxKind::FalseKw
+            | SyntaxKind::NaKw
+            | SyntaxKind::TextStart
+            | SyntaxKind::Ident
+            | SyntaxKind::OpenParen
+            | SyntaxKind::Minus
+            | SyntaxKind::NotKw
+            | SyntaxKind::IfKw
+    )
+}
+
 /// A node the parser has opened and not yet completed. Dropping it, as `?` does when the parser
 /// is stuck, leaves the node out of the tree. Dropping it otherwise is a bug in the rules, which
 /// stops the parser when its parent is completed.
@@ -330,6 +578,22 @@ impl Marker {
             kind,
             parent: p.open.last().copied(),
         }
+    }
+
+    /// Completes the node as a `kind` if the rule took a token since `from`, its
+    /// [`position`](Parser::position) when the node was opened, and abandons it otherwise, so the
+    /// tree has no empty node for a part that's missing.
+    pub(crate) fn complete_if_any(
+        self,
+        p: &mut Parser<'_>,
+        from: usize,
+        kind: SyntaxKind,
+    ) -> Option<CompletedMarker> {
+        if p.position() == from {
+            self.abandon(p);
+            return None;
+        }
+        Some(self.complete(p, kind))
     }
 
     /// Leaves the node out of the tree: what it read goes to its parent. The node must be the
@@ -422,6 +686,36 @@ mod tests {
         let name = p.nth_token(0).unwrap().unwrap();
         assert_eq!(p.text(name), "x", "the name's text");
         assert_eq!(name.span, Span::new(5, 6), "its span");
+    }
+
+    // GRAMMAR.md §7, "Messages": an error quotes the last token taken, a whole text for its
+    // closing `"`, but never a line end or a closing bracket the lexer added, which have nothing
+    // to show.
+    #[test]
+    fn the_last_token_is_one_to_quote() {
+        let source = "f(\"RSI\"\nlet x";
+        let mut p = parser(source);
+        assert_eq!(p.last(), None, "nothing taken yet");
+        let mut quoted = Vec::new();
+        while p.nth(0).unwrap().is_some() {
+            p.bump();
+            quoted.push(p.last().map(|span| span.text(source)));
+        }
+        assert_eq!(
+            quoted,
+            [
+                Some("f"),
+                Some("("),
+                Some("\""),
+                Some("RSI"),
+                Some("\"RSI\""),
+                Some("\"RSI\""),
+                Some("\"RSI\""),
+                Some("let"),
+                Some("x"),
+            ],
+            "the `)` the lexer added and the line end leave the text quoted"
+        );
     }
 
     // ADR 0015: taking a token at the end of the script does nothing.

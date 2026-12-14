@@ -398,3 +398,121 @@ impl Random {
         (0..length).map(|_| self.pick(FRAGMENTS)).collect()
     }
 }
+
+/// The source the parser tests read `code` in: after the version line and an indicator's header.
+pub(crate) fn in_indicator(code: &str) -> String {
+    alloc::format!("chartscript 1\nindicator \"t\"\n{code}")
+}
+
+/// `node` and what's under it in the form [`tree`] reads, trivia left out: `(Kind token …)`, with
+/// `;` for a `Newline` and `<)>` for an empty `)` the lexer added.
+pub(crate) fn shape_of(node: crate::tree::SyntaxNode<'_>) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for element in node.elements() {
+        match element {
+            crate::tree::Element::Node(child) => parts.push(shape_of(child)),
+            crate::tree::Element::Token(token) if !token.kind().is_trivia() => {
+                parts.push(token_shape(token));
+            }
+            crate::tree::Element::Token(_) => {}
+        }
+    }
+    let kind = alloc::format!("{:?}", node.kind());
+    if parts.is_empty() {
+        alloc::format!("({kind})")
+    } else {
+        alloc::format!("({kind} {})", parts.join(" "))
+    }
+}
+
+/// A token as [`shape_of`] shows it.
+fn token_shape(token: crate::tree::SyntaxToken<'_>) -> String {
+    if token.kind() == SyntaxKind::Newline {
+        return ";".to_owned();
+    }
+    let text = token.text();
+    if text.is_empty() {
+        let missing = token.kind().text().unwrap_or("\"");
+        return alloc::format!("<{missing}>");
+    }
+    text.to_owned()
+}
+
+/// How many of the root's elements [`in_indicator`] puts before the code: the version line, the
+/// header and the line end after it.
+const HEADER_ELEMENTS: usize = 3;
+
+/// The shapes of what the parser reads in `code` after the version line and the header, as
+/// [`shape_of`] shows them, separated by spaces.
+pub(crate) fn parsed(code: &str) -> String {
+    let shapes = top_level_shapes(&in_indicator(code));
+    shapes.get(HEADER_ELEMENTS..).unwrap_or_default().join(" ")
+}
+
+/// The errors the parser reports in `code` after the version line and the header, as the text
+/// each points at and its message.
+pub(crate) fn parse_errors(code: &str) -> Vec<(String, String)> {
+    script_errors(&in_indicator(code))
+}
+
+/// A case for [`check_parses`]: code, the shape [`parsed`] shows, and the errors
+/// [`parse_errors`] gives.
+pub(crate) type Case<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)]);
+
+/// Checks that each case's code, after the version line and an indicator's header, parses to its
+/// shape with its errors, given as the text each points at and its full message.
+pub(crate) fn check_parses(cases: &[Case<'_>]) {
+    for (code, shape, errors) in cases {
+        assert_eq!(parsed(code), *shape, "the tree of {code:?}");
+        assert_eq!(parse_errors(code), owned(errors), "the errors of {code:?}");
+    }
+}
+
+/// The shapes of a whole script's top-level nodes and tokens, as [`shape_of`] shows them.
+pub(crate) fn parsed_script(source: &str) -> String {
+    top_level_shapes(source).join(" ")
+}
+
+/// The shapes of the nodes and tokens at the top level of `source`'s tree, as [`shape_of`] shows
+/// them, trivia left out. Checks the tree first.
+fn top_level_shapes(source: &str) -> Vec<String> {
+    let tree = crate::parse(source).expect("test scripts are small");
+    check_tree(&tree);
+    tree.root()
+        .elements()
+        .filter_map(|element| match element {
+            crate::tree::Element::Node(child) => Some(shape_of(child)),
+            crate::tree::Element::Token(token) if !token.kind().is_trivia() => {
+                Some(token_shape(token))
+            }
+            crate::tree::Element::Token(_) => None,
+        })
+        .collect()
+}
+
+/// The errors of a whole script, as the text each points at and its message. Checks the tree
+/// first.
+pub(crate) fn script_errors(source: &str) -> Vec<(String, String)> {
+    let tree = crate::parse(source).expect("test scripts are small");
+    check_tree(&tree);
+    tree.errors()
+        .iter()
+        .map(|error| {
+            let text = error.span.text(source).to_owned();
+            (text, error.message(source).to_string())
+        })
+        .collect()
+}
+
+/// Checks that each case's whole script parses to its shape with its errors, as
+/// [`check_parses`] does for code after a header.
+pub(crate) fn check_scripts(cases: &[Case<'_>]) {
+    for (source, shape, errors) in cases {
+        assert_eq!(parsed_script(source), *shape, "the tree of {source:?}");
+        assert_eq!(
+            script_errors(source),
+            owned(errors),
+            "the errors of {source:?}"
+        );
+    }
+}
