@@ -22,4 +22,8 @@ exclude_re = [
   # index, and a chain of reads stops at the first value with no history. So `<` and `<=` keep
   # the same errors.
   'replace < with <= in Walker<.a>::error',
+  # The history pass skips statements with a syntax error and `Error` nodes. Walking into them
+  # finds nothing, because the earlier passes give nothing in them a name or a type, so skipping
+  # one or both only saves the work.
+  'replace \|\| with && in Walker<.a>::enter',
 ]
