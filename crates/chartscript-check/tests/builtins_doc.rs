@@ -5,7 +5,9 @@
 // helpers may use `unwrap`, `panic!` and indexing, as clippy.toml allows in tests.
 #[cfg(test)]
 mod tests {
-    use chartscript_check::builtins::{BUILTINS, BuiltinKind, DocFile, builtin};
+    use chartscript_check::builtins::{
+        BUILTINS, BuiltinKind, DocFile, Returns, STRATEGY_OPTIONS, ValueType, builtin,
+    };
     use chartscript_syntax::LanguageVersion;
 
     const BUILTINS_MD: &str = include_str!("../../../docs/BUILTINS.md");
@@ -150,6 +152,130 @@ mod tests {
             assert!(
                 builtin(name, LanguageVersion::V1).is_some(),
                 "`{name}` is built in"
+            );
+        }
+    }
+
+    /// The rows of BUILTINS.md's tables, as their first column and the whole row.
+    fn rows() -> Vec<(String, String)> {
+        BUILTINS_MD
+            .lines()
+            .filter_map(|line| {
+                let row = line.strip_prefix('|')?;
+                let first = row.split('|').next()?;
+                Some((first.to_owned(), line.to_owned()))
+            })
+            .collect()
+    }
+
+    // BUILTINS.md: each function's and list method's signature is the one the docs write, and
+    // the docs' row names the fields of each record it gives.
+    #[test]
+    fn signatures_match_builtins_md() {
+        let rows = rows();
+        let mut checked = 0_usize;
+        for entry in BUILTINS
+            .iter()
+            .filter(|entry| entry.doc.file == DocFile::Builtins)
+        {
+            let (Some(signature), BuiltinKind::Function | BuiltinKind::Method) =
+                (entry.signature, entry.kind)
+            else {
+                continue;
+            };
+            let prefix = if entry.kind == BuiltinKind::Method {
+                "xs."
+            } else {
+                ""
+            };
+            let written = format!("{prefix}{}{}", entry.name, signature.params_text());
+            let found = rows
+                .iter()
+                .find(|(first, _)| code_spans(first).contains(&written.as_str()))
+                .map(|(_, row)| row);
+            let Some(row) = found else {
+                panic!("BUILTINS.md writes `{written}`");
+            };
+            // `intrabars` gives "records with the same fields" as `bars`.
+            let fields = match signature.returns {
+                Returns::Record(fields) => fields,
+                Returns::ListOf(fields) => {
+                    let bars = builtin("bars", LanguageVersion::V1).unwrap().signature;
+                    assert_eq!(
+                        bars.unwrap().returns,
+                        Returns::Record(fields),
+                        "{written} gives records like `bars`"
+                    );
+                    &[]
+                }
+                Returns::Nothing
+                | Returns::Value(_)
+                | Returns::SameAs(_)
+                | Returns::NewList
+                | Returns::NewRecord
+                | Returns::Item
+                | _ => &[],
+            };
+            for (field, _) in fields {
+                assert!(
+                    row.contains(&format!("`{field}`")),
+                    "{written} gives `{field}`"
+                );
+            }
+            checked += 1;
+        }
+        assert!(checked > 70, "{checked} signatures");
+    }
+
+    // BUILTINS.md §4 and §15: each value has the type its row gives.
+    #[test]
+    fn values_match_builtins_md() {
+        let rows = rows();
+        for entry in BUILTINS
+            .iter()
+            .filter(|entry| entry.kind == BuiltinKind::Value)
+        {
+            let row = rows
+                .iter()
+                .find(|(first, _)| code_spans(first).contains(&entry.name))
+                .map(|(_, row)| row.clone())
+                .unwrap();
+            let written = row.split('|').nth(2).unwrap().trim().to_owned();
+            let ty = match entry.signature.unwrap().returns {
+                Returns::Value(ValueType::Number) => "number",
+                Returns::Value(ValueType::Bool) => "bool",
+                Returns::Record(fields) => {
+                    for (field, _) in fields {
+                        assert!(
+                            row.contains(&format!("`{field}`")),
+                            "`{}.{field}`",
+                            entry.name
+                        );
+                    }
+                    "record"
+                }
+                Returns::Nothing
+                | Returns::Value(_)
+                | Returns::ListOf(_)
+                | Returns::SameAs(_)
+                | Returns::NewList
+                | Returns::NewRecord
+                | Returns::Item
+                | _ => panic!("a new kind of value"),
+            };
+            assert_eq!(written, ty, "the type of `{}`", entry.name);
+        }
+    }
+
+    // LANGUAGE.md §2 and §11: a strategy's header takes the options they name.
+    #[test]
+    fn strategy_options_match_language_md() {
+        for param in STRATEGY_OPTIONS.params {
+            assert!(
+                LANGUAGE_MD.contains(&format!("`{}:`", param.name))
+                    || LANGUAGE_MD.contains(&format!("`{}: n`", param.name)),
+                "LANGUAGE.md names `{}:`",
+                param.name
             );
         }
     }

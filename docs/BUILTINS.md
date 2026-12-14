@@ -333,7 +333,7 @@ A list keeps its items between bars only when it's declared with `state`.
 
 | Signature | Does |
 |---|---|
-| `list(capacity: n)` | A new empty list with room for `n` items, at most 10,000 |
+| `list(capacity:)` | A new empty list with room for `capacity` items, at most 10,000 |
 | `xs.push(item)` | Adds `item` as the newest. When the list is full, the oldest drops out |
 | `xs.at(i)` | The item `i` places back from the newest, starting at 0 |
 | `xs.set(i, item)` | Replaces the item `i` places back with `item` |
