@@ -5,7 +5,7 @@
 //! valid scripts built from the grammar's productions, and those scripts broken by a token added,
 //! dropped or swapped. For every one the checker never panics, keeps at most 100 errors in source
 //! order, resolves every name outside a skipped statement, gives records their fields in order,
-//! and gives the same result twice.
+//! records each read of history at its `[…]`, and gives the same result twice.
 
 // Clippy's `tests_outside_test_module` wants tests in a `#[cfg(test)]` module, and inside it the
 // helpers may use `unwrap`, `panic!` and indexing, as clippy.toml allows in tests.
@@ -14,7 +14,8 @@ mod tests {
     use core::fmt::Write as _;
 
     use chartscript_check::{
-        CheckErrorKind, Names, Resolution, TypeKind, check_types, resolve_names,
+        CheckErrorKind, Names, Resolution, TypeKind, Types, check_history, check_types,
+        resolve_names,
     };
     use chartscript_syntax::{MAX_ERRORS, SyntaxKind, SyntaxNode, SyntaxTree, parse};
 
@@ -293,8 +294,10 @@ mod tests {
         }
 
         fn operand(&mut self) -> String {
-            let base = match self.random.below(8) {
+            let base = match self.random.below(10) {
                 0 => String::from("14"),
+                7 => String::from("-1.5"),
+                8 => String::from("na"),
                 1 => String::from("25%"),
                 2 => String::from("3R"),
                 3 => String::from("4h"),
@@ -386,8 +389,50 @@ mod tests {
         unresolved
     }
 
+    /// Checks the history of `source`: at most 100 errors, in source order, each within the
+    /// source and with a message, each read at a `[…]` in source order, and the same twice.
+    fn check_history_of(source: &str, tree: &SyntaxTree, names: &Names, types: &Types) {
+        let history = check_history(tree, names, types);
+        assert!(
+            history.errors().len() <= MAX_ERRORS,
+            "at most 100 in {source:?}"
+        );
+        assert!(
+            history.more_errors() == 0 || history.errors().len() == MAX_ERRORS,
+            "left out only past 100 in {source:?}"
+        );
+        assert!(
+            history.errors().is_sorted_by_key(|error| error.span.start),
+            "in source order in {source:?}"
+        );
+        for error in history.errors() {
+            assert!(
+                usize::try_from(error.span.end).unwrap() <= source.len(),
+                "within {source:?}"
+            );
+            assert!(!error.message(source).to_string().is_empty(), "a message");
+        }
+        for read in history.reads() {
+            let suffix = tree.node(read.index).unwrap();
+            assert_eq!(
+                suffix.kind(),
+                SyntaxKind::IndexSuffix,
+                "at a `[…]` in {source:?}"
+            );
+        }
+        assert!(
+            history.reads().is_sorted_by_key(|read| read.index),
+            "reads in source order in {source:?}"
+        );
+        assert_eq!(
+            check_history(tree, names, types),
+            history,
+            "the same twice for {source:?}"
+        );
+    }
+
     /// Checks the types of `source`: at most 100 errors, in source order, each within the source
-    /// and with a message, and the same types twice.
+    /// and with a message, and the same types twice. Then its history.
     fn check_types_of(source: &str, tree: &SyntaxTree, names: &Names) {
         let types = check_types(tree, names);
         assert!(
@@ -423,6 +468,7 @@ mod tests {
                 );
             }
         }
+        check_history_of(source, tree, names, &types);
     }
 
     /// Checks every property of the names of `source`, and returns them.

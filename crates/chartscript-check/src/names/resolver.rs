@@ -482,6 +482,9 @@ impl<'a> Resolver<'a> {
             }
             scope = self.scopes.get(id).and_then(|open| open.parent);
         }
+        if name.name == "nz" {
+            return CheckErrorKind::NoNz;
+        }
         CheckErrorKind::UnknownName {
             suggestion: self.suggest(name),
         }

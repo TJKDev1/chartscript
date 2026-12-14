@@ -6,6 +6,7 @@ use core::fmt;
 
 use chartscript_syntax::{LineColumn, Span};
 
+use super::history::quoted;
 use super::type_names::{Articled, Names, Plural, Shown, TypeName, value_name};
 use crate::builtins::{BUILTINS, Builtin, BuiltinKind, TYPE_KEYWORDS, ValueType};
 
@@ -142,6 +143,11 @@ pub enum TypeError {
     NotCallable {
         /// What the value is.
         found: TypeName,
+    },
+    /// Pine's `na(x)`, which ChartScript writes as `x is na` (LANGUAGE.md §5).
+    NaCalled {
+        /// The value the call tests, when it passes one.
+        tested: Option<Span>,
     },
     /// A function used as a value instead of called.
     FunctionAsValue {
@@ -350,6 +356,8 @@ pub enum Keyword {
     If,
     /// `when`.
     When,
+    /// `for`.
+    For,
 }
 
 /// An operator, for an error about its operands.
@@ -545,6 +553,11 @@ impl TypeError {
                  such as `plot`",
             ),
             Self::NotCallable { found } => write!(f, "this is {found}, so it can't be called"),
+            Self::NaCalled { tested } => write!(
+                f,
+                "`na` isn't a function; to test for it, write `{} is na`",
+                tested.map_or("x", |span| quoted(span.text(source)))
+            ),
             Self::FunctionAsValue { arguments } => {
                 let args = match arguments {
                     Arity::None => "",
@@ -992,16 +1005,17 @@ fn write_empty_value(f: &mut fmt::Formatter<'_>, value: ValueType) -> fmt::Resul
 }
 
 impl Keyword {
-    const fn text(self) -> &'static str {
+    pub(super) const fn text(self) -> &'static str {
         match self {
             Self::If => "if",
             Self::When => "when",
+            Self::For => "for",
         }
     }
 }
 
 impl Operator {
-    const fn text(self) -> &'static str {
+    pub(super) const fn text(self) -> &'static str {
         match self {
             Self::And => "and",
             Self::Or => "or",

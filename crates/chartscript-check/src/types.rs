@@ -57,7 +57,8 @@ pub struct Types {
 }
 
 impl Types {
-    /// The type of the expression `node`, or `None` if the walk skipped it.
+    /// The type of the expression `node`, or `None` if the walk skipped it. For a `[…]` suffix, it's
+    /// the type of the value the suffix reads the history of, which is the type of the read too.
     #[must_use]
     pub fn of_expression(&self, node: NodeId) -> Option<Type> {
         let found = self.expressions.binary_search_by_key(&node, |(id, _)| *id);

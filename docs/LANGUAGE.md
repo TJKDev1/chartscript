@@ -213,7 +213,13 @@ further back than the script keeps gives the empty value too. The script keeps 5
 compiler can't bound the index ([ADR 0006](adr/0006-state-and-loops-in-functions.md)). A `state`'s
 history before the first bar is its initial value. Dashes, kinds, timeframes and the other types
 that only come from literals and inputs have no history
-([ADR 0005](adr/0005-values-of-every-type.md)).
+([ADR 0005](adr/0005-values-of-every-type.md)). A record has history field by field, so one with a
+field of those types is read a field at a time, as in `p[1].price`. A name declared inside an `if`,
+`when` or `for` block has no history, because it has no value on bars where the block doesn't run,
+and neither has a loop's variable.
+
+An index written as a number, with or without `-` and brackets, is checked when the script
+compiles: `x[-1]`, `x[1.5]` and `x[na]` are errors.
 
 **`na`** is a missing `number` or `color`:
 
@@ -224,6 +230,9 @@ that only come from literals and inputs have no history
 - A colour of `na` draws nothing, or lets the layer below show through (§8).
 - A window function whose window holds an `na` gives `na`: `sma(x, 5)` is `na` until five values exist.
 - `plot` draws nothing for `na`.
+- A comparison with `na` written out, as in `x == na` or `x < na`, is an error: it's always
+  `false`, or always `true` for `!=`, so it never tests for `na`. Write `x is na`. Pine's `na(x)`
+  and `nz(x)` are written `x is na` and `x ?? 0`.
 
 **Lists** hold up to a fixed number of items, so memory and the cost of rollback have a ceiling:
 
@@ -249,6 +258,28 @@ let last = pivots.at(0)                 // the newest item, or na when empty
 - A list can't be read with history: `pivots[1]` is an error. Keep a value in `state` instead.
 - A list may hold records, such as `record(price: high[5], bar: bar_index - 5)` for each pivot.
 - There are no maps.
+
+The errors for history and `na`:
+
+| Script | Message |
+|---|---|
+| `close[-1]` | `[…]` counts bars back from 0, so `-1` would be a bar that hasn't happened yet; write `1` for the bar before |
+| `close[1.5]` | `[…]` counts whole bars back, and `1.5` isn't a whole number; write one, such as `1` |
+| `close[na]` | `[na]` counts no bars, so it always gives the empty value; write a whole number of bars back, such as `1` |
+| `pivots[1]`, for a list `pivots` | a list has no history, so `[…]` can't read it; read an item with `pivots.at(1)`, or keep a value in a `state` to read it on later bars |
+| `tf[1]`, for `input tf = 1h` | a timeframe has no history, because it's a setting, not data from the bars; remove `[1]` |
+| `p[1]`, for `let p = record(price: high, style: dashed)` | this record's `style` is a dash, which has no history, because it's a setting, not data from the bars; read the history of a field that has it, as in `p[1].price` |
+| `y[1]`, for a `let y` inside an `if` block | `y` is declared inside `if`, so it has no value on bars where the block doesn't run, and no history; declare it above the `if` with `let`, and assign it in the block |
+| `i[1]`, for `for i in 0..3` | `i` is a loop variable, which has no history; read the history of what it counts, as in `close[i]` |
+| `close == na` | `==` with `na` is always false, because `na` equals nothing, not even `na`; write `close is na` |
+| `close != na` | `!=` with `na` is always true, because `na` equals nothing, not even `na`; write `close is not na` |
+| `close < na` | `<` with `na` is always false; to test for `na`, write `close is na` |
+| `na(close)` | `na` isn't a function; to test for it, write `close is na` |
+| `nz(close)` | `nz` isn't built in; to replace `na` with 0, write `x ?? 0` |
+
+A `when` block gets `when` in place of `if`, and a `for` block `for`. A record with no other field
+that has history gets "remove `[1]`" as its fix, as a timeframe does. A fix quotes at most 40
+bytes of the script, on one line, and writes `x` for anything longer.
 
 ## 6. Declarations
 
@@ -290,6 +321,10 @@ peak = max(peak[1] ?? high, high)
 - Both are assigned with `=`, or with `+=`, `-=`, `*=` and `/=`: `total += x` is `total = total + x`.
   On a `state` before its first assignment that read is an error too, so write
   `streak = streak[1] + 1` ([ADR 0010](adr/0010-naming-from-the-corpus.md)).
+- Before a `state`'s first assignment, `peak[0]` is this bar's value, so it's an error as a bare
+  `peak` is. A field's history, `peak.price[1]`, is `peak[1].price`, so it's fine. A `state` that
+  nothing assigns keeps its initial value on every bar, so reading it bare is fine:
+  `state first = time` is the first bar's time.
 - A name can't be declared twice in one scope, and inner scopes can't hide outer names.
 
 **Scopes.** The script is a scope, each function's parameters and body are one, and so is each
@@ -318,6 +353,8 @@ The errors for names:
 | `return x` outside a function | `return` only goes in a function's body |
 | `r` in a function, for the script's `let r` | `r` is the script's `let`, which a function can't read; pass it in as a parameter |
 | `peak = high` in a function, for the script's `state peak` | `peak` is the script's `state`, which a function can't change; return the new value and assign it outside the function |
+| `let a = peak`, above `peak = high` on line 5, for `state peak` | `peak` is a `state`, and this reads it before line 5 assigns it; write `peak[1]` for last bar's value |
+| `streak += 1` as the first assignment of `state streak` | `streak` is a `state`, and `+=` reads it before it's first assigned; write `streak = streak[1] + 1` |
 | `length = 3`, for `input length` | `length` is an input, so it can't be assigned; declare a `let` for the new value |
 | `close = 3` | `close` is built in, so it can't be assigned; declare a `let` for the new value |
 | `strategy "s", capital: cap` | `cap` isn't built in, and the header's options take constants only; write the value itself, as in `capital: 10_000` |

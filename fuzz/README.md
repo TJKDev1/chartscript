@@ -6,7 +6,7 @@ The targets ADR 0011 asks for, run by `cargo fuzz`. This crate is outside the wo
 | Target | What it checks, on any input |
 |--------|------------------------------|
 | `parse` | The parser never panics or reports a bug in itself, and parsing is deterministic. The tree prints back to exactly the source, every node's text is its tokens' texts joined, and a node's children and own tokens follow each other inside it with no gap or overlap. |
-| `check` | `chartscript-check` never panics on any tree the parser gives. It keeps at most 100 errors and leaves some out only once it has 100. They are in source order, each points at text in the source and has a message, and a second run gives the same result. It runs name resolution and then type checking. |
+| `check` | `chartscript-check` never panics on any tree the parser gives. It keeps at most 100 errors and leaves some out only once it has 100. They are in source order, each points at text in the source and has a message, and a second run gives the same result. It runs name resolution, type checking, and then the checks of history and `na`. |
 
 The VM gets its target in the PR that first runs a script (#20): it will compile the checked tree
 and run it over a few generated bars, with a fuel limit.

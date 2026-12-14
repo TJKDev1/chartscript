@@ -7,7 +7,9 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
 
-use chartscript_syntax::ast::{Arg, AstNode, CallSuffix, Expr, FieldSuffix, PostfixExpr, Suffix};
+use chartscript_syntax::ast::{
+    Arg, AstNode, CallSuffix, Expr, FieldSuffix, IndexSuffix, PostfixExpr, Suffix,
+};
 use chartscript_syntax::{Span, SyntaxKind, SyntaxToken};
 
 use super::checker::{Checker, Expect, Place, Typed, span_of};
@@ -194,14 +196,22 @@ impl<'a> Checker<'a> {
             other => Operand::Value(self.expr(other, Expect::default())),
         };
         let start = span_of(base).start;
+        // The value the next suffix applies to ends here.
+        let mut operand_end = span_of(base).end;
         let suffixes: Vec<Suffix<'a>> = postfix.suffixes().collect();
         let mut callee = None;
         for (at, suffix) in suffixes.iter().enumerate() {
             let next_is_call = matches!(suffixes.get(at.saturating_add(1)), Some(Suffix::Call(_)));
             let span = Span::new(start, suffix.syntax().span().end);
+            let operand_span = Span::new(start, operand_end);
+            operand_end = span.end;
             operand = match *suffix {
-                Suffix::Field(field) => self.field(operand, field, next_is_call),
-                Suffix::Index(history) => self.index(operand, history.index(), span),
+                Suffix::Field(field) => self.field(operand, field, next_is_call, operand_span),
+                Suffix::Index(history) => self.index(operand, history, operand_span),
+                Suffix::Call(call) if at == 0 && is_bare_na(base) => {
+                    self.na_called(call, span);
+                    Operand::unknown()
+                }
                 Suffix::Call(call) => {
                     let before = at.checked_sub(1).and_then(|index| suffixes.get(index));
                     callee = callee_name(operand, base, before);
@@ -221,15 +231,22 @@ impl<'a> Checker<'a> {
         typed
     }
 
-    /// `.name` after `operand`: a record's field, a list's method, or a library's function.
-    fn field(&mut self, operand: Operand, field: FieldSuffix<'a>, next_is_call: bool) -> Operand {
+    /// `.name` after `operand`, which spans `before`: a record's field, a list's method, or a
+    /// library's function.
+    fn field(
+        &mut self,
+        operand: Operand,
+        field: FieldSuffix<'a>,
+        next_is_call: bool,
+        before: Span,
+    ) -> Operand {
         let Some(name) = field.name() else {
             return Operand::unknown();
         };
         if let Operand::Library | Operand::LibraryFunction = operand {
             return Operand::LibraryFunction;
         }
-        let value = self.value_of(operand, field.syntax().span());
+        let value = self.value_of(operand, before);
         let ty = value.ty;
         let list_method =
             builtin(name.text(), self.version).filter(|found| found.kind == BuiltinKind::Method);
@@ -293,15 +310,29 @@ impl<'a> Checker<'a> {
         Operand::unknown()
     }
 
-    /// `operand[index]`: history, of the same type (LANGUAGE.md §5).
-    fn index(&mut self, operand: Operand, index: Option<Expr<'a>>, span: Span) -> Operand {
-        let value = self.value_of(operand, span);
+    /// `operand[index]`, where `operand` spans `before`: history, of the same type
+    /// (LANGUAGE.md §5). The `[…]` suffix gets the type too, which the history pass reads.
+    fn index(&mut self, operand: Operand, history: IndexSuffix<'a>, before: Span) -> Operand {
+        let value = self.value_of(operand, before);
+        self.note_expression_type(history.syntax().id(), value.ty);
+        let index = history.index();
         let typed = self.expr(index, Expect::default());
         if !self.accepts(typed.ty, ValueType::Number) {
             let found = self.table.describe(typed.ty);
             self.type_error(span_of(index), TypeError::IndexNotNumber { found });
         }
         Operand::Value(Typed::of(value.ty))
+    }
+
+    /// Pine's `na(x)`, which ChartScript writes `x is na`. Its arguments are checked as values.
+    fn na_called(&mut self, call: CallSuffix<'a>, span: Span) {
+        let args: Vec<Arg<'a>> = call.args().collect();
+        let tested = match args.as_slice() {
+            [only] if only.name().is_none() => only.value().map(|value| value.syntax().span()),
+            _ => None,
+        };
+        self.unchecked_arguments(&args);
+        self.type_error(span, TypeError::NaCalled { tested });
     }
 
     /// A call of `operand` with the arguments of `call`, which spans `span` with its callee.

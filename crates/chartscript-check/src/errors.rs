@@ -1,6 +1,8 @@
-//! The checker's errors and their messages: those for names (LANGUAGE.md §6), and for types and
-//! calls ([`TypeError`]), and how an error names a type ([`TypeName`]).
+//! The checker's errors and their messages: those for names (LANGUAGE.md §6), for types and calls
+//! ([`TypeError`]), and for history and `na` ([`HistoryError`]), and how an error names a type
+//! ([`TypeName`]).
 
+mod history;
 mod type_names;
 mod types;
 
@@ -12,6 +14,7 @@ use chartscript_syntax::{LineColumn, Span};
 use crate::builtins::{Builtin, BuiltinKind};
 use crate::names::DeclarationKind;
 
+pub use history::HistoryError;
 pub use type_names::TypeName;
 pub use types::{Arity, InputPart, Keyword, Operator, TypeError, WrittenAs};
 
@@ -95,8 +98,12 @@ pub enum CheckErrorKind {
     /// A name in the header that isn't built in. The header comes before every declaration, and
     /// its options take constants only (LANGUAGE.md §6).
     NameInHeader,
+    /// Pine's `nz`, which ChartScript writes as `x ?? 0` (LANGUAGE.md §5).
+    NoNz,
     /// An error in the types of a script or in a call's arguments (LANGUAGE.md §5 to §7).
     Type(TypeError),
+    /// An error in a read of history, of a `state` or of `na` (LANGUAGE.md §5 and §6).
+    History(HistoryError),
 }
 
 /// How the script declared a value outside its functions.
@@ -118,6 +125,9 @@ pub enum NameKind {
     /// A built-in.
     Builtin(BuiltinKind),
 }
+
+/// The message for Pine's `nz`.
+const NO_NZ: &str = "`nz` isn't built in; to replace `na` with 0, write `x ?? 0`";
 
 /// An error's message, with the source it quotes.
 struct Message<'a> {
@@ -182,7 +192,9 @@ impl fmt::Display for Message<'_> {
                 "`{name}` isn't built in, and the header's options take constants only; write \
                  the value itself, as in `capital: 10_000`"
             ),
+            CheckErrorKind::NoNz => f.write_str(NO_NZ),
             CheckErrorKind::Type(error) => error.write(f, name, self.source),
+            CheckErrorKind::History(error) => error.write(f, name, self.source),
         }
     }
 }

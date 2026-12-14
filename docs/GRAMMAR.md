@@ -313,7 +313,9 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
   inside a `for` over that same list, at any depth. A constant place in `at`, `set` or `remove`
   must be a whole number, 0 or more ([ADR 0017](adr/0017-removing-and-replacing-list-items.md)).
 - A bare read of a `state` that comes before the first statement assigning it, in source order, is an
-  error that suggests `x[1]` ([ADR 0003](adr/0003-state-reads-before-assignment.md)).
+  error that suggests `x[1]` ([ADR 0003](adr/0003-state-reads-before-assignment.md)). A read inside
+  that statement comes before it too, and so does `x[0]`, and a first assignment can't be `+=`,
+  `-=`, `*=` or `/=`. A `state` that no statement assigns may be read bare.
 - A function reads its parameters, inputs and built-ins only, and can't call itself, directly or
   through other functions.
 
@@ -324,12 +326,15 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
 - In a script that starts `in pane`, every `label` passes `at:`.
 
 **History and data (§3, §5, §10)**
-- In `x[n]`, an `n` that's a constant must be a whole number, 0 or more: `x[-1]` and `x[1.5]` are
-  errors. A computed `n` is rounded down when the script runs, and one that is `na` or below 0
-  gives the type's empty value.
-- `x[n]` isn't allowed on a list, on a name declared inside an `if`, `when` or `for` block, or on a
-  type with no history: `dash`, `kind`, `shape`, `place`, `timeframe`, `fraction`, `risk`, `symbol`
-  ([ADR 0005](adr/0005-values-of-every-type.md)).
+- In `x[n]`, an `n` that's a constant must be a whole number, 0 or more: `x[-1]`, `x[1.5]` and
+  `x[na]` are errors. A computed `n` is rounded down when the script runs, and one that is `na` or
+  below 0 gives the type's empty value.
+- `x[n]` isn't allowed on a list, on a name declared inside an `if`, `when` or `for` block, on a
+  loop's variable, or on a type with no history: `dash`, `kind`, `shape`, `place`, `timeframe`,
+  `fraction`, `risk`, `symbol` ([ADR 0005](adr/0005-values-of-every-type.md)). A record with a field
+  of one of those types is read with history a field at a time, as in `p[1].price`.
+- `==`, `!=`, `<`, `<=`, `>` and `>=` don't take a bare `na`, in brackets or not, beside a number or
+  a colour: `x == na` is never true. `is na` tests for it.
 - On the first bar, `x[n]` on a `state` is its initial value, for any `n`.
 - Lengths, `capacity`, `occurrence` and `offset:` are constants: literals, inputs, or arithmetic on
   them. Each length is a whole number in its range, from 1 to 10,000 for most, and an input passed

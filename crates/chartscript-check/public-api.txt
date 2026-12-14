@@ -329,7 +329,9 @@ pub chartscript_check::CheckErrorKind::HidesBuiltin
 pub chartscript_check::CheckErrorKind::HidesBuiltin::builtin: &'static chartscript_check::builtins::Builtin
 pub chartscript_check::CheckErrorKind::HidesName
 pub chartscript_check::CheckErrorKind::HidesName::outer: chartscript_syntax::span::Span
+pub chartscript_check::CheckErrorKind::History(chartscript_check::HistoryError)
 pub chartscript_check::CheckErrorKind::NameInHeader
+pub chartscript_check::CheckErrorKind::NoNz
 pub chartscript_check::CheckErrorKind::NotAssignable
 pub chartscript_check::CheckErrorKind::NotAssignable::what: chartscript_check::NameKind
 pub chartscript_check::CheckErrorKind::ReturnOutsideFunction
@@ -384,6 +386,99 @@ impl core::marker::Unpin for chartscript_check::DeclarationKind
 impl core::marker::UnsafeUnpin for chartscript_check::DeclarationKind
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::DeclarationKind
 impl core::panic::unwind_safe::UnwindSafe for chartscript_check::DeclarationKind
+#[non_exhaustive] pub enum chartscript_check::Depth
+pub chartscript_check::Depth::Bars(u32)
+pub chartscript_check::Depth::Computed
+impl core::clone::Clone for chartscript_check::Depth
+pub fn chartscript_check::Depth::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_check::Depth
+impl core::cmp::Ord for chartscript_check::Depth
+pub fn chartscript_check::Depth::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for chartscript_check::Depth
+pub fn chartscript_check::Depth::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for chartscript_check::Depth
+pub fn chartscript_check::Depth::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for chartscript_check::Depth
+pub fn chartscript_check::Depth::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for chartscript_check::Depth
+pub fn chartscript_check::Depth::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for chartscript_check::Depth
+impl core::marker::StructuralPartialEq for chartscript_check::Depth
+impl core::marker::Forget for chartscript_check::Depth
+impl core::marker::Freeze for chartscript_check::Depth
+impl core::marker::Move for chartscript_check::Depth
+impl core::marker::Send for chartscript_check::Depth
+impl core::marker::Sync for chartscript_check::Depth
+impl core::marker::Unpin for chartscript_check::Depth
+impl core::marker::UnsafeUnpin for chartscript_check::Depth
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::Depth
+impl core::panic::unwind_safe::UnwindSafe for chartscript_check::Depth
+#[non_exhaustive] pub enum chartscript_check::HistoryError
+pub chartscript_check::HistoryError::ComparedWithNa
+pub chartscript_check::HistoryError::ComparedWithNa::operator: chartscript_check::Operator
+pub chartscript_check::HistoryError::ComparedWithNa::other: chartscript_syntax::span::Span
+pub chartscript_check::HistoryError::CompoundBeforeAssignment
+pub chartscript_check::HistoryError::CompoundBeforeAssignment::bracketed: bool
+pub chartscript_check::HistoryError::CompoundBeforeAssignment::operator: chartscript_check::Operator
+pub chartscript_check::HistoryError::CompoundBeforeAssignment::value: chartscript_syntax::span::Span
+pub chartscript_check::HistoryError::DeclaredInBlock
+pub chartscript_check::HistoryError::DeclaredInBlock::keyword: chartscript_check::Keyword
+pub chartscript_check::HistoryError::FieldWithoutHistory
+pub chartscript_check::HistoryError::FieldWithoutHistory::field: alloc::string::String
+pub chartscript_check::HistoryError::FieldWithoutHistory::found: chartscript_check::builtins::ValueType
+pub chartscript_check::HistoryError::FieldWithoutHistory::index: chartscript_syntax::span::Span
+pub chartscript_check::HistoryError::FieldWithoutHistory::other: core::option::Option<alloc::string::String>
+pub chartscript_check::HistoryError::FractionalIndex
+pub chartscript_check::HistoryError::ListHistory
+pub chartscript_check::HistoryError::ListHistory::index: chartscript_syntax::span::Span
+pub chartscript_check::HistoryError::ListHistory::list: chartscript_syntax::span::Span
+pub chartscript_check::HistoryError::LoopVariable
+pub chartscript_check::HistoryError::NaIndex
+pub chartscript_check::HistoryError::NegativeIndex
+pub chartscript_check::HistoryError::NoHistory
+pub chartscript_check::HistoryError::NoHistory::found: chartscript_check::builtins::ValueType
+pub chartscript_check::HistoryError::NoHistory::index: chartscript_syntax::span::Span
+pub chartscript_check::HistoryError::StateReadBeforeAssignment
+pub chartscript_check::HistoryError::StateReadBeforeAssignment::assigned: chartscript_syntax::span::Span
+impl core::clone::Clone for chartscript_check::HistoryError
+pub fn chartscript_check::HistoryError::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_check::HistoryError
+impl core::cmp::PartialEq for chartscript_check::HistoryError
+pub fn chartscript_check::HistoryError::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_check::HistoryError
+pub fn chartscript_check::HistoryError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for chartscript_check::HistoryError
+impl core::marker::Forget for chartscript_check::HistoryError
+impl core::marker::Freeze for chartscript_check::HistoryError
+impl core::marker::Move for chartscript_check::HistoryError
+impl core::marker::Send for chartscript_check::HistoryError
+impl core::marker::Sync for chartscript_check::HistoryError
+impl core::marker::Unpin for chartscript_check::HistoryError
+impl core::marker::UnsafeUnpin for chartscript_check::HistoryError
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::HistoryError
+impl core::panic::unwind_safe::UnwindSafe for chartscript_check::HistoryError
+#[non_exhaustive] pub enum chartscript_check::HistoryOf
+pub chartscript_check::HistoryOf::Builtin(&'static chartscript_check::builtins::Builtin)
+pub chartscript_check::HistoryOf::Computed
+pub chartscript_check::HistoryOf::Declaration(chartscript_check::DeclarationId)
+impl core::clone::Clone for chartscript_check::HistoryOf
+pub fn chartscript_check::HistoryOf::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_check::HistoryOf
+impl core::cmp::PartialEq for chartscript_check::HistoryOf
+pub fn chartscript_check::HistoryOf::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_check::HistoryOf
+pub fn chartscript_check::HistoryOf::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for chartscript_check::HistoryOf
+impl core::marker::StructuralPartialEq for chartscript_check::HistoryOf
+impl core::marker::Forget for chartscript_check::HistoryOf
+impl core::marker::Freeze for chartscript_check::HistoryOf
+impl core::marker::Move for chartscript_check::HistoryOf
+impl core::marker::Send for chartscript_check::HistoryOf
+impl core::marker::Sync for chartscript_check::HistoryOf
+impl core::marker::Unpin for chartscript_check::HistoryOf
+impl core::marker::UnsafeUnpin for chartscript_check::HistoryOf
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::HistoryOf
+impl core::panic::unwind_safe::UnwindSafe for chartscript_check::HistoryOf
 #[non_exhaustive] pub enum chartscript_check::InputPart
 pub chartscript_check::InputPart::Choice
 pub chartscript_check::InputPart::From
@@ -410,6 +505,7 @@ impl core::marker::UnsafeUnpin for chartscript_check::InputPart
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::InputPart
 impl core::panic::unwind_safe::UnwindSafe for chartscript_check::InputPart
 #[non_exhaustive] pub enum chartscript_check::Keyword
+pub chartscript_check::Keyword::For
 pub chartscript_check::Keyword::If
 pub chartscript_check::Keyword::When
 impl core::clone::Clone for chartscript_check::Keyword
@@ -602,6 +698,8 @@ pub chartscript_check::TypeError::MissingArgument
 pub chartscript_check::TypeError::MissingArgument::function: alloc::string::String
 pub chartscript_check::TypeError::MissingArgument::parameter: alloc::string::String
 pub chartscript_check::TypeError::MissingArgument::signature: alloc::string::String
+pub chartscript_check::TypeError::NaCalled
+pub chartscript_check::TypeError::NaCalled::tested: core::option::Option<chartscript_syntax::span::Span>
 pub chartscript_check::TypeError::NaForUntypedParameter
 pub chartscript_check::TypeError::NaForUntypedParameter::function: alloc::string::String
 pub chartscript_check::TypeError::NaForUntypedParameter::parameter: alloc::string::String
@@ -855,6 +953,52 @@ impl core::marker::Unpin for chartscript_check::Field
 impl core::marker::UnsafeUnpin for chartscript_check::Field
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::Field
 impl core::panic::unwind_safe::UnwindSafe for chartscript_check::Field
+pub struct chartscript_check::History
+impl chartscript_check::History
+pub fn chartscript_check::History::depth_of(&self, chartscript_check::DeclarationId) -> core::option::Option<chartscript_check::Depth>
+pub fn chartscript_check::History::errors(&self) -> &[chartscript_check::CheckError]
+pub fn chartscript_check::History::first_assignment(&self, chartscript_check::DeclarationId) -> core::option::Option<chartscript_syntax::tree::NodeId>
+pub const fn chartscript_check::History::more_errors(&self) -> usize
+pub fn chartscript_check::History::reads(&self) -> &[chartscript_check::HistoryRead]
+impl core::clone::Clone for chartscript_check::History
+pub fn chartscript_check::History::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_check::History
+impl core::cmp::PartialEq for chartscript_check::History
+pub fn chartscript_check::History::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_check::History
+pub fn chartscript_check::History::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for chartscript_check::History
+impl core::marker::Forget for chartscript_check::History
+impl core::marker::Freeze for chartscript_check::History
+impl core::marker::Move for chartscript_check::History
+impl core::marker::Send for chartscript_check::History
+impl core::marker::Sync for chartscript_check::History
+impl core::marker::Unpin for chartscript_check::History
+impl core::marker::UnsafeUnpin for chartscript_check::History
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::History
+impl core::panic::unwind_safe::UnwindSafe for chartscript_check::History
+#[non_exhaustive] pub struct chartscript_check::HistoryRead
+pub chartscript_check::HistoryRead::depth: chartscript_check::Depth
+pub chartscript_check::HistoryRead::index: chartscript_syntax::tree::NodeId
+pub chartscript_check::HistoryRead::of: chartscript_check::HistoryOf
+impl core::clone::Clone for chartscript_check::HistoryRead
+pub fn chartscript_check::HistoryRead::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_check::HistoryRead
+impl core::cmp::PartialEq for chartscript_check::HistoryRead
+pub fn chartscript_check::HistoryRead::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_check::HistoryRead
+pub fn chartscript_check::HistoryRead::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for chartscript_check::HistoryRead
+impl core::marker::StructuralPartialEq for chartscript_check::HistoryRead
+impl core::marker::Forget for chartscript_check::HistoryRead
+impl core::marker::Freeze for chartscript_check::HistoryRead
+impl core::marker::Move for chartscript_check::HistoryRead
+impl core::marker::Send for chartscript_check::HistoryRead
+impl core::marker::Sync for chartscript_check::HistoryRead
+impl core::marker::Unpin for chartscript_check::HistoryRead
+impl core::marker::UnsafeUnpin for chartscript_check::HistoryRead
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::HistoryRead
+impl core::panic::unwind_safe::UnwindSafe for chartscript_check::HistoryRead
 pub struct chartscript_check::Names
 impl chartscript_check::Names
 pub fn chartscript_check::Names::declaration(&self, chartscript_check::DeclarationId) -> core::option::Option<&chartscript_check::Declaration>
@@ -927,5 +1071,6 @@ impl core::marker::Unpin for chartscript_check::Types
 impl core::marker::UnsafeUnpin for chartscript_check::Types
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::Types
 impl core::panic::unwind_safe::UnwindSafe for chartscript_check::Types
+pub fn chartscript_check::check_history(&chartscript_syntax::tree::SyntaxTree, &chartscript_check::Names, &chartscript_check::Types) -> chartscript_check::History
 pub fn chartscript_check::check_types(&chartscript_syntax::tree::SyntaxTree, &chartscript_check::Names) -> chartscript_check::Types
 pub fn chartscript_check::resolve_names(&chartscript_syntax::tree::SyntaxTree) -> chartscript_check::Names
