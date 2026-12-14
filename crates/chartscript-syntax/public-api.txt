@@ -1504,6 +1504,9 @@ pub chartscript_syntax::SyntaxErrorKind::ChainedComparison
 pub chartscript_syntax::SyntaxErrorKind::ChainedComparison::left: chartscript_syntax::Span
 pub chartscript_syntax::SyntaxErrorKind::ChainedComparison::middle: chartscript_syntax::Span
 pub chartscript_syntax::SyntaxErrorKind::ChainedComparison::rest: chartscript_syntax::Span
+pub chartscript_syntax::SyntaxErrorKind::CompareInAssignment
+pub chartscript_syntax::SyntaxErrorKind::ElseAfterFinalElse
+pub chartscript_syntax::SyntaxErrorKind::ElseWithoutIf
 pub chartscript_syntax::SyntaxErrorKind::Expected
 pub chartscript_syntax::SyntaxErrorKind::Expected::after: core::option::Option<chartscript_syntax::Span>
 pub chartscript_syntax::SyntaxErrorKind::Expected::expected: chartscript_syntax::Expected
@@ -1512,10 +1515,16 @@ pub chartscript_syntax::SyntaxErrorKind::ExportOutsideLibrary
 pub chartscript_syntax::SyntaxErrorKind::ExtraHeader
 pub chartscript_syntax::SyntaxErrorKind::FractionalTimeframe
 pub chartscript_syntax::SyntaxErrorKind::FractionalTimeframe::suggestion: core::option::Option<alloc::string::String>
+pub chartscript_syntax::SyntaxErrorKind::IfExpressionInOperand
 pub chartscript_syntax::SyntaxErrorKind::Internal
 pub chartscript_syntax::SyntaxErrorKind::InterpolationNotClosed
+pub chartscript_syntax::SyntaxErrorKind::IsWithoutNa
+pub chartscript_syntax::SyntaxErrorKind::IsWithoutNa::negated: bool
 pub chartscript_syntax::SyntaxErrorKind::KeywordAsName
 pub chartscript_syntax::SyntaxErrorKind::KeywordAsName::keyword: chartscript_syntax::SyntaxKind
+pub chartscript_syntax::SyntaxErrorKind::LineStartsWithOperator
+pub chartscript_syntax::SyntaxErrorKind::LineStartsWithOperator::continues: bool
+pub chartscript_syntax::SyntaxErrorKind::LineStartsWithOperator::operator: chartscript_syntax::SyntaxKind
 pub chartscript_syntax::SyntaxErrorKind::LoneBraceInText
 pub chartscript_syntax::SyntaxErrorKind::LoneCarriageReturn
 pub chartscript_syntax::SyntaxErrorKind::MisplacedUnderscore
@@ -1550,6 +1559,7 @@ pub chartscript_syntax::SyntaxErrorKind::UnknownEscape
 pub chartscript_syntax::SyntaxErrorKind::UnknownEscape::character: core::option::Option<char>
 pub chartscript_syntax::SyntaxErrorKind::UnknownUnit
 pub chartscript_syntax::SyntaxErrorKind::UnknownUnit::unit: alloc::string::String
+pub chartscript_syntax::SyntaxErrorKind::UnnamedStrategyOption
 pub chartscript_syntax::SyntaxErrorKind::ValueAsStatement
 pub chartscript_syntax::SyntaxErrorKind::Version(chartscript_syntax::VersionErrorKind)
 pub chartscript_syntax::SyntaxErrorKind::WordForKeyword

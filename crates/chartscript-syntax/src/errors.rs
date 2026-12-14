@@ -71,6 +71,13 @@ impl SyntaxError {
             | SyntaxErrorKind::NamedArgumentWithEquals
             | SyntaxErrorKind::WordForKeyword { .. }
             | SyntaxErrorKind::BraceOnNextLine
+            | SyntaxErrorKind::IfExpressionInOperand
+            | SyntaxErrorKind::IsWithoutNa { .. }
+            | SyntaxErrorKind::CompareInAssignment
+            | SyntaxErrorKind::LineStartsWithOperator { .. }
+            | SyntaxErrorKind::ElseWithoutIf
+            | SyntaxErrorKind::ElseAfterFinalElse
+            | SyntaxErrorKind::UnnamedStrategyOption
             | SyntaxErrorKind::MissingHeader
             | SyntaxErrorKind::ExtraHeader
             | SyntaxErrorKind::ValueAsStatement
@@ -228,6 +235,30 @@ pub enum SyntaxErrorKind {
     /// A block's `{` at the start of the line after its statement, rather than at the end of the
     /// statement's line.
     BraceOnNextLine,
+    /// An `if` expression as an operand, as in `1 + if a then b else c`, where it needs brackets.
+    IfExpressionInOperand,
+    /// `is` or `is not` followed by something other than `na`, as in `x is 5`.
+    IsWithoutNa {
+        /// Whether `not` follows `is`, so the fix is `!=` rather than `==`.
+        negated: bool,
+    },
+    /// A `==` where an assignment goes, as in a statement `x == 1`.
+    CompareInAssignment,
+    /// A statement that starts with a binary operator or `-`, usually a line that was meant to
+    /// continue the line before.
+    LineStartsWithOperator {
+        /// The operator.
+        operator: SyntaxKind,
+        /// Whether the line before could go on, so the message suggests moving the operator there.
+        /// It can't when it opens or closes a block.
+        continues: bool,
+    },
+    /// An `else` with no `if` before it.
+    ElseWithoutIf,
+    /// An `else` after an `if`'s final `else`, as in `if a {} else {} else {}`.
+    ElseAfterFinalElse,
+    /// An option of a strategy's header without its name, as in `strategy "x", 10_000`.
+    UnnamedStrategyOption,
     /// No `indicator`, `strategy` or `library` header after the version line.
     MissingHeader,
     /// A header after the script's first one.
@@ -522,6 +553,46 @@ impl fmt::Display for Message<'_> {
             }
             SyntaxErrorKind::BraceOnNextLine => {
                 f.write_str("put `{` at the end of the line before")
+            }
+            SyntaxErrorKind::IfExpressionInOperand => f.write_str(
+                "an `if` expression inside an operator goes in brackets, as in \
+                 `1 + (if a then b else c)`",
+            ),
+            SyntaxErrorKind::IsWithoutNa { negated: false } => f.write_str(
+                "`is` only checks for `na`, as in `x is na`; write `==` to compare two values",
+            ),
+            SyntaxErrorKind::IsWithoutNa { negated: true } => f.write_str(
+                "`is not` only checks for `na`, as in `x is not na`; write `!=` to compare two \
+                 values",
+            ),
+            SyntaxErrorKind::CompareInAssignment => {
+                f.write_str("`==` compares two values; write `=` to assign")
+            }
+            SyntaxErrorKind::LineStartsWithOperator {
+                operator,
+                continues,
+            } => {
+                let written = operator.text().unwrap_or("");
+                write!(f, "a statement can't start with `{written}`")?;
+                if *continues {
+                    write!(
+                        f,
+                        "; to continue the line before, move `{written}` to the end of that line"
+                    )?;
+                } else {
+                    f.write_str("; it starts with a name or a keyword such as `let`")?;
+                }
+                Ok(())
+            }
+            SyntaxErrorKind::ElseWithoutIf => f.write_str(
+                "this `else` has no `if` before it; an `else` follows the `}` of an `if`",
+            ),
+            SyntaxErrorKind::ElseAfterFinalElse => f.write_str(
+                "an `if` has one final `else`, after its `else if` branches; remove this one, or \
+                 make the one before it `else if`",
+            ),
+            SyntaxErrorKind::UnnamedStrategyOption => {
+                f.write_str("a strategy's options are named, as in `capital: 10_000`")
             }
             SyntaxErrorKind::MissingHeader => f.write_str(
                 "after the version line comes the header: `indicator \"…\"`, `strategy \"…\"` or \

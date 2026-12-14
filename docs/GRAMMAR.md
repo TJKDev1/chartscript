@@ -521,7 +521,11 @@ The messages for the common syntax errors, which tests check in full:
 | `let = 1` | expected a name after `let`, found `=` |
 | `if a then b`, a statement | expected `{` after `a`, found `then` |
 | `let x = 1 2` | expected the end of the line after `1`, found `2` |
+| `x = 1 + if a then b else c` | an `if` expression inside an operator goes in brackets, as in `1 + (if a then b else c)` |
 | `a is na == b` | comparisons don't chain; write `a is na and a == b` |
+| `x is 5` | `is` only checks for `na`, as in `x is na`; write `==` to compare two values |
+| `x is not 5` | `is not` only checks for `na`, as in `x is not na`; write `!=` to compare two values |
+| `x == 1`, a statement | `==` compares two values; write `=` to assign |
 | `x[1] = 2` | only a name can be assigned with `=`, as in `peak = high` |
 | `close`, a statement | a value on its own does nothing; assign it with `=`, or pass it to a function such as `plot` |
 | `plot(r, title = "RSI")` | a named argument is written `name: value`, as in `title: "RSI"` |
@@ -530,6 +534,10 @@ The messages for the common syntax errors, which tests check in full:
 | `elif a {` | write `else if` instead of `elif` |
 | `function f(a)`, and so for `def` and `func` | write `fn` instead of `function` |
 | `if a`, then `{` on the next line | put `{` at the end of the line before |
+| `a`, then a line starting with `- b` | a statement can't start with `-`; to continue the line before, move `-` to the end of that line |
+| `if a {`, then a line starting with `+ b` | a statement can't start with `+`; it starts with a name or a keyword such as `let` |
+| `else` with no `if` block before it | this `else` has no `if` before it; an `else` follows the `}` of an `if` |
+| `if a {} else {} else {}` | an `if` has one final `else`, after its `else if` branches; remove this one, or make the one before it `else if` |
 | `input` in a block, and so for `group`, `fn` and `export` | `input` only goes at the top level of a script, outside every block |
 | `use` after another item, or in a block | a `use` goes right after the header, before the rest of the script |
 | No header after the version line | after the version line comes the header: `indicator "…"`, `strategy "…"` or `library "…" version 1.0` |
@@ -537,6 +545,7 @@ The messages for the common syntax errors, which tests check in full:
 | `export fn` in an indicator or a strategy | only a library exports functions; remove `export` |
 | `let x = 1` in a library | a library holds only functions, written `fn` or `export fn` |
 | `let x = 1` in a group | a `group` holds only inputs |
+| `strategy "s", 10_000` | a strategy's options are named, as in `capital: 10_000` |
 | A CR on its own | a line ends with LF or CRLF, not CR alone; save the script with other line ends |
 | 300 nested `(` | this nests more than 256 levels deep; move part of it into a `let` |
 | 300 nested blocks | this nests more than 256 levels deep; move part of it into a function |

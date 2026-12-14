@@ -236,10 +236,17 @@ fn chain(p: &mut Parser<'_>, precedence: u8) -> Result<Chain, Stuck> {
 }
 
 /// Reads what follows `is` in a `comparison`: `not`, if it's there, and `na` (GRAMMAR.md §4).
+/// Anything else is reported, and a value there is read as the operand of the comparison meant,
+/// so the rest of the expression reads as written.
 fn is_na_rest(p: &mut Parser<'_>) -> Result<(), Stuck> {
-    p.eat(SyntaxKind::NotKw)?;
-    if !p.eat(SyntaxKind::NaKw)? {
-        expected(p, Expected::Token("na"))?;
+    let negated = p.eat(SyntaxKind::NotKw)?;
+    if p.eat(SyntaxKind::NaKw)? {
+        return Ok(());
+    }
+    error_here(p, SyntaxErrorKind::IsWithoutNa { negated })?;
+    if p.at_value()? {
+        // A comparison's operand, as `==` or `!=` would read it.
+        binary(p, COMPARISON.saturating_add(1))?;
     }
     Ok(())
 }
@@ -478,6 +485,11 @@ fn primary(p: &mut Parser<'_>) -> Result<Option<CompletedMarker>, Stuck> {
         Some(SyntaxKind::Error) => SyntaxKind::Error,
         Some(SyntaxKind::TextStart) => return text(p).map(Some),
         Some(SyntaxKind::OpenParen) => return paren(p),
+        Some(SyntaxKind::IfKw) => {
+            // As in `1 + if a then b else c`: reported, then read as if in brackets.
+            error_here(p, SyntaxErrorKind::IfExpressionInOperand)?;
+            return if_expr(p);
+        }
         _ => {
             expected(p, Expected::Value)?;
             return Ok(None);
@@ -568,6 +580,7 @@ fn if_expr_branches(p: &mut Parser<'_>) -> Result<(), Stuck> {
         }
         expr(p)?;
         branch.complete(p, SyntaxKind::ElseExprBranch);
+        p.read_final_else();
         return Ok(());
     }
 }
@@ -747,20 +760,35 @@ mod tests {
         ]);
     }
 
-    // GRAMMAR.md §4, `comparison`, broken: `is` before anything but `na` is reported, and the rest
-    // of the statement skipped.
+    // GRAMMAR.md §4, `comparison`, broken: `is` or `is not` before anything but `na` is reported,
+    // with `==` or `!=` as the fix, and a value after it read as the operand meant, so the rest of
+    // the statement reads as written.
     #[test]
     fn broken_is_na() {
         check_parses(&[
             (
                 "x = a is 5",
-                "(AssignStmt (NameExpr x) = (IsNaExpr (NameExpr a) is) (Error 5))",
-                &[("5", "expected `na` after `is`, found `5`")],
+                "(AssignStmt (NameExpr x) = (IsNaExpr (NameExpr a) is (Literal 5)))",
+                &[(
+                    "5",
+                    "`is` only checks for `na`, as in `x is na`; write `==` to compare two values",
+                )],
+            ),
+            (
+                "x = a is not 5 + 1",
+                "(AssignStmt (NameExpr x) = (IsNaExpr (NameExpr a) is not (BinaryExpr (Literal 5) + (Literal 1))))",
+                &[(
+                    "5",
+                    "`is not` only checks for `na`, as in `x is not na`; write `!=` to compare two values",
+                )],
             ),
             (
                 "x = a is not",
                 "(AssignStmt (NameExpr x) = (IsNaExpr (NameExpr a) is not))",
-                &[("", "expected `na` after `not`, found the end of the script")],
+                &[(
+                    "",
+                    "`is not` only checks for `na`, as in `x is not na`; write `!=` to compare two values",
+                )],
             ),
         ]);
     }
@@ -955,7 +983,7 @@ mod tests {
 
     // GRAMMAR.md §4, broken: a missing `then` is reported and the value after the condition read
     // as if it were there (GRAMMAR.md §7, "Recovery", rule 3); a missing `else` or condition is
-    // reported. An `if` expression where an operand goes is the generic error.
+    // reported. An `if` expression where an operand goes is reported and read as if in brackets.
     #[test]
     fn broken_if_expressions() {
         check_parses(&[
@@ -1000,8 +1028,11 @@ mod tests {
             ),
             (
                 "x = 1 + if a then b else c",
-                "(AssignStmt (NameExpr x) = (BinaryExpr (Literal 1) +) (Error if a then b else c))",
-                &[("if", "expected a value after `+`, found `if`")],
+                "(AssignStmt (NameExpr x) = (BinaryExpr (Literal 1) + (IfExpr (IfExprBranch if (NameExpr a) then (NameExpr b)) (ElseExprBranch else (NameExpr c)))))",
+                &[(
+                    "if",
+                    "an `if` expression inside an operator goes in brackets, as in `1 + (if a then b else c)`",
+                )],
             ),
         ]);
     }
