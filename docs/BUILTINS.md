@@ -17,6 +17,30 @@ enter(side, size:, stop: na)
 - `src` is any number series: `close`, `hl2`, `rsi(close, 14)`.
 - Unless a row says otherwise, an `na` argument gives `na`.
 
+A parameter's name says what it takes. A row with a call names that function's parameters, which
+take what the row says instead of what the name takes elsewhere:
+
+| Parameters | Take |
+|---|---|
+| `src` `x` `y` `a` `b` `low` `high` `length` `digits` `fast` `slow` `signal` `k` `d` `mult` `atr_length` `smoothing` `factor` `conversion` `base` `span_b` `shift` `left` `right` `occurrence` `offset` `capacity` `i` `width` `at` `price` `from_bar` `from` `to_bar` `to` `top` `bottom` `stop_price` `take_price` `limit` | `number` |
+| `cond` `forming` | `bool` |
+| `title` `text` `message` `row` `column` `key` | `text` |
+| `color` `mix(a, b)` | `color` |
+| `opacity` `share` | `fraction` |
+| `tf` `anchor` | `timeframe` |
+| `symbol` | `symbol` |
+| `side` | `side` |
+| `kind` | `kind` |
+| `dash` | `dash` |
+| `shape` | `shape` |
+| `place` | `place` |
+| `size` `stop` `plot(value)` | `number` or `fraction` |
+| `take` `trail` | `number`, `fraction` or `risk` |
+| `show(value)` | `number`, `text` or `bool` |
+| `value_when(src)` | any type but a list |
+| `exit(side)` | `long`, `short` or `all`, written as itself |
+| `item` | the type of the list's items |
+
 The indicators of §6 to §10 and `heikin_ashi` are computed by the engine's
 `achart-indicator-maths` crate, which AChart's indicator plugins such as `ind.rsi` use too. Built
 against the same version of it, both give the same values bit for bit
@@ -133,14 +157,14 @@ All plain.
 | Signature | Returns |
 |---|---|
 | `abs(x)` | number |
-| `min(a, b, …)` `max(a, b, …)` | The smallest or largest of two or more numbers, `na` if any is `na` |
-| `round(x, digits: 0)` | The decimal with `digits` places nearest `x`, half away from zero: `round(2.5)` is 3 |
+| `min(a, b, …)` `max(a, b, …)` | Number: the smallest or largest of two or more, `na` if any is `na` |
+| `round(x, digits: 0)` | Number: the decimal with `digits` places nearest `x`, half away from zero: `round(2.5)` is 3 |
 | `floor(x)` `ceil(x)` | number |
-| `sqrt(x)` | `na` below 0 |
+| `sqrt(x)` | Number, `na` below 0 |
 | `pow(x, y)` | number |
-| `log(x)` | Natural logarithm, `na` at 0 or below |
+| `log(x)` | Number: the natural logarithm, `na` at 0 or below |
 | `exp(x)` | number |
-| `clamp(x, low, high)` | `x` kept between `low` and `high` |
+| `clamp(x, low, high)` | Number: `x` kept between `low` and `high` |
 
 `round` works from the exact value of `x`, so `round(1.005, 2)` is 1: the number written `1.005` is
 slightly below it. A `digits` that isn't a whole number from 0 to 20 gives `na`.
@@ -149,10 +173,12 @@ slightly below it. A `digits` that isn't a whole number from 0 to 20 gives `na`.
 
 | Signature | Returns |
 |---|---|
-| `fade(color, opacity)` | `color` at that opacity, a constant fraction: `fade(up, 40%)`. A theme role stays a role, so a restyled theme carries through |
-| `mix(a, b, share)` | `share` of the way from colour `a` to `b`, mixed in OKLCH: `mix(down, up, 50%)`. `share` is a constant fraction from 0% to 100%, so each mix is one settings entry |
+| `fade(color, opacity)` | Colour: `color` at that opacity, a constant fraction: `fade(up, 40%)`. A theme role stays a role, so a restyled theme carries through |
+| `mix(a, b, share)` | Colour: `share` of the way from colour `a` to `b`, mixed in OKLCH: `mix(down, up, 50%)`. `share` is a constant fraction from 0% to 100%, so each mix is one settings entry |
 
 ## 6. Averages
+
+Each gives a number.
 
 | Signature | Kind | Definition |
 |---|---|---|
@@ -177,7 +203,7 @@ volume so far in the period is 0, it's `na`.
 | `macd(src, fast: 12, slow: 26, signal: 9)` | Running | Record `macd`, `signal`, `hist` |
 | `cci(src: hlc3, length: 20)` | Window | Number |
 | `mfi(length: 14)` | Window | Number from 0 to 100 |
-| `roc(src, length)` | Window | `100 × (src − src[length]) / src[length]` |
+| `roc(src, length)` | Window | Number: `100 × (src − src[length]) / src[length]` |
 
 - **`rsi`** is Wilder's: the `rma` over `length` of each bar's gain and of each bar's loss. It's 100
   when the average loss is 0 and 0 when the average gain is 0. The first change is on the second bar,
@@ -198,9 +224,9 @@ volume so far in the period is 0, it's `na`.
 
 | Signature | Kind | Returns |
 |---|---|---|
-| `tr()` | Plain | The true range: the largest of `high − low`, `abs(high − close[1])` and `abs(low − close[1])`. On the first bar, `high − low` |
-| `atr(length)` | Running | `rma(tr(), length)` |
-| `stdev(src, length)` | Window | Population standard deviation: divides by `length` |
+| `tr()` | Plain | Number: the true range: the largest of `high − low`, `abs(high − close[1])` and `abs(low − close[1])`. On the first bar, `high − low` |
+| `atr(length)` | Running | Number: `rma(tr(), length)` |
+| `stdev(src, length)` | Window | Number: the population standard deviation, which divides by `length` |
 | `bbands(src, length: 20, mult: 2)` | Window | Record `upper`, `mid`, `lower`: `mid = sma(src, length)`, and the bands `mult` standard deviations away |
 | `keltner(src, length: 20, mult: 2, atr_length: 10)` | Running | Record `upper`, `mid`, `lower`: `mid = ema(src, length)`, and the bands `mult × atr(atr_length)` away, as TradingView's Keltner Channels indicator draws them by default |
 | `donchian(length: 20)` | Window | Record `upper`, `mid`, `lower`: `highest(high, length)`, `lowest(low, length)` and the middle of the two |
@@ -226,16 +252,16 @@ volume so far in the period is 0, it's `na`.
 
 | Signature | Kind | Returns |
 |---|---|---|
-| `highest(src, length)` `lowest(src, length)` | Window | Largest or smallest of the last `length` values |
-| `sum(src, length)` | Window | Sum of the last `length` values |
-| `change(src, length: 1)` | Window | `src − src[length]` |
-| `linreg(src, length, offset: 0)` | Window | The least-squares line through the last `length` values, read `offset` bars back from this one |
-| `bars_since(cond)` | Running | Bars since `cond` was last `true`, 0 on a bar where it's true. `na` until it has been true once |
-| `value_when(cond, src, occurrence: 0)` | Running | `src` on the most recent bar where `cond` was `true`, this bar included. `occurrence: 1` gives the one before. The type's empty value until there are enough. `src` can be a record, to keep several values from the same bar |
+| `highest(src, length)` `lowest(src, length)` | Window | Number: the largest or smallest of the last `length` values |
+| `sum(src, length)` | Window | Number: the sum of the last `length` values |
+| `change(src, length: 1)` | Window | Number: `src − src[length]` |
+| `linreg(src, length, offset: 0)` | Window | Number: the least-squares line through the last `length` values, read `offset` bars back from this one |
+| `bars_since(cond)` | Running | Number: the bars since `cond` was last `true`, 0 on a bar where it's true. `na` until it has been true once |
+| `value_when(cond, src, occurrence: 0)` | Running | `src`'s type: its value on the most recent bar where `cond` was `true`, this bar included. `occurrence: 1` gives the one before. The type's empty value until there are enough. `src` can be a record, to keep several values from the same bar |
 
 ## 10. Events
 
-All give `false`, never `na`, when a value they compare is `na`.
+Each gives a bool, which is `false`, never `na`, when a value they compare is `na`.
 
 | Signature | `true` when |
 |---|---|
@@ -258,11 +284,11 @@ An equal value on either side means no pivot. Label the pivot itself with
 | Signature | Returns |
 |---|---|
 | `bars(tf, symbol: s, forming: false)` | A record `open` `high` `low` `close` `volume` `time`. `tf` is the chart's timeframe or higher |
-| `new_bar(tf, symbol: s, forming: false)` | `true` on a chart bar where `bars` with the same arguments gives a different `tf` bar than on the chart bar before, and on the first chart bar where it gives one |
+| `new_bar(tf, symbol: s, forming: false)` | Bool: `true` on a chart bar where `bars` with the same arguments gives a different `tf` bar than on the chart bar before, and on the first chart bar where it gives one |
 | `intrabars(tf)` | A list of records with the same fields, one for each `tf` bar inside this chart bar. `tf` is lower than the chart's |
-| `intrabar_delta(tf)` | Volume of the inner bars that closed higher than they opened, minus that of those that closed lower |
-| `intrabar_high_time(tf)` | `time` of the inner bar that made the chart bar's high |
-| `symbol(text)` | A market such as `symbol("ETH/USD")`. Only allowed as an input's default |
+| `intrabar_delta(tf)` | Number: the volume of the inner bars that closed higher than they opened, minus that of those that closed lower |
+| `intrabar_high_time(tf)` | Number: the `time` of the inner bar that made the chart bar's high |
+| `symbol(text)` | Symbol: a market such as `symbol("ETH/USD")`. Only allowed as an input's default |
 
 - **`bars`** reads the chart's market without `symbol:`. It gives the newest `tf` bar that had closed
   when this chart bar closed. With `forming: true` it gives the `tf` bar still forming, built from the
@@ -333,12 +359,12 @@ A list keeps its items between bars only when it's declared with `state`.
 
 | Signature | Does |
 |---|---|
-| `list(capacity: n)` | A new empty list with room for `n` items, at most 10,000 |
+| `list(capacity:)` | A new list, empty, with room for `capacity` items, at most 10,000 |
 | `xs.push(item)` | Adds `item` as the newest. When the list is full, the oldest drops out |
 | `xs.at(i)` | The item `i` places back from the newest, starting at 0 |
 | `xs.set(i, item)` | Replaces the item `i` places back with `item` |
 | `xs.remove(i)` | Removes the item `i` places back. The older items move up one place |
-| `xs.size()` | How many items it holds |
+| `xs.size()` | Number: how many items it holds |
 | `xs.clear()` | Removes every item |
 
 A computed place is rounded down, so `xs.at(xs.size() / 2)` is the middle item. One that is `na`,
@@ -370,7 +396,7 @@ for n in 0..count {
 ## 13. Output
 
 Outputs are only allowed at the top level of a script, outside every block, because each one is a
-fixed entry in the settings window.
+fixed entry in the settings window. Each gives no value.
 
 | Signature | Draws |
 |---|---|
@@ -386,7 +412,8 @@ fixed entry in the settings window.
   window. No two match.
 - `fill`, `paint_candles` and `paint_background` get entries named after the script, numbered when
   there are several.
-- A `plot` draws a gap where `value` or `color` is `na`.
+- A `plot` draws a gap where `value` or `color` is `na`. A fraction plots as its plain value: `25%`
+  plots 0.25.
 - `offset: 25` draws each value 25 bars to the right, and a negative offset to the left. The values
   stay on their own bar for the script and for history. An offset is a constant.
 - A `marker` sits above the bar's high or below its low on the chart, or at the top or bottom of a
@@ -398,8 +425,9 @@ fixed entry in the settings window.
 
 ## 14. Effects
 
-Only allowed inside `when`. Each `alert`, `enter`, `exit` and `cancel` statement fires at most once
-per bar, and a `label`, `segment` or `box` each time it runs (LANGUAGE.md §8).
+Only allowed inside `when`. Each gives no value. Each `alert`, `enter`, `exit` and `cancel`
+statement fires at most once per bar, and a `label`, `segment` or `box` each time it runs
+(LANGUAGE.md §8).
 
 | Signature | Does |
 |---|---|

@@ -421,7 +421,7 @@ mod tests {
             pairs(&[
                 ("plot", "built-in Function"),
                 ("close", "built-in Value"),
-                ("line", "built-in Constant(Kind)"),
+                ("line", "built-in Constant(PlotKind)"),
             ]),
             "the constant"
         );

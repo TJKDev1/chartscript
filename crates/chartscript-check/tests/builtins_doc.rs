@@ -5,7 +5,10 @@
 // helpers may use `unwrap`, `panic!` and indexing, as clippy.toml allows in tests.
 #[cfg(test)]
 mod tests {
-    use chartscript_check::builtins::{BUILTINS, BuiltinKind, DocFile, builtin};
+    use chartscript_check::builtins::{
+        BUILTINS, Builtin, BuiltinKind, DocFile, ParamType, Returns, STRATEGY_OPTIONS,
+        TYPE_KEYWORDS, ValueType, builtin,
+    };
     use chartscript_syntax::LanguageVersion;
 
     const BUILTINS_MD: &str = include_str!("../../../docs/BUILTINS.md");
@@ -40,15 +43,23 @@ mod tests {
         starts_with_letter.then_some((name, after.starts_with('('), method))
     }
 
-    /// Every built-in in the first column of BUILTINS.md's tables, with its section.
-    fn documented() -> Vec<Documented> {
-        let mut found = Vec::new();
+    /// Each line of BUILTINS.md with the number of the section it's in.
+    fn lines_by_section() -> impl Iterator<Item = (u8, &'static str)> {
         let mut section = 0_u8;
-        for line in BUILTINS_MD.lines() {
+        BUILTINS_MD.lines().filter_map(move |line| {
             if let Some(heading) = line.strip_prefix("## ") {
                 section = heading.split('.').next().unwrap().parse().unwrap();
-                continue;
+                return None;
             }
+            Some((section, line))
+        })
+    }
+
+    /// Every built-in in the first column of BUILTINS.md's tables from §3 on, with its section.
+    /// The table in §1 lists parameters.
+    fn documented() -> Vec<Documented> {
+        let mut found = Vec::new();
+        for (section, line) in lines_by_section().filter(|(section, _)| *section >= 3) {
             let Some(row) = line.strip_prefix('|') else {
                 continue;
             };
@@ -152,6 +163,303 @@ mod tests {
                 "`{name}` is built in"
             );
         }
+    }
+
+    /// The rows of BUILTINS.md's tables of built-ins, from §3 on, as their first column and the
+    /// whole row.
+    fn rows() -> Vec<(String, String)> {
+        lines_by_section()
+            .filter(|(section, _)| *section >= 3)
+            .filter_map(|(_, line)| {
+                let row = line.strip_prefix('|')?;
+                let first = row.split('|').next()?;
+                Some((first.to_owned(), line.to_owned()))
+            })
+            .collect()
+    }
+
+    // BUILTINS.md: each function's and list method's signature is the one the docs write, and
+    // the docs' row names the fields of each record it gives.
+    #[test]
+    fn signatures_match_builtins_md() {
+        let rows = rows();
+        let mut checked = 0_usize;
+        for entry in BUILTINS
+            .iter()
+            .filter(|entry| entry.doc.file == DocFile::Builtins)
+        {
+            let (Some(signature), BuiltinKind::Function | BuiltinKind::Method) =
+                (entry.signature, entry.kind)
+            else {
+                continue;
+            };
+            let prefix = if entry.kind == BuiltinKind::Method {
+                "xs."
+            } else {
+                ""
+            };
+            let written = format!("{prefix}{}{}", entry.name, signature.params_text());
+            let found = rows
+                .iter()
+                .find(|(first, _)| code_spans(first).contains(&written.as_str()))
+                .map(|(_, row)| row);
+            let Some(row) = found else {
+                panic!("BUILTINS.md writes `{written}`");
+            };
+            // `intrabars` gives "records with the same fields" as `bars`.
+            let fields = match signature.returns {
+                Returns::Record(fields) => fields,
+                Returns::ListOfRecords(fields) => {
+                    let bars = builtin("bars", LanguageVersion::V1).unwrap().signature;
+                    assert_eq!(
+                        bars.unwrap().returns,
+                        Returns::Record(fields),
+                        "{written} gives records like `bars`"
+                    );
+                    &[]
+                }
+                Returns::Nothing
+                | Returns::Value(_)
+                | Returns::SameAsArgument(_)
+                | Returns::NewList
+                | Returns::NewRecord
+                | Returns::Item
+                | _ => &[],
+            };
+            for (field, _) in fields {
+                assert!(
+                    row.contains(&format!("`{field}`")),
+                    "{written} gives `{field}`"
+                );
+            }
+            checked += 1;
+        }
+        assert!(checked > 70, "{checked} signatures");
+    }
+
+    // BUILTINS.md §4 and §15: each value has the type its row gives.
+    #[test]
+    fn values_match_builtins_md() {
+        let rows = rows();
+        for entry in BUILTINS
+            .iter()
+            .filter(|entry| entry.kind == BuiltinKind::Value)
+        {
+            let row = rows
+                .iter()
+                .find(|(first, _)| code_spans(first).contains(&entry.name))
+                .map(|(_, row)| row.clone())
+                .unwrap();
+            let written = row.split('|').nth(2).unwrap().trim().to_owned();
+            let ty = match entry.signature.unwrap().returns {
+                Returns::Value(ValueType::Number) => "number",
+                Returns::Value(ValueType::Bool) => "bool",
+                Returns::Record(fields) => {
+                    for (field, _) in fields {
+                        assert!(
+                            row.contains(&format!("`{field}`")),
+                            "`{}.{field}`",
+                            entry.name
+                        );
+                    }
+                    "record"
+                }
+                Returns::Nothing
+                | Returns::Value(_)
+                | Returns::ListOfRecords(_)
+                | Returns::SameAsArgument(_)
+                | Returns::NewList
+                | Returns::NewRecord
+                | Returns::Item
+                | _ => panic!("a new kind of value"),
+            };
+            assert_eq!(written, ty, "the type of `{}`", entry.name);
+        }
+    }
+
+    // LANGUAGE.md §2 and §11: a strategy's header takes the options they name.
+    #[test]
+    fn strategy_options_match_language_md() {
+        for param in STRATEGY_OPTIONS.params {
+            assert!(
+                LANGUAGE_MD.contains(&format!("`{}:`", param.name))
+                    || LANGUAGE_MD.contains(&format!("`{}: n`", param.name)),
+                "LANGUAGE.md names `{}:`",
+                param.name
+            );
+        }
+    }
+
+    /// What BUILTINS.md §1's table says each parameter takes: by its name, and as `f(a, b)` for
+    /// the parameters of one function.
+    fn documented_params() -> Vec<(String, String)> {
+        let mut found = Vec::new();
+        for (_, line) in lines_by_section().filter(|(section, _)| *section == 1) {
+            let mut cells = line.split('|').skip(1);
+            let (Some(names), Some(cell)) = (cells.next(), cells.next()) else {
+                continue;
+            };
+            let takes = cell.trim();
+            for span in code_spans(names) {
+                found.extend(param_names(span).map(|name| (name, takes.to_owned())));
+            }
+        }
+        found
+    }
+
+    /// The names a code span in BUILTINS.md §1's table stands for: `size`, or `mix(a)` and
+    /// `mix(b)` for `mix(a, b)`.
+    fn param_names(span: &str) -> impl Iterator<Item = String> + '_ {
+        let (function, params) = span.split_once('(').unwrap_or(("", span));
+        params.trim_end_matches(')').split(", ").map(move |param| {
+            if function.is_empty() {
+                param.to_owned()
+            } else {
+                format!("{function}({param})")
+            }
+        })
+    }
+
+    /// A type's keyword in backticks, as BUILTINS.md §1 writes it: `` `number` ``.
+    fn keyword(ty: ValueType) -> String {
+        let (name, _) = TYPE_KEYWORDS
+            .iter()
+            .find(|(_, known)| *known == ty)
+            .unwrap();
+        format!("`{name}`")
+    }
+
+    /// What a parameter takes, as BUILTINS.md §1 writes it.
+    fn written_param(ty: ParamType) -> String {
+        let one_of = |words: Vec<String>| match words.split_last() {
+            Some((last, [])) => last.clone(),
+            Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
+            None => String::new(),
+        };
+        match ty {
+            ParamType::Value(value) => keyword(value),
+            ParamType::OneOf(types) => one_of(types.iter().map(|one| keyword(*one)).collect()),
+            ParamType::Series => String::from("any type but a list"),
+            ParamType::Constant(names) => {
+                let words = names.iter().map(|name| format!("`{name}`")).collect();
+                format!("{}, written as itself", one_of(words))
+            }
+            ParamType::Item => String::from("the type of the list's items"),
+            _ => panic!("a new kind of parameter"),
+        }
+    }
+
+    // BUILTINS.md §1: each parameter takes what the table of parameters says.
+    #[test]
+    fn param_types_match_builtins_md() {
+        let documented = documented_params();
+        let takes = |key: &str| {
+            documented
+                .iter()
+                .find(|(name, _)| name == key)
+                .map(|(_, takes)| takes.clone())
+        };
+        let mut checked = 0_usize;
+        for entry in BUILTINS
+            .iter()
+            .filter(|entry| entry.doc.file == DocFile::Builtins)
+        {
+            let Some(signature) = entry.signature else {
+                continue;
+            };
+            for param in signature.params {
+                let own = format!("{}({})", entry.name, param.name);
+                let written = takes(&own).or_else(|| takes(param.name));
+                assert_eq!(written, Some(written_param(param.ty)), "what `{own}` takes");
+                checked += 1;
+            }
+        }
+        assert!(checked > 150, "{checked} parameters");
+    }
+
+    /// The word a row of BUILTINS.md starts the result of `entry` with, or `None` for a built-in
+    /// that gives no value.
+    fn written_result(entry: &Builtin) -> Option<String> {
+        let word = match entry.signature.unwrap().returns {
+            Returns::Nothing => return None,
+            Returns::Value(ValueType::Number) => "number",
+            Returns::Value(ValueType::Bool) => "bool",
+            Returns::Value(ValueType::Color) => "colour",
+            Returns::Value(ValueType::Symbol) => "symbol",
+            Returns::Record(_) => "record",
+            Returns::ListOfRecords(_) => "list of records",
+            Returns::NewList => "new list",
+            Returns::Item => "item",
+            Returns::SameAsArgument(index) => {
+                let param = entry.signature.unwrap().params[index].name;
+                return Some(format!("`{param}`"));
+            }
+            Returns::Value(_) | Returns::NewRecord | _ => {
+                panic!("`{}` gives a new kind of result", entry.name)
+            }
+        };
+        Some(String::from(word))
+    }
+
+    /// The text of section `number` of BUILTINS.md.
+    fn section_text(number: u8) -> String {
+        lines_by_section()
+            .filter(|(section, _)| *section == number)
+            .map(|(_, line)| line)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    // BUILTINS.md: each function's and method's row starts its result with the type it gives,
+    // as in "Number: …" or "A record …", or its section says what they all give: a number in
+    // §6, a bool in §10, and no value for the outputs, effects and the list methods that change
+    // a list.
+    #[test]
+    fn results_match_builtins_md() {
+        let rows = rows();
+        let mut checked = 0_usize;
+        for entry in BUILTINS.iter().filter(|entry| {
+            entry.doc.file == DocFile::Builtins
+                && matches!(entry.kind, BuiltinKind::Function | BuiltinKind::Method)
+        }) {
+            let section = section_text(entry.doc.section);
+            let says = |text: &str| section.contains(text);
+            let result = written_result(entry);
+            let by_section = match (entry.doc.section, result.as_deref()) {
+                (6, Some("number")) => says("Each gives a number."),
+                (10, Some("bool")) => says("Each gives a bool"),
+                (13 | 14, None) => says("Each gives no value."),
+                (12, None) => says(&format!("`{}`", entry.name)) && says("give no value"),
+                _ => false,
+            };
+            if by_section {
+                checked += 1;
+                continue;
+            }
+            let prefix = if entry.kind == BuiltinKind::Method {
+                "xs."
+            } else {
+                ""
+            };
+            let name = format!("{prefix}{}(", entry.name);
+            let (_, row) = rows
+                .iter()
+                .find(|(first, _)| code_spans(first).iter().any(|span| span.starts_with(&name)))
+                .unwrap();
+            let word = result
+                .unwrap_or_else(|| panic!("§{} says `{name}` gives no value", entry.doc.section));
+            let starts = row.split('|').skip(2).any(|cell| {
+                let lower = cell.trim().to_lowercase();
+                let bare = ["a ", "the "]
+                    .iter()
+                    .find_map(|article| lower.strip_prefix(article))
+                    .unwrap_or(&lower);
+                bare.starts_with(&word)
+            });
+            assert!(starts, "the row of `{name}` starts with {word}: {row}");
+            checked += 1;
+        }
+        assert!(checked > 70, "{checked} results");
     }
 
     #[test]
