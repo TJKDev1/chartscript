@@ -1,26 +1,25 @@
 //! What a constant is, and its value: the one evaluator the passes share, so they agree on what
-//! counts as a constant (BUILTINS.md §2, LANGUAGE.md §9, ADR 0006).
+//! counts as a constant. BUILTINS.md §2 defines a constant; [`Rule`] adds the stricter rule for
+//! `tf` and `symbol:` (BUILTINS.md §11).
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
 use chartscript_syntax::ast::{
-    AstNode, BinaryOp, Expr, InputDecl, InputDefault, NameExpr, UnaryOp,
+    AssignStmt, AstNode, BinaryOp, Expr, InputDecl, InputDefault, LetDecl, NameExpr, UnaryOp,
 };
-use chartscript_syntax::{NodeId, SyntaxKind, SyntaxTree};
+use chartscript_syntax::{Children, Span, SyntaxKind, SyntaxNode, SyntaxTree};
 
+use super::Folded;
 use crate::builtins::BuiltinKind;
+use crate::errors::{Assigned, ValueFrom};
 use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
 use crate::written::plain_name;
 
 /// What counts as a constant in a place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Rule {
-    /// A loop's bounds: a literal, an input whose default isn't a series, a parameter, or
-    /// arithmetic on them. A `let` isn't one (LANGUAGE.md §9).
-    LoopBound,
-    /// A length or another constant argument: a loop bound's constants, and a `let` that holds
-    /// one and that nothing assigns again (BUILTINS.md §2).
+    /// A loop's bounds, a length or another constant argument (BUILTINS.md §2).
     Constant,
     /// `tf` and `symbol:`: a literal or an input (BUILTINS.md §11). Arithmetic on a timeframe or a
     /// symbol is a type error, so this rule only has to turn away a `let` and a parameter.
@@ -31,17 +30,37 @@ pub(crate) enum Rule {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Constness {
     Constant(FoldedValue),
-    NotConstant,
+    NotConstant {
+        /// The `let` it reads that a statement assigns again, if that's why, for the message.
+        assigned: Option<Assigned>,
+    },
 }
 
 /// A constant's value, as far as the checker can work it out.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct FoldedValue {
     pub(crate) value: Value,
-    pub(crate) origin: Origin,
+    pub(crate) from: ValueFrom,
     /// The parameters it reads, and the `let`s it reads that read parameters, each once. It's a
     /// constant only if every call passes a constant for each (ADR 0006).
     pub(crate) reads: BTreeSet<DeclarationId>,
+}
+
+impl FoldedValue {
+    /// The value as the compiler gets it.
+    pub(crate) fn for_compiler(&self) -> Folded {
+        if !self.reads.is_empty() {
+            return Folded::Parameters;
+        }
+        if self.from == ValueFrom::Settings {
+            return Folded::Settings;
+        }
+        match self.value {
+            Value::Number(number) if number.is_nan() => Folded::Na,
+            Value::Number(number) => Folded::Number(number),
+            Value::Unknown => Folded::Written,
+        }
+    }
 }
 
 /// A constant's value.
@@ -54,13 +73,19 @@ pub(crate) enum Value {
     Unknown,
 }
 
-/// What a constant's value comes from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Origin {
-    /// Literals alone, so it's the same for every setting.
-    Literals,
-    /// Inputs too, so its value here is the one the inputs' defaults give.
-    Settings,
+/// A part of a constant being folded: its value and what the value comes from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Part {
+    value: Value,
+    from: ValueFrom,
+}
+
+impl Part {
+    /// A part whose value isn't known, which counts as coming from literals.
+    const UNKNOWN: Self = Self {
+        value: Value::Unknown,
+        from: ValueFrom::Literals,
+    };
 }
 
 /// A step of a fold, which keeps an explicit stack so brackets nested to the limit need no deep
@@ -77,20 +102,88 @@ pub(crate) struct Folder<'a> {
     names: &'a Names,
     /// Each `let` that holds a constant and that nothing assigns again, and its value.
     lets: BTreeMap<DeclarationId, FoldedValue>,
+    /// Each of those `let`s whose value is just the name of an input or a parameter, directly or
+    /// through other such `let`s, and that input or parameter.
+    aliases: BTreeMap<DeclarationId, DeclarationId>,
+    /// Each input and its value with its default, or `None` if its default is a series.
+    inputs: BTreeMap<DeclarationId, Option<Part>>,
+    /// Each declaration a statement assigns after it's declared, and the first such statement.
+    assigned: BTreeMap<DeclarationId, Span>,
 }
 
 impl<'a> Folder<'a> {
-    pub(crate) const fn new(tree: &'a SyntaxTree, names: &'a Names) -> Self {
-        Self {
+    /// A folder for `tree`, which works out the constant each `let` and input holds first. A
+    /// `let` or an input only reads names declared above it, so one pass in source order finds
+    /// each name's value before its first read, with no recursion.
+    pub(crate) fn new(tree: &'a SyntaxTree, names: &'a Names) -> Self {
+        let mut folder = Self {
             tree,
             names,
             lets: BTreeMap::new(),
+            aliases: BTreeMap::new(),
+            inputs: BTreeMap::new(),
+            assigned: BTreeMap::new(),
+        };
+        let declarations = folder.find_assignments();
+        for node in declarations {
+            if let Some(input) = InputDecl::cast(node) {
+                folder.note_input(input);
+            } else if let Some(declaration) = LetDecl::cast(node) {
+                folder.note_let(declaration);
+            }
         }
+        folder
     }
 
-    /// Notes that the `let` `id` holds the constant `folded`, and nothing assigns it again.
-    pub(crate) fn hold(&mut self, id: DeclarationId, folded: FoldedValue) {
-        self.lets.insert(id, folded);
+    /// Notes every declaration a statement assigns, and returns each `let` and input, in source
+    /// order.
+    fn find_assignments(&mut self) -> Vec<SyntaxNode<'a>> {
+        let mut declarations = Vec::new();
+        let mut stack: Vec<Children<'a>> = Vec::from([self.tree.root().children()]);
+        while let Some(children) = stack.last_mut() {
+            let Some(child) = children.next() else {
+                stack.pop();
+                continue;
+            };
+            if matches!(child.kind(), SyntaxKind::LetDecl | SyntaxKind::InputDecl) {
+                declarations.push(child);
+            } else if let Some(statement) = AssignStmt::cast(child)
+                && let Some(name) = assigned_name(statement)
+                && let Some(Resolution::Declared(id)) = self.names.resolution(name.syntax().id())
+            {
+                self.assigned.entry(id).or_insert(statement.syntax().span());
+            }
+            stack.push(child.children());
+        }
+        declarations
+    }
+
+    /// Notes the value the input `input` has with its default.
+    fn note_input(&mut self, input: InputDecl<'a>) {
+        let Some(id) = self.names.declared_by(input.syntax().id()) else {
+            return;
+        };
+        let part = self.input(input);
+        self.inputs.insert(id, part);
+    }
+
+    /// Notes the constant a `let` holds, if it holds one and nothing assigns it again.
+    fn note_let(&mut self, declaration: LetDecl<'a>) {
+        let Some(id) = self.names.declared_by(declaration.syntax().id()) else {
+            return;
+        };
+        let Some(value) = declaration.value() else {
+            return;
+        };
+        if self.assigned.contains_key(&id) {
+            return;
+        }
+        if let Constness::Constant(folded) = self.fold(value, Rule::Constant) {
+            if let Some(named) = self.named(value) {
+                self.aliases.insert(id, named);
+            }
+            self.lets.insert(id, folded);
+        }
     }
 
     /// The constant the `let` `id` holds, if it holds one.
@@ -98,70 +191,96 @@ impl<'a> Folder<'a> {
         self.lets.get(&id)
     }
 
+    /// The input or the parameter `expr` names, in brackets or not, directly or through `let`s
+    /// that hold it, as in `let k = n`.
+    pub(crate) fn named(&self, expr: Expr<'a>) -> Option<DeclarationId> {
+        let name = plain_name(expr)?;
+        let Some(Resolution::Declared(id)) = self.names.resolution(name.syntax().id()) else {
+            return None;
+        };
+        let declaration = self.names.declaration(id)?;
+        if declaration.skipped {
+            return None;
+        }
+        match declaration.kind {
+            DeclarationKind::Input | DeclarationKind::Parameter => Some(id),
+            DeclarationKind::Let => self.aliases.get(&id).copied(),
+            DeclarationKind::State
+            | DeclarationKind::Function
+            | DeclarationKind::LoopVariable
+            | DeclarationKind::Library => None,
+        }
+    }
+
     /// Whether `expr` is a constant by `rule`, and its value if it is.
     pub(crate) fn fold(&self, expr: Expr<'a>, rule: Rule) -> Constness {
         let mut tasks = Vec::from([Task::Fold(expr)]);
-        let mut values: Vec<(Value, Origin)> = Vec::new();
+        let mut parts: Vec<Part> = Vec::new();
         let mut reads = BTreeSet::new();
         while let Some(task) = tasks.pop() {
-            let folded = match task {
+            let part = match task {
                 Task::Fold(found) => match self.fold_one(found, rule, &mut tasks, &mut reads) {
-                    Step::Value(value, origin) => (value, origin),
-                    Step::Pushed => continue,
-                    Step::NotConstant => return Constness::NotConstant,
+                    Ok(Some(part)) => part,
+                    Ok(None) => continue,
+                    Err(assigned) => return Constness::NotConstant { assigned },
                 },
                 Task::Negate => {
-                    let (value, origin) =
-                        values.pop().unwrap_or((Value::Unknown, Origin::Literals));
-                    (negate(value), origin)
+                    let operand = parts.pop().unwrap_or(Part::UNKNOWN);
+                    Part {
+                        value: negate(operand.value),
+                        from: operand.from,
+                    }
                 }
                 Task::Apply(op) => {
-                    let right = values.pop().unwrap_or((Value::Unknown, Origin::Literals));
-                    let left = values.pop().unwrap_or((Value::Unknown, Origin::Literals));
-                    (apply(op, left.0, right.0), left.1.max(right.1))
+                    let right = parts.pop().unwrap_or(Part::UNKNOWN);
+                    let left = parts.pop().unwrap_or(Part::UNKNOWN);
+                    Part {
+                        value: apply(op, left.value, right.value),
+                        from: left.from.max(right.from),
+                    }
                 }
             };
-            values.push(folded);
+            parts.push(part);
         }
-        let (value, origin) = values.pop().unwrap_or((Value::Unknown, Origin::Literals));
-        Constness::Constant(FoldedValue {
-            value,
-            origin,
-            reads,
-        })
+        let Part { value, from } = parts.pop().unwrap_or(Part::UNKNOWN);
+        Constness::Constant(FoldedValue { value, from, reads })
     }
 
-    /// Folds `expr` itself, or pushes the steps that fold its parts.
+    /// Folds `expr` itself, or pushes the steps that fold its parts and gives `None`. An error
+    /// means it isn't a constant, with the `let` assigned again that's why, if that's why.
     fn fold_one(
         &self,
         expr: Expr<'a>,
         rule: Rule,
         tasks: &mut Vec<Task<'a>>,
         reads: &mut BTreeSet<DeclarationId>,
-    ) -> Step {
+    ) -> Result<Option<Part>, Option<Assigned>> {
         match expr {
             Expr::Literal(literal) => {
                 let value = match literal.token() {
                     Some(token) if token.kind() == SyntaxKind::NaKw => Value::Number(f64::NAN),
                     _ => literal.number().map_or(Value::Unknown, Value::Number),
                 };
-                Step::Value(value, Origin::Literals)
+                Ok(Some(Part {
+                    value,
+                    from: ValueFrom::Literals,
+                }))
             }
             Expr::Paren(paren) => match paren.expr() {
                 Some(inner) => {
                     tasks.push(Task::Fold(inner));
-                    Step::Pushed
+                    Ok(None)
                 }
                 // A syntax error, which has its own.
-                None => Step::Value(Value::Unknown, Origin::Literals),
+                None => Ok(Some(Part::UNKNOWN)),
             },
             Expr::Unary(unary) if unary.op() == Some(UnaryOp::Negate) => {
                 tasks.push(Task::Negate);
                 match unary.operand() {
                     Some(operand) => tasks.push(Task::Fold(operand)),
-                    None => return Step::Value(Value::Unknown, Origin::Literals),
+                    None => return Ok(Some(Part::UNKNOWN)),
                 }
-                Step::Pushed
+                Ok(None)
             }
             Expr::Binary(binary) => {
                 let steps: Vec<_> = binary.steps().collect();
@@ -170,24 +289,21 @@ impl<'a> Folder<'a> {
                     .map(|step| step.op().filter(|op| is_arithmetic(*op)))
                     .collect();
                 let (Some(ops), Some(first)) = (arithmetic_ops, binary.first()) else {
-                    return Step::NotConstant;
+                    return Err(None);
                 };
                 for (step, op) in steps.iter().zip(ops).rev() {
                     tasks.push(Task::Apply(op));
                     let Some(operand) = step.operand else {
-                        return Step::Value(Value::Unknown, Origin::Literals);
+                        return Ok(Some(Part::UNKNOWN));
                     };
                     tasks.push(Task::Fold(operand));
                 }
                 tasks.push(Task::Fold(first));
-                Step::Pushed
+                Ok(None)
             }
-            Expr::Name(name) => match self.name(name, rule, reads) {
-                Some((value, origin)) => Step::Value(value, origin),
-                None => Step::NotConstant,
-            },
+            Expr::Name(name) => self.name(name, rule, reads).map(Some),
             Expr::Unary(_) | Expr::IsNa(_) | Expr::If(_) | Expr::Postfix(_) | Expr::Text(_) | _ => {
-                Step::NotConstant
+                Err(None)
             }
         }
     }
@@ -200,52 +316,68 @@ impl<'a> Folder<'a> {
         name: NameExpr<'a>,
         rule: Rule,
         reads: &mut BTreeSet<DeclarationId>,
-    ) -> Option<(Value, Origin)> {
+    ) -> Result<Part, Option<Assigned>> {
         let id = match self.names.resolution(name.syntax().id()) {
             Some(Resolution::Declared(id)) => id,
             Some(Resolution::Builtin(builtin)) => {
                 let constant = matches!(builtin.kind, BuiltinKind::Constant(_));
-                return constant.then_some((Value::Unknown, Origin::Literals));
+                return constant.then_some(Part::UNKNOWN).ok_or(None);
             }
-            Some(Resolution::Unresolved) | None => return Some((Value::Unknown, Origin::Literals)),
+            Some(Resolution::Unresolved) | None => return Ok(Part::UNKNOWN),
         };
-        let declaration = self.names.declaration(id)?;
+        let Some(declaration) = self.names.declaration(id) else {
+            return Err(None);
+        };
         if declaration.skipped {
-            return Some((Value::Unknown, Origin::Literals));
+            return Ok(Part::UNKNOWN);
         }
         match declaration.kind {
-            DeclarationKind::Input => self.input(declaration.node),
-            DeclarationKind::Parameter if rule != Rule::LiteralOrInput => {
+            // An input below this read has an error of its own.
+            DeclarationKind::Input => self.inputs.get(&id).copied().map_or(
+                Ok(Part {
+                    value: Value::Unknown,
+                    from: ValueFrom::Settings,
+                }),
+                |part| part.ok_or(None),
+            ),
+            DeclarationKind::Parameter if rule == Rule::Constant => {
                 reads.insert(id);
-                Some((Value::Unknown, Origin::Literals))
+                Ok(Part::UNKNOWN)
             }
             DeclarationKind::Let if rule == Rule::Constant => {
-                let held = self.lets.get(&id)?;
+                let Some(held) = self.lets.get(&id) else {
+                    let assigned = self.assigned.get(&id).map(|at| Assigned {
+                        name: name.syntax().span(),
+                        at: *at,
+                    });
+                    return Err(assigned);
+                };
                 if !held.reads.is_empty() {
                     reads.insert(id);
                 }
-                Some((held.value, held.origin))
+                Ok(Part {
+                    value: held.value,
+                    from: held.from,
+                })
             }
             DeclarationKind::Parameter
             | DeclarationKind::Let
             | DeclarationKind::State
             | DeclarationKind::Function
             | DeclarationKind::LoopVariable
-            | DeclarationKind::Library => None,
+            | DeclarationKind::Library => Err(None),
         }
     }
 
-    /// The value of the input `node` with its default, unless its default is a series, such as
-    /// `close`, a column the user picks and not a constant (BUILTINS.md §11).
-    fn input(&self, node: NodeId) -> Option<(Value, Origin)> {
-        let written = self
-            .tree
-            .node(node)
-            .and_then(InputDecl::cast)
-            .and_then(InputDecl::default)
-            .and_then(InputDefault::value);
-        let Some(default) = written else {
-            return Some((Value::Unknown, Origin::Settings));
+    /// The value of the input `input` with its default, or `None` if its default is a series,
+    /// such as `close`, a column the user picks and not a constant (BUILTINS.md §11).
+    fn input(&self, input: InputDecl<'a>) -> Option<Part> {
+        let settings = |value| Part {
+            value,
+            from: ValueFrom::Settings,
+        };
+        let Some(default) = input.default().and_then(InputDefault::value) else {
+            return Some(settings(Value::Unknown));
         };
         if let Some(name) = plain_name(default)
             && let Some(Resolution::Builtin(builtin)) = self.names.resolution(name.syntax().id())
@@ -253,22 +385,25 @@ impl<'a> Folder<'a> {
         {
             return None;
         }
-        // An input's default is written out (LANGUAGE.md §6), so it reads no name to fold.
-        let value = match self.fold(default, Rule::LoopBound) {
+        // A default is written out (LANGUAGE.md §6); one that isn't has an error of its own.
+        let value = match self.fold(default, Rule::Constant) {
             Constness::Constant(folded) => folded.value,
-            Constness::NotConstant => Value::Unknown,
+            Constness::NotConstant { .. } => Value::Unknown,
         };
-        Some((value, Origin::Settings))
+        Some(settings(value))
     }
 }
 
-/// What folding one expression did.
-enum Step {
-    /// It's a constant with this value.
-    Value(Value, Origin),
-    /// It pushed the steps that fold its parts.
-    Pushed,
-    NotConstant,
+/// The name `statement` assigns: a field or an item is assigned through the name it's read
+/// from.
+fn assigned_name(statement: AssignStmt<'_>) -> Option<NameExpr<'_>> {
+    let target = statement.target()?;
+    let read_from = if let Expr::Postfix(postfix) = target {
+        postfix.base()?
+    } else {
+        target
+    };
+    plain_name(read_from)
 }
 
 /// `-value`.
@@ -329,4 +464,12 @@ pub(crate) const fn is_arithmetic(op: BinaryOp) -> bool {
 /// Whether `value` is a whole number: finite, with nothing after the point.
 pub(crate) fn is_whole(value: f64) -> bool {
     value.is_finite() && value % 1.0 == 0.0
+}
+
+/// Whether `value`, which isn't whole, is within rounding of a whole number, as `0.1 * 3 * 10` is,
+/// so a message says so in place of digits such as `3.0000000000000004`.
+pub(crate) fn is_nearly_whole(value: f64) -> bool {
+    const ROUNDING: f64 = 1e-9;
+    let fraction = (value % 1.0).abs();
+    value.is_finite() && !(ROUNDING..=1.0 - ROUNDING).contains(&fraction)
 }

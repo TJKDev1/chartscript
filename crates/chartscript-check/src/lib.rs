@@ -54,11 +54,11 @@ mod written;
 
 pub use constants::{Constants, Folded, FoldedConstant, InputLimits, check_constants};
 pub use errors::{
-    Arity, Brackets, CheckError, CheckErrorKind, ConstantError, ConstantUse, Enclosing,
-    HistoryError, InputPart, Keyword, NameKind, Operator, PlacementError, ScriptValue, Sets,
-    Skipped, TypeError, TypeName, ValueFrom, WrittenAs,
+    Arity, Assigned, Brackets, CheckError, CheckErrorKind, ConstantError, ConstantUse, Enclosing,
+    HistoryError, InputPart, Keyword, NameKind, NeedsConstant, Operator, Passed, PlacementError,
+    ScriptValue, Skipped, TypeError, TypeName, ValueFrom, WrittenAs,
 };
 pub use history::{Depth, History, HistoryOf, HistoryRead, check_history};
 pub use names::{Declaration, DeclarationId, DeclarationKind, Names, Resolution, resolve_names};
 pub use placement::{Placement, StatefulCall, StatefulKind, check_placement};
-pub use types::{BuiltinParam, Field, Type, TypeKind, Types, check_types};
+pub use types::{Field, Type, TypeKind, Types, check_types};

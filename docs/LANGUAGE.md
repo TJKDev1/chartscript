@@ -498,10 +498,10 @@ The errors for types and calls:
 | `enter(long, size: 25%, stop: 10, stop_price: 90)` | `stop:` and `stop_price:` are two ways to set one thing; keep one |
 | `label("Up")` in a script `in pane` | `label` in a pane needs `at:`, because its default, `close`, is on the chart's price scale |
 | `input n = 2 * 7 "N"` | an input's default is written out, such as `14`, `25%`, `"EMA"`, `up` or `close`; work out other values in a `let` below the input |
-| `input n = 14 from 1% to 50 "N"` | the lower bound of a number input is a number; this is a fraction |
-| `input reward = 3R from 1R to 10R step 0.5 "Target"` | the step of a risk input is a multiple of R; write `0.5R` |
-| `input reward = 3R from 1R to 10R step 1% "Target"` | the step of a risk input is a multiple of the stop; this is a fraction |
-| `input share = 5% from 1% to 50% step 0.1 "Share"` | the step of a fraction input is a fraction; write it with `%`, as in `0.1%` |
+| `input n = 14 from 1% to 50 "N"` | the `from` of a number input is a number; this is a fraction |
+| `input reward = 3R from 1R to 10R step 0.5 "Target"` | the `step` of a risk input is a multiple of R; write `0.5R` |
+| `input reward = 3R from 1R to 10R step 1% "Target"` | the `step` of a risk input is a multiple of the stop; this is a fraction |
+| `input share = 5% from 1% to 50% step 0.1 "Share"` | the `step` of a fraction input is a fraction; write it with `%`, as in `0.1%` |
 | `input kind = "EMA" from ["SMA", 2] "Average"` | each choice of a text input is text; this is a number |
 | `input kind = "EMA" from 1 to 2 "Average"` | a text input has no range; list its choices instead, as in `from ["A", "B"]` |
 | `input tint = up from [up, down] "Colour"` | a colour input has no choices |
@@ -681,13 +681,10 @@ way. For that state to stay correct, a stateful call has to run on every bar:
 
 A function is stateful when it declares `state`, calls something stateful, or reads the history of a
 parameter, of its own `let` or `state`, or of a computed expression, even with `[0]`, because each
-call keeps its own copy of that history. A parameter counts as a constant, for a loop bound or a
-length, when every call passes a constant for it. For a loop bound, a constant is a literal, an
-input whose default isn't a series, or `+`, `-`, `*`, `/`, `mod`, a leading `-` and brackets on
-them. A call such as `floor(n / 2)` isn't one yet, and neither is a `let`. For a length or another
-constant argument, a `let` that holds a constant and that nothing assigns counts too
-(BUILTINS.md §2). When every index into a series is bounded by constants, the
-script keeps just that much history. Otherwise it keeps 5,000 bars and warns
+call keeps its own copy of that history. A loop's bounds and a length take the same constants
+([BUILTINS.md](BUILTINS.md) §2), and a parameter counts as one when every call passes a constant
+for it. When every index into a series is bounded by constants, the script keeps just that much
+history. Otherwise it keeps 5,000 bars and warns
 ([ADR 0006](adr/0006-state-and-loops-in-functions.md)).
 
 ```chartscript
@@ -740,10 +737,10 @@ The errors for where things go:
 | `if c then ema(close, 5) else 0` | `ema` keeps state, so it can't be called in a branch of `if … then … else`, which only runs when it's chosen; put it in a `let` above this line |
 | `c and crossover(close, open)` | `crossover` keeps state, so it can't be called on the right of `and`, which only runs when the left side is true; put it in a `let` above this line |
 | `c or crossover(close, open)` | `crossover` keeps state, so it can't be called on the right of `or`, which only runs when the left side is false; put it in a `let` above this line |
-| `ema(close, 3)` in `for i in 0..n`, for `let n = 3` | `ema` keeps state, so it can't be called inside a `for` whose bounds aren't constants, which can't be unrolled; put it in a `let` above the `for`, or make the bounds constants |
+| `ema(close, 3)` in `for i in 0..n`, for `let n = bar_index` | `ema` keeps state, so it can't be called inside a `for` whose bounds aren't constants, which can't be unrolled; put it in a `let` above the `for`, or make the bounds constants |
 | `ema(x, 3)` in `for x in xs`, for a list `xs` | `ema` keeps state, so it can't be called inside a `for` over a list, whose number of items changes from bar to bar; put it in a `let` above the `for`, or loop over a range with constant bounds |
 | `(close + open)[1]` in an `if` block | `(close + open)[1]` reads the history of a computed value, which is kept from bar to bar, so it can't be read inside `if`, which doesn't run on every bar; put the value in a `let` above the `if`, and read that name's history |
-| `rate(close, bar_index)`, where `rate`'s loop holds `total += ema(src, 3)` | `rate`'s `length` sets the bounds of a `for` that keeps state, so every call passes a constant for it; `bar_index` isn't one |
+| `rate(close, bar_index)`, where `rate`'s loop holds `total += ema(src, 3)` | `rate`'s `length` sets the bounds of a `for` that keeps state, so every call must pass a constant for it, such as a literal or an input; `bar_index` isn't one |
 | `let a = all` | `all` only goes in `exit(all)`, where it means both sides |
 | `plot(close, "Close", color: live)` | `live` is the host's colour for live values, which a script can't use; pick another colour, such as `accent` |
 
@@ -827,7 +824,7 @@ for b in intrabars(1m) {
 `intrabar_delta(tf)` is that same up-minus-down volume, and `intrabar_high_time(tf)` the time of the
 inner bar that made the high, so most scripts never loop over intrabars themselves.
 
-`tf` and `symbol:` must be literals or inputs, because each becomes an edge in the graph.
+`tf` and `symbol:` must be literals or inputs, because the chart loads each before the first bar.
 
 Lengths, offsets and a few other arguments are constants, worked out before the first bar
 ([BUILTINS.md](BUILTINS.md) §2). The errors for constants:
@@ -835,26 +832,35 @@ Lengths, offsets and a few other arguments are constants, worked out before the 
 | Script | Message |
 |---|---|
 | `sma(close, bar_index)` | `sma`'s `length` must be a constant: a literal, an input, or a `let` or arithmetic on them; `bar_index` isn't one |
+| `ema(close, length)`, for `let length = 14` and `length = 20` on line 4 | `ema`'s `length` must be a constant, and `length` is assigned on line 4, so it isn't one; give the new value its own `let` |
 | `sma(close, 0)` | `sma` needs `length` from 1 to 10,000; this one is 0 |
 | `sma(close, 2.5)` | `sma` needs a whole number for `length`; this one is 2.5 |
+| `sma(close, 0.1 * 3 * 10)` | `sma` needs a whole number for `length`; this one isn't a whole number after rounding |
 | `sma(close, length * 2)`, for `input length = 10_000` | `sma` needs `length` from 1 to 10,000; these settings make it 20,000 |
 | `plot(close, "C", offset: 2.5)` | `plot` needs a whole number for `offset`; this one is 2.5 |
-| `bars(tf)`, for `let tf = 1d` | `bars`'s `tf` must be a literal or an input, because it becomes an edge in the engine's graph; `tf` isn't one |
+| `hline(1e300 * 1e300, "H")` | `hline`'s `price` can't be `na`; this one is na |
+| `bars(tf)`, for `let tf = 1d` | `bars`'s `tf` must be a literal or an input, because the chart loads it before the first bar; `tf` isn't one |
 | `xs.at(-1)` | `at` counts places from the newest item, at 0, so `i` can't be below 0; this one is -1 |
 | `input length = 14 from 1 to 20_000` on line 3, passed to `sma` on line 4 | `length` goes to 20,000, but `sma` on line 4 takes at most 10,000; write `to 10_000` |
 | `input length = 14 from 1 to 100` on line 3, passed to `hma` on line 4 | `length` starts at 1, but `hma` on line 4 needs at least 2; write `from 2` |
+| `input length = 0` on line 3, passed to `sma` on line 4 | `length` defaults to 0, but `sma` on line 4 needs at least 1; write `= 1` |
+| `input length = 20_000` on line 3, passed to `sma` on line 4 | `length` defaults to 20,000, but `sma` on line 4 takes at most 10,000; write `= 10_000` |
 | `input length = 14.5` on line 3, passed to `sma` on line 4 | `length` is a length for `sma` on line 4, so its default must be a whole number; this one is 14.5 |
 | `input n = 1 from -1 to 5` on line 3, read as `close[n]` on line 4 | `n` starts at -1, but `[…]` on line 4 needs at least 0; write `from 0` |
-| `close[n]`, for `input n = -1` | `[…]` counts bars back from 0, so `n` would be a bar that hasn't happened yet; write `1` for the bar before |
-| `f(bar_index)`, for `fn f(n) = ema(close, n)` on line 3 | `f`'s `n` sets `ema`'s `length` on line 3, so every call passes a constant for it; `bar_index` isn't one |
+| `input n = -1` on line 3, read as `close[n]` on line 4 | `n` defaults to -1, but `[…]` on line 4 needs at least 0; write `= 0` |
+| `f(bar_index)`, for `fn f(n) = ema(close, n)` on line 3 | `f`'s `n` sets `ema`'s `length` on line 3, so every call must pass a constant for it, such as a literal or an input; `bar_index` isn't one |
 | `f(0)`, for `fn f(n) = ema(close, n)` on line 3 | `f`'s `n` sets `ema`'s `length` on line 3, which goes from 1 to 10,000; this one is 0 |
+| `f(2.5)`, for `fn f(n) = ema(close, n)` on line 3 | `f`'s `n` sets `ema`'s `length` on line 3, which must be a whole number; this one is 2.5 |
 
-The same errors with another length, input part or function name read the same way. A constant
+Other lengths, input parts and functions give the same messages with their names. A constant
 index `x[n]` below 0, not whole or `na` gives the errors for `x[-1]`, `x[1.5]` and `x[na]` (§5),
-whether it's a number, an input, a `let` or arithmetic. A parameter passed on as a length through
-arithmetic, as in `f(n * 2)`, is checked here for being a constant, and one used as an index or a
-list's place needn't be one. The compiler checks their values in each copy it makes of the function
-([ADR 0014](adr/0014-the-vm.md), "Compiling").
+whether it's a number, a `let` or arithmetic; an input passed as an index has its error at the
+input. A parameter used as several lengths takes what they all accept, as an input does, and so
+does a `let` that holds a parameter or an input as it is. A parameter passed on through
+arithmetic, as in `f(n * 2)`, only has to be a constant; one used as an index or a list's place
+doesn't. The compiler checks their values in each copy of the function
+([ADR 0014](adr/0014-the-vm.md), "Compiling"). An offset and a constant index have no most of
+their own: the memory a script may reserve bounds the history it keeps (ADR 0014, "Memory").
 
 `pivot_high(src, left: 5, right: 5)` is `true` on the bar where a high is confirmed, which is `right`
 bars after the high itself. It can't be confirmed earlier without looking ahead. Draw at the high with

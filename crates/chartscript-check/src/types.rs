@@ -102,9 +102,8 @@ impl Types {
 
     /// The built-in and its parameter the argument `arg`, an `Arg` node, was matched to, or
     /// `None` if it's an argument of a function the script declares or has an error of its own
-    /// (BUILTINS.md §1).
-    #[must_use]
-    pub fn parameter(&self, arg: NodeId) -> Option<BuiltinParam> {
+    /// (BUILTINS.md §1). The constants pass reads it to find the arguments that take constants.
+    pub(crate) fn parameter(&self, arg: NodeId) -> Option<BuiltinParam> {
         let found = self.parameters.binary_search_by_key(&arg, |(id, _)| *id);
         found
             .ok()
@@ -128,12 +127,9 @@ impl Types {
 
 /// A built-in, or a list method, and one of its parameters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct BuiltinParam {
-    /// The built-in.
-    pub builtin: &'static Builtin,
-    /// The parameter.
-    pub param: &'static Param,
+pub(crate) struct BuiltinParam {
+    pub(crate) builtin: &'static Builtin,
+    pub(crate) param: &'static Param,
 }
 
 /// A type in [`Types`]. [`Types::kind`] says what it is.

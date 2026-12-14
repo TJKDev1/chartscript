@@ -9,6 +9,8 @@ use core::fmt;
 
 use chartscript_syntax::LanguageVersion;
 
+use crate::constants::InputLimits;
+
 use ParamType::{Item, Series};
 use ValueType::{
     Bool, Color, Dash, Fraction, Number, Place, PlotKind, Shape, Side, Symbol, Text, Timeframe,
@@ -358,11 +360,8 @@ pub struct Param {
 /// The most bars a length counts, and the most items a list holds (BUILTINS.md §2).
 pub const MAX_LENGTH: u32 = 10_000;
 
-/// Whether a parameter's value must be a constant, and which constants it takes.
-///
-/// A constant is a literal, an input whose default isn't a series, a `let` that holds one and
-/// nothing assigns again, a parameter that every call passes one for, or arithmetic on them
-/// (BUILTINS.md §2, ADR 0006).
+/// Whether a parameter's value must be a constant, and which constants it takes. BUILTINS.md §2
+/// says what a constant is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Constancy {
@@ -376,14 +375,35 @@ pub enum Constancy {
     },
     /// A constant whole number of bars, either way: `offset:`.
     Offset,
-    /// A constant of any value: `hline`'s price, `fade`'s opacity and `mix`'s share.
+    /// A constant that isn't `na`: `hline`'s price, `fade`'s opacity and `mix`'s share.
     Constant,
-    /// A literal or an input, with nothing worked out from it, because each becomes an edge in
-    /// the engine's graph: `tf` and `symbol:` (BUILTINS.md §11).
+    /// A literal or an input, with nothing worked out from it, because the chart loads it before
+    /// the first bar: `tf` and `symbol:` (BUILTINS.md §11).
     LiteralOrInput,
     /// A place in a list: any value, and a constant one is a whole number, 0 or more
     /// (BUILTINS.md §12).
     Place,
+}
+
+impl Constancy {
+    /// The whole numbers a constant of this kind takes, or `None` for one that counts nothing.
+    pub(crate) const fn limits(self) -> Option<InputLimits> {
+        match self {
+            Self::Length { from } => Some(InputLimits {
+                from: Some(from),
+                to: Some(MAX_LENGTH),
+            }),
+            Self::Offset => Some(InputLimits {
+                from: None,
+                to: None,
+            }),
+            Self::Place => Some(InputLimits {
+                from: Some(0),
+                to: None,
+            }),
+            Self::Varies | Self::Constant | Self::LiteralOrInput => None,
+        }
+    }
 }
 
 /// How a call passes a parameter (BUILTINS.md §1).

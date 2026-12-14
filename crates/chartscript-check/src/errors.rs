@@ -19,7 +19,7 @@ use crate::builtins::{Builtin, BuiltinKind};
 use crate::names::DeclarationKind;
 
 pub(crate) use constants::shown;
-pub use constants::{ConstantError, ConstantUse, Sets, ValueFrom};
+pub use constants::{Assigned, ConstantError, ConstantUse, NeedsConstant, Passed, ValueFrom};
 pub use history::{Brackets, HistoryError};
 pub use placement::{Enclosing, PlacementError, Skipped};
 pub use type_names::TypeName;
@@ -107,6 +107,11 @@ impl KeptErrors {
 /// The longest source a message quotes in a fix. Longer source, or source over more than one
 /// line, is written `x`.
 const QUOTED_BYTES: usize = 40;
+
+/// The line `span` starts on in `source`.
+fn line_of(source: &str, span: Span) -> u32 {
+    LineColumn::of(source, span.start).line
+}
 
 /// `text` as a fix quotes it: itself when it's short and on one line, and `x` otherwise.
 fn quoted(text: &str) -> &str {
@@ -292,7 +297,7 @@ impl Message<'_> {
 
     /// The line `span` starts on.
     fn line(&self, span: Span) -> u32 {
-        LineColumn::of(self.source, span.start).line
+        line_of(self.source, span)
     }
 }
 

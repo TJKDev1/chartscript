@@ -7,29 +7,28 @@
 //!   price, `fade`'s opacity and `mix`'s share (BUILTINS.md §2), and that `tf` and `symbol:` are a
 //!   literal or an input (BUILTINS.md §11);
 //! - each such constant's value, worked out with the inputs' defaults: a length is a whole number
-//!   in its range, an offset a whole number, and a constant list place or index `x[n]` a whole
-//!   number, 0 or more, and not `na` (LANGUAGE.md §3, BUILTINS.md §12);
-//! - each input passed as a length, an offset, an index or a place: its `from … to` fits the
-//!   range, and its default, `from`, `to` and `step` are whole numbers (BUILTINS.md §2);
+//!   in its range, an offset a whole number, a constant list place or index `x[n]` a whole number,
+//!   0 or more, and none of them, nor the other constant arguments, `na` where that's no value
+//!   (LANGUAGE.md §3, BUILTINS.md §12);
+//! - each input passed as a length, an offset, an index or a place: its default and its
+//!   `from … to` fit the range, and its default, `from`, `to` and `step` are whole numbers
+//!   (BUILTINS.md §2);
 //! - that every call passes a constant to a function's parameter that needs one: one that bounds a
 //!   `for` the compiler unrolls, or sets a built-in's constant argument, directly or through the
-//!   functions it calls, and that a constant passed on unchanged as a length is in its range
-//!   (ADR 0006).
+//!   functions it calls, and that a constant passed on unchanged, or through a `let` that holds
+//!   it, suits each length and offset it sets (ADR 0006).
 //!
-//! A constant is a literal, an input whose default isn't a series, a parameter that every call
-//! passes one for, or `+`, `-`, `*`, `/`, `mod`, a leading `-` and brackets on them. Everywhere
-//! but a loop's bounds, a `let` that holds a constant and that no statement assigns counts too,
-//! so a Pine port's `length = 14` then `ema(close, length)` needs no input. `tf` and `symbol:`
-//! take only a literal or an input. The evaluator is [`fold`], which [`check_placement`] shares
-//! for loop bounds.
+//! What counts as a constant is BUILTINS.md §2. [`fold`] is the evaluator, which
+//! [`check_placement`] shares for loop bounds, and [`fold::Rule`] has the stricter rule for `tf`
+//! and `symbol:`.
 //!
 //! The result is [`Constants`]: each constant argument, index and place with its value for the
 //! compiler, which reserves every window before the first bar, the range each input gets in the
 //! settings window, and the errors ([ADR 0014](../../docs/adr/0014-the-vm.md), "Compiling").
 //!
 //! A parameter used as an index or a list place, and one passed on as a length through
-//! arithmetic, as in `f(n * 2)`, is checked here only for being a constant. The compiler checks
-//! its value in each copy of the function it makes (ADR 0006, ADR 0014).
+//! arithmetic, as in `f(n * 2)`, is checked here only for being a constant. The compiler
+//! evaluates each such value in each copy of the function it makes (ADR 0006, ADR 0014).
 //!
 //! The walk keeps an explicit stack, one entry per node open, so a script at the nesting limit
 //! needs no deep native stack.
@@ -80,7 +79,8 @@ pub struct Constants {
 impl Constants {
     /// Every constant the script passes where one is needed, in the order of their nodes: each
     /// constant argument of a built-in or a function's parameter that needs one, and each constant
-    /// index `x[n]` and list place that isn't a number written out.
+    /// index `x[n]` and list place that isn't a number written out. Those written out are in
+    /// [`History`]'s reads, with their depth.
     #[must_use]
     pub fn values(&self) -> &[FoldedConstant] {
         &self.values
@@ -144,11 +144,15 @@ pub enum Folded {
     Na,
     /// A constant that isn't a number, such as `1d`, which the compiler reads as written.
     Written,
-    /// A value worked out from the inputs. The compiler works it out with the node's settings,
-    /// and checks it before it reserves anything (BUILTINS.md §2).
+    /// A value worked out from the inputs. The compiler evaluates the expression at
+    /// [`FoldedConstant::node`] with the node's settings, and checks it before it reserves
+    /// anything (BUILTINS.md §2). Only `+ - * / mod`, a leading `-`, brackets, literals, inputs
+    /// and `let`s that hold a constant appear in it.
     Settings,
-    /// A value worked out from a function's parameters, which the compiler works out in each copy
-    /// of the function (ADR 0006).
+    /// A value worked out from a function's parameters. The compiler evaluates the expression at
+    /// [`FoldedConstant::node`] with the copy's arguments (ADR 0006). Only `+ - * / mod`, a
+    /// leading `-`, brackets, literals, inputs, parameters and `let`s that hold a constant appear
+    /// in it.
     Parameters,
 }
 

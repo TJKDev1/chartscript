@@ -1,10 +1,10 @@
-//! Every `chartscript` block in the docs and the corpus passes every check: names, types,
-//! history, placement and constants (CONTRIBUTING.md, "Tests"). A block that starts with the version line is a whole script, and
-//! has no error. Any other block is a fragment of one: it's read after a version line and a
-//! header, an indicator's or, for a block of exported functions, a library's. A fragment may use
-//! names the rest of its script declares, so it has no error but unknown names, whose types are
-//! unknown too. The few blocks that show code the language doesn't have yet list their errors in
-//! `EXPECTED`.
+//! Every `chartscript` block in the docs and the corpus passes every check: names, types, history,
+//! placement and constants (CONTRIBUTING.md, "Tests"). A block that starts with the version line is
+//! a whole script, and has no error. Any other block is a fragment of one: it's read after a
+//! version line and a header, an indicator's or, for a block of exported functions, a library's. A
+//! fragment may use names the rest of its script declares, so it has no error but unknown names,
+//! whose types are unknown too. The few blocks that show code the language doesn't have yet list
+//! their errors in `EXPECTED`.
 
 // Clippy's `tests_outside_test_module` wants tests in a `#[cfg(test)]` module, even here.
 #[cfg(test)]

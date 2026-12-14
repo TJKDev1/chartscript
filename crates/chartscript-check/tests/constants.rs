@@ -1,7 +1,7 @@
 //! Every rule for constants, with scripts that follow it and scripts that break it, and the full
 //! text of each error (BUILTINS.md §2, §11 and §12; LANGUAGE.md §3, §9 and §10; GRAMMAR.md §5,
-//! "History and data"; ADR 0006). Then what the pass gives the compiler: each constant's value and
-//! each input's limits (ADR 0014, "Compiling").
+//! "History and data"; ADR 0006). Then what the pass gives the compiler: each constant's value
+//! and each input's limits (ADR 0014, "Compiling").
 //!
 //! The code of each case goes after a version line and a strategy's header, and its first line is
 //! line 3.
@@ -97,6 +97,15 @@ mod tests {
         )
     }
 
+    /// The message for a call that passes something other than a constant to `function`'s
+    /// `parameter`, which `sets` something.
+    fn parameter_not_constant(function: &str, parameter: &str, sets: &str, text: &str) -> String {
+        format!(
+            "`{function}`'s `{parameter}` {sets}, so every call must pass a constant for it, such \
+             as a literal or an input; `{text}` isn't one"
+        )
+    }
+
     const SMA_RANGE: &str = "`sma` needs `length` from 1 to 10,000";
 
     // BUILTINS.md §2: a length is a literal, an input, or arithmetic on them.
@@ -143,7 +152,7 @@ mod tests {
 
     // ADR 0015: a value of the wrong type has the type checker's error and no other.
     #[test]
-    fn no_knock_on_errors() {
+    fn a_length_of_the_wrong_type_gets_only_the_type_error() {
         fails(
             "let a = sma(close, \"14\")",
             "\"14\"",
@@ -152,7 +161,8 @@ mod tests {
         fails(
             "let a = sma(close, 50%)",
             "50%",
-            "`sma`'s `length` takes a number; this is a fraction; write it as the plain number `0.5`",
+            "`sma`'s `length` takes a number; this is a fraction; write it as the plain number \
+             `0.5`",
         );
         fails(
             "let a = sma(close, 1 + \"a\")",
@@ -174,16 +184,25 @@ mod tests {
         checks("let length = 14\nlet a = ema(close, length)");
         checks("input base = 7 \"Base\"\nlet length = base * 2\nlet a = ema(close, length)");
         checks("let length = 14\nlet half = length / 2\nlet a = ema(close, half)");
+        // The message names the assignment, as the `let` is a constant otherwise.
         fails(
             "let length = 14\nif close > open {\n    length = 20\n}\nlet a = ema(close, length)",
             "length",
-            &not_constant("ema", "length", "length"),
+            "`ema`'s `length` must be a constant, and `length` is assigned on line 5, so it isn't \
+             one; give the new value its own `let`",
         );
         // An assignment below the read counts too, as a loop runs it before the next pass.
         fails(
             "let length = 14\nlet a = ema(close, length)\nlength += 1",
             "length",
-            &not_constant("ema", "length", "length"),
+            "`ema`'s `length` must be a constant, and `length` is assigned on line 5, so it isn't \
+             one; give the new value its own `let`",
+        );
+        fails(
+            "let length = 14\nlength = 20\nlet a = ema(close, length * 2)",
+            "length * 2",
+            "`ema`'s `length` must be a constant, and `length` is assigned on line 4, so it isn't \
+             one; give the new value its own `let`",
         );
         fails(
             "let length = bar_index\nlet a = ema(close, length)",
@@ -220,10 +239,9 @@ mod tests {
         );
     }
 
-    // BUILTINS.md §2: each length's own range, values worked out from literals, and how a
-    // message writes a value far past the range.
+    // BUILTINS.md §2: values worked out from literals, past either end of the range, and `na`.
     #[test]
-    fn lengths_out_of_range() {
+    fn lengths_past_either_end() {
         fails(
             "let a = sma(close, 100_000)",
             "100_000",
@@ -239,6 +257,29 @@ mod tests {
             "1 / 0",
             &format!("{SMA_RANGE}; this one is na"),
         );
+        // ADR 0013: a result that rounding leaves just off a whole number isn't one, and the
+        // message doesn't print its digits.
+        fails(
+            "let a = sma(close, 0.1 * 3 * 10)",
+            "0.1 * 3 * 10",
+            "`sma` needs a whole number for `length`; this one isn't a whole number after rounding",
+        );
+        fails(
+            "let a = sma(close, (1 - 0.9) * 30)",
+            "(1 - 0.9) * 30",
+            "`sma` needs a whole number for `length`; this one isn't a whole number after rounding",
+        );
+        fails(
+            "input tenth = 0.1 \"Tenth\"\nlet a = sma(close, tenth * 3 * 10)",
+            "tenth * 3 * 10",
+            "`sma` needs a whole number for `length`; with these settings it isn't a whole number \
+             after rounding",
+        );
+    }
+
+    // BUILTINS.md §2: `hma`, `linreg`'s `offset` and `capacity` have ranges of their own.
+    #[test]
+    fn each_length_has_its_own_range() {
         fails(
             "let a = hma(close, 1)",
             "1",
@@ -260,6 +301,12 @@ mod tests {
             "5 mod 3 - 2",
             &format!("{SMA_RANGE}; this one is 0"),
         );
+    }
+
+    // BUILTINS.md §2: a message writes a value past 1e16 with an exponent, and one below it in
+    // digits grouped in threes.
+    #[test]
+    fn messages_write_values_past_1e16_with_an_exponent() {
         fails(
             "let a = sma(close, 1e16)",
             "1e16",
@@ -290,9 +337,26 @@ mod tests {
             "length / 2",
             "`sma` needs a whole number for `length`; these settings make it 7.5",
         );
-        // An input passed as it is, with a default out of range.
+    }
+
+    // BUILTINS.md §2: an input passed as it is, with a default out of range and no `from … to`,
+    // has its error at the input.
+    #[test]
+    fn an_input_default_out_of_range_is_an_error_at_the_input() {
         fails(
             "input length = 0 \"Length\"\nlet a = sma(close, length)",
+            "length",
+            "`length` defaults to 0, but `sma` on line 4 needs at least 1; write `= 1`",
+        );
+        fails(
+            "input length = 20_000 \"Length\"\nlet a = sma(close, length)",
+            "length",
+            "`length` defaults to 20,000, but `sma` on line 4 takes at most 10,000; write \
+             `= 10_000`",
+        );
+        // A `from` in range keeps the default to the type checker.
+        fails(
+            "input length = 0 from 1 to 100 \"Length\"\nlet a = sma(close, length)",
             "length",
             &format!("{SMA_RANGE}; these settings make it 0"),
         );
@@ -310,8 +374,8 @@ mod tests {
             "`length` goes to 20,000, but `sma` on line 4 takes at most 10,000; write `to 10_000`",
         );
         fails(
-            "input length = 14 from 1 to 100 \"Length\"\nlet a = sma(close, length)\nlet b = hma(close, \
-             length)",
+            "input length = 14 from 1 to 100 \"Length\"\nlet a = sma(close, length)\nlet b = \
+             hma(close, length)",
             "length",
             "`length` starts at 1, but `hma` on line 5 needs at least 2; write `from 2`",
         );
@@ -371,6 +435,28 @@ mod tests {
         assert_eq!(limits("other"), None, "used nowhere");
     }
 
+    // BUILTINS.md §2: an input passed through a `let` that holds it is checked as if passed as
+    // it is.
+    #[test]
+    fn an_input_through_a_let_is_checked_at_the_input() {
+        let code = "input length = 50 from 1 to 20_000 \"L\"\nlet l = length\nlet m = (l)\nlet a = \
+                    sma(close, m)";
+        fails(
+            code,
+            "length",
+            "`length` goes to 20,000, but `sma` on line 6 takes at most 10,000; write `to 10_000`",
+        );
+        let checked = passes(&code.replace("20_000", "100"));
+        assert_eq!(checked.errors, [], "no errors");
+        let id = declaration(&checked.source, &checked.names, "length");
+        let limits = checked.constants.input_limits(id);
+        assert_eq!(
+            limits.map(|found| (found.from, found.to)),
+            Some((Some(1), Some(10_000))),
+            "the length's range"
+        );
+    }
+
     // BUILTINS.md §13: an offset is a constant whole number.
     #[test]
     fn offsets_are_constant_whole_numbers() {
@@ -399,9 +485,10 @@ mod tests {
         );
     }
 
-    // GRAMMAR.md §5: `hline`'s price, `fade`'s opacity and `mix`'s share are constants.
+    // BUILTINS.md §2: `hline`'s price, `fade`'s opacity and `mix`'s share are constants, and
+    // none is `na`.
     #[test]
-    fn other_constant_arguments() {
+    fn hline_fade_and_mix_take_constants() {
         checks("input level = 70 \"Level\"\nhline(level, \"Level\")");
         checks("let c = fade(up, 40%)\nlet d = mix(down, up, 50% / 2)");
         fails(
@@ -419,6 +506,33 @@ mod tests {
             "s",
             &not_constant("mix", "share", "s"),
         );
+        fails(
+            "hline(na, \"H\")",
+            "na",
+            "`hline`'s `price` can't be `na`; this one is na",
+        );
+        // ADR 0013: a result that isn't finite is `na`.
+        fails(
+            "hline(1e300 * 1e300, \"H\")",
+            "1e300 * 1e300",
+            "`hline`'s `price` can't be `na`; this one is na",
+        );
+        fails(
+            "let c = fade(up, 0% / 0)",
+            "0% / 0",
+            "`fade`'s `opacity` can't be `na`; this one is na",
+        );
+        // Through a function's parameter, as a length's range goes (ADR 0006).
+        fails(
+            "fn faded(p) = fade(up, p)\nlet c = faded(0% / 0)",
+            "0% / 0",
+            "`faded`'s `p` sets `fade`'s `opacity` on line 3, which can't be `na`; this one is na",
+        );
+        fails(
+            "input big = 1e300 \"Big\"\nhline(big * big, \"H\")",
+            "big * big",
+            "`hline`'s `price` can't be `na`; these settings make it na",
+        );
     }
 
     // BUILTINS.md §11: `tf` and `symbol:` are literals or inputs.
@@ -432,14 +546,14 @@ mod tests {
         fails(
             "let tf = 1d\nlet d = bars(tf)",
             "tf",
-            "`bars`'s `tf` must be a literal or an input, because it becomes an edge in the \
-             engine's graph; `tf` isn't one",
+            "`bars`'s `tf` must be a literal or an input, because the chart loads it before the \
+             first bar; `tf` isn't one",
         );
         fails(
             "fn daily(t) = bars(t).close\nlet d = daily(1d)",
             "t",
-            "`bars`'s `tf` must be a literal or an input, because it becomes an edge in the \
-             engine's graph; `t` isn't one",
+            "`bars`'s `tf` must be a literal or an input, because the chart loads it before the \
+             first bar; `t` isn't one",
         );
     }
 
@@ -471,8 +585,7 @@ mod tests {
         fails(
             &format!("input n = -2 \"N\"\n{list}xs.remove(n)"),
             "n",
-            "`remove` counts places from the newest item, at 0, so `i` can't be below 0; these \
-             settings make it -2",
+            "`n` defaults to -2, but `remove` on line 6 needs at least 0; write `= 0`",
         );
         fails(
             &format!("input n = 0 from -2 to 5 \"N\"\n{list}xs.remove(n)"),
@@ -484,7 +597,7 @@ mod tests {
     // LANGUAGE.md §3, GRAMMAR.md §5: a constant index is a whole number, 0 or more, and not `na`,
     // when it's an input, a `let` or arithmetic too.
     #[test]
-    fn constant_indexes() {
+    fn constant_indexes_are_whole_numbers_from_0() {
         checks("input n = 3 \"N\"\nlet a = close[n]\nlet b = close[n * 2 - 1]");
         checks("let a = close[bar_index mod 2]");
         // 0 is this bar.
@@ -492,8 +605,13 @@ mod tests {
         fails(
             "input n = -1 \"N\"\nlet a = close[n]",
             "n",
-            "`[…]` counts bars back from 0, so `n` would be a bar that hasn't happened yet; write \
-             `1` for the bar before",
+            "`n` defaults to -1, but `[…]` on line 4 needs at least 0; write `= 0`",
+        );
+        fails(
+            "input n = 1 \"N\"\nlet a = close[n - 2]",
+            "n - 2",
+            "`[…]` counts bars back from 0, so `n - 2` would be a bar that hasn't happened yet; \
+             write `1` for the bar before",
         );
         // A number written out is the history pass's, and gets one error.
         fails(
@@ -536,6 +654,11 @@ mod tests {
     /// A function whose parameter `n` is `ema`'s length, on line 3.
     const EMA_OF: &str = "fn f(n) = ema(close, n)\n";
 
+    /// What `ema`'s length on line `line` sets.
+    fn sets_ema_length(line: u32) -> String {
+        format!("sets `ema`'s `length` on line {line}")
+    }
+
     // ADR 0006: a parameter passed as a length needs a constant from every call, and the error is
     // at the call that passes something else.
     #[test]
@@ -547,8 +670,7 @@ mod tests {
         fails(
             &format!("{EMA_OF}let a = f(bar_index)"),
             "bar_index",
-            "`f`'s `n` sets `ema`'s `length` on line 3, so every call passes a constant for it; \
-             `bar_index` isn't one",
+            &parameter_not_constant("f", "n", &sets_ema_length(3), "bar_index"),
         );
         fails(
             &format!("{EMA_OF}let a = f(0)"),
@@ -563,15 +685,72 @@ mod tests {
              is 2.5",
         );
         fails(
-            &format!("{EMA_OF}input len = 0 \"Len\"\nlet a = f(len)"),
-            "len",
+            &format!("{EMA_OF}input len = 9 \"Len\"\nlet a = f(len - 9)"),
+            "len - 9",
             "`f`'s `n` sets `ema`'s `length` on line 3, which goes from 1 to 10,000; these \
              settings make it 0",
+        );
+        // A plain input has its error at the input.
+        fails(
+            &format!("{EMA_OF}input len = 0 \"Len\"\nlet a = f(len)"),
+            "len",
+            "`len` defaults to 0, but `ema` on line 3 needs at least 1; write `= 1`",
         );
         fails(
             &format!("{EMA_OF}input len = 9 from 1 to 20_000 \"Len\"\nlet a = f(len)"),
             "len",
             "`len` goes to 20,000, but `ema` on line 3 takes at most 10,000; write `to 10_000`",
+        );
+    }
+
+    /// A function whose parameter `n` is two lengths, on line 3: `sma`'s, from 1, and `hma`'s,
+    /// from 2.
+    const SMA_AND_HMA: &str = "fn f(n) = sma(close, n) + hma(close, n)\n";
+
+    // ADR 0006, BUILTINS.md §2: a parameter used as several lengths takes what they all accept,
+    // whatever their order, and an input passed for it gets that range.
+    #[test]
+    fn a_parameter_used_as_several_lengths_takes_what_they_all_accept() {
+        checks(&format!("{SMA_AND_HMA}let a = f(2)"));
+        fails(
+            "fn f(n) = linreg(close, 5, n) + sma(close, n)\nlet a = f(0)",
+            "0",
+            "`f`'s `n` sets `sma`'s `length` on line 3, which goes from 1 to 10,000; this one \
+             is 0",
+        );
+        fails(
+            "fn f(n) = sma(close, n) + linreg(close, 5, n)\nlet a = f(0)",
+            "0",
+            "`f`'s `n` sets `sma`'s `length` on line 3, which goes from 1 to 10,000; this one \
+             is 0",
+        );
+        fails(
+            &format!("{SMA_AND_HMA}let a = f(1)"),
+            "1",
+            "`f`'s `n` sets `hma`'s `length` on line 3, which goes from 2 to 10,000; this one \
+             is 1",
+        );
+        fails(
+            &format!("{SMA_AND_HMA}input c = 5 from 1 to 10 \"L\"\nlet a = f(c)"),
+            "c",
+            "`c` starts at 1, but `hma` on line 3 needs at least 2; write `from 2`",
+        );
+        // Two functions down, each with one length.
+        fails(
+            "fn h(n) = hma(close, n)\nfn f(n) = sma(close, n)\nfn g(m) = f(m) + h(m)\nlet a = \
+             g(1)",
+            "1",
+            "`g`'s `m` sets `hma`'s `length` on line 3, which goes from 2 to 10,000; this one \
+             is 1",
+        );
+        let checked = passes(&format!("{SMA_AND_HMA}input c = 5 \"L\"\nlet a = f(c)"));
+        assert_eq!(checked.errors, [], "no errors");
+        let id = declaration(&checked.source, &checked.names, "c");
+        let limits = checked.constants.input_limits(id);
+        assert_eq!(
+            limits.map(|found| (found.from, found.to)),
+            Some((Some(2), Some(10_000))),
+            "both lengths' range"
         );
     }
 
@@ -584,8 +763,7 @@ mod tests {
         fails(
             &format!("{plain}let a = g(close)"),
             "close",
-            "`g`'s `m` sets `ema`'s `length` on line 3, so every call passes a constant for it; \
-             `close` isn't one",
+            &parameter_not_constant("g", "m", &sets_ema_length(3), "close"),
         );
         fails(
             &format!("{plain}let a = g(0)"),
@@ -600,36 +778,60 @@ mod tests {
         fails(
             &format!("{doubled}let a = g(close)"),
             "close",
-            "`g`'s `m` sets `ema`'s `length` on line 3, so every call passes a constant for it; \
-             `close` isn't one",
+            &parameter_not_constant("g", "m", &sets_ema_length(3), "close"),
         );
         let through_let = "fn h(n) {\n    let m = n * 2\n    return ema(close, m)\n}\n";
         checks(&format!("{through_let}let a = h(3)"));
-        // A `let` that holds the parameter as it is passes the need on, but not the range.
-        checks("fn k(n) {\n    let m = n\n    return ema(close, m)\n}\nlet a = k(0)");
         fails(
             &format!("{through_let}let a = h(bar_index)"),
             "bar_index",
-            "`h`'s `n` sets `ema`'s `length` on line 5, so every call passes a constant for it; \
-             `bar_index` isn't one",
+            &parameter_not_constant("h", "n", &sets_ema_length(5), "bar_index"),
+        );
+    }
+
+    // ADR 0006: a `let` that holds a parameter as it is passes the parameter's range on, as the
+    // parameter itself would.
+    #[test]
+    fn a_let_that_holds_a_parameter_passes_its_range_on() {
+        let aliased = "fn k(n) {\n    let m = n\n    let o = (m)\n    return ema(close, o)\n}\n";
+        checks(&format!("{aliased}let a = k(1)"));
+        fails(
+            &format!("{aliased}let a = k(0)"),
+            "0",
+            "`k`'s `n` sets `ema`'s `length` on line 6, which goes from 1 to 10,000; this one \
+             is 0",
+        );
+        fails(
+            &format!("{aliased}fn g(p) {{\n    let q = p\n    return k(q)\n}}\nlet a = g(0)"),
+            "0",
+            "`g`'s `p` sets `ema`'s `length` on line 6, which goes from 1 to 10,000; this one \
+             is 0",
+        );
+        fails(
+            &format!("{aliased}input len = 0 \"Len\"\nlet a = k(len)"),
+            "len",
+            "`len` defaults to 0, but `ema` on line 6 needs at least 1; write `= 1`",
         );
     }
 
     /// A function whose parameter `length` bounds a loop that keeps state, on line 3.
-    const RATE: &str = "fn rate(src, length) {\n    let total = 0\n    for i in 0..length {\n        \
-                        total += ema(src, 3)\n    }\n    return total\n}\n";
+    const RATE: &str = "fn rate(src, length) {\n    let total = 0\n    for i in 0..length \
+                        {\n        total += ema(src, 3)\n    }\n    return total\n}\n";
 
     // ADR 0006: a parameter that bounds a `for` holding a stateful call needs a constant from
-    // every call, and a `let` isn't one there (LANGUAGE.md §9).
+    // every call, and a `let` that holds one is one (LANGUAGE.md §9).
     #[test]
     fn a_parameter_bound_needs_constants_from_every_call() {
         checks(&format!(
-            "{RATE}input n = 9 \"N\"\nlet a = rate(close, 10)\nlet b = rate(close, n + 1)"
+            "{RATE}input n = 9 \"N\"\nlet ten = 10\nlet a = rate(close, ten)\nlet b = rate(close, \
+             n + 1)"
         ));
         let bound = |text: &str| {
-            format!(
-                "`rate`'s `length` sets the bounds of a `for` that keeps state, so every call \
-                 passes a constant for it; `{text}` isn't one"
+            parameter_not_constant(
+                "rate",
+                "length",
+                "sets the bounds of a `for` that keeps state",
+                text,
             )
         };
         fails(
@@ -638,7 +840,7 @@ mod tests {
             &bound("bar_index"),
         );
         fails(
-            &format!("{RATE}let n = 10\nlet a = rate(close, n)"),
+            &format!("{RATE}let n = 10\nn += 1\nlet a = rate(close, n)"),
             "n",
             &bound("n"),
         );
@@ -648,8 +850,24 @@ mod tests {
         fails(
             &format!("{outer}let a = outer(close)"),
             "close",
-            "`outer`'s `m` sets the bounds of a `for` that keeps state, so every call passes a \
-             constant for it; `close` isn't one",
+            &parameter_not_constant(
+                "outer",
+                "m",
+                "sets the bounds of a `for` that keeps state",
+                "close",
+            ),
+        );
+        // A `let` that holds the parameter passes the need on.
+        fails(
+            "fn r(n) {\n    let m = n\n    let t = 0\n    for i in 0..m {\n        t += ema(close, \
+             3)\n    }\n    return t\n}\nlet a = r(bar_index)",
+            "bar_index",
+            &parameter_not_constant(
+                "r",
+                "n",
+                "sets the bounds of a `for` that keeps state",
+                "bar_index",
+            ),
         );
         // A loop's variable isn't a constant, even in a loop that's unrolled.
         fails(
@@ -657,14 +875,30 @@ mod tests {
             "i",
             &bound("i"),
         );
-        // A parameter that's both a bound and a length takes the bound's rule.
+    }
+
+    // ADR 0006: a parameter that's both a bound and a length is named for the first it's found
+    // as, and takes the length's range.
+    #[test]
+    fn a_parameter_both_bound_and_length() {
         let both = "fn w(n) {\n    let t = 0\n    for i in 0..n {\n        t += ema(close, n)\n    \
                     }\n    return t\n}\n";
+        checks(&format!("{both}let k = 3\nlet a = w(k)"));
         fails(
-            &format!("{both}let k = 3\nlet a = w(k)"),
-            "k",
-            "`w`'s `n` sets the bounds of a `for` that keeps state, so every call passes a \
-             constant for it; `k` isn't one",
+            &format!("{both}let a = w(volume)"),
+            "volume",
+            &parameter_not_constant(
+                "w",
+                "n",
+                "sets the bounds of a `for` that keeps state",
+                "volume",
+            ),
+        );
+        fails(
+            &format!("{both}let a = w(0)"),
+            "0",
+            "`w`'s `n` sets `ema`'s `length` on line 6, which goes from 1 to 10,000; this one \
+             is 0",
         );
     }
 
@@ -734,7 +968,13 @@ mod tests {
             "input length = 14.5 \"Length\"\nlet a = sma(close, length)",
             "input n = 1 from -1 to 5 \"N\"\nlet a = close[n]",
             "input n = -1 \"N\"\nlet a = close[n]",
+            "input length = 0 \"Length\"\nlet a = sma(close, length)",
+            "input length = 20_000 \"Length\"\nlet a = sma(close, length)",
+            "let length = 14\nlength = 20\nlet a = ema(close, length)",
+            "let a = sma(close, 0.1 * 3 * 10)",
+            "hline(1e300 * 1e300, \"H\")",
             "fn f(n) = ema(close, n)\nlet a = f(bar_index)",
+            "fn f(n) = ema(close, n)\nlet a = f(2.5)",
             "fn f(n) = ema(close, n)\nlet a = f(0)",
             &format!("{RATE}let a = rate(close, bar_index)"),
         ];

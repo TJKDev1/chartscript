@@ -597,7 +597,7 @@ mod tests {
         let mut rows = Vec::new();
         let table = BUILTINS_MD
             .lines()
-            .skip_while(|line| !line.starts_with("| Constant parameters |"))
+            .skip_while(|line| !line.starts_with("| Parameter | Takes |"))
             .skip(2)
             .take_while(|line| line.starts_with('|'));
         for line in table {
@@ -641,12 +641,12 @@ mod tests {
             Constancy::Varies => None,
             Constancy::Length { from } => Some(format!("A whole number from {from} to 10,000")),
             Constancy::Offset => Some(String::from("A whole number")),
-            Constancy::Constant => Some(String::from("A constant")),
+            Constancy::Constant => Some(String::from("A constant, not `na`")),
             Constancy::LiteralOrInput => Some(String::from(
                 "A literal or an input, nothing worked out from it (§11)",
             )),
             Constancy::Place => Some(String::from(
-                "Any number. A constant is a whole number, 0 or more (§12)",
+                "Any number; a constant one is a whole number, 0 or more (§12)",
             )),
             _ => panic!("a new constancy"),
         }

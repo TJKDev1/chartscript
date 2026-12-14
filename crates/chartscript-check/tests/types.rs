@@ -503,17 +503,17 @@ mod tests {
         (
             "input n = 14 from 1% to 50 \"N\"",
             "1%",
-            "the lower bound of a number input is a number; this is a fraction",
+            "the `from` of a number input is a number; this is a fraction",
         ),
         (
             "input reward = 3R from 1R to 10R step 0.5 \"Target\"",
             "0.5",
-            "the step of a risk input is a multiple of R; write `0.5R`",
+            "the `step` of a risk input is a multiple of R; write `0.5R`",
         ),
         (
             "input share = 5% from 1% to 50% step 0.1 \"Share\"",
             "0.1",
-            "the step of a fraction input is a fraction; write it with `%`, as in `0.1%`",
+            "the `step` of a fraction input is a fraction; write it with `%`, as in `0.1%`",
         ),
         (
             "input kind = \"EMA\" from [\"SMA\", 2] \"Average\"",
@@ -1409,12 +1409,12 @@ mod tests {
         fails(
             "input r = 3R from 1R to 10R step -0.5 \"R\"",
             "-0.5",
-            "the step of a risk input is a multiple of R; write `-0.5R`",
+            "the `step` of a risk input is a multiple of R; write `-0.5R`",
         );
         fails(
             "input r = 3R from 1R to 10R step 1% \"R\"",
             "1%",
-            "the step of a risk input is a multiple of the stop; this is a fraction",
+            "the `step` of a risk input is a multiple of the stop; this is a fraction",
         );
         assert_eq!(
             errors("input r = 3R from 1R to 10R step not 1 \"R\""),
@@ -1422,7 +1422,7 @@ mod tests {
                 (
                     String::from("not 1"),
                     String::from(
-                        "the step of a risk input is a multiple of the stop; this is a bool"
+                        "the `step` of a risk input is a multiple of the stop; this is a bool"
                     )
                 ),
                 (

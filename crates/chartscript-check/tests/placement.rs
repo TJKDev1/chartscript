@@ -461,18 +461,20 @@ mod tests {
         }
     }
 
-    // LANGUAGE.md §9: inside `for`, a stateful call needs constant bounds: literals, inputs whose
-    // default isn't a series, and arithmetic on them.
+    // LANGUAGE.md §9: inside `for`, a stateful call needs constant bounds, the constants of
+    // BUILTINS.md §2.
     #[test]
     fn stateful_calls_in_loops_need_constant_bounds() {
         checks(
             "input n = 5 \"N\"\nlet total = 0\nfor i in 0..n * 2 + 1 {\n    total += ema(close, \
              3)\n}\nfor i in -1..=(3 mod 2) {\n    total += sma(close, 2)\n}",
         );
+        // A `let` that holds a constant and that nothing assigns is one.
+        checks("let n = 3\nlet total = 0\nfor i in 0..n {\n    total += ema(close, 3)\n}");
         // Without a stateful call, any bounds do.
         checks("let total = 0\nfor i in 0..bar_index {\n    total += close[i]\n}");
         fails(
-            "let n = 3\nlet total = 0\nfor i in 0..n {\n    total += ema(close, 3)\n}",
+            "let n = bar_index\nlet total = 0\nfor i in 0..n {\n    total += ema(close, 3)\n}",
             "ema",
             "`ema` keeps state, so it can't be called inside a `for` whose bounds aren't \
              constants, which can't be unrolled; put it in a `let` above the `for`, or make the \
@@ -601,7 +603,7 @@ mod tests {
             "let a = if close > open then ema(close, 5) else 0",
             "let a = close > open and crossover(close, open)",
             "let a = close > open or crossover(close, open)",
-            "let n = 3\nfor i in 0..n {\n    let a = ema(close, 3)\n}",
+            "let n = bar_index\nfor i in 0..n {\n    let a = ema(close, 3)\n}",
             "state xs = list(capacity: 5)\nfor x in xs {\n    let a = ema(x, 3)\n}",
             "if close > open {\n    let a = (close + open)[1]\n}",
             "let a = all",

@@ -268,7 +268,7 @@ impl<'a> Walker<'a> {
             let ends = [statement.range_start(), statement.range_end()];
             let constant = ends.into_iter().flatten().all(|end| {
                 matches!(
-                    self.folder.fold(end, Rule::LoopBound),
+                    self.folder.fold(end, Rule::Constant),
                     Constness::Constant(_)
                 )
             });

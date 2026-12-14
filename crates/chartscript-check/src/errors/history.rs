@@ -3,11 +3,11 @@
 use alloc::string::String;
 use core::fmt;
 
-use chartscript_syntax::{LineColumn, Span};
+use chartscript_syntax::Span;
 
-use super::quoted;
 use super::type_names::{Articled, value_name};
 use super::types::{Keyword, Operator};
+use super::{line_of, quoted};
 use crate::builtins::ValueType;
 
 /// An error in a read of history, of a `state` before it's assigned, or of `na`.
@@ -173,7 +173,7 @@ impl HistoryError {
                 f,
                 "`{text}` is a `state`, and this reads it before line {} assigns it; write \
                  `{text}[1]` for its value on the bar before",
-                LineColumn::of(source, assigned.start).line
+                line_of(source, *assigned)
             ),
             Self::CompoundFirstAssignment {
                 operator,

@@ -909,7 +909,7 @@ mod tests {
                 String::from("close"),
                 format!(
                     "`f{last}`'s `n` sets the bounds of a `for` that keeps state, so every call \
-                     passes a constant for it; `close` isn't one"
+                     must pass a constant for it, such as a literal or an input; `close` isn't one"
                 )
             )],
             "at the last call"
@@ -944,8 +944,8 @@ mod tests {
             [(
                 String::from("bar_index"),
                 String::from(
-                    "`f`'s `n` sets the bounds of a `for` that keeps state, so every call passes \
-                     a constant for it; `bar_index` isn't one"
+                    "`f`'s `n` sets the bounds of a `for` that keeps state, so every call must \
+                     pass a constant for it, such as a literal or an input; `bar_index` isn't one"
                 )
             )],
             "at the call that passes no constant"
@@ -1057,8 +1057,8 @@ mod tests {
             [(
                 String::from("close"),
                 String::from(
-                    "`f`'s `a19999` sets `ema`'s `length` on line 6, so every call passes a \
-                     constant for it; `close` isn't one"
+                    "`f`'s `a19999` sets `ema`'s `length` on line 6, so every call must pass a \
+                     constant for it, such as a literal or an input; `close` isn't one"
                 )
             )],
             "at the call that passes no constant"

@@ -160,10 +160,10 @@ input change replaces the node (engine ADR 0008), so it compiles again.
   must be a constant, and each constant index and list place, with its value when literals alone
   give it, or whether it comes from the inputs or from a function's parameters. It also gives the
   whole numbers each input passed as a length, an offset, an index or a place takes, which the
-  settings window offers. The compiler reserves each window from those values. A value that comes
-  from the inputs it works out again with the node's settings, and one that comes from a parameter
-  in each copy of the function, and it refuses one out of range with the checker's messages
-  (BUILTINS.md §2) before it reserves anything.
+  settings window offers. The compiler reserves each window from those values. It works a value
+  from the inputs out again with the node's settings, and a value from a parameter in each copy of
+  the function, and it refuses one out of range with the checker's messages (BUILTINS.md §2)
+  before it reserves anything.
 - **`??` evaluates both sides on every bar,** like Pine's `nz()`, so a stateful call on its right
   keeps its state (LANGUAGE.md §7). Only `and`, `or` and `if` skip a side, and the checker keeps
   stateful calls out of the sides they skip.
