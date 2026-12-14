@@ -9,6 +9,8 @@
 // helpers may use `unwrap`, `panic!` and indexing, as clippy.toml allows in tests.
 #[cfg(test)]
 mod tests {
+    use core::fmt::Write as _;
+
     use chartscript_check::builtins::ValueType;
     use chartscript_check::{Names, TypeKind, Types, check_types, resolve_names};
     use chartscript_syntax::ast::{AstNode, LetDecl};
@@ -121,6 +123,12 @@ mod tests {
         (
             "let s = sma(close, 50%)",
             "50%",
+            "`sma`'s `length` takes a number; this is a fraction; write it as the plain number \
+             `0.5`",
+        ),
+        (
+            "input share = 50% \"S\"\nlet s = sma(close, share)",
+            "share",
             "`sma`'s `length` takes a number; this is a fraction; write it as a plain number, \
              such as `0.5` for `50%`",
         ),
@@ -199,7 +207,7 @@ mod tests {
             "let x = close + 2%",
             "close + 2%",
             "a fraction and a plain number can't be added or subtracted; for 2% more than `x`, \
-             write `x * (1 + 2%)`",
+             write `x + x * 2%`",
         ),
         (
             "let x = 50% * 50%",
@@ -215,7 +223,7 @@ mod tests {
         (
             "state side = flat\nlet x = side == 1",
             "side == 1",
-            "`==` compares two values of the same type; this is a side and a number",
+            "`==` compares two values of the same type; the sides are a side and a number",
         ),
         (
             "let bb = bbands(close)\nlet x = bb == bb",
@@ -230,7 +238,7 @@ mod tests {
         (
             "let x = close ?? up",
             "close ?? up",
-            "both sides of `??` have one type; this is a number and a colour",
+            "both sides of `??` have one type; the sides are a number and a colour",
         ),
         (
             "let x = true ?? false",
@@ -268,7 +276,25 @@ mod tests {
         (
             "fn f(a) {\n    if a > 0 {\n        return 1\n    }\n    return \"x\"\n}",
             "\"x\"",
-            "this function returns a number above, so this `return` can't give text",
+            "an earlier `return` gives a number, so this one can't give text",
+        ),
+        (
+            "fn f(a) {\n    if a > 0 {\n        return 1\n    }\n}\nlet x = f(1)",
+            "f",
+            "`f` doesn't return a value on every path; end its body with a `return`",
+        ),
+        // LANGUAGE.md §5: a parameter has one type in every call.
+        (
+            "fn twice(a) = if close > open then a else a\nlet n = twice(1)\nlet t = twice(up)",
+            "up",
+            "`twice`'s `a` takes a number (fixed as a number by the call on line 4); this is a \
+             colour; write the parameter's type, or write a second function",
+        ),
+        (
+            "fn same(a) = a\nlet x = same(na)",
+            "na",
+            "`same`'s `a` has no type yet, and `na` could be a number or a colour; write the \
+             parameter's type, as in `a: number`",
         ),
         (
             "state xs = list(capacity: 5)\nxs.push(1)\nxs.push(\"a\")",
@@ -281,11 +307,23 @@ mod tests {
             "record(bar: \"a\")",
             "this list holds records with `bar` (a number); this is a record with `bar` (text)",
         ),
+        // BUILTINS.md §9 and §14: what `value_when` and `exit` take.
+        (
+            "let xs = list(capacity: 2)\nlet x = value_when(close > open, xs)",
+            "xs",
+            "`value_when`'s `src` keeps values from earlier bars, which a list has none of; pass \
+             one of its items",
+        ),
+        (
+            "exit(flat)",
+            "flat",
+            "`exit`'s `side` is `long`, `short` or `all`, written out",
+        ),
         // LANGUAGE.md §7: calls and their values.
         (
             "let p = plot(close, \"Close\")",
             "plot(close, \"Close\")",
-            "`plot` gives no value, so it's a statement of its own",
+            "`plot` gives no value; call it on its own line, without `let`",
         ),
         (
             "sma(close, 14)",
@@ -330,6 +368,11 @@ mod tests {
             "this is a number, which has no fields",
         ),
         (
+            "let x = na\nlet y = x.price",
+            "price",
+            "this is `na`, which has no fields",
+        ),
+        (
             "let xs = list(capacity: 2)\nlet n = xs.size",
             "size",
             "`size` is a list method; call it with brackets, as in `xs.size()`",
@@ -349,6 +392,11 @@ mod tests {
             "close.push(1)",
             "push",
             "`push` is a list method, and this is a number",
+        ),
+        (
+            "state xs = na\nxs.push(1)",
+            "push",
+            "`push` is a list method, and this is `na`",
         ),
         // ADR 0020: multiples of the stop.
         (
@@ -428,6 +476,17 @@ mod tests {
             "ys",
             "a list can't hold lists",
         ),
+        (
+            "fn add(v) {\n    let xs = list(capacity: 3)\n    xs.push(v)\n    return xs.size()\n}\n\
+             let n = add(list(capacity: 2))",
+            "v",
+            "a list can't hold lists",
+        ),
+        (
+            "fn make(v) = record(a: v)\nlet r = make(list(capacity: 2))",
+            "v",
+            "a record's field can't hold a list",
+        ),
         // LANGUAGE.md §5: a parameter's written type.
         (
             "fn f(a: float) = a",
@@ -448,7 +507,13 @@ mod tests {
             "fn f(a: price) = a",
             "price",
             "`price` isn't a type; the types are `number`, `bool`, `text`, `color`, `dash`, \
-             `kind`, `shape`, `place`, `side`, `timeframe`, `fraction`, `risk` and `symbol`",
+             `kind`, `shape`, `place`, `side`, `timeframe`, `fraction` and `symbol`",
+        ),
+        (
+            "fn f(r: risk) = 1",
+            "risk",
+            "a parameter's type can't be `risk`, because a multiple of the stop only goes in \
+             `take:` and `trail:`; pass it to `enter` there",
         ),
     ];
 
@@ -471,7 +536,7 @@ mod tests {
 
     // ADR 0014: a record of 65 fields, counting those of the records inside it, is too large.
     #[test]
-    fn a_record_of_65_fields() {
+    fn a_record_holds_at_most_64_fields() {
         let fields = |count: usize| -> String {
             (0..count)
                 .map(|n| format!("f{n}: 1"))
@@ -489,9 +554,25 @@ mod tests {
         );
     }
 
-    // LANGUAGE.md §5: a `let` takes its value's type, and an input its default's.
+    // LANGUAGE.md §6: an input takes the type of its default.
     #[test]
-    fn types_are_inferred() {
+    fn an_input_takes_its_default_s_type() {
+        let cases = [
+            ("input n = 14 \"N\"\nlet x = n", "Number"),
+            ("input s = symbol(\"ETH/USD\") \"S\"\nlet x = s", "Symbol"),
+            (
+                "input k = \"EMA\" from [\"SMA\", \"EMA\"] \"K\"\nlet x = k",
+                "Text",
+            ),
+        ];
+        for (code, expected) in cases {
+            assert_eq!(type_of(code, "x"), expected, "{code}");
+        }
+    }
+
+    // LANGUAGE.md §5: a `let` takes its value's type.
+    #[test]
+    fn a_let_takes_its_value_s_type() {
         let cases = [
             ("let x = 1", "x", "Number"),
             ("let x = close > open", "x", "Bool"),
@@ -499,17 +580,6 @@ mod tests {
             ("let x = fade(up, 50%)", "x", "Color"),
             ("let x = 1h", "x", "Timeframe"),
             ("let x = 25% / 2", "x", "Fraction"),
-            ("input n = 14 \"N\"\nlet x = n", "x", "Number"),
-            (
-                "input s = symbol(\"ETH/USD\") \"S\"\nlet x = s",
-                "x",
-                "Symbol",
-            ),
-            (
-                "input k = \"EMA\" from [\"SMA\", \"EMA\"] \"K\"\nlet x = k",
-                "x",
-                "Text",
-            ),
             (
                 "let x = bbands(close)",
                 "x",
@@ -590,35 +660,69 @@ mod tests {
     }
 
     // LANGUAGE.md §5: a function's parameter has one type in every call, and one used with
-    // arithmetic is a number unless it names its type.
+    // arithmetic is a number.
     #[test]
     fn a_parameter_has_one_type() {
         checks("fn mid(a, b) = (a + b) / 2\nlet m = mid(high, low)\nlet n = mid(1, 2)");
         checks("fn pick(c, a, b) = if c then a else b\nlet t = pick(true, up, down)");
+        // A function no call fixes leaves its parameter's type unknown, and reads its fields.
+        checks("fn f(p) = p.price");
+    }
+
+    // LANGUAGE.md §5: a parameter added to text is text.
+    #[test]
+    fn a_parameter_added_to_text_is_text() {
         checks("fn tag(name: text) = name + \"!\"\nlet t = tag(\"a\")");
         checks("fn tag(name) = name + \"!\"\nlet t = tag(\"a\")");
+    }
+
+    // LANGUAGE.md §5: a parameter added to a fraction is a fraction, and a function that divides
+    // one names the type.
+    #[test]
+    fn a_fraction_parameter() {
         checks("fn more(share) = share + 5%\nlet m = more(10%)");
         checks("fn half(x: fraction) = x / 2\nlet h = half(25%)");
+        fails(
+            "fn half(x) = x / 2\nlet h = half(25%)",
+            "25%",
+            "`half`'s `x` takes a number; this is a fraction; write it as the plain number \
+             `0.25`",
+        );
+    }
+
+    // LANGUAGE.md §5: a parameter whose fields are read takes a record with them, and the first
+    // call fixes which.
+    #[test]
+    fn a_record_parameter() {
         checks("fn price_of(p) = p.price\nlet x = price_of(record(price: 1))");
         fails(
             "fn price_of(p) = p.price\nlet x = price_of(record(price: 1))\n\
              let y = price_of(record(cost: 1))",
             "record(cost: 1)",
-            "`price_of`'s `p` takes a record with `price`; this is a record with `cost`",
+            "`price_of`'s `p` takes a record with `price` (fixed as a record with `price` by the \
+             call on line 4); this is a record with `cost`; write the parameter's type, or write \
+             a second function",
         );
-        fails(
-            "fn half(x) = x / 2\nlet h = half(25%)",
-            "25%",
-            "`half`'s `x` takes a number; this is a fraction; write it as a plain number, such \
-             as `0.5` for `50%`",
+    }
+
+    // LANGUAGE.md §5: a bare `na` can't fix a parameter's type, but it can go to one a call or
+    // the body fixed, or that names its type.
+    #[test]
+    fn na_goes_to_a_parameter_with_a_type() {
+        checks("fn same(a: number) = a\nlet x = same(na)");
+        checks("fn same(a) = a\nlet x = same(1)\nlet y = same(na)");
+        checks("fn more(a) = a + 1\nlet x = more(na)");
+        checks("fn same(a) = a\nlet x = same((up))\nlet y = same((na))");
+        assert_eq!(
+            errors("fn same(a) = a\nlet x = same((na))").len(),
+            1,
+            "in brackets too"
         );
-        // A function no call fixes leaves its parameter's type unknown, and reads its fields.
-        checks("fn f(p) = p.price");
     }
 
     // LANGUAGE.md §5: a function without `return` gives no value, and one with gives its type.
     #[test]
-    fn what_a_function_gives() {
+    fn a_function_without_return_gives_no_value() {
         assert_eq!(
             type_of("fn f(a) {\n    return a + 1\n}\nlet x = f(1)", "x"),
             "Number",
@@ -627,7 +731,7 @@ mod tests {
         fails(
             "fn f(a) {\n    let b = a\n}\nlet x = f(1)",
             "f(1)",
-            "`f` gives no value, so it's a statement of its own",
+            "`f` gives no value; call it on its own line, without `let`",
         );
         checks("fn f(a) {\n    let b = a\n}\nf(1)");
     }
@@ -635,7 +739,7 @@ mod tests {
     // LANGUAGE.md §5, "fraction": a fraction times or divided by a constant stays a fraction, and
     // times a series is a plain number; fractions add to fractions.
     #[test]
-    fn fraction_arithmetic() {
+    fn a_fraction_times_a_constant_stays_a_fraction() {
         let cases = [
             ("let x = 25% / 2", "Fraction"),
             ("let x = 2 * 25%", "Fraction"),
@@ -657,7 +761,7 @@ mod tests {
     // LANGUAGE.md §7: `+` joins text to text, and `{…}` prints numbers, text, bools and
     // timeframes.
     #[test]
-    fn text() {
+    fn plus_joins_text_only_to_text() {
         checks("let r = 1\nlet t = \"RSI \" + \"{r:2} {true} {1h} {r > 0}\"");
         fails(
             "let t = 1 + \"a\"",
@@ -790,13 +894,17 @@ mod tests {
             (
                 "let x = 1 != \"a\"",
                 "1 != \"a\"",
-                "`!=` compares two values of the same type; this is a number and text",
+                "`!=` compares two values of the same type; the sides are a number and text",
             ),
         ];
         for (code, text, message) in cases {
             fails(code, text, message);
         }
-        // An operand with an error of its own gives an unknown value, which takes nothing more.
+    }
+
+    // An operand with an error of its own gives an unknown value, which takes nothing more.
+    #[test]
+    fn an_unknown_operand_gives_no_second_error() {
         fails(
             "let x = nope + 1\nx = \"a\"",
             "nope",
@@ -834,7 +942,7 @@ mod tests {
     fn parameter_types() {
         checks(
             "fn f(a: number, b: bool, c: text, d: color, e: dash, g: kind, h: shape, i: place,\n\
-             j: side, k: timeframe, l: fraction, m: risk, n: symbol) = 1",
+             j: side, k: timeframe, l: fraction, n: symbol) = 1",
         );
         let pine = [("int", "number"), ("boolean", "bool"), ("colour", "color")];
         for (written, meant) in pine {
@@ -931,6 +1039,169 @@ mod tests {
              record(a: xs.at(0))",
             "record(a: xs.at(0))",
             "a record has at most 64 fields, counting those of the records inside it",
+        );
+    }
+
+    // LANGUAGE.md §5: a function that returns a value returns one on every path: each branch of
+    // an `if` with an `else`, or a `return` after them.
+    #[test]
+    fn a_function_returns_on_every_path() {
+        checks(
+            "fn sign(a) {\n    if a > 0 {\n        return 1\n    } else if a < 0 {\n        \
+             return -1\n    } else {\n        return 0\n    }\n}\nlet s = sign(close)",
+        );
+        checks(
+            "fn f(a) {\n    for i in 0..3 {\n        let b = i\n    }\n    return a\n}\nlet x = f(1)",
+        );
+        let message = "`f` doesn't return a value on every path; end its body with a `return`";
+        fails(
+            "fn f(a) {\n    if a > 0 {\n        return 1\n    } else {\n        let b = a\n    }\n}",
+            "f",
+            message,
+        );
+        fails(
+            "fn f(a) {\n    for i in 0..3 {\n        return i\n    }\n}",
+            "f",
+            message,
+        );
+        fails(
+            "fn f(a) {\n    if a > 0 {\n        if a > 1 {\n            return 1\n        }\n    } \
+             else {\n        return 0\n    }\n}",
+            "f",
+            message,
+        );
+    }
+
+    // ADR 0005: `na` is a number or a colour, so a field read from it or a list method called on
+    // it is an error, even when the read comes before `na` is pushed.
+    #[test]
+    fn na_has_no_fields_or_methods() {
+        fails(
+            "let xs = list(capacity: 3)\nfor b in xs {\n    let x = b.bar\n}\nxs.push(na)",
+            "na",
+            "this list holds records with `bar`; this is `na`",
+        );
+        checks("state xs = list(capacity: 2)\nxs.push(na)\nxs.push(1)");
+    }
+
+    // BUILTINS.md §13: `plot` takes a fraction, which plots as its plain value.
+    #[test]
+    fn plot_takes_a_fraction() {
+        checks("plot(25%, \"Share\")\nplot(close, \"Close\")");
+        fails(
+            "plot(up, \"Up\")",
+            "up",
+            "`plot`'s `value` takes a number or a fraction; this is a colour",
+        );
+    }
+
+    // BUILTINS.md §14: `exit` closes the `long` or `short` position, or both with `all`.
+    #[test]
+    fn exit_takes_a_side_written_out() {
+        checks("exit(long)\nexit(short)\nexit(all)");
+        checks("let long = close > open\nexit(long)");
+        assert_eq!(
+            errors("state s = long\nexit(s)").len(),
+            1,
+            "a side that isn't written out"
+        );
+    }
+
+    // ADR 0020: `-3R` is a multiple of the stop wherever `3R` is one.
+    #[test]
+    fn a_negative_multiple_of_the_stop() {
+        checks("enter(long, size: 25%, stop: 2%, take: -3R)");
+        fails(
+            "let x = -3R",
+            "3R",
+            "`3R` is a multiple of the stop, so it can only be the value of `take:` or `trail:`",
+        );
+    }
+
+    // BUILTINS.md §9: `value_when`'s `src` is any type but a list, which a call can make it
+    // after the `value_when`.
+    #[test]
+    fn value_when_keeps_no_list() {
+        checks("let r = value_when(close > open, record(price: close, bar: bar_index))");
+        fails(
+            "fn keep(v) = value_when(close > open, v)\nlet k = keep(list(capacity: 2))",
+            "v",
+            "`value_when`'s `src` keeps values from earlier bars, which a list has none of; pass \
+             one of its items",
+        );
+    }
+
+    // A failed match leaves the types as they were, so it gives one error, which names them.
+    #[test]
+    fn a_failed_match_gives_one_error() {
+        fails(
+            "let a = record(x: na, y: 1)\nlet b = record(x: up, y: \"t\")\n\
+             let c = if close > open then a else b\nplot(a.x, \"X\")",
+            "b",
+            "the branches of an `if` give one type; this one is a record with `x` (a colour) and \
+             `y` (text), and the first is a record with `x` (`na`) and `y` (a number)",
+        );
+    }
+
+    // ADR 0001, "Hostile input": the first 100 errors in source order are kept, the rest
+    // counted, even when `finish` finds an earlier one after the others.
+    #[test]
+    fn the_first_100_errors_in_source_order_are_kept() {
+        let mut code = String::from(
+            "state xs = list(capacity: 1)\nfor b in xs {\n    let t = b.nope\n}\n\
+             let first = 1 + \"a\"\n",
+        );
+        for n in 0..120 {
+            writeln!(code, "let e{n} = 1 + \"a\"").unwrap();
+        }
+        code.push_str("xs.push(record(top: 1))");
+        let (source, _, _, types) = checked(&code);
+        let kept: Vec<&str> = types
+            .errors()
+            .iter()
+            .map(|error| error.span.text(&source))
+            .collect();
+        assert_eq!(kept.len(), 100, "100 kept");
+        assert_eq!(types.more_errors(), 22, "the rest of 122");
+        assert_eq!(
+            kept[..2],
+            ["nope", "1"],
+            "the field found last, then the first line's"
+        );
+        let last = types.errors().last().unwrap().span.start;
+        let line = source.get(..usize::try_from(last).unwrap()).unwrap();
+        assert!(
+            line.ends_with("let e97 = "),
+            "the last kept is the 100th in source order"
+        );
+    }
+
+    // ADR 0001, "Hostile input": of two errors that start together, the one found first is kept
+    // when only one fits.
+    #[test]
+    fn of_two_errors_at_one_place_the_first_is_kept() {
+        let mut code = String::from("let first = 1 + \"a\"\n");
+        for n in 0..50 {
+            writeln!(code, "let e{n} = up ?? 1 ?? 2").unwrap();
+        }
+        let (source, _, _, types) = checked(&code);
+        let last = types.errors().last().unwrap();
+        assert_eq!(types.errors().len(), 100, "100 kept");
+        assert_eq!(types.more_errors(), 1, "the 101st counted");
+        assert_eq!(
+            last.span.text(&source),
+            "up ?? 1",
+            "the 100th, found before the 101st at the same place"
+        );
+    }
+
+    // LANGUAGE.md §7: a misspelt list method gets the closest method.
+    #[test]
+    fn a_misspelt_list_method() {
+        fails(
+            "let xs = list(capacity: 2)\nxs.clearr()",
+            "clearr",
+            "a list has no `clearr`; did you mean `clear`?",
         );
     }
 }

@@ -479,4 +479,40 @@ mod tests {
         let (errors, _) = type_check_in_plugin_stack(code);
         assert_eq!(errors, Vec::<(String, String)>::new(), "no errors");
     }
+
+    /// Runs `work` and checks it took less than `limit`, which is far more than it takes, so
+    /// only work that grows faster than the script fails it.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a test's time limit, not a script's clock (LANGUAGE.md §1)"
+    )]
+    fn within<T>(limit: core::time::Duration, work: impl FnOnce() -> T) -> T {
+        let start = std::time::Instant::now();
+        let done = work();
+        let took = start.elapsed();
+        assert!(took < limit, "took {took:?}, over {limit:?}");
+        done
+    }
+
+    // ADR 0001, "Hostile input": a `record` with 80,000 fields stops collecting them past 64,
+    // finds a field named twice without comparing every pair, and checks every value.
+    #[test]
+    fn a_record_of_80_000_fields() {
+        let mut fields: Vec<String> = (0..80_000).map(|n| format!("a{n}: 1")).collect();
+        fields.push(String::from("a5: 1"));
+        fields.push(String::from("z: 1 + \"a\""));
+        let code = format!("let r = record({})", fields.join(", "));
+        let (errors, more) = within(core::time::Duration::from_secs(20), || {
+            type_check_in_plugin_stack(code)
+        });
+        let texts: Vec<&str> = errors.iter().map(|(text, _)| text.as_str()).collect();
+        assert_eq!(texts.len(), 3, "{texts:?}");
+        assert!(
+            texts[0].starts_with("record(a0: 1"),
+            "too large: {}",
+            texts[0]
+        );
+        assert_eq!(&texts[1..], ["a5", "1"], "named twice, and the last value");
+        assert_eq!(more, 0, "no more");
+    }
 }

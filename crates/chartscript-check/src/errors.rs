@@ -13,7 +13,7 @@ use crate::builtins::{Builtin, BuiltinKind};
 use crate::names::DeclarationKind;
 
 pub use type_names::TypeName;
-pub use types::{Keyword, Operator, TypeError};
+pub use types::{Arity, Keyword, Operator, TypeError};
 
 /// An error the checker found: where it is and what's wrong.
 ///
@@ -182,7 +182,7 @@ impl fmt::Display for Message<'_> {
                 "`{name}` isn't built in, and the header's options take constants only; write \
                  the value itself, as in `capital: 10_000`"
             ),
-            CheckErrorKind::Type(error) => error.write(f, name),
+            CheckErrorKind::Type(error) => error.write(f, name, self.source),
         }
     }
 }

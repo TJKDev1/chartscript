@@ -22,7 +22,7 @@ use crate::builtins::{TYPE_KEYWORDS, ValueType};
 use crate::errors::TypeName;
 
 /// The most fields a record may have, counting those of the records inside it (ADR 0014).
-const MAX_FIELDS: usize = 64;
+pub(super) const MAX_FIELDS: usize = 64;
 
 /// How deep a walk over a type goes before it gives up: a record inside a record, 64 deep, with a
 /// list around it.

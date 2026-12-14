@@ -1,6 +1,7 @@
 //! The walk that checks types: the script's items and statements, in source order.
 
 use alloc::collections::BTreeMap;
+use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -8,12 +9,16 @@ use chartscript_syntax::ast::{
     AssignOp, AssignStmt, AstNode, Block, Expr, FnBody, FnDecl, ForStmt, IfStmt, InputChoices,
     InputDecl, InputDefault, InputFrom, InputStep, InputTo, Item, Script, Stmt, UnaryOp,
 };
-use chartscript_syntax::{LanguageVersion, MAX_ERRORS, NodeId, Span, SyntaxKind, SyntaxTree};
+use chartscript_syntax::{
+    LanguageVersion, MAX_ERRORS, NodeId, Span, SyntaxKind, SyntaxToken, SyntaxTree,
+};
 
-use super::table::{Mismatch, TypeTable};
+use super::calls::Callee;
+use super::expressions::{BinaryOperator, Spanned};
+use super::table::{Mismatch, Slot, TypeTable};
 use super::{Type, Types};
-use crate::builtins::{Builtin, BuiltinKind, ValueType, builtin};
-use crate::errors::{CheckError, CheckErrorKind, Keyword, Operator, TypeError};
+use crate::builtins::{Builtin, BuiltinKind, TYPE_KEYWORDS, ValueType, builtin};
+use crate::errors::{CheckError, CheckErrorKind, Keyword, TypeError};
 use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
 
 /// A value's type, and whether it's a constant: a literal, an input with one as its default, or
@@ -48,10 +53,9 @@ pub(super) struct Expect {
     pub(super) risk: bool,
 }
 
-/// A function the script declares: its parameters' names and types, and what it returns.
-#[derive(Clone, Debug)]
+/// A function the script declares: its parameters, which every call shares, and what it returns.
 pub(super) struct Function<'a> {
-    pub(super) params: Vec<(&'a str, Type)>,
+    pub(super) callee: Rc<Callee<'a>>,
     pub(super) result: Type,
 }
 
@@ -60,6 +64,13 @@ pub(super) struct Function<'a> {
 struct Body {
     result: Type,
     returned: bool,
+}
+
+/// Where a call is: on its own line, where it may give no value, or where its value is used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Place {
+    Statement,
+    Value,
 }
 
 pub(super) struct Checker<'a> {
@@ -75,7 +86,15 @@ pub(super) struct Checker<'a> {
     /// Each record the script builds, and the call that builds it. A variable in one, bound
     /// later, can make it larger, so `finish` checks each again.
     pub(super) records: Vec<(Type, Span)>,
+    /// Values whose type wasn't known yet where a list can't go, with the error a list there
+    /// gets. A call can make one a list later, so `finish` checks each again.
+    pub(super) no_lists: Vec<(Type, Span, TypeError)>,
+    /// The argument that fixed the type of each parameter with no written type, by the
+    /// parameter's type.
+    pub(super) fixed_by: BTreeMap<Type, Span>,
+    /// The first `MAX_ERRORS` errors in source order. The rest are counted.
     errors: Vec<CheckError>,
+    more_errors: usize,
     body: Option<Body>,
 }
 
@@ -91,7 +110,10 @@ impl<'a> Checker<'a> {
             expressions: Vec::new(),
             constants: Vec::new(),
             records: Vec::new(),
+            no_lists: Vec::new(),
+            fixed_by: BTreeMap::new(),
             errors: Vec::new(),
+            more_errors: 0,
             body: None,
         }
     }
@@ -176,7 +198,7 @@ impl<'a> Checker<'a> {
         if !self.accepts(typed.ty, ValueType::Bool) {
             let found = self.table.describe(typed.ty);
             let span = span_of(condition);
-            self.type_error(span, TypeError::Condition { keyword, found });
+            self.type_error(span, TypeError::ConditionNotBool { keyword, found });
         }
     }
 
@@ -194,7 +216,7 @@ impl<'a> Checker<'a> {
                 let typed = self.expr(end, Expect::default());
                 if !self.accepts(typed.ty, ValueType::Number) {
                     let found = self.table.describe(typed.ty);
-                    self.type_error(span_of(end), TypeError::RangeEnd { found });
+                    self.type_error(span_of(end), TypeError::RangeEndNotNumber { found });
                 }
             }
             TypeTable::value(ValueType::Number)
@@ -213,7 +235,7 @@ impl<'a> Checker<'a> {
         }
         if !self.table.is_unknown(typed.ty) {
             let found = self.table.describe(typed.ty);
-            self.type_error(span_of(list), TypeError::ForOver { found });
+            self.type_error(span_of(list), TypeError::ForOverNonList { found });
         }
         TypeTable::unknown()
     }
@@ -225,7 +247,7 @@ impl<'a> Checker<'a> {
             let list = self.table.list(item);
             self.table.unify(ty, list).ok()?;
         }
-        if let super::table::Slot::List(item) = self.table.slot(ty) {
+        if let Slot::List(item) = self.table.slot(ty) {
             Some(*item)
         } else {
             None
@@ -245,7 +267,10 @@ impl<'a> Checker<'a> {
         let returns = self.table.describe(body.result);
         if self.table.unify(body.result, typed.ty).is_err() {
             let found = self.table.describe(typed.ty);
-            self.type_error(span_of(value), TypeError::Return { returns, found });
+            self.type_error(
+                span_of(value),
+                TypeError::ReturnTypeDiffers { returns, found },
+            );
         }
         self.body = Some(Body {
             returned: true,
@@ -265,7 +290,7 @@ impl<'a> Checker<'a> {
         };
         let target_span = target.syntax().span();
         self.expressions.push((target.syntax().id(), holds));
-        if self.item_is_list(holds) {
+        if self.is_list(holds) {
             self.type_error(target_span, TypeError::ListAssigned);
             self.expr(value, Expect::default());
             return;
@@ -279,13 +304,19 @@ impl<'a> Checker<'a> {
                 self.expr(value, expect)
             }
             Some(op) => {
-                let right = self.expr(value, Expect::default());
-                let left = (Typed::of(holds), target_span);
-                self.arithmetic(compound_operator(op), left, (right, span_of(value)))
+                let left = Spanned {
+                    typed: Typed::of(holds),
+                    span: target_span,
+                };
+                let right = Spanned {
+                    typed: self.expr(value, Expect::default()),
+                    span: span_of(value),
+                };
+                self.arithmetic(compound_operator(op), left, right)
             }
         };
         if self.table.unify(holds, found.ty).is_err() {
-            let error = TypeError::Assignment {
+            let error = TypeError::AssignedType {
                 name: String::from(target.name().map_or("", |token| token.text())),
                 holds: self.table.describe(holds),
                 found: self.table.describe(found.ty),
@@ -311,8 +342,20 @@ impl<'a> Checker<'a> {
     }
 
     /// Whether `ty` is a list.
-    pub(super) fn item_is_list(&self, ty: Type) -> bool {
-        matches!(self.table.slot(ty), super::table::Slot::List(_))
+    pub(super) fn is_list(&self, ty: Type) -> bool {
+        matches!(self.table.slot(ty), Slot::List(_))
+    }
+
+    /// Reports `error` at `span` if `ty` is a list, now or once `finish` knows every type.
+    pub(super) fn no_list(&mut self, ty: Type, span: Span, error: TypeError) -> bool {
+        if self.is_list(ty) {
+            self.type_error(span, error);
+            return true;
+        }
+        if self.table.is_var(ty) {
+            self.no_lists.push((ty, span, error));
+        }
+        false
     }
 
     /// A call on its own line: it must give no value (LANGUAGE.md §7).
@@ -321,12 +364,8 @@ impl<'a> Checker<'a> {
             self.expr(expr, Expect::default());
             return;
         };
-        let typed = self.postfix(call, true);
-        let found = self.table.slot(typed.ty);
-        let silent = matches!(
-            found,
-            super::table::Slot::Nothing | super::table::Slot::Unknown
-        );
+        let typed = self.postfix(call, Place::Statement);
+        let silent = matches!(self.table.slot(typed.ty), Slot::Nothing | Slot::Unknown);
         if !silent {
             self.type_error(call.syntax().span(), TypeError::UnusedValue);
         }
@@ -334,17 +373,22 @@ impl<'a> Checker<'a> {
 
     fn function(&mut self, function: FnDecl<'a>) {
         let node = function.syntax().id();
+        let name = function.name();
         let params: Vec<(&'a str, Type)> = function
             .params()
             .map(|param| {
                 let ty = self.param_type(param.type_name());
                 self.declare(param.syntax().id(), Typed::of(ty));
-                (param.name().map_or("", |name| name.text()), ty)
+                (param.name().map_or("", |token| token.text()), ty)
             })
             .collect();
         let result = self.table.var(false);
         if let Some(id) = self.names.declared_by(node) {
-            let declared = Function { params, result };
+            let callee = Callee::declared(name.map_or("", |token| token.text()), &params);
+            let declared = Function {
+                callee: Rc::new(callee),
+                result,
+            };
             self.functions.insert(id, declared);
         }
         self.declare(node, Typed::of(result));
@@ -352,31 +396,58 @@ impl<'a> Checker<'a> {
             Some(FnBody::Expr(value)) => {
                 let typed = self.expr(Some(value), Expect::default());
                 if let Err(mismatch) = self.table.unify(result, typed.ty) {
-                    self.too_large(mismatch, value.syntax().span());
+                    self.report_if_too_large(mismatch, value.syntax().span());
                 }
             }
-            Some(FnBody::Block(block)) => self.function_block(block, result),
+            Some(FnBody::Block(block)) => {
+                let span = name.map_or_else(|| function.syntax().span(), SyntaxToken::span);
+                self.function_block(block, result, span);
+            }
             Some(_) | None => {}
         }
     }
 
-    fn function_block(&mut self, body: Block<'a>, result: Type) {
+    /// A function's body in braces. `name` is the function's name, where an error for a `return`
+    /// missing on some path points.
+    fn function_block(&mut self, body: Block<'a>, result: Type, name: Span) {
         let outer = self.body.replace(Body {
             result,
             returned: false,
         });
         self.block(Some(body));
-        if self.body.is_some_and(|inner| !inner.returned)
-            && let Err(mismatch) = self.table.unify(result, TypeTable::nothing())
-        {
+        let returned = self.body.is_some_and(|inner| inner.returned);
+        if !returned && let Err(mismatch) = self.table.unify(result, TypeTable::nothing()) {
             // A function with no `return` gives no value, which can't fail to fit a new type.
-            self.too_large(mismatch, body.syntax().span());
+            self.report_if_too_large(mismatch, body.syntax().span());
+        }
+        // LANGUAGE.md §5: a function that returns a value returns one on every path.
+        if returned && !self.always_returns(body) {
+            self.type_error(name, TypeError::NotEveryPathReturns);
         }
         self.body = outer;
     }
 
+    /// Whether every path through `block` ends in a `return`: a `return`, or an `if` with an
+    /// `else` whose every branch always returns. A statement with a syntax error counts as one
+    /// that returns, so it gives no second error.
+    fn always_returns(&self, block: Block<'a>) -> bool {
+        block.statements().any(|statement| {
+            if self.is_broken(statement.syntax().id()) {
+                return true;
+            }
+            let Stmt::If(choice) = statement else {
+                return matches!(statement, Stmt::Return(_));
+            };
+            let returns = |inner: Option<Block<'a>>| inner.is_some_and(|b| self.always_returns(b));
+            choice.branches().all(|branch| returns(branch.block()))
+                && choice
+                    .else_branch()
+                    .is_some_and(|otherwise| returns(otherwise.block()))
+        })
+    }
+
     /// The type a parameter's `: name` names, or a new variable without one.
-    fn param_type(&mut self, written: Option<chartscript_syntax::SyntaxToken<'a>>) -> Type {
+    fn param_type(&mut self, written: Option<SyntaxToken<'a>>) -> Type {
         let Some(name) = written else {
             return self.table.var(false);
         };
@@ -419,7 +490,7 @@ impl<'a> Checker<'a> {
 
     /// The value type `ty` is, if it's one.
     pub(super) fn value_type(&self, ty: Type) -> Option<ValueType> {
-        if let super::table::Slot::Value(value) = self.table.slot(ty) {
+        if let Slot::Value(value) = self.table.slot(ty) {
             Some(*value)
         } else {
             None
@@ -443,19 +514,43 @@ impl<'a> Checker<'a> {
         self.declarations.get(index).copied().flatten()
     }
 
-    pub(super) fn record_type(&mut self, node: NodeId, ty: Type) {
+    pub(super) fn note_expression_type(&mut self, node: NodeId, ty: Type) {
         self.expressions.push((node, ty));
     }
 
-    pub(super) fn type_error(&mut self, span: Span, error: TypeError) {
-        self.errors.push(CheckError {
+    /// Keeps `error` at `span` if it's among the first `MAX_ERRORS` in source order so far, and
+    /// counts it otherwise. A script can have an error on every line, so the errors past those
+    /// are never stored.
+    pub(super) fn type_error(&mut self, span: Span, kind: TypeError) {
+        let error = CheckError {
             span,
-            kind: CheckErrorKind::Type(error),
-        });
+            kind: CheckErrorKind::Type(kind),
+        };
+        if self.errors.len() < MAX_ERRORS {
+            self.errors.push(error);
+            return;
+        }
+        self.more_errors = self.more_errors.saturating_add(1);
+        // The walk mostly goes in source order, so this is rarely earlier than every kept one.
+        if let Some(latest) = self.latest_kept()
+            && let Some(kept) = self.errors.get_mut(latest)
+            && span.start < kept.span.start
+        {
+            *kept = error;
+        }
+    }
+
+    /// The place of the kept error that starts last, the later one of two that start together.
+    fn latest_kept(&self) -> Option<usize> {
+        self.errors
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, error)| error.span.start)
+            .map(|(index, _)| index)
     }
 
     /// Reports a mismatch from unifying two types where a record grew too large.
-    pub(super) fn too_large(&mut self, mismatch: Mismatch, span: Span) -> bool {
+    pub(super) fn report_if_too_large(&mut self, mismatch: Mismatch, span: Span) -> bool {
         if mismatch == Mismatch::TooLarge {
             self.type_error(span, TypeError::RecordTooLarge);
             return true;
@@ -463,13 +558,19 @@ impl<'a> Checker<'a> {
         false
     }
 
-    /// The checks that need every type: constants' names, and fields read before their record
-    /// was known. Then the errors in source order, the first `MAX_ERRORS` of them.
+    /// The checks that need every type: constants' names, the size of records, lists where a
+    /// list can't go, and fields read before their record was known. Then the errors in source
+    /// order.
     fn finish(mut self) -> Types {
         self.check_constant_names();
         for (record, span) in core::mem::take(&mut self.records) {
             if self.table.field_count(record).is_none() {
                 self.type_error(span, TypeError::RecordTooLarge);
+            }
+        }
+        for (ty, span, error) in core::mem::take(&mut self.no_lists) {
+            if self.is_list(ty) {
+                self.type_error(span, error);
             }
         }
         let missing = core::mem::take(&mut self.table.missing_fields);
@@ -484,8 +585,6 @@ impl<'a> Checker<'a> {
         }
         self.table.settle();
         self.errors.sort_by_key(|error| error.span.start);
-        let more_errors = self.errors.len().saturating_sub(MAX_ERRORS);
-        self.errors.truncate(MAX_ERRORS);
         self.expressions.sort_by_key(|(node, _)| *node);
         self.expressions.dedup_by_key(|(node, _)| *node);
         self.constants.sort_by_key(|(node, _)| *node);
@@ -499,7 +598,7 @@ impl<'a> Checker<'a> {
                 .collect(),
             constants: self.constants,
             errors: self.errors,
-            more_errors,
+            more_errors: self.more_errors,
         }
     }
 
@@ -546,34 +645,23 @@ pub(super) fn constant_named(name: &str, version: LanguageVersion) -> Option<&'s
     builtin(name, version).filter(|found| matches!(found.kind, BuiltinKind::Constant(_)))
 }
 
-/// The value type a parameter's `: name` names (LANGUAGE.md §5).
-fn type_named(name: &str) -> Option<ValueType> {
-    let ty = match name {
-        "number" => ValueType::Number,
-        "bool" => ValueType::Bool,
-        "text" => ValueType::Text,
-        "color" => ValueType::Color,
-        "dash" => ValueType::Dash,
-        "kind" => ValueType::Kind,
-        "shape" => ValueType::Shape,
-        "place" => ValueType::Place,
-        "side" => ValueType::Side,
-        "timeframe" => ValueType::Timeframe,
-        "fraction" => ValueType::Fraction,
-        "risk" => ValueType::Risk,
-        "symbol" => ValueType::Symbol,
-        _ => return None,
-    };
-    Some(ty)
+/// The value type a parameter's `: name` names (LANGUAGE.md §5). A parameter can't be a `risk`,
+/// because a multiple of the stop only goes in `take:` and `trail:` (ADR 0020).
+pub(super) fn type_named(name: &str) -> Option<ValueType> {
+    TYPE_KEYWORDS
+        .iter()
+        .find(|(keyword, ty)| *keyword == name && *ty != ValueType::Risk)
+        .map(|(_, ty)| *ty)
 }
 
 /// The operator a compound assignment applies: `+` for `+=`.
-const fn compound_operator(op: AssignOp) -> Operator {
+const fn compound_operator(op: AssignOp) -> BinaryOperator {
     match op {
-        AssignOp::Subtract => Operator::Subtract,
-        AssignOp::Multiply => Operator::Multiply,
-        AssignOp::Divide => Operator::Divide,
-        AssignOp::Add | AssignOp::Assign | _ => Operator::Add,
+        AssignOp::Subtract => BinaryOperator::Subtract,
+        AssignOp::Multiply => BinaryOperator::Multiply,
+        AssignOp::Divide => BinaryOperator::Divide,
+        // `=` never reaches here; the caller handles it above.
+        AssignOp::Add | AssignOp::Assign | _ => BinaryOperator::Add,
     }
 }
 

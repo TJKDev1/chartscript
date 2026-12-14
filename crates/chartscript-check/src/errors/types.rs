@@ -1,17 +1,20 @@
 //! The errors for types and calls, and their messages (LANGUAGE.md §5, §6 and §7).
 
 use alloc::string::{String, ToString};
+use alloc::vec::Vec;
 use core::fmt;
 
+use chartscript_syntax::{LineColumn, Span};
+
 use super::type_names::{Articled, Names, Plural, Shown, TypeName, value_name};
-use crate::builtins::{Builtin, BuiltinKind, ValueType};
+use crate::builtins::{BUILTINS, Builtin, BuiltinKind, TYPE_KEYWORDS, ValueType};
 
 /// An error in the types of a script, or in a call's arguments.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TypeError {
     /// An argument of a type the parameter doesn't take.
-    Argument {
+    ArgumentType {
         /// The function, or the method or header the argument is for.
         function: String,
         /// The parameter, with `:` after it for one passed by name.
@@ -21,16 +24,55 @@ pub enum TypeError {
         /// What the argument is.
         found: TypeName,
     },
+    /// An argument of another type than an earlier call fixed for a parameter with no written
+    /// type (LANGUAGE.md §5).
+    ParameterTypeFixed {
+        /// The function the script declares.
+        function: String,
+        /// The parameter.
+        parameter: String,
+        /// The type the earlier call fixed.
+        expected: TypeName,
+        /// What the argument is.
+        found: TypeName,
+        /// The earlier call's value for the parameter.
+        call: Span,
+    },
+    /// A bare `na` passed to a parameter whose type nothing has fixed yet, which can't tell
+    /// whether it's a number or a colour (LANGUAGE.md §5).
+    NaForUntypedParameter {
+        /// The function the script declares.
+        function: String,
+        /// The parameter.
+        parameter: String,
+    },
+    /// A list passed for a value that keeps its history, such as `value_when`'s `src`.
+    ListAsSeries {
+        /// The built-in.
+        function: String,
+        /// The parameter.
+        parameter: String,
+    },
+    /// A value that isn't one of the constants a parameter takes written out, such as
+    /// `exit(flat)`.
+    NotOneOfConstants {
+        /// The built-in.
+        function: String,
+        /// The parameter.
+        parameter: String,
+        /// The constants it takes.
+        constants: &'static [&'static str],
+    },
     /// The condition of an `if` or a `when` that isn't a bool.
-    Condition {
+    ConditionNotBool {
         /// `if` or `when`.
         keyword: Keyword,
         /// What the condition is.
         found: TypeName,
     },
     /// An operand of a type the operator doesn't take.
-    Operand {
-        /// The operator.
+    OperandType {
+        /// `and`, `or`, `not`, `<`, `<=`, `>`, `>=`, `+`, `-`, `*`, `/` or `mod`.
         operator: Operator,
         /// The operand's type.
         found: TypeName,
@@ -44,8 +86,8 @@ pub enum TypeError {
     /// A number divided by a fraction.
     DivideByFraction,
     /// The two sides of `==`, `!=` or `??` of different types.
-    Sides {
-        /// The operator.
+    SidesDiffer {
+        /// `==`, `!=` or `??`.
         operator: Operator,
         /// The left side's type.
         left: TypeName,
@@ -54,27 +96,27 @@ pub enum TypeError {
     },
     /// `==` or `!=` on records or lists, which they don't compare (LANGUAGE.md §7).
     NotComparable {
-        /// The operator.
+        /// `==` or `!=`.
         operator: Operator,
         /// What the sides are.
         found: TypeName,
     },
     /// `is na`, `is not na` or `??` on a type that can't be `na`.
     NeverNa {
-        /// The operator.
+        /// `is na`, `is not na` or `??`.
         operator: Operator,
         /// The operand's type.
         found: TypeName,
     },
     /// A branch of an `if` expression of another type than the first.
-    Branches {
+    BranchesDiffer {
         /// The first branch's type.
         first: TypeName,
         /// This branch's type.
         found: TypeName,
     },
     /// An assignment of a value of another type than the name holds.
-    Assignment {
+    AssignedType {
         /// The name assigned.
         name: String,
         /// What it holds.
@@ -83,7 +125,7 @@ pub enum TypeError {
         found: TypeName,
     },
     /// A `return` of another type than the function's other `return`s.
-    Return {
+    ReturnTypeDiffers {
         /// What the function returns.
         returns: TypeName,
         /// What this `return` gives.
@@ -92,7 +134,7 @@ pub enum TypeError {
     /// A call that gives no value, used as a value.
     NoValue {
         /// The function or method called.
-        name: String,
+        function: String,
     },
     /// A call whose value is thrown away.
     UnusedValue,
@@ -103,8 +145,8 @@ pub enum TypeError {
     },
     /// A function used as a value instead of called.
     FunctionAsValue {
-        /// Whether it takes no arguments, as `tr()` doesn't.
-        takes_nothing: bool,
+        /// Whether it takes arguments: `tr()` takes none.
+        arguments: Arity,
     },
     /// A library used as a value.
     LibraryAsValue,
@@ -134,7 +176,7 @@ pub enum TypeError {
     /// A multiple of the stop outside `take:` and `trail:` (ADR 0020).
     RiskOutsideOrder,
     /// Decimals in text for a value that isn't a number, as in `{name:2}`.
-    Decimals {
+    DecimalsOnNonNumber {
         /// What the value is.
         found: TypeName,
     },
@@ -151,27 +193,29 @@ pub enum TypeError {
     /// An assignment to a list (LANGUAGE.md §5).
     ListAssigned,
     /// A `for` over a value that isn't a list.
-    ForOver {
+    ForOverNonList {
         /// What the value is.
         found: TypeName,
     },
     /// An end of a `for` range that isn't a number.
-    RangeEnd {
+    RangeEndNotNumber {
         /// What it is.
         found: TypeName,
     },
     /// An index into history that isn't a number.
-    Index {
+    IndexNotNumber {
         /// What it is.
         found: TypeName,
     },
     /// `record` without named fields (ADR 0007).
-    RecordFields,
-    /// A list in a record's field, or in a list.
-    ListInside {
-        /// Whether it's in a record; otherwise in a list.
-        record: bool,
-    },
+    RecordFieldsUnnamed,
+    /// A list in a record's field.
+    ListInRecord,
+    /// A list in a list.
+    ListInList,
+    /// A function that returns a value on some paths and reaches the end of its body on others
+    /// (LANGUAGE.md §5).
+    NotEveryPathReturns,
     /// A record with more than 64 fields, counting those of the records inside it (ADR 0014).
     RecordTooLarge,
     /// A parameter's type that isn't a type.
@@ -180,12 +224,22 @@ pub enum TypeError {
         suggestion: Option<&'static str>,
     },
     /// An item of another type than a list holds.
-    ListItem {
+    ListItemType {
         /// What the list holds.
         holds: TypeName,
         /// What the item is.
         found: TypeName,
     },
+}
+
+/// Whether a function takes arguments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Arity {
+    /// None, as `tr()`.
+    None,
+    /// Some.
+    Some,
 }
 
 /// The keyword of a condition.
@@ -246,9 +300,14 @@ impl TypeError {
         clippy::too_many_lines,
         reason = "one arm per error, each its message, so the messages read as a table"
     )]
-    pub(super) fn write(&self, f: &mut fmt::Formatter<'_>, text: &str) -> fmt::Result {
+    pub(super) fn write(
+        &self,
+        f: &mut fmt::Formatter<'_>,
+        text: &str,
+        source: &str,
+    ) -> fmt::Result {
         match self {
-            Self::Argument {
+            Self::ArgumentType {
                 function,
                 parameter,
                 expected,
@@ -259,21 +318,62 @@ impl TypeError {
                     f,
                     "`{function}`'s `{parameter}` takes {expected_shown}; this is {found_shown}"
                 )?;
-                write_fix(f, expected, found)
+                write_fix(f, expected, found, text)
             }
-            Self::Condition { keyword, found } => write!(
+            Self::ParameterTypeFixed {
+                function,
+                parameter,
+                expected,
+                found,
+                call,
+            } => {
+                let (expected_shown, found_shown) = pair(expected, found);
+                let line = LineColumn::of(source, call.start).line;
+                write!(
+                    f,
+                    "`{function}`'s `{parameter}` takes {expected_shown} (fixed as {expected_shown} \
+                     by the call on line {line}); this is {found_shown}; write the parameter's \
+                     type, or write a second function"
+                )
+            }
+            Self::NaForUntypedParameter {
+                function,
+                parameter,
+            } => write!(
+                f,
+                "`{function}`'s `{parameter}` has no type yet, and `na` could be a number or a \
+                 colour; write the parameter's type, as in `{parameter}: number`"
+            ),
+            Self::ListAsSeries {
+                function,
+                parameter,
+            } => write!(
+                f,
+                "`{function}`'s `{parameter}` keeps values from earlier bars, which a list has \
+                 none of; pass one of its items"
+            ),
+            Self::NotOneOfConstants {
+                function,
+                parameter,
+                constants,
+            } => write!(
+                f,
+                "`{function}`'s `{parameter}` is {}, written out",
+                Alternatives(constants)
+            ),
+            Self::ConditionNotBool { keyword, found } => write!(
                 f,
                 "the condition of `{}` is a bool, such as `close > open`; this is {found}",
                 keyword.text()
             ),
-            Self::Operand { operator, found } => write_operand(f, *operator, found),
+            Self::OperandType { operator, found } => write_operand(f, *operator, found),
             Self::TextJoin => f.write_str(
                 "`+` joins text only to text; to put a value in text, write it in braces, as in \
                  `\"RSI {r}\"`",
             ),
             Self::FractionAndNumber => f.write_str(
                 "a fraction and a plain number can't be added or subtracted; for 2% more than \
-                 `x`, write `x * (1 + 2%)`",
+                 `x`, write `x + x * 2%`",
             ),
             Self::FractionProduct => f.write_str(
                 "two fractions can't be multiplied or divided; write one as a plain number, \
@@ -282,39 +382,39 @@ impl TypeError {
             Self::DivideByFraction => f.write_str(
                 "`/` can't divide by a fraction; write it as a plain number, such as `0.5`",
             ),
-            Self::Sides {
+            Self::SidesDiffer {
                 operator,
                 left,
                 right,
             } => write_sides(f, *operator, left, right),
             Self::NotComparable { operator, found } => write_not_comparable(f, *operator, found),
             Self::NeverNa { operator, found } => write_never_na(f, *operator, found),
-            Self::Branches { first, found } => {
+            Self::BranchesDiffer { first, found } => {
                 let (first_shown, found_shown) = pair(first, found);
                 write!(
                     f,
                     "the branches of an `if` give one type; this one is {found_shown}, and the \
                      first is {first_shown}"
                 )?;
-                write_fix(f, first, found)
+                write_fix(f, first, found, text)
             }
-            Self::Assignment { name, holds, found } => {
+            Self::AssignedType { name, holds, found } => {
                 let (holds_shown, found_shown) = pair(holds, found);
                 write!(
                     f,
                     "`{name}` holds {holds_shown}, so it can't hold {found_shown}"
                 )?;
-                write_fix(f, holds, found)
+                write_fix(f, holds, found, text)
             }
-            Self::Return { returns, found } => {
+            Self::ReturnTypeDiffers { returns, found } => {
                 let (returns_shown, found_shown) = pair(returns, found);
                 write!(
                     f,
-                    "this function returns {returns_shown} above, so this `return` can't give \
+                    "an earlier `return` gives {returns_shown}, so this one can't give \
                      {found_shown}"
                 )
             }
-            Self::ListItem { holds, found } => {
+            Self::ListItemType { holds, found } => {
                 let (holds_shown, found_shown) = pair(holds, found);
                 write!(
                     f,
@@ -322,16 +422,20 @@ impl TypeError {
                     Plural(holds_shown)
                 )
             }
-            Self::NoValue { name } => {
-                write!(f, "`{name}` gives no value, so it's a statement of its own")
-            }
+            Self::NoValue { function } => write!(
+                f,
+                "`{function}` gives no value; call it on its own line, without `let`"
+            ),
             Self::UnusedValue => f.write_str(
                 "this call's value is never used; assign it with `let`, or pass it to a function \
                  such as `plot`",
             ),
             Self::NotCallable { found } => write!(f, "this is {found}, so it can't be called"),
-            Self::FunctionAsValue { takes_nothing } => {
-                let args = if *takes_nothing { "" } else { "…" };
+            Self::FunctionAsValue { arguments } => {
+                let args = match arguments {
+                    Arity::None => "",
+                    Arity::Some => "…",
+                };
                 write!(f, "`{text}` is a function; call it, as in `{text}({args})`")
             }
             Self::LibraryAsValue => write!(
@@ -347,14 +451,21 @@ impl TypeError {
                 f,
                 "`{text}` is a list method; call it with brackets, as in `xs.{text}()`"
             ),
-            Self::NoMethod { suggestion } => match suggestion {
-                Some(meant) => write!(f, "a list has no `{text}`; did you mean `{meant}`?"),
-                None => write!(
+            Self::NoMethod {
+                suggestion: Some(meant),
+            } => write!(f, "a list has no `{text}`; did you mean `{meant}`?"),
+            Self::NoMethod { suggestion: None } => {
+                let methods: Vec<&str> = BUILTINS
+                    .iter()
+                    .filter(|builtin| builtin.kind == BuiltinKind::Method)
+                    .map(|builtin| builtin.name)
+                    .collect();
+                write!(
                     f,
-                    "a list has no `{text}`; its methods are `push`, `at`, `set`, `remove`, \
-                     `size` and `clear`"
-                ),
-            },
+                    "a list has no `{text}`; its methods are {}",
+                    Listed(&methods)
+                )
+            }
             Self::NotAList { found } => write!(f, "`{text}` is a list method, and this is {found}"),
             Self::NamedTwice => write!(f, "`{text}:` is given twice; remove one"),
             Self::RiskOutsideOrder => write!(
@@ -362,7 +473,7 @@ impl TypeError {
                 "`{text}` is a multiple of the stop, so it can only be the value of `take:` or \
                  `trail:`"
             ),
-            Self::Decimals { found } => write!(
+            Self::DecimalsOnNonNumber { found } => write!(
                 f,
                 "`{text}` sets how many decimals a number prints with; this is {found}"
             ),
@@ -385,21 +496,25 @@ impl TypeError {
                 "`{text}` is a list, so it can't be assigned after its declaration; change it \
                  with `push`, `set`, `remove` or `clear`"
             ),
-            Self::ForOver { found } => write!(
+            Self::ForOverNonList { found } => write!(
                 f,
                 "`for` goes over a range, as in `0..length`, or over a list; this is {found}"
             ),
-            Self::RangeEnd { found } => {
+            Self::RangeEndNotNumber { found } => {
                 write!(f, "the ends of a range are numbers; this is {found}")
             }
-            Self::Index { found } => {
+            Self::IndexNotNumber { found } => {
                 write!(f, "`[…]` counts bars back with a number; this is {found}")
             }
-            Self::RecordFields => f.write_str(
+            Self::RecordFieldsUnnamed => f.write_str(
                 "`record` takes named fields, as in `record(price: high, bar: bar_index)`",
             ),
-            Self::ListInside { record: true } => f.write_str("a record's field can't hold a list"),
-            Self::ListInside { record: false } => f.write_str("a list can't hold lists"),
+            Self::ListInRecord => f.write_str("a record's field can't hold a list"),
+            Self::ListInList => f.write_str("a list can't hold lists"),
+            Self::NotEveryPathReturns => write!(
+                f,
+                "`{text}` doesn't return a value on every path; end its body with a `return`"
+            ),
             Self::RecordTooLarge => f.write_str(
                 "a record has at most 64 fields, counting those of the records inside it",
             ),
@@ -420,12 +535,53 @@ fn write_unknown_type(
             "a parameter's type can't be `{text}`; leave it out, and it's worked out from the \
              calls"
         ),
-        None => write!(
-            f,
-            "`{text}` isn't a type; the types are `number`, `bool`, `text`, `color`, `dash`, \
-             `kind`, `shape`, `place`, `side`, `timeframe`, `fraction`, `risk` and `symbol`"
+        None if text == "risk" => f.write_str(
+            "a parameter's type can't be `risk`, because a multiple of the stop only goes in \
+             `take:` and `trail:`; pass it to `enter` there",
         ),
+        None => {
+            let types: Vec<&str> = TYPE_KEYWORDS
+                .iter()
+                .filter(|(_, ty)| *ty != ValueType::Risk)
+                .map(|(name, _)| *name)
+                .collect();
+            write!(f, "`{text}` isn't a type; the types are {}", Listed(&types))
+        }
     }
+}
+
+/// Names in backticks joined with commas and "and": "`a`, `b` and `c`".
+struct Listed<'a>(&'a [&'a str]);
+
+impl fmt::Display for Listed<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        joined(f, self.0, " and ")
+    }
+}
+
+/// Names in backticks joined with commas and "or": "`long`, `short` or `all`".
+struct Alternatives<'a>(&'a [&'a str]);
+
+impl fmt::Display for Alternatives<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        joined(f, self.0, " or ")
+    }
+}
+
+/// Writes `names` in backticks, with `last` before the last one and commas before the others.
+fn joined(f: &mut fmt::Formatter<'_>, names: &[&str], last: &str) -> fmt::Result {
+    let count = names.len();
+    for (index, name) in names.iter().enumerate() {
+        let joint = if index == 0 {
+            ""
+        } else if index.saturating_add(1) == count {
+            last
+        } else {
+            ", "
+        };
+        write!(f, "{joint}`{name}`")?;
+    }
+    Ok(())
 }
 
 /// The message for an operand `operator` doesn't take.
@@ -444,12 +600,13 @@ fn write_operand(f: &mut fmt::Formatter<'_>, operator: Operator, found: &TypeNam
         | Operator::Multiply
         | Operator::Divide
         | Operator::Mod
-        | Operator::Negate
-        | Operator::Equal
+        | Operator::Negate => write!(f, "`{op}` takes numbers; this is {found}"),
+        // No operand error names these; see `check_equality_sides` and `can_be_na`.
+        Operator::Equal
         | Operator::NotEqual
         | Operator::Coalesce
         | Operator::IsNa
-        | Operator::IsNotNa => write!(f, "`{op}` takes numbers; this is {found}"),
+        | Operator::IsNotNa => Ok(()),
     }
 }
 
@@ -463,16 +620,17 @@ fn write_sides(
     if operator == Operator::Coalesce {
         write!(
             f,
-            "both sides of `??` have one type; this is {left_shown} and {right_shown}"
+            "both sides of `??` have one type; the sides are {left_shown} and {right_shown}"
         )?;
     } else {
         write!(
             f,
-            "`{}` compares two values of the same type; this is {left_shown} and {right_shown}",
+            "`{}` compares two values of the same type; the sides are {left_shown} and \
+             {right_shown}",
             operator.text()
         )?;
     }
-    write_fix(f, left, right)
+    write_fix(f, left, right, "")
 }
 
 fn write_not_comparable(
@@ -523,13 +681,22 @@ fn write_no_field(
 }
 
 /// The fix a mismatch of `expected` and `found` has, after "; ", if one is likely: the Pine habits
-/// and the empty value for a type that can't be `na`.
-fn write_fix(f: &mut fmt::Formatter<'_>, expected: &TypeName, found: &TypeName) -> fmt::Result {
+/// and the empty value for a type that can't be `na`. `text` is the value that's wrong, which a
+/// fraction written out names the plain number for.
+fn write_fix(
+    f: &mut fmt::Formatter<'_>,
+    expected: &TypeName,
+    found: &TypeName,
+    text: &str,
+) -> fmt::Result {
     let fix = match (expected, found) {
         (TypeName::Value(ValueType::Fraction), TypeName::Value(ValueType::Number)) => {
             "write a fraction with `%`, such as `10%`"
         }
         (TypeName::Value(ValueType::Number), TypeName::Value(ValueType::Fraction)) => {
+            if let Some(plain) = plain_number_of(text) {
+                return write!(f, "; write it as the plain number `{plain}`");
+            }
             "write it as a plain number, such as `0.5` for `50%`"
         }
         (
@@ -563,7 +730,7 @@ fn write_empty_value(f: &mut fmt::Formatter<'_>, value: ValueType) -> fmt::Resul
         ValueType::Number
         | ValueType::Color
         | ValueType::Dash
-        | ValueType::Kind
+        | ValueType::PlotKind
         | ValueType::Shape
         | ValueType::Place
         | ValueType::Timeframe
@@ -626,4 +793,60 @@ fn constant_type_name(builtin: &Builtin) -> &'static str {
 fn pair<'t>(a: &'t TypeName, b: &'t TypeName) -> (Shown<'t>, Shown<'t>) {
     let detailed = a.to_string() == b.to_string();
     (Shown { ty: a, detailed }, Shown { ty: b, detailed })
+}
+
+/// The plain number a fraction written out stands for, as `0.01` for `1%`, or `None` for anything
+/// else. It moves the decimal point in the text, so the number is exact.
+fn plain_number_of(text: &str) -> Option<String> {
+    let digits_text: String = text
+        .strip_suffix('%')?
+        .chars()
+        .filter(|c| *c != '_')
+        .collect();
+    let (whole, part) = digits_text.split_once('.').unwrap_or((&digits_text, ""));
+    let all_digits = |digits: &str| digits.chars().all(|c| c.is_ascii_digit());
+    if whole.is_empty() || !all_digits(whole) || !all_digits(part) {
+        return None;
+    }
+    // Two places to the left: `1.5` hundredths is `0.015`.
+    let padded = alloc::format!("00{whole}");
+    let point = padded.len().checked_sub(2)?;
+    let (before_point, moved) = padded.split_at(point);
+    let after_point = alloc::format!("{moved}{part}");
+    let units = match before_point.trim_start_matches('0') {
+        "" => "0",
+        units => units,
+    };
+    match after_point.trim_end_matches('0') {
+        "" => Some(String::from(units)),
+        decimals => Some(alloc::format!("{units}.{decimals}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plain_number_of;
+
+    // LANGUAGE.md §7: the fix for a fraction written out names its plain number, moved exactly.
+    #[test]
+    fn a_fraction_written_out_has_a_plain_number() {
+        let cases = [
+            ("1%", Some("0.01")),
+            ("50%", Some("0.5")),
+            ("12.5%", Some("0.125")),
+            ("150%", Some("1.5")),
+            ("100%", Some("1")),
+            ("1_000%", Some("10")),
+            ("0.5%", Some("0.005")),
+            ("0%", Some("0")),
+            ("x%", None),
+            ("5", None),
+            ("%", None),
+            (".5%", None),
+            ("1.a%", None),
+        ];
+        for (text, plain) in cases {
+            assert_eq!(plain_number_of(text).as_deref(), plain, "{text}");
+        }
+    }
 }

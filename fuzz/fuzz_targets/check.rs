@@ -1,8 +1,9 @@
 //! The checker never panics on any tree the parser gives, broken or not, and gives the same result
-//! every time (ADR 0011). It covers what `chartscript-check` does today: names and scopes.
+//! every time (ADR 0011). It covers what `chartscript-check` does today: names and scopes, then
+//! types and calls.
 #![no_main]
 
-use chartscript_check::resolve_names;
+use chartscript_check::{CheckError, check_types, resolve_names};
 use chartscript_syntax::{MAX_ERRORS, parse};
 use libfuzzer_sys::fuzz_target;
 
@@ -11,10 +12,25 @@ fuzz_target!(|source: &str| {
         return;
     };
     let names = resolve_names(&tree);
-    let errors = names.errors();
+    check_errors(source, names.errors(), names.more_errors());
+    assert_eq!(resolve_names(&tree), names, "the same names twice");
+    let types = check_types(&tree, &names);
+    check_errors(source, types.errors(), types.more_errors());
+    let again = check_types(&tree, &names);
+    assert_eq!(again.errors(), types.errors(), "the same type errors twice");
+    assert_eq!(
+        again.more_errors(),
+        types.more_errors(),
+        "the same count twice"
+    );
+});
+
+/// At most `MAX_ERRORS` errors, some left out only past them, in source order, each pointing at
+/// text in the source and with a message.
+fn check_errors(source: &str, errors: &[CheckError], more_errors: usize) {
     assert!(errors.len() <= MAX_ERRORS, "at most {MAX_ERRORS} errors");
     assert!(
-        names.more_errors() == 0 || errors.len() == MAX_ERRORS,
+        more_errors == 0 || errors.len() == MAX_ERRORS,
         "errors are left out only past the first {MAX_ERRORS}"
     );
     assert!(
@@ -22,7 +38,7 @@ fuzz_target!(|source: &str| {
         "errors in source order"
     );
     for error in errors {
-        // Every error points at a name or a keyword, never at nothing.
+        // Every error points at a name, a keyword or a value, never at nothing.
         let start = usize::try_from(error.span.start).expect("a span fits in usize");
         let end = usize::try_from(error.span.end).expect("a span fits in usize");
         assert!(
@@ -31,5 +47,4 @@ fuzz_target!(|source: &str| {
         );
         assert!(!error.message(source).to_string().is_empty(), "a message");
     }
-    assert_eq!(resolve_names(&tree), names, "the same result twice");
-});
+}

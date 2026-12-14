@@ -33,7 +33,8 @@ mod names;
 mod types;
 
 pub use errors::{
-    CheckError, CheckErrorKind, Keyword, NameKind, Operator, ScriptValue, TypeError, TypeName,
+    Arity, CheckError, CheckErrorKind, Keyword, NameKind, Operator, ScriptValue, TypeError,
+    TypeName,
 };
 pub use names::{Declaration, DeclarationId, DeclarationKind, Names, Resolution, resolve_names};
 pub use types::{Field, Type, TypeKind, Types, check_types};
