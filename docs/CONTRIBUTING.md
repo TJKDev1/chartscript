@@ -84,7 +84,16 @@ panic, hang or allocate without bound:
 The same script and bars give the same outputs bit for bit on every machine (LANGUAGE.md §1).
 Clippy bans the wall clock, `thread::sleep`, `env::var`, the `std` float transcendentals (`sin`,
 `exp`, `powf`, `powi`, …) and the `HashMap`/`HashSet` of `std` and `hashbrown`. Numbers print
-without locale, in the shortest exact form (LANGUAGE.md §4).
+without locale, in the shortest form that reads back as the same number (LANGUAGE.md §4).
+
+[ADR 0013](adr/0013-bit-identical-numbers.md) has the rules for numbers, and `chartscript-maths`
+holds them. Every maths function is exact or correctly rounded, so its result doesn't depend on a
+library's version. `exp`, `log` and `pow` are this repository's ports of CORE-MATH. `sqrt`,
+`floor`, `ceil`, `trunc` and `round` come from `libm`, and clippy bans the rest of `libm`'s maths,
+which isn't correctly rounded.
+
+A result that isn't finite is stored as the one canonical NaN. The compiler never fuses or reorders
+float operations, and no code looks at a NaN's bits.
 
 ### Crates and dependencies
 

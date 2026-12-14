@@ -82,8 +82,17 @@ Line 3, column 19: `sma` needs a whole number for `length`; these settings make 
 A running value depends on where the data starts, so it matches TradingView only once both have run
 over enough history to settle.
 
-**Determinism.** Every result is the same on every machine. `sqrt`, `log`, `exp` and `pow` use the
-engine's deterministic maths, and a result too large for a number is `na`.
+**Determinism.** Every result is the same on every machine. `sqrt`, `log`, `exp` and `pow` are
+correctly rounded: each gives the number nearest the exact result. A result too large for a number
+is `na`, and so is a maths function with an `na` argument: `pow(na, 0)` and `pow(1, na)` are `na`
+([ADR 0013](adr/0013-bit-identical-numbers.md)).
+
+**Fuel.** A call costs 1 unit of the run's fuel (LANGUAGE.md §8). A Window built-in, and `rising`,
+`falling`, `pivot_high` and `pivot_low`, cost 1 plus the sum of their arguments that count bars:
+`length`, `left`, `right`, `k`, `d`, `conversion`, `base` and `span_b`. `sma(close, 50)` costs 51.
+`intrabar_delta` and `intrabar_high_time` cost 1 plus the number of inner bars. These prices are an
+upper bound fixed with the language version, not a measure of the work. On a `bars` clock a call
+pays its price once for each `tf` bar it steps on ([ADR 0014](adr/0014-the-vm.md)).
 
 **Markets without volume.** `vwap`, `vwma` and `mfi` need volume. On a market whose source has none,
 the compiler warns, and they give `na`.
@@ -124,14 +133,17 @@ All plain.
 | Signature | Returns |
 |---|---|
 | `abs(x)` | number |
-| `min(a, b, …)` `max(a, b, …)` | The smallest or largest of two or more numbers |
-| `round(x, digits: 0)` | Rounded half away from zero: `round(2.5)` is 3 |
+| `min(a, b, …)` `max(a, b, …)` | The smallest or largest of two or more numbers, `na` if any is `na` |
+| `round(x, digits: 0)` | The decimal with `digits` places nearest `x`, half away from zero: `round(2.5)` is 3 |
 | `floor(x)` `ceil(x)` | number |
 | `sqrt(x)` | `na` below 0 |
 | `pow(x, y)` | number |
 | `log(x)` | Natural logarithm, `na` at 0 or below |
 | `exp(x)` | number |
 | `clamp(x, low, high)` | `x` kept between `low` and `high` |
+
+`round` works from the exact value of `x`, so `round(1.005, 2)` is 1: the number written `1.005` is
+slightly below it. A `digits` that isn't a whole number from 0 to 20 gives `na`.
 
 **Colours**, also plain:
 
@@ -328,18 +340,20 @@ A list keeps its items between bars only when it's declared with `state`.
 | `xs.size()` | How many items it holds |
 | `xs.clear()` | Removes every item |
 
-A computed place is rounded down. One that is `na`, below 0 or past the oldest item gives the
-type's empty value in `at` and does nothing in `set` and `remove`. A constant place that is negative
-or not a whole number is a compile error. The empty value is `na` for numbers, and each field's
-empty value for a record (LANGUAGE.md §5). `for item in xs` visits the items newest first, and so
-does `intrabars`.
+A computed place is rounded down, so `xs.at(xs.size() / 2)` is the middle item. One that is `na`,
+below 0 or past the oldest item gives the type's empty value in `at` and does nothing in `set` and
+`remove`. A constant place that is negative or not a whole number is a compile error. The empty
+value is `na` for numbers, and each field's empty value for a record (LANGUAGE.md §5).
+`for item in xs` visits the items newest first, and so does `intrabars`.
 
 `push`, `set`, `remove` and `clear` give no value, so each is a statement of its own. They only
 change a list declared with `let` or `state`, and not inside a `for` over that same list. A list
 can't be assigned after its declaration. `let copy = xs` copies the items into a new list with the
-same capacity. Each call costs 1 unit of fuel, and `remove` and a copy cost 1 more for each item
-they move. To remove several items, loop over the places from the oldest, so a removal doesn't move
-the items still to check ([ADR 0017](adr/0017-removing-and-replacing-list-items.md)):
+same capacity. Each call costs 1 unit of fuel. On a list of records, `push`, `at`, `set` and each
+pass of a `for` cost 1 more for each field, and on any list `remove` and a copy cost 1 more for each
+value they move, items times fields ([ADR 0014](adr/0014-the-vm.md)). To remove several items,
+loop over the places from the oldest, so a removal doesn't move the items still to check
+([ADR 0017](adr/0017-removing-and-replacing-list-items.md)):
 
 ```chartscript
 let count = blocks.size()
