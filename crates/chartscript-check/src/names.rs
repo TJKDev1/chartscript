@@ -13,7 +13,7 @@
 //! resolves to the script's declaration if there is one, except in a function, which can't see the
 //! script's `let` and `state`. The type checker decides where the
 //! constant wins (ADR 0004). `live` and `all` resolve to the built-in, and the placement rules
-//! (#17) limit where they may go.
+//! ([`check_placement`](crate::check_placement)) limit where they may go.
 //!
 //! A statement that holds a syntax error is skipped, as ADR 0015 says. A name it declares is still
 //! declared, with [`Declaration::skipped`] set, so its uses resolve and give no error of their

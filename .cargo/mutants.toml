@@ -22,5 +22,5 @@ exclude_re = [
   # The history pass skips statements with a syntax error and `Error` nodes. Walking into them
   # finds nothing, because the earlier passes give nothing in them a name or a type, so skipping
   # one or both only saves the work.
-  'replace \|\| with && in Walker<.a>::enter',
+  'history/walker\.rs:.*replace \|\| with && in Walker<.a>::enter',
 ]

@@ -403,7 +403,9 @@ for p in pivots {
     top = max(top, p)
 }
 
-alert("RSI {r:1} on {tf}")
+when r > upper {
+    alert("RSI {r:1} on {tf}")
+}
 ```
 
 - The `plot` call spans three lines, which rule 2 allows inside parentheses. `color:` is a named

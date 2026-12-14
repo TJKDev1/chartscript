@@ -30,8 +30,11 @@ pub struct Builtin {
     pub until: Option<LanguageVersion>,
     /// What it takes and gives: a function's or a list method's parameters and result, or the
     /// type of a value or a constant. `None` for the reserved names, which have no type of their
-    /// own (#17 says where they go).
+    /// own: the placement pass says where they may go.
     pub signature: Option<Signature>,
+    /// What a call of it does besides giving a value, which decides where the call may go
+    /// (LANGUAGE.md §8 and §9).
+    pub role: Role,
 }
 
 impl Builtin {
@@ -73,6 +76,30 @@ impl Builtin {
         }
     }
 
+    /// The same built-in, keeping values from bar to bar (BUILTINS.md §2).
+    const fn stateful(self) -> Self {
+        Self {
+            role: Role::Stateful,
+            ..self
+        }
+    }
+
+    /// The same built-in, as an output that draws only some bars as `gap` says (BUILTINS.md §13).
+    const fn output(self, gap: Gap) -> Self {
+        Self {
+            role: Role::Output(gap),
+            ..self
+        }
+    }
+
+    /// The same built-in, as an effect (BUILTINS.md §14).
+    const fn effect(self) -> Self {
+        Self {
+            role: Role::Effect,
+            ..self
+        }
+    }
+
     /// Whether the name means this built-in on its own, outside a field or a method call.
     #[must_use]
     pub const fn is_bare_name(&self) -> bool {
@@ -100,6 +127,38 @@ pub enum BuiltinKind {
     Method,
     /// A name kept for one use: `all`, only in `exit(all)`, and `live`, the host's colour.
     Reserved,
+}
+
+/// What a call of a [`Builtin`] does besides giving a value, which decides where it may go
+/// (LANGUAGE.md §8 and §9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Role {
+    /// Nothing: it may go anywhere a value or a statement may.
+    Plain,
+    /// It keeps values from bar to bar, so it runs on every bar: not inside an `if` or `when`
+    /// block, a branch of an `if` expression, the right side of `and` or `or`, or a `for` whose
+    /// bounds aren't constants (BUILTINS.md §2, LANGUAGE.md §9).
+    Stateful,
+    /// An output, a fixed entry in the settings window, which goes at the top level of a script,
+    /// outside every block and function (BUILTINS.md §13).
+    Output(Gap),
+    /// An effect, which goes inside `when` and never in a function (BUILTINS.md §14).
+    Effect,
+}
+
+/// How an output leaves out the bars it shouldn't draw, for the fix that moves it out of a block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Gap {
+    /// Its value is `na` there: `plot`.
+    NaValue,
+    /// Its condition is false there: `marker`.
+    Condition,
+    /// Its colour is `na` there: `fill`, `paint_candles` and `paint_background`.
+    NaColor,
+    /// It has no gaps: `hline` and `show`.
+    None,
 }
 
 /// The type of a constant in BUILTINS.md §3.
@@ -358,6 +417,7 @@ const fn v1(name: &'static str, kind: BuiltinKind, section: u8, signature: Signa
         since: LanguageVersion::V1,
         until: None,
         signature: Some(signature),
+        role: Role::Plain,
     }
 }
 
@@ -413,6 +473,7 @@ const fn reserved(name: &'static str) -> Builtin {
         since: LanguageVersion::V1,
         until: None,
         signature: None,
+        role: Role::Plain,
     }
 }
 
@@ -559,7 +620,8 @@ pub const BUILTINS: &[Builtin] = &[
             ("low", Number),
             ("close", Number),
         ]),
-    ),
+    )
+    .stateful(),
     // §5. Maths, and colours.
     function("abs", 5, &[X], GIVES_NUMBER),
     function(
@@ -607,12 +669,12 @@ pub const BUILTINS: &[Builtin] = &[
         GIVES_COLOR,
     ),
     // §6. Averages.
-    function("sma", 6, &[SRC, LENGTH], GIVES_NUMBER),
-    function("ema", 6, &[SRC, LENGTH], GIVES_NUMBER),
-    function("rma", 6, &[SRC, LENGTH], GIVES_NUMBER),
-    function("wma", 6, &[SRC, LENGTH], GIVES_NUMBER),
-    function("vwma", 6, &[SRC, LENGTH], GIVES_NUMBER),
-    function("hma", 6, &[SRC, LENGTH], GIVES_NUMBER),
+    function("sma", 6, &[SRC, LENGTH], GIVES_NUMBER).stateful(),
+    function("ema", 6, &[SRC, LENGTH], GIVES_NUMBER).stateful(),
+    function("rma", 6, &[SRC, LENGTH], GIVES_NUMBER).stateful(),
+    function("wma", 6, &[SRC, LENGTH], GIVES_NUMBER).stateful(),
+    function("vwma", 6, &[SRC, LENGTH], GIVES_NUMBER).stateful(),
+    function("hma", 6, &[SRC, LENGTH], GIVES_NUMBER).stateful(),
     function(
         "vwap",
         6,
@@ -621,9 +683,10 @@ pub const BUILTINS: &[Builtin] = &[
             optional("anchor", TIMEFRAME, "1d"),
         ],
         GIVES_NUMBER,
-    ),
+    )
+    .stateful(),
     // §7. Oscillators.
-    function("rsi", 7, &[SRC, LENGTH], GIVES_NUMBER),
+    function("rsi", 7, &[SRC, LENGTH], GIVES_NUMBER).stateful(),
     function(
         "stoch",
         7,
@@ -633,7 +696,8 @@ pub const BUILTINS: &[Builtin] = &[
             optional("d", NUMBER, "3"),
         ],
         Returns::Record(&[("k", Number), ("d", Number)]),
-    ),
+    )
+    .stateful(),
     function(
         "macd",
         7,
@@ -644,7 +708,8 @@ pub const BUILTINS: &[Builtin] = &[
             optional("signal", NUMBER, "9"),
         ],
         Returns::Record(&[("macd", Number), ("signal", Number), ("hist", Number)]),
-    ),
+    )
+    .stateful(),
     function(
         "cci",
         7,
@@ -653,13 +718,14 @@ pub const BUILTINS: &[Builtin] = &[
             optional("length", NUMBER, "20"),
         ],
         GIVES_NUMBER,
-    ),
-    function("mfi", 7, &[optional("length", NUMBER, "14")], GIVES_NUMBER),
-    function("roc", 7, &[SRC, LENGTH], GIVES_NUMBER),
+    )
+    .stateful(),
+    function("mfi", 7, &[optional("length", NUMBER, "14")], GIVES_NUMBER).stateful(),
+    function("roc", 7, &[SRC, LENGTH], GIVES_NUMBER).stateful(),
     // §8. Trend and volatility.
     function("tr", 8, &[], GIVES_NUMBER),
-    function("atr", 8, &[LENGTH], GIVES_NUMBER),
-    function("stdev", 8, &[SRC, LENGTH], GIVES_NUMBER),
+    function("atr", 8, &[LENGTH], GIVES_NUMBER).stateful(),
+    function("stdev", 8, &[SRC, LENGTH], GIVES_NUMBER).stateful(),
     function(
         "bbands",
         8,
@@ -669,7 +735,8 @@ pub const BUILTINS: &[Builtin] = &[
             optional("mult", NUMBER, "2"),
         ],
         CHANNEL,
-    ),
+    )
+    .stateful(),
     function(
         "keltner",
         8,
@@ -680,8 +747,9 @@ pub const BUILTINS: &[Builtin] = &[
             optional("atr_length", NUMBER, "10"),
         ],
         CHANNEL,
-    ),
-    function("donchian", 8, &[optional("length", NUMBER, "20")], CHANNEL),
+    )
+    .stateful(),
+    function("donchian", 8, &[optional("length", NUMBER, "20")], CHANNEL).stateful(),
     function(
         "adx",
         8,
@@ -690,7 +758,8 @@ pub const BUILTINS: &[Builtin] = &[
             optional("smoothing", NUMBER, "14"),
         ],
         Returns::Record(&[("adx", Number), ("plus", Number), ("minus", Number)]),
-    ),
+    )
+    .stateful(),
     function(
         "supertrend",
         8,
@@ -699,7 +768,8 @@ pub const BUILTINS: &[Builtin] = &[
             optional("atr_length", NUMBER, "10"),
         ],
         Returns::Record(&[("line", Number), ("side", Side)]),
-    ),
+    )
+    .stateful(),
     function(
         "ichimoku",
         8,
@@ -716,24 +786,27 @@ pub const BUILTINS: &[Builtin] = &[
             ("span_b", Number),
             ("lagging", Number),
         ]),
-    ),
+    )
+    .stateful(),
     // §9. Windows.
-    function("highest", 9, &[SRC, LENGTH], GIVES_NUMBER),
-    function("lowest", 9, &[SRC, LENGTH], GIVES_NUMBER),
-    function("sum", 9, &[SRC, LENGTH], GIVES_NUMBER),
+    function("highest", 9, &[SRC, LENGTH], GIVES_NUMBER).stateful(),
+    function("lowest", 9, &[SRC, LENGTH], GIVES_NUMBER).stateful(),
+    function("sum", 9, &[SRC, LENGTH], GIVES_NUMBER).stateful(),
     function(
         "change",
         9,
         &[SRC, optional("length", NUMBER, "1")],
         GIVES_NUMBER,
-    ),
+    )
+    .stateful(),
     function(
         "linreg",
         9,
         &[SRC, LENGTH, optional("offset", NUMBER, "0")],
         GIVES_NUMBER,
-    ),
-    function("bars_since", 9, &[arg("cond", BOOL)], GIVES_NUMBER),
+    )
+    .stateful(),
+    function("bars_since", 9, &[arg("cond", BOOL)], GIVES_NUMBER).stateful(),
     function(
         "value_when",
         9,
@@ -743,28 +816,32 @@ pub const BUILTINS: &[Builtin] = &[
             optional("occurrence", NUMBER, "0"),
         ],
         Returns::SameAsArgument(1),
-    ),
+    )
+    .stateful(),
     // §10. Events.
     function(
         "crossover",
         10,
         &[arg("a", NUMBER), arg("b", NUMBER)],
         GIVES_BOOL,
-    ),
+    )
+    .stateful(),
     function(
         "crossunder",
         10,
         &[arg("a", NUMBER), arg("b", NUMBER)],
         GIVES_BOOL,
-    ),
+    )
+    .stateful(),
     function(
         "cross",
         10,
         &[arg("a", NUMBER), arg("b", NUMBER)],
         GIVES_BOOL,
-    ),
-    function("rising", 10, &[SRC, LENGTH], GIVES_BOOL),
-    function("falling", 10, &[SRC, LENGTH], GIVES_BOOL),
+    )
+    .stateful(),
+    function("rising", 10, &[SRC, LENGTH], GIVES_BOOL).stateful(),
+    function("falling", 10, &[SRC, LENGTH], GIVES_BOOL).stateful(),
     function(
         "pivot_high",
         10,
@@ -774,7 +851,8 @@ pub const BUILTINS: &[Builtin] = &[
             optional("right", NUMBER, "5"),
         ],
         GIVES_BOOL,
-    ),
+    )
+    .stateful(),
     function(
         "pivot_low",
         10,
@@ -784,7 +862,8 @@ pub const BUILTINS: &[Builtin] = &[
             optional("right", NUMBER, "5"),
         ],
         GIVES_BOOL,
-    ),
+    )
+    .stateful(),
     // §11. Other timeframes and markets.
     function(
         "bars",
@@ -837,7 +916,8 @@ pub const BUILTINS: &[Builtin] = &[
             OFFSET,
         ],
         GIVES_NOTHING,
-    ),
+    )
+    .output(Gap::NaValue),
     function(
         "hline",
         13,
@@ -848,7 +928,8 @@ pub const BUILTINS: &[Builtin] = &[
             optional("dash", DASH, "dashed"),
         ],
         GIVES_NOTHING,
-    ),
+    )
+    .output(Gap::None),
     function(
         "marker",
         13,
@@ -863,7 +944,8 @@ pub const BUILTINS: &[Builtin] = &[
             OFFSET,
         ],
         GIVES_NOTHING,
-    ),
+    )
+    .output(Gap::Condition),
     function(
         "fill",
         13,
@@ -874,14 +956,16 @@ pub const BUILTINS: &[Builtin] = &[
             optional("opacity", FRACTION, "10%"),
         ],
         GIVES_NOTHING,
-    ),
-    function("paint_candles", 13, &[arg("color", COLOR)], GIVES_NOTHING),
+    )
+    .output(Gap::NaColor),
+    function("paint_candles", 13, &[arg("color", COLOR)], GIVES_NOTHING).output(Gap::NaColor),
     function(
         "paint_background",
         13,
         &[arg("color", COLOR), optional("opacity", FRACTION, "8%")],
         GIVES_NOTHING,
-    ),
+    )
+    .output(Gap::NaColor),
     function(
         "show",
         13,
@@ -892,9 +976,10 @@ pub const BUILTINS: &[Builtin] = &[
             optional("color", COLOR, "na"),
         ],
         GIVES_NOTHING,
-    ),
+    )
+    .output(Gap::None),
     // §14. Effects.
-    function("alert", 14, &[arg("message", TEXT)], GIVES_NOTHING),
+    function("alert", 14, &[arg("message", TEXT)], GIVES_NOTHING).effect(),
     function(
         "label",
         14,
@@ -905,7 +990,8 @@ pub const BUILTINS: &[Builtin] = &[
             optional("color", COLOR, "accent"),
         ],
         GIVES_NOTHING,
-    ),
+    )
+    .effect(),
     function(
         "segment",
         14,
@@ -920,7 +1006,8 @@ pub const BUILTINS: &[Builtin] = &[
             KEY,
         ],
         GIVES_NOTHING,
-    ),
+    )
+    .effect(),
     function(
         "box",
         14,
@@ -934,7 +1021,8 @@ pub const BUILTINS: &[Builtin] = &[
             KEY,
         ],
         GIVES_NOTHING,
-    ),
+    )
+    .effect(),
     function(
         "enter",
         14,
@@ -949,7 +1037,8 @@ pub const BUILTINS: &[Builtin] = &[
             optional("limit", NUMBER, "na"),
         ],
         GIVES_NOTHING,
-    ),
+    )
+    .effect(),
     function(
         "exit",
         14,
@@ -958,8 +1047,9 @@ pub const BUILTINS: &[Builtin] = &[
             optional("size", AMOUNT, "100%"),
         ],
         GIVES_NOTHING,
-    ),
-    function("cancel", 14, &[], GIVES_NOTHING),
+    )
+    .effect(),
+    function("cancel", 14, &[], GIVES_NOTHING).effect(),
     // §15. Strategy values.
     v1(
         "position",
@@ -992,6 +1082,7 @@ pub const BUILTINS: &[Builtin] = &[
             repeats_last: false,
             returns: Returns::NewRecord,
         }),
+        role: Role::Plain,
     },
 ];
 
