@@ -16,5 +16,5 @@ exclude_re = [
   # an argument error that starts before one of 100 errors kept already. The walk finds argument
   # errors in source order, and every error found later starts after them, so no script reaches
   # it. The limits tests bound the time a script takes, not this shortcut.
-  "in Checker<.a>::keeps_error",
+  "Checker<.a>::keeps_error",
 ]
