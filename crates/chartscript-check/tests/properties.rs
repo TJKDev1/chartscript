@@ -4,7 +4,8 @@
 //! The generators are copied from `chartscript-syntax/tests/parser_properties.rs`: token soup,
 //! valid scripts built from the grammar's productions, and those scripts broken by a token added,
 //! dropped or swapped. For every one the checker never panics, keeps at most 100 errors in source
-//! order, resolves every name outside a skipped statement, and gives the same result twice.
+//! order, resolves every name outside a skipped statement, gives records their fields in order,
+//! and gives the same result twice.
 
 // Clippy's `tests_outside_test_module` wants tests in a `#[cfg(test)]` module, and inside it the
 // helpers may use `unwrap`, `panic!` and indexing, as clippy.toml allows in tests.
@@ -12,7 +13,9 @@
 mod tests {
     use core::fmt::Write as _;
 
-    use chartscript_check::{CheckErrorKind, Names, Resolution, resolve_names};
+    use chartscript_check::{
+        CheckErrorKind, Names, Resolution, TypeKind, check_types, resolve_names,
+    };
     use chartscript_syntax::{MAX_ERRORS, SyntaxKind, SyntaxNode, SyntaxTree, parse};
 
     /// A small xorshift generator, so every run checks the same cases.
@@ -383,10 +386,50 @@ mod tests {
         unresolved
     }
 
+    /// Checks the types of `source`: at most 100 errors, in source order, each within the source
+    /// and with a message, and the same types twice.
+    fn check_types_of(source: &str, tree: &SyntaxTree, names: &Names) {
+        let types = check_types(tree, names);
+        assert!(
+            types.errors().len() <= MAX_ERRORS,
+            "at most 100 in {source:?}"
+        );
+        assert!(
+            types.errors().is_sorted_by_key(|error| error.span.start),
+            "in source order in {source:?}"
+        );
+        for error in types.errors() {
+            assert!(
+                usize::try_from(error.span.end).unwrap() <= source.len(),
+                "within {source:?}"
+            );
+            assert!(!error.message(source).to_string().is_empty(), "a message");
+        }
+        let again = check_types(tree, names);
+        assert_eq!(
+            again.errors(),
+            types.errors(),
+            "the same twice for {source:?}"
+        );
+        let mut stack = vec![tree.root()];
+        while let Some(node) = stack.pop() {
+            stack.extend(node.children());
+            if let Some(ty) = types.of_expression(node.id())
+                && let TypeKind::Record(fields) = types.kind(ty)
+            {
+                assert!(
+                    fields.is_sorted_by(|a, b| a.name() < b.name()),
+                    "a record's fields sorted and all different in {source:?}"
+                );
+            }
+        }
+    }
+
     /// Checks every property of the names of `source`, and returns them.
     fn check(source: &str) -> Names {
         let tree = parse(source).unwrap();
         let names = resolve_names(&tree);
+        check_types_of(source, &tree, &names);
         assert!(
             names.errors().len() <= MAX_ERRORS,
             "at most 100 in {source:?}"

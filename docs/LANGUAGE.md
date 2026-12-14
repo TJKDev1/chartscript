@@ -176,6 +176,31 @@ those names for its own values, and the constant is still found wherever its typ
 Types are inferred. Function parameters may also name their type, as library functions usually do:
 `fn mid(a: number, b: number)`. Type names mean a type only there, so `state side = flat` is fine.
 
+**How a type is inferred.** A `let` or a `state` takes the type of its first value and keeps it, so
+assigning a value of another type later is an error. An `input` takes the type of its default (§6).
+A list's items take the type of what the script pushes or sets, wherever that is in the script,
+and a bare `na` is a number unless something uses it as a colour
+([ADR 0005](adr/0005-values-of-every-type.md)). A list can't hold lists, and a record's field can't
+hold one.
+
+A function's parameter has one type in every call. Without a written type it takes the type from
+what the body does with it and what the calls pass. One used with `+`, `-`, `*`, `/`, `mod`, `<`,
+`<=`, `>` or `>=` is a number, except that one added to text is text, and one added to or taken
+from a fraction is a fraction. So a function that divides a fraction names the type, as in
+`fn half(share: fraction) = share / 2`.
+Every `return` in a function gives one type, and a function whose body has no `return` gives no
+value.
+
+The condition of an `if`, an `if` expression and a `when` is a bool, and so is each side of `and`,
+`or` and `not`. A number isn't a condition: write `if volume > 0`, not Pine's `if volume`.
+
+**Fractions** add to and subtract from fractions, which gives a fraction. Two fractions can't be
+multiplied or divided, a number can't be divided by a fraction, and `mod` takes numbers only; write
+the fraction as a plain number there, such as `0.5`. The constant a fraction is multiplied or
+divided by is a literal, an input whose default is a number, or arithmetic on them
+(BUILTINS.md §2). A function's parameter never counts as one here, so in a function, a fraction
+times a parameter is a plain number.
+
 **Every per-bar value is a series.** `close` is this bar's close and `close[1]` the bar before. Any
 expression has a history: `rsi(close, 14)[3]` is the RSI three bars ago. Reading back further than the
 data goes gives the type's empty value: `na` for numbers and colours, `false` for `bool`, `flat` for
@@ -314,8 +339,14 @@ Operators, from tightest to loosest:
 Every argument list works the same way: positional arguments, then named ones written `name: value`,
 all separated by commas. A name followed by `:` starts a named argument.
 
+A call that gives a value can't stand on its own line: assign the value with `let` or pass it on. One
+that gives no value, such as `plot` or `push`, only stands on its own line.
+
+`+` joins text only to text. To put a value in text, write it in braces: `"RSI {r}"`. A value in
+braces is a number, text, a bool or a timeframe, and `{r:2}` sets the decimals of a number.
+
 ```chartscript
-pivot_high(high, left: 5, right: 5)
+let found = pivot_high(high, left: 5, right: 5)
 plot(r, "RSI", color: tint, width: 2)
 ```
 
@@ -325,10 +356,11 @@ plot(r, "RSI", color: tint, width: 2)
 let tint = if r > upper then down else if r < lower then up else muted
 ```
 
-`==` and `!=` compare two values of the same type, except lists and records. Two colours are equal
-when they're built the same way: the same role or hex value, the same opacity, and the same mix.
-A role never equals a hex value. `<`, `<=`, `>` and `>=` compare numbers and fractions, and a
-fraction compared with a number is its plain value.
+`==` and `!=` compare two values of the same type, except lists and records, so not a fraction and a
+number. Two colours are equal when they're built the same way: the same role or hex value, the same
+opacity, and the same mix. A role never equals a hex value. `<`, `<=`, `>` and `>=` compare numbers
+and fractions, and a fraction compared with a number is its plain value. `??` takes two numbers or
+two colours, and `is na` a number or a colour, the types that can be `na`.
 
 `record(name: value, …)` makes a record from named fields. Two records have the same type when they
 have the same field names and field types. History on a record is per field: `p[1].price` is
@@ -338,6 +370,80 @@ those of the records inside it ([ADR 0014](adr/0014-the-vm.md)).
 
 In a `for` loop, ranges are `a..b`, which excludes `b`, and `a..=b`, which includes it. The loop
 starts at `a` and counts up by 1. A bound that is `na` runs it zero times.
+
+The errors for types and calls:
+
+| Script | Message |
+|---|---|
+| `plot(close, "Close", color: 1)` | `plot`'s `color:` takes a colour; this is a number |
+| `fill(a, b, opacity: 10)` | `fill`'s `opacity:` takes a fraction; this is a number; write a fraction with `%`, such as `10%` |
+| `sma(close, 50%)` | `sma`'s `length` takes a number; this is a fraction; write it as a plain number, such as `0.5` for `50%` |
+| `alert(r)`, for a number `r` | `alert`'s `message` takes text; this is a number; put it in text with braces, as in `"{x}"` |
+| `bars_since(close)` | `bars_since`'s `cond` takes a bool; this is a number; compare it, as in `x > 0` |
+| `bars("D")` | `bars`'s `tf` takes a timeframe; this is text; write a timeframe such as `1d` or `4h` |
+| `paint_candles("red")` | `paint_candles`'s `color` takes a colour; this is text; write a colour such as `up` or `#7c5cff` |
+| `show("RSI", "Now", up)` | `show`'s `value` takes a number, text or a bool; this is a colour |
+| `if volume {` | the condition of `if` is a bool, such as `close > open`; this is a number |
+| `when 1 {` | the condition of `when` is a bool, such as `close > open`; this is a number |
+| `close > open and 1` | `and` takes bools, such as `close > open`; this is a number |
+| `up * 2` | `*` takes numbers; this is a colour |
+| `5% mod 2` | `mod` takes numbers; this is a fraction |
+| `close < "a"` | `<` compares numbers and fractions; this is text |
+| `"RSI " + r` | `+` joins text only to text; to put a value in text, write it in braces, as in `"RSI {r}"` |
+| `close + 2%` | a fraction and a plain number can't be added or subtracted; for 2% more than `x`, write `x * (1 + 2%)` |
+| `50% * 50%` | two fractions can't be multiplied or divided; write one as a plain number, such as `0.5` |
+| `close / 50%` | `/` can't divide by a fraction; write it as a plain number, such as `0.5` |
+| `side == 1`, for `state side = flat` | `==` compares two values of the same type; this is a side and a number |
+| `bb == bb`, for `let bb = bbands(close)` | `==` doesn't compare records; compare their fields, as in `a.price == b.price` |
+| `xs != xs`, for a list `xs` | `!=` doesn't compare lists |
+| `close ?? up` | both sides of `??` have one type; this is a number and a colour |
+| `true ?? false` | `??` replaces `na`, which only a number or a colour can be; this is a bool |
+| `hit is na`, for a bool `hit` | `is na` checks a number or a colour, which can be `na`; this is a bool |
+| `if c then 1 else "x"` | the branches of an `if` give one type; this one is text, and the first is a number |
+| `if c then "x" else na` | the branches of an `if` give one type; this one is `na`, and the first is text; `na` is a missing number or colour, so write `""` for empty text instead |
+| `x = "a"`, for `let x = 1` | `x` holds a number, so it can't hold text |
+| `hit = true`, for `state hit = na` | `hit` holds `na`, so it can't hold a bool; `na` is a missing number or colour, so write `false` instead |
+| `return "x"` after `return 1` | this function returns a number above, so this `return` can't give text |
+| `xs.push("a")` after `xs.push(1)` | this list holds numbers; this is text |
+| `xs.push(record(bar: "a"))`, after `xs.at(0).bar` is used as a number | this list holds records with `bar` (a number); this is a record with `bar` (text) |
+| `let p = plot(close, "Close")` | `plot` gives no value, so it's a statement of its own |
+| `sma(close, 14)` on its own line | this call's value is never used; assign it with `let`, or pass it to a function such as `plot` |
+| `close(1)` | this is a number, so it can't be called |
+| `let t = tr` | `tr` is a function; call it, as in `tr()` |
+| `let s = sma` | `sma` is a function; call it, as in `sma(…)` |
+| `let l = lv`, for `use "levels" 1.x as lv` | `lv` is a library; call one of its functions, as in `lv.name(…)` |
+| `bb.lowr`, for `let bb = bbands(close)` | this record has no field `lowr`; did you mean `lower`? |
+| `bb.top`, for `let bb = bbands(close)` | this record has no field `top`; its fields are `lower`, `mid` and `upper` |
+| `close.high` | this is a number, which has no fields |
+| `xs.size`, for a list `xs` | `size` is a list method; call it with brackets, as in `xs.size()` |
+| `xs.get(0)` | a list has no `get`; did you mean `at`? |
+| `xs.first()` | a list has no `first`; its methods are `push`, `at`, `set`, `remove`, `size` and `clear` |
+| `close.push(1)` | `push` is a list method, and this is a number |
+| `let x = 3R` | `3R` is a multiple of the stop, so it can only be the value of `take:` or `trail:` |
+| `"Target {reward}"`, for `input reward = 3R` | `reward` is a multiple of the stop, so it can only be the value of `take:` or `trail:` |
+| `"{hit:2}"`, for a bool `hit` | `:2` sets how many decimals a number prints with; this is a bool |
+| `"{up}"` | `{…}` in text prints a number, text, a bool or a timeframe; this is a colour |
+| `let up = #00ff00` | `up` is a built-in colour (BUILTINS.md §3), so a colour can't have that name; pick another name |
+| `fn f(long: side)` | `long` is a built-in side (BUILTINS.md §3), so a side can't have that name; pick another name |
+| `xs = list(capacity: 5)`, for a list `xs` | `xs` is a list, so it can't be assigned after its declaration; change it with `push`, `set`, `remove` or `clear` |
+| `for i in close {` | `for` goes over a range, as in `0..length`, or over a list; this is a number |
+| `for i in 0.."a" {` | the ends of a range are numbers; this is text |
+| `close["a"]` | `[…]` counts bars back with a number; this is text |
+| `record(1)` or `record()` | `record` takes named fields, as in `record(price: high, bar: bar_index)` |
+| `record(items: xs)`, for a list `xs` | a record's field can't hold a list |
+| `xs.push(ys)`, for lists `xs` and `ys` | a list can't hold lists |
+| `record(a: 1, a: 2)` | `a:` is given twice; remove one |
+| A record with 65 fields, counting those of the records inside it | a record has at most 64 fields, counting those of the records inside it |
+| `fn f(a: float)` | `float` isn't a type; write `number` |
+| `fn f(a: string)` | `string` isn't a type; write `text` |
+| `fn f(a: list)` | a parameter's type can't be `list`; leave it out, and it's worked out from the calls |
+| `fn f(a: price)` | `price` isn't a type; the types are `number`, `bool`, `text`, `color`, `dash`, `kind`, `shape`, `place`, `side`, `timeframe`, `fraction`, `risk` and `symbol` |
+
+Pine's `int`, `series` and `simple` get `number` as their fix, as `float` does. A value passed to
+a function the script declares gets the first message with the function's name, as in
+`` `mid`'s `a` takes a number; this is text ``. A field's suggestion is the closest in spelling, as
+for names (§6). A list's `length`, `len` and `count` get `size`, and `unshift`, `append` and `add`
+get `push`.
 
 ## 8. Statements
 
@@ -645,7 +751,7 @@ pass reports errors in several statements (GRAMMAR.md §7).
 Errors look like this:
 
 ```
-Line 5, column 10: `ema` takes (source, length); write it as ema(close, 20)
+Line 5, column 10: `ema` takes (src, length); this call has no `length`
 Line 9, column 5: `alert` can only be used inside `when`
 Line 12, column 9: `atr` keeps state, so it can't be called inside `when`; put it in a `let` above
 Line 14, column 5: this `(` is never closed; add `)` after `"RSI"`

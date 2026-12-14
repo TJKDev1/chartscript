@@ -1,29 +1,154 @@
-//! Types: what each value in a script is (LANGUAGE.md §5).
+//! Types: what each value in a script is, and the errors for values of the wrong type
+//! (LANGUAGE.md §5 to §7).
 //!
-//! The type checker (#15) works out a type for every value, keeping the types in a
-//! [`table::TypeTable`] as it goes.
+//! [`check_types`] walks the tree once, in source order, after [`resolve_names`]. Types are
+//! inferred: a `let` takes the type of its value, an input that of its default, and a function's
+//! parameter that of what its body does with it and what its calls pass. A type the walk doesn't
+//! know yet is a variable, which the first use that says more fixes: the items of a list are what
+//! is pushed to it, even when the push comes below a loop over the list. The result is [`Types`]:
+//! the type of every expression and declaration, which constant each name means where ADR 0004
+//! picks the constant over the script's own name, and the errors.
+//!
+//! A name that resolved to nothing, or that a skipped statement declares, has an unknown type,
+//! which goes with every other, so a mistake gives one error. The walk follows the tree with
+//! recursion, one level for each level of the tree, which is at most 773 deep, so the walk fits
+//! in the plugin's stack ([`PLUGIN_STACK_SIZE`](chartscript_syntax::PLUGIN_STACK_SIZE)).
+//!
+//! [`resolve_names`]: crate::resolve_names
 
-// The type checker that reads the table comes in the next change (#15), and only the table's own
-// tests use it until then.
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the type checker that uses the table comes next (#15)"
-    )
-)]
-
+mod calls;
+mod checker;
+mod expressions;
 mod table;
 
 use alloc::string::String;
+use alloc::vec::Vec;
 
-/// A type in the [`table::TypeTable`].
+use chartscript_syntax::{NodeId, SyntaxTree};
+
+use crate::builtins::{Builtin, ValueType};
+use crate::errors::CheckError;
+use crate::names::{DeclarationId, Names};
+use table::{Slot, TypeTable};
+
+/// Works out the type of every expression and declaration in `tree`, whose names are `names`
+/// (LANGUAGE.md §5).
+///
+/// At most [`MAX_ERRORS`](chartscript_syntax::MAX_ERRORS) errors are kept, in source order, and
+/// the rest are counted.
+#[must_use]
+pub fn check_types(tree: &SyntaxTree, names: &Names) -> Types {
+    checker::Checker::new(tree, names).run()
+}
+
+/// The types of a script, and the errors in them.
+#[derive(Clone, Debug)]
+pub struct Types {
+    table: TypeTable,
+    /// Each expression checked and its type, in node order.
+    expressions: Vec<(NodeId, Type)>,
+    /// The type of each declaration, by its index, if the walk reached it.
+    declarations: Vec<Option<Type>>,
+    /// Each name where the constant wins over the script's declaration, in node order.
+    constants: Vec<(NodeId, &'static Builtin)>,
+    /// In source order, at most `MAX_ERRORS`.
+    errors: Vec<CheckError>,
+    more_errors: usize,
+}
+
+impl Types {
+    /// The type of the expression `node`, or `None` if the walk skipped it.
+    #[must_use]
+    pub fn of_expression(&self, node: NodeId) -> Option<Type> {
+        let found = self.expressions.binary_search_by_key(&node, |(id, _)| *id);
+        found
+            .ok()
+            .and_then(|index| self.expressions.get(index))
+            .map(|(_, ty)| *ty)
+    }
+
+    /// The type of the declaration `id`: of a function, what it returns.
+    #[must_use]
+    pub fn of_declaration(&self, id: DeclarationId) -> Option<Type> {
+        let index = usize::try_from(id.get()).ok()?;
+        self.declarations.get(index).copied().flatten()
+    }
+
+    /// What `ty` is.
+    #[must_use]
+    pub fn kind(&self, ty: Type) -> TypeKind<'_> {
+        match self.table.slot(ty) {
+            Slot::Value(value) => TypeKind::Value(*value),
+            Slot::Record(fields) => TypeKind::Record(fields),
+            Slot::List(item) => TypeKind::List(*item),
+            Slot::Nothing => TypeKind::Nothing,
+            Slot::Unknown | Slot::Var { .. } | Slot::Link(_) => TypeKind::Unknown,
+        }
+    }
+
+    /// The constant the name `node` means, where ADR 0004 picks it over the script's own
+    /// declaration of the name: `up` in `color: up` after `let up = close > open`.
+    #[must_use]
+    pub fn constant(&self, node: NodeId) -> Option<&'static Builtin> {
+        let found = self.constants.binary_search_by_key(&node, |(id, _)| *id);
+        found
+            .ok()
+            .and_then(|index| self.constants.get(index))
+            .map(|(_, builtin)| *builtin)
+    }
+
+    /// The errors, in source order: the first [`MAX_ERRORS`](chartscript_syntax::MAX_ERRORS).
+    #[must_use]
+    pub fn errors(&self) -> &[CheckError] {
+        &self.errors
+    }
+
+    /// How many errors past the first [`MAX_ERRORS`](chartscript_syntax::MAX_ERRORS) were left
+    /// out.
+    #[must_use]
+    pub const fn more_errors(&self) -> usize {
+        self.more_errors
+    }
+}
+
+/// A type in [`Types`]. [`Types::kind`] says what it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct Type(u32);
+pub struct Type(u32);
+
+/// What a [`Type`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TypeKind<'a> {
+    /// A number, a bool, text, a colour and the rest of LANGUAGE.md §5's table.
+    Value(ValueType),
+    /// A record, with its fields sorted by name.
+    Record(&'a [Field]),
+    /// A list of items of this type.
+    List(Type),
+    /// What an output, an effect or `push` gives.
+    Nothing,
+    /// A type that couldn't be worked out: of a name with an error, or a parameter of a function
+    /// no call fixes.
+    Unknown,
+}
 
 /// A field of a record type.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Field {
+pub struct Field {
     name: String,
     ty: Type,
+}
+
+impl Field {
+    /// The field's name.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The field's type.
+    #[must_use]
+    pub const fn ty(&self) -> Type {
+        self.ty
+    }
 }

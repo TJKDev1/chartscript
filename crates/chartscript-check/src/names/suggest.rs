@@ -9,7 +9,7 @@ const MAX_LENGTH: usize = 32;
 ///
 /// The first candidate wins a tie. Each comparison costs at most `MAX_LENGTH²` steps, and a
 /// candidate whose length alone puts it too far costs nothing more.
-pub(super) fn closest<'c>(
+pub(crate) fn closest<'c>(
     name: &str,
     candidates: impl Iterator<Item = &'c str>,
 ) -> Option<&'c str> {

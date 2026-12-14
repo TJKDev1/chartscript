@@ -24,7 +24,7 @@
 //! so a script of 1 MiB of declarations resolves in `O(n log n)`.
 
 mod resolver;
-mod suggest;
+pub(crate) mod suggest;
 
 use alloc::vec::Vec;
 

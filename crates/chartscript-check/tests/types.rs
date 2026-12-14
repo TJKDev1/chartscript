@@ -1,0 +1,936 @@
+//! Every rule for types, with scripts that follow it and scripts that break it, and the full text
+//! of each error (LANGUAGE.md §5 to §7; BUILTINS.md §1 and §3; ADR 0004, ADR 0005, ADR 0007 and
+//! ADR 0020).
+//!
+//! The code of each case goes after a version line and an indicator's header, so its first line is
+//! line 3, unless it starts with its own header.
+
+// Clippy's `tests_outside_test_module` wants tests in a `#[cfg(test)]` module, and inside it the
+// helpers may use `unwrap`, `panic!` and indexing, as clippy.toml allows in tests.
+#[cfg(test)]
+mod tests {
+    use chartscript_check::builtins::ValueType;
+    use chartscript_check::{Names, TypeKind, Types, check_types, resolve_names};
+    use chartscript_syntax::ast::{AstNode, LetDecl};
+    use chartscript_syntax::{SyntaxTree, parse};
+
+    const LANGUAGE_MD: &str = include_str!("../../../docs/LANGUAGE.md");
+
+    /// `code` after a version line, and after an indicator's header unless it has a header.
+    fn script(code: &str) -> String {
+        if code.starts_with("strategy ") || code.starts_with("indicator ") {
+            format!("chartscript 1\n{code}\n")
+        } else {
+            format!("chartscript 1\nindicator \"x\"\n{code}\n")
+        }
+    }
+
+    /// The tree, names and types of `code`, which must parse.
+    fn checked(code: &str) -> (String, SyntaxTree, Names, Types) {
+        let source = script(code);
+        let tree = parse(&source).unwrap();
+        assert_eq!(tree.errors(), [], "{code} parses");
+        let names = resolve_names(&tree);
+        let types = check_types(&tree, &names);
+        (source, tree, names, types)
+    }
+
+    /// The errors for `code`, names' and types', as the text each points at and its message.
+    fn errors(code: &str) -> Vec<(String, String)> {
+        let (source, _, names, types) = checked(code);
+        names
+            .errors()
+            .iter()
+            .chain(types.errors())
+            .map(|error| {
+                let text = error.span.text(&source).to_owned();
+                (text, error.message(&source).to_string())
+            })
+            .collect()
+    }
+
+    /// Checks `code` has no error.
+    fn checks(code: &str) {
+        assert_eq!(errors(code), [], "{code} checks");
+    }
+
+    /// Checks `code` has exactly the one error `(text, message)`.
+    fn fails(code: &str, text: &str, message: &str) {
+        assert_eq!(
+            errors(code),
+            [(text.to_owned(), message.to_owned())],
+            "for {code}"
+        );
+    }
+
+    /// The type of the `let` named `name` in `code`, as a short name.
+    fn type_of(code: &str, name: &str) -> String {
+        let (_, tree, names, types) = checked(code);
+        let mut stack = vec![tree.root()];
+        while let Some(node) = stack.pop() {
+            stack.extend(node.children());
+            let Some(declaration) = LetDecl::cast(node) else {
+                continue;
+            };
+            if declaration
+                .name()
+                .map(|token| token.text().to_owned())
+                .as_deref()
+                != Some(name)
+            {
+                continue;
+            }
+            let id = names.declared_by(declaration.syntax().id()).unwrap();
+            return describe(&types, types.of_declaration(id).unwrap());
+        }
+        panic!("no `let {name}` in {code}");
+    }
+
+    fn describe(types: &Types, ty: chartscript_check::Type) -> String {
+        match types.kind(ty) {
+            TypeKind::Value(value) => format!("{value:?}"),
+            TypeKind::Record(fields) => {
+                let written: Vec<String> = fields
+                    .iter()
+                    .map(|field| format!("{}: {}", field.name(), describe(types, field.ty())))
+                    .collect();
+                format!("record({})", written.join(", "))
+            }
+            TypeKind::List(item) => format!("list of {}", describe(types, item)),
+            TypeKind::Nothing => String::from("nothing"),
+            TypeKind::Unknown => String::from("unknown"),
+            _ => panic!("a new kind of type"),
+        }
+    }
+
+    /// Every error for types and calls: the code, the text the error points at and its message.
+    /// LANGUAGE.md §7's table has each message.
+    const FAILS: &[(&str, &str, &str)] = &[
+        // BUILTINS.md §1: arguments of the wrong type, with the fix Pine habits need.
+        (
+            "plot(close, \"Close\", color: 1)",
+            "1",
+            "`plot`'s `color:` takes a colour; this is a number",
+        ),
+        (
+            "fill(close, open, opacity: 10)",
+            "10",
+            "`fill`'s `opacity:` takes a fraction; this is a number; write a fraction with `%`, \
+             such as `10%`",
+        ),
+        (
+            "let s = sma(close, 50%)",
+            "50%",
+            "`sma`'s `length` takes a number; this is a fraction; write it as a plain number, \
+             such as `0.5` for `50%`",
+        ),
+        (
+            "let r = rsi(close, 14)\nwhen r > 70 {\n    alert(r)\n}",
+            "r",
+            "`alert`'s `message` takes text; this is a number; put it in text with braces, as \
+             in `\"{x}\"`",
+        ),
+        (
+            "let n = bars_since(close)",
+            "close",
+            "`bars_since`'s `cond` takes a bool; this is a number; compare it, as in `x > 0`",
+        ),
+        (
+            "let d = bars(\"D\")",
+            "\"D\"",
+            "`bars`'s `tf` takes a timeframe; this is text; write a timeframe such as `1d` or \
+             `4h`",
+        ),
+        (
+            "paint_candles(\"red\")",
+            "\"red\"",
+            "`paint_candles`'s `color` takes a colour; this is text; write a colour such as `up` \
+             or `#7c5cff`",
+        ),
+        (
+            "show(\"RSI\", \"Now\", up)",
+            "up",
+            "`show`'s `value` takes a number, text or a bool; this is a colour",
+        ),
+        (
+            "fn mid(a, b) = (a + b) / 2\nlet m = mid(\"a\", 1)",
+            "\"a\"",
+            "`mid`'s `a` takes a number; this is text",
+        ),
+        // LANGUAGE.md §5: conditions are bools.
+        (
+            "if volume {\n}",
+            "volume",
+            "the condition of `if` is a bool, such as `close > open`; this is a number",
+        ),
+        (
+            "when 1 {\n}",
+            "1",
+            "the condition of `when` is a bool, such as `close > open`; this is a number",
+        ),
+        (
+            "let b = close > open and 1",
+            "1",
+            "`and` takes bools, such as `close > open`; this is a number",
+        ),
+        // LANGUAGE.md §5 and §7: operators.
+        (
+            "let x = up * 2",
+            "up",
+            "`*` takes numbers; this is a colour",
+        ),
+        (
+            "let x = 5% mod 2",
+            "5%",
+            "`mod` takes numbers; this is a fraction",
+        ),
+        (
+            "let x = close < \"a\"",
+            "\"a\"",
+            "`<` compares numbers and fractions; this is text",
+        ),
+        (
+            "let r = rsi(close, 14)\nlet t = \"RSI \" + r",
+            "r",
+            "`+` joins text only to text; to put a value in text, write it in braces, as in \
+             `\"RSI {r}\"`",
+        ),
+        (
+            "let x = close + 2%",
+            "close + 2%",
+            "a fraction and a plain number can't be added or subtracted; for 2% more than `x`, \
+             write `x * (1 + 2%)`",
+        ),
+        (
+            "let x = 50% * 50%",
+            "50% * 50%",
+            "two fractions can't be multiplied or divided; write one as a plain number, such as \
+             `0.5`",
+        ),
+        (
+            "let x = close / 50%",
+            "close / 50%",
+            "`/` can't divide by a fraction; write it as a plain number, such as `0.5`",
+        ),
+        (
+            "state side = flat\nlet x = side == 1",
+            "side == 1",
+            "`==` compares two values of the same type; this is a side and a number",
+        ),
+        (
+            "let bb = bbands(close)\nlet x = bb == bb",
+            "bb",
+            "`==` doesn't compare records; compare their fields, as in `a.price == b.price`",
+        ),
+        (
+            "let xs = list(capacity: 2)\nlet x = xs != xs",
+            "xs",
+            "`!=` doesn't compare lists",
+        ),
+        (
+            "let x = close ?? up",
+            "close ?? up",
+            "both sides of `??` have one type; this is a number and a colour",
+        ),
+        (
+            "let x = true ?? false",
+            "true",
+            "`??` replaces `na`, which only a number or a colour can be; this is a bool",
+        ),
+        (
+            "let hit = close > open\nlet x = hit is na",
+            "hit",
+            "`is na` checks a number or a colour, which can be `na`; this is a bool",
+        ),
+        (
+            "let x = if close > open then 1 else \"x\"",
+            "\"x\"",
+            "the branches of an `if` give one type; this one is text, and the first is a number",
+        ),
+        (
+            "let x = if close > open then \"x\" else na",
+            "na",
+            "the branches of an `if` give one type; this one is `na`, and the first is text; \
+             `na` is a missing number or colour, so write `\"\"` for empty text instead",
+        ),
+        // LANGUAGE.md §5: a name keeps its type.
+        (
+            "let x = 1\nx = \"a\"",
+            "\"a\"",
+            "`x` holds a number, so it can't hold text",
+        ),
+        (
+            "state hit = na\nhit = true",
+            "true",
+            "`hit` holds `na`, so it can't hold a bool; `na` is a missing number or colour, so \
+             write `false` instead",
+        ),
+        (
+            "fn f(a) {\n    if a > 0 {\n        return 1\n    }\n    return \"x\"\n}",
+            "\"x\"",
+            "this function returns a number above, so this `return` can't give text",
+        ),
+        (
+            "state xs = list(capacity: 5)\nxs.push(1)\nxs.push(\"a\")",
+            "\"a\"",
+            "this list holds numbers; this is text",
+        ),
+        (
+            "state xs = list(capacity: 5)\nlet first = xs.at(0).bar + 1\n\
+             xs.push(record(bar: \"a\"))",
+            "record(bar: \"a\")",
+            "this list holds records with `bar` (a number); this is a record with `bar` (text)",
+        ),
+        // LANGUAGE.md §7: calls and their values.
+        (
+            "let p = plot(close, \"Close\")",
+            "plot(close, \"Close\")",
+            "`plot` gives no value, so it's a statement of its own",
+        ),
+        (
+            "sma(close, 14)",
+            "sma(close, 14)",
+            "this call's value is never used; assign it with `let`, or pass it to a function \
+             such as `plot`",
+        ),
+        (
+            "let x = close(1)",
+            "close(1)",
+            "this is a number, so it can't be called",
+        ),
+        (
+            "let t = tr",
+            "tr",
+            "`tr` is a function; call it, as in `tr()`",
+        ),
+        (
+            "let s = sma",
+            "sma",
+            "`sma` is a function; call it, as in `sma(…)`",
+        ),
+        (
+            "use \"levels\" 1.x as lv\nlet l = lv",
+            "lv",
+            "`lv` is a library; call one of its functions, as in `lv.name(…)`",
+        ),
+        // LANGUAGE.md §7: fields and methods.
+        (
+            "let bb = bbands(close)\nlet x = bb.lowr",
+            "lowr",
+            "this record has no field `lowr`; did you mean `lower`?",
+        ),
+        (
+            "let bb = bbands(close)\nlet x = bb.top",
+            "top",
+            "this record has no field `top`; its fields are `lower`, `mid` and `upper`",
+        ),
+        (
+            "let x = close.high",
+            "high",
+            "this is a number, which has no fields",
+        ),
+        (
+            "let xs = list(capacity: 2)\nlet n = xs.size",
+            "size",
+            "`size` is a list method; call it with brackets, as in `xs.size()`",
+        ),
+        (
+            "let xs = list(capacity: 2)\nlet n = xs.get(0)",
+            "get",
+            "a list has no `get`; did you mean `at`?",
+        ),
+        (
+            "let xs = list(capacity: 2)\nlet n = xs.first()",
+            "first",
+            "a list has no `first`; its methods are `push`, `at`, `set`, `remove`, `size` and \
+             `clear`",
+        ),
+        (
+            "close.push(1)",
+            "push",
+            "`push` is a list method, and this is a number",
+        ),
+        // ADR 0020: multiples of the stop.
+        (
+            "let x = 3R",
+            "3R",
+            "`3R` is a multiple of the stop, so it can only be the value of `take:` or `trail:`",
+        ),
+        (
+            "input reward = 3R \"Target\"\nlet x = \"Target {reward}\"",
+            "reward",
+            "`reward` is a multiple of the stop, so it can only be the value of `take:` or \
+             `trail:`",
+        ),
+        // LANGUAGE.md §7: text.
+        (
+            "let hit = close > open\nlet t = \"{hit:2}\"",
+            ":2",
+            "`:2` sets how many decimals a number prints with; this is a bool",
+        ),
+        (
+            "let t = \"{up}\"",
+            "up",
+            "`{…}` in text prints a number, text, a bool or a timeframe; this is a colour",
+        ),
+        // ADR 0004: a constant's name for a value of its type.
+        (
+            "let up = #00ff00",
+            "up",
+            "`up` is a built-in colour (BUILTINS.md §3), so a colour can't have that name; pick \
+             another name",
+        ),
+        (
+            "fn f(long: side) = long",
+            "long",
+            "`long` is a built-in side (BUILTINS.md §3), so a side can't have that name; pick \
+             another name",
+        ),
+        // LANGUAGE.md §5: lists and records.
+        (
+            "state xs = list(capacity: 5)\nxs = list(capacity: 5)",
+            "xs",
+            "`xs` is a list, so it can't be assigned after its declaration; change it with \
+             `push`, `set`, `remove` or `clear`",
+        ),
+        (
+            "for i in close {\n}",
+            "close",
+            "`for` goes over a range, as in `0..length`, or over a list; this is a number",
+        ),
+        (
+            "for i in 0..\"a\" {\n}",
+            "\"a\"",
+            "the ends of a range are numbers; this is text",
+        ),
+        (
+            "let x = close[\"a\"]",
+            "\"a\"",
+            "`[…]` counts bars back with a number; this is text",
+        ),
+        (
+            "let r = record(1)",
+            "record(1)",
+            "`record` takes named fields, as in `record(price: high, bar: bar_index)`",
+        ),
+        (
+            "let r = record()",
+            "record()",
+            "`record` takes named fields, as in `record(price: high, bar: bar_index)`",
+        ),
+        (
+            "let xs = list(capacity: 2)\nlet r = record(items: xs)",
+            "xs",
+            "a record's field can't hold a list",
+        ),
+        (
+            "let xs = list(capacity: 2)\nlet ys = list(capacity: 2)\nxs.push(ys)",
+            "ys",
+            "a list can't hold lists",
+        ),
+        // LANGUAGE.md §5: a parameter's written type.
+        (
+            "fn f(a: float) = a",
+            "float",
+            "`float` isn't a type; write `number`",
+        ),
+        (
+            "fn f(a: string) = a",
+            "string",
+            "`string` isn't a type; write `text`",
+        ),
+        (
+            "fn f(a: list) = a",
+            "list",
+            "a parameter's type can't be `list`; leave it out, and it's worked out from the calls",
+        ),
+        (
+            "fn f(a: price) = a",
+            "price",
+            "`price` isn't a type; the types are `number`, `bool`, `text`, `color`, `dash`, \
+             `kind`, `shape`, `place`, `side`, `timeframe`, `fraction`, `risk` and `symbol`",
+        ),
+    ];
+
+    // Every error for types and calls has a line, a column and its full text (CONTRIBUTING.md,
+    // "Tests").
+    #[test]
+    fn each_error_has_its_full_text() {
+        for (code, text, message) in FAILS {
+            fails(code, text, message);
+        }
+    }
+
+    // LANGUAGE.md §7: every message is in the table of errors for types and calls.
+    #[test]
+    fn every_message_is_in_language_md() {
+        for (code, _, message) in FAILS {
+            assert!(LANGUAGE_MD.contains(message), "the message for {code}");
+        }
+    }
+
+    // ADR 0014: a record of 65 fields, counting those of the records inside it, is too large.
+    #[test]
+    fn a_record_of_65_fields() {
+        let fields = |count: usize| -> String {
+            (0..count)
+                .map(|n| format!("f{n}: 1"))
+                .collect::<Vec<String>>()
+                .join(", ")
+        };
+        checks(&format!("let r = record({})", fields(64)));
+        let inner = format!("record({})", fields(60));
+        let code = format!("let r = record(a: 1, b: 2, c: 3, d: 4, e: {inner})");
+        let errors = errors(&code);
+        assert_eq!(errors.len(), 1, "one error");
+        assert_eq!(
+            errors[0].1, "a record has at most 64 fields, counting those of the records inside it",
+            "the message"
+        );
+    }
+
+    // LANGUAGE.md §5: a `let` takes its value's type, and an input its default's.
+    #[test]
+    fn types_are_inferred() {
+        let cases = [
+            ("let x = 1", "x", "Number"),
+            ("let x = close > open", "x", "Bool"),
+            ("let x = \"a\" + \"b\"", "x", "Text"),
+            ("let x = fade(up, 50%)", "x", "Color"),
+            ("let x = 1h", "x", "Timeframe"),
+            ("let x = 25% / 2", "x", "Fraction"),
+            ("input n = 14 \"N\"\nlet x = n", "x", "Number"),
+            (
+                "input s = symbol(\"ETH/USD\") \"S\"\nlet x = s",
+                "x",
+                "Symbol",
+            ),
+            (
+                "input k = \"EMA\" from [\"SMA\", \"EMA\"] \"K\"\nlet x = k",
+                "x",
+                "Text",
+            ),
+            (
+                "let x = bbands(close)",
+                "x",
+                "record(lower: Number, mid: Number, upper: Number)",
+            ),
+            (
+                "let x = record(price: high, side: flat)",
+                "x",
+                "record(price: Number, side: Side)",
+            ),
+            (
+                "let x = list(capacity: 2)\nx.push(up)",
+                "x",
+                "list of Color",
+            ),
+            (
+                "let x = intrabars(1m)",
+                "x",
+                "list of record(close: Number, high: Number, low: \
+              Number, open: Number, time: Number, volume: Number)",
+            ),
+            ("let x = position.side", "x", "Side"),
+            ("let x = supertrend().side", "x", "Side"),
+            ("let x = value_when(close > open, 1h)", "x", "Timeframe"),
+            (
+                "let x = list(capacity: 2)\nlet y = x.at(0)",
+                "x",
+                "list of unknown",
+            ),
+        ];
+        for (code, name, expected) in cases {
+            assert_eq!(type_of(code, name), expected, "{code}");
+        }
+    }
+
+    // ADR 0005: a bare `na` is a number, unless something uses it as a colour.
+    #[test]
+    fn na_is_a_number_or_a_colour() {
+        assert_eq!(type_of("let x = na", "x"), "Number", "a number");
+        assert_eq!(
+            type_of("let x = na\nplot(close, \"C\", color: x)", "x"),
+            "Color",
+            "used as a colour"
+        );
+        assert_eq!(
+            type_of("let x = if close > open then up else na", "x"),
+            "Color",
+            "the other branch is a colour"
+        );
+        checks("state c = na\nc = up\nplot(close, \"C\", color: c)");
+        checks("let x = close ?? 0\nlet y = up\nlet z = y ?? down\nlet t = x is na");
+    }
+
+    // LANGUAGE.md §5: a list's items take the type of what the script pushes or sets, even below
+    // where they're read.
+    #[test]
+    fn list_items_take_the_type_pushed() {
+        let code = "state blocks = list(capacity: 5)\n\
+                    for b in blocks {\n    plot(b.bar, \"Bar\")\n}\n\
+                    let first = blocks.at(0)\n\
+                    blocks.push(record(bar: bar_index, top: high))\n\
+                    let top = first.top";
+        checks(code);
+        assert_eq!(
+            type_of(code, "top"),
+            "Number",
+            "a field read above the push"
+        );
+        fails(
+            "state blocks = list(capacity: 5)\nfor b in blocks {\n    let t = b.nope\n}\n\
+             blocks.push(record(bar: 1))",
+            "nope",
+            "this record has no field `nope`; its fields are `bar`",
+        );
+        checks(
+            "let xs = list(capacity: 2)\nxs.set(0, 1)\nxs.remove(0)\nxs.clear()\nlet n = xs.size()",
+        );
+    }
+
+    // LANGUAGE.md §5: a function's parameter has one type in every call, and one used with
+    // arithmetic is a number unless it names its type.
+    #[test]
+    fn a_parameter_has_one_type() {
+        checks("fn mid(a, b) = (a + b) / 2\nlet m = mid(high, low)\nlet n = mid(1, 2)");
+        checks("fn pick(c, a, b) = if c then a else b\nlet t = pick(true, up, down)");
+        checks("fn tag(name: text) = name + \"!\"\nlet t = tag(\"a\")");
+        checks("fn tag(name) = name + \"!\"\nlet t = tag(\"a\")");
+        checks("fn more(share) = share + 5%\nlet m = more(10%)");
+        checks("fn half(x: fraction) = x / 2\nlet h = half(25%)");
+        checks("fn price_of(p) = p.price\nlet x = price_of(record(price: 1))");
+        fails(
+            "fn price_of(p) = p.price\nlet x = price_of(record(price: 1))\n\
+             let y = price_of(record(cost: 1))",
+            "record(cost: 1)",
+            "`price_of`'s `p` takes a record with `price`; this is a record with `cost`",
+        );
+        fails(
+            "fn half(x) = x / 2\nlet h = half(25%)",
+            "25%",
+            "`half`'s `x` takes a number; this is a fraction; write it as a plain number, such \
+             as `0.5` for `50%`",
+        );
+        // A function no call fixes leaves its parameter's type unknown, and reads its fields.
+        checks("fn f(p) = p.price");
+    }
+
+    // LANGUAGE.md §5: a function without `return` gives no value, and one with gives its type.
+    #[test]
+    fn what_a_function_gives() {
+        assert_eq!(
+            type_of("fn f(a) {\n    return a + 1\n}\nlet x = f(1)", "x"),
+            "Number",
+            "its `return`"
+        );
+        fails(
+            "fn f(a) {\n    let b = a\n}\nlet x = f(1)",
+            "f(1)",
+            "`f` gives no value, so it's a statement of its own",
+        );
+        checks("fn f(a) {\n    let b = a\n}\nf(1)");
+    }
+
+    // LANGUAGE.md §5, "fraction": a fraction times or divided by a constant stays a fraction, and
+    // times a series is a plain number; fractions add to fractions.
+    #[test]
+    fn fraction_arithmetic() {
+        let cases = [
+            ("let x = 25% / 2", "Fraction"),
+            ("let x = 2 * 25%", "Fraction"),
+            ("let x = -25%", "Fraction"),
+            ("let x = 25% + 5%", "Fraction"),
+            ("input n = 2 \"N\"\nlet x = 25% * n", "Fraction"),
+            ("input n = 2 \"N\"\nlet x = 25% * (n + 1)", "Fraction"),
+            ("let x = atr(14) * 50%", "Number"),
+            ("input src = close \"Source\"\nlet x = src * 50%", "Number"),
+            ("let two = 2\nlet x = 25% * two", "Number"),
+            ("fn f(n) = 25% * n\nlet x = f(2)", "Number"),
+            ("let x = 25% > 0.1", "Bool"),
+        ];
+        for (code, expected) in cases {
+            assert_eq!(type_of(code, "x"), expected, "{code}");
+        }
+    }
+
+    // LANGUAGE.md §7: `+` joins text to text, and `{…}` prints numbers, text, bools and
+    // timeframes.
+    #[test]
+    fn text() {
+        checks("let r = 1\nlet t = \"RSI \" + \"{r:2} {true} {1h} {r > 0}\"");
+        fails(
+            "let t = 1 + \"a\"",
+            "1",
+            "`+` joins text only to text; to put a value in text, write it in braces, as in \
+             `\"RSI {r}\"`",
+        );
+    }
+
+    // BUILTINS.md §1: in-order parameters take values in order, and the rest by name.
+    #[test]
+    fn arguments_in_order_and_by_name() {
+        checks("let b = bbands(close, length: 20, mult: 2)");
+        checks("let r = round(1.005, digits: 2)");
+        checks("let m = min(1, 2, 3, 4)");
+        checks("let c = cci()\nlet s = stoch(k: 3)");
+        checks("when close > open {\n    enter(long, size: 25%, stop: atr(14) * 2, take: 3R)\n}");
+        fails(
+            "let m = min(1, 2, \"a\")",
+            "\"a\"",
+            "`min`'s `b` takes a number; this is text",
+        );
+        fails(
+            "let b = bbands(close, mult: \"a\")",
+            "\"a\"",
+            "`bbands`'s `mult:` takes a number; this is text",
+        );
+        fails(
+            "let r = record(a: 1, a: 2)",
+            "a",
+            "`a:` is given twice; remove one",
+        );
+    }
+
+    // ADR 0004: where a place expects a constant's type, the constant wins over the script's
+    // own name; elsewhere the script's name does.
+    #[test]
+    fn constants_by_expected_type() {
+        checks("let line = hl2\nplot(line, \"Line\", kind: line)");
+        checks("let up = close > open\nplot(close, \"C\", color: up)\nlet n = if up then 1 else 0");
+        checks(
+            "let long = close > open\nstate side = flat\nlet x = side == long\nlet y = long == side",
+        );
+        checks(
+            "let up = close > open\nlet t = if close > open then up else down\nplot(close, \"C\", color: t)",
+        );
+        checks("let up = 1\nlet t = if close > open then up else 2");
+        checks("let up = close > open\nstate tint = down\ntint = up");
+        let (_, tree, _, types) = checked("let up = close > open\nplot(close, \"C\", color: up)");
+        let mut stack = vec![tree.root()];
+        let mut constants = 0_usize;
+        while let Some(node) = stack.pop() {
+            stack.extend(node.children());
+            constants += usize::from(types.constant(node.id()).is_some());
+        }
+        assert_eq!(constants, 1, "the `up` in `color: up`");
+    }
+
+    // LANGUAGE.md §5: the types of the bar, the strategy and the built-ins' results.
+    #[test]
+    fn built_in_values() {
+        checks(
+            "let a = open + high + low + close + volume + hl2 + hlc3 + ohlc4 + time + bar_index\n\
+             let b = is_closed and new_bar(1d)\nlet c = heikin_ashi().close + macd(close).hist\n\
+             let d = ichimoku().span_a + adx().plus + stoch().k + donchian().mid\n\
+             let e = keltner(close).upper + supertrend().line + vwap() + mfi()",
+        );
+        checks("strategy \"s\"\nlet p = position.pnl + equity");
+        fails(
+            "let x = is_closed + 1",
+            "is_closed",
+            "`+` takes numbers; this is a bool",
+        );
+    }
+
+    // Each type has its own name in LANGUAGE.md §5.
+    #[test]
+    fn value_types_have_names() {
+        assert_eq!(format!("{:?}", ValueType::Risk), "Risk", "a risk multiple");
+    }
+
+    /// The type of the first expression in `code` whose text is `text`.
+    fn type_of_expression(code: &str, text: &str) -> String {
+        let (_, tree, _, types) = checked(code);
+        let mut stack = vec![tree.root()];
+        while let Some(node) = stack.pop() {
+            stack.extend(node.children());
+            if node.text().trim() == text
+                && let Some(ty) = types.of_expression(node.id())
+            {
+                return describe(&types, ty);
+            }
+        }
+        panic!("no typed `{text}` in {code}");
+    }
+
+    // LANGUAGE.md §5: every expression has a type, the names inside too.
+    #[test]
+    fn every_expression_has_a_type() {
+        let code = "let x = close + 1\nlet t = x > open";
+        assert_eq!(type_of_expression(code, "close"), "Number", "a name");
+        assert_eq!(type_of_expression(code, "close + 1"), "Number", "a sum");
+        assert_eq!(type_of_expression(code, "x > open"), "Bool", "a comparison");
+    }
+
+    // LANGUAGE.md §5 and §7: each operator checks its operands.
+    #[test]
+    fn each_operator_checks_its_operands() {
+        let cases = [
+            (
+                "let x = true or 1",
+                "1",
+                "`or` takes bools, such as `close > open`; this is a number",
+            ),
+            (
+                "let x = close <= \"a\"",
+                "\"a\"",
+                "`<=` compares numbers and fractions; this is text",
+            ),
+            (
+                "let x = close >= \"a\"",
+                "\"a\"",
+                "`>=` compares numbers and fractions; this is text",
+            ),
+            (
+                "let x = close - \"a\"",
+                "\"a\"",
+                "`-` takes numbers; this is text",
+            ),
+            (
+                "let x = 1 != \"a\"",
+                "1 != \"a\"",
+                "`!=` compares two values of the same type; this is a number and text",
+            ),
+        ];
+        for (code, text, message) in cases {
+            fails(code, text, message);
+        }
+        // An operand with an error of its own gives an unknown value, which takes nothing more.
+        fails(
+            "let x = nope + 1\nx = \"a\"",
+            "nope",
+            "`nope` isn't declared; declare it above this line, as in `let nope = …`",
+        );
+    }
+
+    // LANGUAGE.md §5: arithmetic on constants is a constant, so a fraction times it stays one, and
+    // arithmetic with anything else isn't.
+    #[test]
+    fn constants_through_arithmetic() {
+        assert_eq!(
+            type_of(
+                "input n = 2 \"N\"\nlet two = 2\nlet x = 25% * (n * two)",
+                "x"
+            ),
+            "Number",
+            "`two` isn't a constant"
+        );
+        assert_eq!(
+            type_of("input n = -2 \"N\"\nlet x = 25% * n", "x"),
+            "Fraction",
+            "a negative number is written out"
+        );
+        assert_eq!(
+            type_of("input s = -close \"S\"\nlet x = 25% * s", "x"),
+            "Number",
+            "`-close` isn't"
+        );
+    }
+
+    // LANGUAGE.md §5: every type can be written after a parameter, and Pine's names get the one
+    // they stand for.
+    #[test]
+    fn parameter_types() {
+        checks(
+            "fn f(a: number, b: bool, c: text, d: color, e: dash, g: kind, h: shape, i: place,\n\
+             j: side, k: timeframe, l: fraction, m: risk, n: symbol) = 1",
+        );
+        let pine = [("int", "number"), ("boolean", "bool"), ("colour", "color")];
+        for (written, meant) in pine {
+            fails(
+                &format!("fn f(a: {written}) = a"),
+                written,
+                &format!("`{written}` isn't a type; write `{meant}`"),
+            );
+        }
+    }
+
+    // LANGUAGE.md §7: a list's methods, and Pine's names for them.
+    #[test]
+    fn list_methods() {
+        checks("fn count(xs) = xs.size()\nlet n = count(list(capacity: 2))");
+        checks("fn size_of(p) = p.size\nlet s = size_of(position)");
+        let pine = [("length", "size"), ("unshift", "push")];
+        for (written, meant) in pine {
+            fails(
+                &format!("let xs = list(capacity: 2)\nlet n = xs.{written}()"),
+                written,
+                &format!("a list has no `{written}`; did you mean `{meant}`?"),
+            );
+        }
+        fails(
+            "let x = close.size",
+            "size",
+            "this is a number, which has no fields",
+        );
+    }
+
+    // LANGUAGE.md §7: the values passed to something that can't be called are checked too.
+    #[test]
+    fn values_passed_to_what_cannot_be_called() {
+        let calls = errors("let x = close(1 + \"a\")");
+        assert_eq!(calls.len(), 2, "the call and the value: {calls:?}");
+        let library = errors("use \"levels\" 1.x as lv\nlet x = lv.mid(1 + \"a\")");
+        assert_eq!(library.len(), 1, "the value: {library:?}");
+    }
+
+    // LANGUAGE.md §6: inputs in a group have their types too.
+    #[test]
+    fn inputs_in_a_group() {
+        fails(
+            "group \"G\" {\n    input n = 1 \"N\"\n}\nlet x = n + \"a\"",
+            "n",
+            "`+` joins text only to text; to put a value in text, write it in braces, as in \
+             `\"RSI {r}\"`",
+        );
+    }
+
+    // ADR 0015: a statement with a syntax error is skipped, so it gives no type error.
+    #[test]
+    fn broken_statements_are_skipped() {
+        let source = script("let x = 1 + \"a\" 2\nlet y = 1 + \"b\"");
+        let tree = parse(&source).unwrap();
+        assert_eq!(tree.errors().len(), 1, "one syntax error");
+        let types = check_types(&tree, &resolve_names(&tree));
+        let texts: Vec<&str> = types
+            .errors()
+            .iter()
+            .map(|error| error.span.text(&source))
+            .collect();
+        assert_eq!(texts, ["1"], "only the statement that parses");
+    }
+
+    // LANGUAGE.md §5: a `return` of a parameter gives the parameter's type, which a call fixes.
+    #[test]
+    fn a_function_returning_its_parameter() {
+        checks("fn same(a) {\n    return a\n}\nlet x = same(1)");
+        assert_eq!(
+            type_of("fn same(a) {\n    return a\n}\nlet x = same(up)", "x"),
+            "Color",
+            "what the call passed"
+        );
+    }
+
+    // LANGUAGE.md §6: a name that can't be assigned gets the error for names, and none for its
+    // type.
+    #[test]
+    fn assigning_what_cannot_be_assigned() {
+        assert_eq!(
+            errors("input n = 1 \"N\"\nn = \"a\"").len(),
+            1,
+            "only that `n` is an input"
+        );
+    }
+
+    // ADR 0014: a record that would hold itself has more than 64 fields.
+    #[test]
+    fn a_record_that_would_hold_itself() {
+        fails(
+            "state xs = list(capacity: 1)\nlet r = if close > open then xs.at(0) else \
+             record(a: xs.at(0))",
+            "record(a: xs.at(0))",
+            "a record has at most 64 fields, counting those of the records inside it",
+        );
+    }
+}
