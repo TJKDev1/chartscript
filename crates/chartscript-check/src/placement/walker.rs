@@ -23,7 +23,8 @@ pub(super) struct Walker<'a> {
     tree: &'a SyntaxTree,
     names: &'a Names,
     history: &'a History,
-    /// The places open now that limit what may go in them, outermost first.
+    /// The places open now that limit what may go in them, outermost first. A function is only
+    /// declared at the top level (GRAMMAR.md §3), so in one these are its body and the places in it.
     frames: Vec<Frame>,
     /// The place each node the walk hasn't reached yet opens, such as an `if`'s block.
     pending: BTreeMap<NodeId, Place>,
@@ -331,7 +332,7 @@ impl<'a> Walker<'a> {
             function.stateful = true;
         }
         let found = self
-            .in_scope()
+            .frames
             .iter()
             .find_map(|frame| block_keyword(&frame.place));
         if let Some(block) = found {
@@ -543,8 +544,7 @@ impl<'a> Walker<'a> {
         self.stateful_calls.push(StatefulCall { node, kind });
         let mut skipped = None;
         let mut needed = BTreeSet::new();
-        let start = self.scope_start();
-        for frame in self.frames.get_mut(start..).unwrap_or_default() {
+        for frame in &mut self.frames {
             let place = match &mut frame.place {
                 Place::Function => continue,
                 Place::Block(keyword) => Skipped::Block(*keyword),
@@ -729,20 +729,6 @@ impl<'a> Walker<'a> {
                 None
             }
         })
-    }
-
-    /// The places open in the function the walk is in, or in the script outside its functions.
-    fn in_scope(&self) -> &[Frame] {
-        self.frames.get(self.scope_start()..).unwrap_or_default()
-    }
-
-    /// Where in `frames` the places open in the function the walk is in start, or those in the
-    /// script outside its functions.
-    fn scope_start(&self) -> usize {
-        self.frames
-            .iter()
-            .rposition(|frame| matches!(frame.place, Place::Function))
-            .map_or(0, |at| at.saturating_add(1))
     }
 
     fn push_error(&mut self, span: Span, error: PlacementError) {
