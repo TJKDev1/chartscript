@@ -212,8 +212,10 @@ jobs:
       # install-action's cargo-fuzz is a static musl build, and cargo fuzz builds for the target it
       # was built for by default, where the sanitizers don't work.
       TRIPLE: x86_64-unknown-linux-gnu
-      # About 60 seconds a target on ubuntu-latest: a first guess from a local run, to be calibrated
-      RUNS: "20000"
+      # About 60 seconds for `parse`, the slower target, on ubuntu-latest. Measured on CI run
+      # 49308038664 with 20,000 runs: `parse` averaged 555 runs a second, `check` 952. A run
+      # slows as the inputs it keeps grow, so the count is a little under 60 × 555.
+      RUNS: "30000"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
