@@ -246,12 +246,16 @@ impl<'a> Walker<'a> {
             match suffix {
                 Suffix::Index(index) => {
                     let rest = suffixes.get(at.saturating_add(1)..).unwrap_or_default();
-                    let zero = self.index(*index, of, operand, rest);
+                    let read = self.index(*index, of, operand, rest);
                     if on_base
-                        && !zero
+                        && read != Some(true)
                         && let Some(name) = base_name
                     {
                         self.history_bases.insert(name);
+                    }
+                    // The value has no history, so the reads after it would repeat the error.
+                    if read.is_none() {
+                        return;
                     }
                     on_base = false;
                     of = HistoryOf::Computed;
@@ -266,19 +270,20 @@ impl<'a> Walker<'a> {
     }
 
     /// The read `[…]` of `of`, the value `operand`, whose suffixes after it are `rest`. Says
-    /// whether the index is the literal 0, which reads this bar's value, as a bare name does.
+    /// whether the index is the literal 0, which reads this bar's value, as a bare name does, or
+    /// `None` if the value has no history.
     fn index(
         &mut self,
         suffix: IndexSuffix<'a>,
         of: HistoryOf,
         operand: Operand,
         rest: &[Suffix<'a>],
-    ) -> bool {
+    ) -> Option<bool> {
         let index = suffix.index();
         let literal = literal_index(index);
         let zero = literal == Index::Bars(0);
         let Some(ty) = self.types.of_expression(suffix.syntax().id()) else {
-            return zero;
+            return Some(zero);
         };
         let span = Span::new(operand.base.start, suffix.syntax().span().end);
         let index_span = index.map_or(span, |found| found.syntax().span());
@@ -292,16 +297,20 @@ impl<'a> Walker<'a> {
                 Place::Read => span,
             };
             self.error(at, error);
-            return zero;
+            return None;
         }
         let depth = match literal {
             Index::Bars(bars) => Depth::Bars(bars),
             Index::Computed => Depth::Computed,
-            Index::Negative => return self.index_error(index_span, HistoryError::NegativeIndex),
-            Index::Fractional => {
-                return self.index_error(index_span, HistoryError::FractionalIndex);
+            Index::Negative | Index::Fractional | Index::Na => {
+                let error = match literal {
+                    Index::Negative => HistoryError::NegativeIndex,
+                    Index::Fractional => HistoryError::FractionalIndex,
+                    Index::Na | Index::Bars(_) | Index::Computed => HistoryError::NaIndex,
+                };
+                self.error(index_span, error);
+                return Some(false);
             }
-            Index::Na => return self.index_error(index_span, HistoryError::NaIndex),
         };
         self.reads.push(HistoryRead {
             index: suffix.syntax().id(),
@@ -313,13 +322,7 @@ impl<'a> Walker<'a> {
         {
             *slot = Some(slot.map_or(depth, |before| before.max(depth)));
         }
-        zero
-    }
-
-    /// Reports an error in a literal index, which isn't 0.
-    fn index_error(&mut self, span: Span, error: HistoryError) -> bool {
-        self.error(span, error);
-        false
+        Some(zero)
     }
 
     /// The error for history on a value of type `ty`, if its type has none: a list, a setting

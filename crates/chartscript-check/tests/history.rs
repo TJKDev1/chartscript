@@ -153,6 +153,13 @@ mod tests {
             "a list has no history, so `[…]` can't read it; read an item with `pivots.at(1)`, or \
              keep a value in a `state` to read it on later bars",
         );
+        // One error for a chain of reads of a list.
+        fails(
+            "state xs = list(capacity: 5)\nxs.push(close)\nlet a = xs[1][2]",
+            "xs[1]",
+            "a list has no history, so `[…]` can't read it; read an item with `xs.at(1)`, or \
+             keep a value in a `state` to read it on later bars",
+        );
         // Pine's `var` array, read like an array of Python's.
         fails(
             "let a = intrabars(1m)[0]",
@@ -215,6 +222,14 @@ mod tests {
     fn a_name_declared_in_a_block_has_no_history() {
         checks("let y = 0\nif close > open {\n    y = 1\n}\nlet z = y[1]");
         checks("fn f(len) {\n    let total = close + len\n    return total[1]\n}\nlet a = f(1)");
+        // A statement before the name, and a block closed before the read, change nothing.
+        checks("if close > open {\n}\nlet y = 1\nlet z = y[1]");
+        fails(
+            "if close > open {\n    let x = 1\n    let y = 1\n    let z = y[1]\n}",
+            "y",
+            "`y` is declared inside `if`, so it has no value on bars where the block doesn't run, \
+             and no history; declare it above the `if` with `let`, and assign it in the block",
+        );
         fails(
             "if close > open {\n    let y = 1\n    let z = y[1]\n}",
             "y",
@@ -372,6 +387,11 @@ mod tests {
             "`na` isn't a function; to test for it, write `close is na`",
         );
         fails(
+            "let a = na(src: close)",
+            "na(src: close)",
+            "`na` isn't a function; to test for it, write `x is na`",
+        );
+        fails(
             "let a = na()",
             "na()",
             "`na` isn't a function; to test for it, write `x is na`",
@@ -381,6 +401,26 @@ mod tests {
             "nz",
             "`nz` isn't built in; to replace `na` with 0, write `x ?? 0`",
         );
+    }
+
+    // A statement with a syntax error is skipped, so its reads give no error of their own.
+    #[test]
+    fn a_broken_statement_is_skipped() {
+        let source = "chartscript 1\nindicator \"x\"\nlet a = close[-1] +\n";
+        let tree = parse(source).unwrap();
+        assert_eq!(tree.errors().len(), 1, "one syntax error");
+        let names = resolve_names(&tree);
+        let types = check_types(&tree, &names);
+        let history = check_history(&tree, &names, &types);
+        assert_eq!(history.errors(), [], "no history error");
+        assert_eq!(history.reads(), [], "no reads");
+    }
+
+    // `not` isn't `-`: `close[not 1]` gets the type checker's errors alone.
+    #[test]
+    fn only_minus_negates_an_index() {
+        let (_, _, _, history) = checked("let a = close[not 1]");
+        assert_eq!(history.errors(), [], "no history error");
     }
 
     // An earlier error isn't repeated: an unknown name or type gives one error.

@@ -17,4 +17,9 @@ exclude_re = [
   # errors in source order, and every error found later starts after them, so no script reaches
   # it. The limits tests bound the time a script takes, not this shortcut.
   "Checker<.a>::keeps_error",
+  # Past 100 errors, the history pass replaces the latest kept one with an error that starts
+  # earlier. No two of its errors start at the same place: each points at its own name, `na` or
+  # index, and a chain of reads stops at the first value with no history. So `<` and `<=` keep
+  # the same errors.
+  'replace < with <= in Walker<.a>::error',
 ]
