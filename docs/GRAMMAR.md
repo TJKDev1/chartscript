@@ -99,6 +99,11 @@ decides by what it read:
 `10_000` is ten thousand. A `_` must sit between two digits: `1__0` and `1_` are errors, and `_1` is a
 name. A `%` that doesn't follow a number is an error that suggests `mod`.
 
+A `NUMBER` is the 64-bit floating-point number nearest its decimal value, and a `PERCENT` the one
+nearest a hundredth of it, rounded once. A literal whose value rounds past the largest number is an
+error: "this number is too large; the largest is about 1.8e308". For a `PERCENT` the value is the
+hundredth, so `1e309%` is fine ([ADR 0013](adr/0013-bit-identical-numbers.md)).
+
 ### Versions
 
 ```
@@ -135,7 +140,8 @@ interpolation = "{" expr ( ":" digits )? "}"
 - For an interpolation, the lexer takes everything up to the next `}`, which can't contain `"`, `{` or
   a line end. If that ends in `:` and digits outside any parentheses, they set the decimals. The parser
   then reads the rest as an `expr`. So `{close:2}` is `close` with two decimals, and
-  `{f(a: 1):2}` is `f(a: 1)` with two.
+  `{f(a: 1):2}` is `f(a: 1)` with two. At most 20 decimals: `{close:21}` is an error, "a number
+  prints with at most 20 decimals" ([ADR 0013](adr/0013-bit-identical-numbers.md)).
 
 ### Colours
 
@@ -306,8 +312,8 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
 - In a script that starts `in pane`, every `label` passes `at:`.
 
 **History and data (§3, §5, §10)**
-- In `x[n]`, an `n` that's a constant, such as `-1`, must be 0 or more. A computed `n` below 0 gives
-  `na` when the script runs.
+- In `x[n]`, an `n` that's a constant, such as `-1`, must be 0 or more. A computed `n` is rounded
+  down when the script runs, and one that is `na` or below 0 gives the type's empty value.
 - `x[n]` isn't allowed on a list, on a name declared inside an `if`, `when` or `for` block, or on a
   type with no history: `dash`, `kind`, `shape`, `place`, `timeframe`, `fraction`, `risk`, `symbol`
   ([ADR 0005](adr/0005-values-of-every-type.md)).
@@ -337,6 +343,17 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
   the function stateful, because the call keeps the history of what it passed.
 - A function is stateful when it declares `state`, calls something stateful, reads the history of a
   computed expression, or reads the history of a parameter.
+
+**Limits** ([ADR 0014](adr/0014-the-vm.md))
+- Functions call each other at most 32 deep.
+- Once every function call is expanded in place, and every loop that holds a stateful call is
+  unrolled, the script has at most 250,000 operations: operators, history reads, calls,
+  assignments and loops.
+- The script's state, history, lists and indicators fit in 32 MiB, counting each text value at
+  1,024 bytes.
+- A record has at most 64 fields, counting those of the records inside it.
+- The colours a script can make, through `fade` and `mix`, number at most 4,096, and a colour can't
+  be mixed from its own history.
 
 **Units (§4)**
 - `RISK` is only allowed as the value of `take:` or `trail:`, and as the default, bounds, step and

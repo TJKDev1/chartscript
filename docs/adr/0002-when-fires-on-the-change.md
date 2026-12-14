@@ -1,6 +1,7 @@
 # 0002: `when` fires on the bar its condition turns true
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0014](0014-the-vm.md) (an `on tick` block runs on every tick
+  where its condition turned true)
 - Date: 2026-12-12
 - Issue: #64
 

@@ -103,7 +103,8 @@ orders.
 
 **No look-ahead.** These rules keep a backtest to what live trading would have known:
 
-- `x[n]` needs `n ≥ 0`. A negative index is a compile error, or `na` when `n` is computed.
+- `x[n]` needs `n ≥ 0`. A negative index is a compile error, or the type's empty value when `n` is
+  computed.
 - `bars(4h)` on a 1-hour chart gives, for each chart bar, the newest 4-hour bar that closed at or before
   that chart bar closed. Another symbol's bars line up by the same rule.
 - `intrabars(1m)` on a 1-hour chart gives the one-minute bars inside the chart bar. On the open bar it
@@ -122,7 +123,8 @@ The exact syntax, token by token, is in [GRAMMAR.md](GRAMMAR.md).
 - Names are letters, digits and `_`, starting with a letter: `fast_len`, `ema2`.
 - Numbers: `14`, `0.5`, `10_000`, `1.5e3`.
 - Text: `"RSI {length}"`. Braces put a value into the text, and `{close:2}` gives two decimals.
-  Numbers print the same on every machine: shortest exact form, no locale. Write `{{` for a brace.
+  Numbers print the same on every machine, with no locale: the shortest form that reads back as the
+  same number ([ADR 0013](adr/0013-bit-identical-numbers.md)). Write `{{` for a brace.
 - Colours: theme roles (`up`, `down`, `accent`, `muted`, `warning`, `paper`) or hex (`#7c5cff`, or `#7c5cff80` with opacity).
   The `live` role is reserved for the host.
 - `true`, `false`, and `na` for a missing number or colour.
@@ -153,9 +155,9 @@ those names for its own values, and the constant is still found wherever its typ
 
 | Type | Values |
 |---|---|
-| `number` | 64-bit floating point, or `na` |
+| `number` | A finite 64-bit floating-point number, or `na` ([ADR 0013](adr/0013-bit-identical-numbers.md)) |
 | `bool` | `true` or `false` |
-| `text` | Text |
+| `text` | Text, at most 1,024 bytes of UTF-8 |
 | `color` | A theme role or a hex colour, with an opacity, or a mix of two colours (BUILTINS.md §5) |
 | `dash` | Line styles: `solid` `dashed` `dotted` |
 | `kind` | Plot kinds: `line` `histogram` `area` `dots` `steps` |
@@ -175,13 +177,17 @@ Types are inferred. Function parameters may also name their type, as library fun
 **Every per-bar value is a series.** `close` is this bar's close and `close[1]` the bar before. Any
 expression has a history: `rsi(close, 14)[3]` is the RSI three bars ago. Reading back further than the
 data goes gives the type's empty value: `na` for numbers and colours, `false` for `bool`, `flat` for
-`side` and `""` for `text`. A `state`'s history before the first bar is its initial value. Dashes,
-kinds, timeframes and the other types that only come from literals and inputs have no history
+`side` and `""` for `text`. A computed index is rounded down. One that is `na`, negative, or
+further back than the script keeps gives the empty value too. The script keeps 5,000 bars when the
+compiler can't bound the index ([ADR 0006](adr/0006-state-and-loops-in-functions.md)). A `state`'s
+history before the first bar is its initial value. Dashes, kinds, timeframes and the other types
+that only come from literals and inputs have no history
 ([ADR 0005](adr/0005-values-of-every-type.md)).
 
 **`na`** is a missing `number` or `color`:
 
-- Arithmetic with `na` gives `na`, and so does `1 / 0` or `sqrt(-1)`.
+- Arithmetic with `na` gives `na`, and so does a result too large for a number, `1 / 0` or
+  `sqrt(-1)`.
 - `<`, `<=`, `>`, `>=` and `==` with `na` are `false`. `x != y` is `not (x == y)`.
 - `x is na` and `x is not na` test for it, and `x ?? y` is `y` when `x` is `na`.
 - A colour of `na` draws nothing, or lets the layer below show through (§8).
@@ -258,7 +264,7 @@ Operators, from tightest to loosest:
 |---|---|
 | `x[n]` `x.field` `f(…)` | History, field, call |
 | `-x` | Negation |
-| `*` `/` `mod` | `mod` is the remainder |
+| `*` `/` `mod` | `mod` is the remainder, with the sign of the left side: `-7 mod 3` is `-1` |
 | `+` `-` | `+` also joins text |
 | `??` | `na` fallback |
 | `<` `<=` `>` `>=` `==` `!=` `is na` `is not na` | Comparison |
@@ -289,9 +295,11 @@ fraction compared with a number is its plain value.
 `record(name: value, …)` makes a record from named fields. Two records have the same type when they
 have the same field names and field types. History on a record is per field: `p[1].price` is
 `p.price[1]`. On a `bars(…)` record each field counts `tf` bars, so `daily[1].close` is the daily
-close before ([ADR 0007](adr/0007-record-values.md)).
+close before ([ADR 0007](adr/0007-record-values.md)). A record has at most 64 fields, counting
+those of the records inside it ([ADR 0014](adr/0014-the-vm.md)).
 
-In a `for` loop, ranges are `a..b`, which excludes `b`, and `a..=b`, which includes it.
+In a `for` loop, ranges are `a..b`, which excludes `b`, and `a..=b`, which includes it. The loop
+starts at `a` and counts up by 1. A bound that is `na` runs it zero times.
 
 ## 8. Statements
 
@@ -342,8 +350,12 @@ for i in 0..length {
 }
 ```
 
-`for` loops over a range, whose bounds are fixed before the loop starts, or over a list. A script
-that runs out of fuel stops, and the error names the line it was on.
+`for` loops over a range, whose bounds are fixed before the loop starts, or over a list. Each run of
+a bar gets 1,000,000 units of fuel: one for each operator, call, assignment and history read that
+runs and each pass of a loop, and more for a built-in that looks back over a window (BUILTINS.md
+§2). A script that runs out of fuel in a bar's final pass stops, and the error names the line it
+was on. A tick that runs out is skipped, and the open bar keeps what the last tick gave
+([ADR 0014](adr/0014-the-vm.md)).
 
 ### Events: `when`
 
@@ -380,9 +392,11 @@ differences:
 | `on every bar` | In the final pass of every bar where the condition is true |
 | `on every tick` | On every tick, and in the final pass, where the condition is true. Alerts and orders fire on the first of these in each bar |
 
-"The bar before" is always the last closed bar, so a condition that flickers on the open bar fires
-`on tick` once at most. The tick forms suit alerts more than orders. `on every bar` suits a strategy
-that should enter again whenever its condition still holds after an exit.
+"The bar before" is always the last closed bar, so a condition that flickers on the open bar sends
+an `on tick` alert once at most. The tick forms suit alerts more than orders. `on every bar` suits
+a strategy that should enter again whenever its condition still holds after an exit. ADR 0002 ran
+an `on tick` block on the first such tick only; [ADR 0014](adr/0014-the-vm.md) runs it on each of
+them, so what it does besides alerts and orders follows the latest tick.
 
 Over history there are no ticks, so `on tick` runs like a plain `when`, and `on every tick` like
 `on every bar`.
@@ -579,11 +593,14 @@ A compiled script becomes one node:
 The engine sends a node changes. `update_last` is a tick: the script reruns the open bar. `append` adds
 a bar: the script first runs the final pass on the bar that just closed, then runs on the new one.
 
-**Compiling.** Source → parse → type check → bytecode. The bytecode runs in a VM inside the
-`script.chartscript` WASM plugin, which gives scripts the plugin sandbox, fuel and determinism. This
-repo builds the plugin ([ADR 0011](adr/0011-crates-and-the-plugin.md)). The same compiler feeds the
-language server (LSP) and the app's editor for completion, hover and errors, from the same syntax
-tree ([ADR 0015](adr/0015-hand-written-parser.md)). After a syntax error the parser reads on, so one
+**Compiling.** Source → parse → type check → bytecode for a register machine. The compiler expands
+every function call in place and lays out the script's memory before the first bar
+([ADR 0014](adr/0014-the-vm.md)). The bytecode runs in a VM inside the `script.chartscript` WASM
+plugin, which gives scripts the plugin sandbox. This repo builds the plugin
+([ADR 0011](adr/0011-crates-and-the-plugin.md)). The VM counts its own fuel, so a script stops at
+the same place on every machine. The same compiler feeds the language server (LSP) and the app's
+editor for completion, hover and errors, from the same syntax tree
+([ADR 0015](adr/0015-hand-written-parser.md)). After a syntax error the parser reads on, so one
 pass reports errors in several statements (GRAMMAR.md §7).
 
 Errors look like this:

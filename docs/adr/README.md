@@ -20,6 +20,8 @@ below.
 - [0010: Names and small syntax from the corpus reviews](0010-naming-from-the-corpus.md)
 - [0011: Seven crates, and `script.chartscript` lives here](0011-crates-and-the-plugin.md)
 - [0012: Indicator maths in an engine crate both sides call](0012-indicator-maths-in-the-engine.md)
+- [0013: How numbers stay bit-identical](0013-bit-identical-numbers.md)
+- [0014: The VM](0014-the-vm.md)
 - [0015: A hand-written parser and a lossless syntax tree](0015-hand-written-parser.md)
 - [0016: The first line names the language version](0016-language-version-line.md)
 - [0017: Removing and replacing list items](0017-removing-and-replacing-list-items.md)
