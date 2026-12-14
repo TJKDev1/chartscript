@@ -60,7 +60,8 @@ impl SyntaxError {
             | SyntaxErrorKind::BadUnicodeEscape
             | SyntaxErrorKind::TooManyDecimals
             | SyntaxErrorKind::BracketNotClosed { .. }
-            | SyntaxErrorKind::BracketNotOpened { .. } => None,
+            | SyntaxErrorKind::BracketNotOpened { .. }
+            | SyntaxErrorKind::NestedTooDeep { .. } => None,
         }
     }
 }
@@ -74,9 +75,10 @@ pub enum SyntaxErrorKind {
         /// The script's length in bytes.
         bytes: usize,
     },
-    /// Reading stopped because of a bug in ChartScript, not in the script: a step made no
-    /// progress. The rest of the script is one `Error` token, so reading can't loop forever
-    /// (ADR 0015, "Progress"). No script should cause it.
+    /// Reading stopped because of a bug in ChartScript, not in the script: the lexer or the parser
+    /// stopped making progress, or the parser wrote what doesn't fit. The rest of the script is one
+    /// `Error` token or node, so reading can't loop forever (ADR 0015, "Limits"). No script should
+    /// cause it, and the error is always reported, past the 100 too.
     Internal,
     /// The version line is wrong or missing (LANGUAGE.md §2).
     Version(VersionErrorKind),
@@ -155,6 +157,23 @@ pub enum SyntaxErrorKind {
         /// The kind of bracket.
         bracket: Bracket,
     },
+    /// A level of nesting past [`MAX_NESTING`](crate::MAX_NESTING), at the first token that goes
+    /// past it (GRAMMAR.md §7, "Limits").
+    NestedTooDeep {
+        /// What nests, which decides the fix the message suggests.
+        nesting: Nesting,
+    },
+}
+
+/// What nests too deep, for [`SyntaxErrorKind::NestedTooDeep`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Nesting {
+    /// Part of an expression: brackets, an operator chain, a `-` or `not`, an `if` expression or
+    /// a `{…}` in text. Part of it can move into a `let`.
+    Expression,
+    /// Blocks and `if` statements. Part of them can move into a function.
+    Block,
 }
 
 /// A kind of bracket.
@@ -317,6 +336,17 @@ impl fmt::Display for Message<'_> {
                 let (close, open) = (bracket.close(), bracket.open());
                 write!(f, "this `{close}` has no `{open}` to close; remove it")
             }
+            SyntaxErrorKind::NestedTooDeep { nesting } => {
+                let into = match nesting {
+                    Nesting::Expression => "a `let`",
+                    Nesting::Block => "a function",
+                };
+                write!(
+                    f,
+                    "this nests more than {} levels deep; move part of it into {into}",
+                    crate::MAX_NESTING
+                )
+            }
         }
     }
 }
@@ -353,7 +383,7 @@ fn is_visible(character: char) -> bool {
 mod tests {
     use alloc::string::{String, ToString};
 
-    use super::{Bracket, SyntaxError, SyntaxErrorKind};
+    use super::{Bracket, Nesting, SyntaxError, SyntaxErrorKind};
     use crate::span::Span;
     use crate::token::SyntaxKind;
 
@@ -457,6 +487,22 @@ mod tests {
             message_in(not_closed(Bracket::Square), "f(\"RSI\""),
             "this `[` is never closed; add `]` after `\"RSI\"`",
             "quotes the source"
+        );
+    }
+
+    // GRAMMAR.md §7, "Messages": 300 nested `(`, and 300 nested blocks.
+    #[test]
+    fn nesting_too_deep_names_the_fix() {
+        let too_deep = |nesting| message(SyntaxErrorKind::NestedTooDeep { nesting });
+        assert_eq!(
+            too_deep(Nesting::Expression),
+            "this nests more than 256 levels deep; move part of it into a `let`",
+            "an expression"
+        );
+        assert_eq!(
+            too_deep(Nesting::Block),
+            "this nests more than 256 levels deep; move part of it into a function",
+            "blocks"
         );
     }
 

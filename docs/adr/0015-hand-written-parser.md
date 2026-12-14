@@ -74,8 +74,12 @@ after an error, and the messages. This ADR gives the reasons, and how the parser
   operator chains, `-` and `not` (GRAMMAR.md §7). The parser counts exactly those, not tree nodes,
   so adding a wrapper node to the tree never changes which scripts compile. The parser reads
   expressions by precedence climbing, and is written so one level costs at most 3 tree levels and
-  4 parser stack frames. So the tree is at most 3 × 256 + 2 = 770 nodes deep, the 2 being the
-  script and its top-level item, and later passes may recurse over it. A test builds a script at
+  4 parser stack frames. So the tree is at most 3 × 256 + 4 = 772 nodes deep, and later passes may
+  recurse over it. The 4 are what level 0 can hold: the script, a top-level item, a part of it
+  such as an input's `from` or a header's argument, and a postfix chain. That needs one promise
+  from the parser: an `input`, `group` or `fn` inside a block is an error, and its tokens go in an
+  `Error` node with no declaration node under it, because a declaration there would add its own
+  parts to the block's level. A test builds a script at
   the limit from each kind of level, parses it and runs the checker over it on `wasm32` in a stack
   of `PLUGIN_STACK_SIZE` bytes, the constant the plugin is linked with, so the kind that costs the
   most stack is covered. The same test checks the tree's depth.
@@ -96,8 +100,16 @@ after an error, and the messages. This ADR gives the reasons, and how the parser
   mean anything. The real bound is nodes ≤ 4 × tokens + 1,024: four per token plus four per level
   of nesting. The builder checks it as it goes and stops with the same internal error if a node
   would break it, and the fuzz target checks it on every input. Tokens are at most two per byte,
-  counting the empty closing brackets below. A script reports at most 100 errors, and counts
-  the rest.
+  counting the empty closing brackets below. The parser also counts every node it opens, the
+  ones it abandons included, and every error it reports, and stops with the internal error past
+  twice the node limit. The margin over the node limit is for the abandoned nodes and the errors,
+  a few per token or level at most. So a parser bug can't write events without bound either.
+
+  A script reports at most 100 errors and counts the rest, and a statement reports one. The
+  builder applies both rules, because it knows which statement each error is in: the innermost
+  open where the parser reported it, or, for the lexer's, where its token goes. In source order,
+  it keeps the first error of each statement, then the first 100 of those. An internal error is
+  kept past the 100, so the fuzz target always sees it.
 
 ### Tokens
 
@@ -166,12 +178,21 @@ events into the tree and puts the trivia back:
 - Spaces and line ends go to the innermost node open at that point.
 - A comment on a line of its own goes to the statement after it, so the formatter moves it with that
   statement. With no statement after it in the block, it goes to the block. A comment before the
-  version line goes to the version line's node.
+  version line goes to the version line's node. A comment on a line of its own inside brackets,
+  where no statement opens, goes to the innermost node open there, like spaces.
 - A comment after code on the same line goes to the statement on that line.
+
+An `Error` node where a statement goes, at the top level, in a block or in a group, counts as a
+statement for these rules and for the one error per statement. So a line the parser reads as no
+statement keeps its comment and reports one error.
 
 The checker reads the tree through typed views, one per node kind, in an `ast` module: `LetDecl`
 with `name()` and `value()`, `Expr` as an enum over the expression kinds, and so on. A part that may
-be missing in a broken script returns an `Option`.
+be missing in a broken script returns an `Option`. A view finds a part by its kind or by the token
+before it, so a missing part never makes it return the wrong one. A part neither would find gets a
+node of its own, as an input's default does: in `input x = from 1 "L"` the default is missing, and
+`"L"` is still the label. The one view that goes by order is an `if` expression's branch with no
+`then`: its condition is the first expression, because the parser reads that first.
 
 ### Errors and recovery
 

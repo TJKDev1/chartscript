@@ -12,10 +12,12 @@ pub struct Token {
     pub span: Span,
 }
 
-/// The kind of a token, and later also of a syntax tree node (ADR 0015).
+/// The kind of a token or of a syntax tree node: one enum names both (ADR 0015).
 ///
 /// The trivia kinds, which the parser skips, are [`Bom`](Self::Bom),
 /// [`Whitespace`](Self::Whitespace), [`Comment`](Self::Comment) and [`LineEnd`](Self::LineEnd).
+/// The node kinds come after the tokens, from [`Script`](Self::Script) on, and
+/// [`is_node`](Self::is_node) tells them apart. [`Error`](Self::Error) is both.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum SyntaxKind {
@@ -31,6 +33,9 @@ pub enum SyntaxKind {
     /// and comment-only lines, only the first is one (GRAMMAR.md §2).
     Newline,
     /// Source the lexer couldn't read, such as `1.5h` or a `)` with no `(`. An error says why.
+    ///
+    /// It's a node kind too: a node of tokens the parser couldn't fit into the grammar, such as
+    /// the rest of a script after the parser stopped because of a bug (ADR 0015, "Limits").
     Error,
 
     /// A name, such as `fast_len`. After `.` every word is one, keywords included.
@@ -178,6 +183,107 @@ pub enum SyntaxKind {
     DotDot,
     /// `..=`
     DotDotEquals,
+
+    /// The whole script, the root of every tree. Its children are the version line, the header,
+    /// the `use` lines and the top-level items (GRAMMAR.md §3).
+    Script,
+    /// `chartscript 1`: the version line.
+    VersionLine,
+    /// `indicator "RSI" in pane`: a script's header.
+    IndicatorHeader,
+    /// `strategy "Cross" on chart, capital: 10_000`: a strategy's header, with its options as
+    /// [`Arg`](Self::Arg)s.
+    StrategyHeader,
+    /// `library "levels" version 1.0`: a library's header.
+    LibraryHeader,
+    /// `on chart` or `in pane`, in a header.
+    Placement,
+    /// `use "levels" 1.x as lv`.
+    UseDecl,
+    /// `fn name(params) = expr` or `fn name(params) { … }`, with `export` before it in a library.
+    FnDecl,
+    /// The parameters of a function, with their brackets: `(a, b: number)`.
+    ParamList,
+    /// One parameter: `b: number`.
+    Param,
+    /// `input length = 14 from 1 to 100 "Length"`.
+    InputDecl,
+    /// `= 14`, an input's default.
+    InputDefault,
+    /// `from 1`, an input's lower bound.
+    InputFrom,
+    /// `to 100`, an input's upper bound.
+    InputTo,
+    /// `step 5`, an input's step.
+    InputStep,
+    /// `from ["a", "b"]`, an input's choices.
+    InputChoices,
+    /// `group "Bands" { … }`: inputs grouped under a label.
+    GroupDecl,
+    /// `let fast = ema(close, 12)`.
+    LetDecl,
+    /// `state count = 0`.
+    StateDecl,
+    /// An `if` statement with all its `else if` and `else` branches, flat: one
+    /// [`IfBranch`](Self::IfBranch) per condition, then an optional
+    /// [`ElseBranch`](Self::ElseBranch) (ADR 0015).
+    IfStmt,
+    /// `if a { … }`, or `else if a { … }` after the first branch.
+    IfBranch,
+    /// `else { … }`, the last branch of an `if` statement.
+    ElseBranch,
+    /// `when crossed on close { … }`.
+    WhenStmt,
+    /// `on tick`, `on close`, `on every bar` or `on every tick`, after a `when`'s condition.
+    WhenTiming,
+    /// `for i in 0..length { … }` or `for p in pivots { … }`.
+    ForStmt,
+    /// `return value`.
+    ReturnStmt,
+    /// `total += x`: an assignment.
+    AssignStmt,
+    /// `plot(r, "RSI")`: a call as a statement.
+    ExprStmt,
+    /// `{ … }`: the statements of a block.
+    Block,
+    /// A chain of operators of one precedence, flat: `a + b - c` is one node with three operands
+    /// and two operators (ADR 0015). A comparison is one with a single operator.
+    BinaryExpr,
+    /// `-x` or `not x`.
+    UnaryExpr,
+    /// `x is na` or `x is not na`.
+    IsNaExpr,
+    /// An `if` expression with all its `else if` branches, flat: one
+    /// [`IfExprBranch`](Self::IfExprBranch) per condition, then an
+    /// [`ElseExprBranch`](Self::ElseExprBranch).
+    IfExpr,
+    /// `if a then b`, or `else if a then b` after the first branch.
+    IfExprBranch,
+    /// `else c`, the last branch of an `if` expression.
+    ElseExprBranch,
+    /// A value followed by fields, indexes and calls, flat: `pivots.push(high)` is one node with a
+    /// [`NameExpr`](Self::NameExpr) and two suffixes. The parser reads them in a loop, and a `.`
+    /// adds no nesting level (GRAMMAR.md §7), so a nested node per suffix would let the tree grow
+    /// deeper than the language allows.
+    PostfixExpr,
+    /// `.name`, a field or method.
+    FieldSuffix,
+    /// `[n]`: history, or a list's item.
+    IndexSuffix,
+    /// `(args)`: a call's arguments, with their brackets.
+    CallSuffix,
+    /// One argument, `x` or `name: x`, in a call or a strategy's header.
+    Arg,
+    /// `(x)`.
+    ParenExpr,
+    /// A name used as a value, such as `close`.
+    NameExpr,
+    /// A number, unit, colour, `true`, `false` or `na`.
+    Literal,
+    /// A text, from its opening `"` to its closing one, with its interpolations.
+    Text,
+    /// `{r:1}` in a text: an expression and its decimals.
+    Interpolation,
 }
 
 /// The reserved words of GRAMMAR.md §2, which can't be names.
@@ -247,6 +353,78 @@ const SYMBOLS: [(SyntaxKind, &str); 27] = [
     (SyntaxKind::DotDotEquals, "..="),
 ];
 
+/// The kinds a syntax tree node can have, [`SyntaxKind::Error`] among them. A table, so the
+/// tests can check each one.
+pub(crate) const NODE_KINDS: [SyntaxKind; 46] = [
+    SyntaxKind::Error,
+    SyntaxKind::Script,
+    SyntaxKind::VersionLine,
+    SyntaxKind::IndicatorHeader,
+    SyntaxKind::StrategyHeader,
+    SyntaxKind::LibraryHeader,
+    SyntaxKind::Placement,
+    SyntaxKind::UseDecl,
+    SyntaxKind::FnDecl,
+    SyntaxKind::ParamList,
+    SyntaxKind::Param,
+    SyntaxKind::InputDecl,
+    SyntaxKind::InputDefault,
+    SyntaxKind::InputFrom,
+    SyntaxKind::InputTo,
+    SyntaxKind::InputStep,
+    SyntaxKind::InputChoices,
+    SyntaxKind::GroupDecl,
+    SyntaxKind::LetDecl,
+    SyntaxKind::StateDecl,
+    SyntaxKind::IfStmt,
+    SyntaxKind::IfBranch,
+    SyntaxKind::ElseBranch,
+    SyntaxKind::WhenStmt,
+    SyntaxKind::WhenTiming,
+    SyntaxKind::ForStmt,
+    SyntaxKind::ReturnStmt,
+    SyntaxKind::AssignStmt,
+    SyntaxKind::ExprStmt,
+    SyntaxKind::Block,
+    SyntaxKind::BinaryExpr,
+    SyntaxKind::UnaryExpr,
+    SyntaxKind::IsNaExpr,
+    SyntaxKind::IfExpr,
+    SyntaxKind::IfExprBranch,
+    SyntaxKind::ElseExprBranch,
+    SyntaxKind::PostfixExpr,
+    SyntaxKind::FieldSuffix,
+    SyntaxKind::IndexSuffix,
+    SyntaxKind::CallSuffix,
+    SyntaxKind::Arg,
+    SyntaxKind::ParenExpr,
+    SyntaxKind::NameExpr,
+    SyntaxKind::Literal,
+    SyntaxKind::Text,
+    SyntaxKind::Interpolation,
+];
+
+/// The node kinds that are statements, for comments and for GRAMMAR.md §7's one error per
+/// statement: every statement and top-level item, the header, the version line and each `use`.
+const STATEMENT_KINDS: [SyntaxKind; 16] = [
+    SyntaxKind::VersionLine,
+    SyntaxKind::IndicatorHeader,
+    SyntaxKind::StrategyHeader,
+    SyntaxKind::LibraryHeader,
+    SyntaxKind::UseDecl,
+    SyntaxKind::FnDecl,
+    SyntaxKind::InputDecl,
+    SyntaxKind::GroupDecl,
+    SyntaxKind::LetDecl,
+    SyntaxKind::StateDecl,
+    SyntaxKind::IfStmt,
+    SyntaxKind::WhenStmt,
+    SyntaxKind::ForStmt,
+    SyntaxKind::ReturnStmt,
+    SyntaxKind::AssignStmt,
+    SyntaxKind::ExprStmt,
+];
+
 /// Each opening bracket and the token that closes it. A table rather than two `match`es, so the
 /// pairs are written once for both directions.
 const BRACKET_PAIRS: [(SyntaxKind, SyntaxKind); 4] = [
@@ -268,6 +446,22 @@ impl SyntaxKind {
             self,
             Self::Bom | Self::Whitespace | Self::Comment | Self::LineEnd
         )
+    }
+
+    /// Whether a syntax tree node can have this kind. [`Error`](Self::Error) can, and is a token
+    /// kind too.
+    #[must_use]
+    pub fn is_node(self) -> bool {
+        NODE_KINDS.contains(&self)
+    }
+
+    /// Whether this is the kind of a statement: one of the grammar's statements or top-level
+    /// items, the header, the version line or a `use` (GRAMMAR.md §7, "How many errors").
+    ///
+    /// A comment on a line of its own belongs to the statement after it (ADR 0015).
+    #[must_use]
+    pub fn is_statement(self) -> bool {
+        STATEMENT_KINDS.contains(&self)
     }
 
     /// The text every token of this kind has, for keywords and symbols: `"let"` for
@@ -312,7 +506,7 @@ pub(crate) fn keyword(word: &str) -> Option<SyntaxKind> {
 
 #[cfg(test)]
 mod tests {
-    use super::{KEYWORDS, SyntaxKind, keyword};
+    use super::{KEYWORDS, NODE_KINDS, STATEMENT_KINDS, SyntaxKind, keyword};
     use crate::token::SyntaxKind as K;
 
     // GRAMMAR.md §2, "Names and keywords": these are keywords and can't be used as names.
@@ -390,5 +584,39 @@ mod tests {
             "a statement end isn't trivia"
         );
         assert!(!SyntaxKind::Error.is_trivia(), "an error isn't trivia");
+    }
+
+    // ADR 0015: one enum names tokens and nodes, and only `Error` is both.
+    #[test]
+    fn node_kinds_are_not_token_kinds() {
+        assert!(K::LetDecl.is_node(), "a declaration is a node");
+        assert!(K::Script.is_node(), "the root is a node");
+        assert!(!K::LetKw.is_node(), "a keyword is a token");
+        assert!(!K::Whitespace.is_node(), "trivia is a token");
+        assert!(K::Error.is_node(), "an error is both");
+        for kind in NODE_KINDS {
+            assert_eq!(kind.text(), None, "{kind:?} has no fixed text");
+            assert!(!kind.is_trivia(), "{kind:?} isn't trivia");
+        }
+    }
+
+    // GRAMMAR.md §7, "How many errors": the header, the version line and each `use` count as
+    // statements, and so does every statement and top-level item.
+    #[test]
+    fn statements_are_nodes() {
+        for kind in STATEMENT_KINDS {
+            assert!(kind.is_node(), "{kind:?} is a node");
+            assert!(kind.is_statement(), "{kind:?} is a statement");
+        }
+        for kind in [
+            K::Block,
+            K::IfBranch,
+            K::BinaryExpr,
+            K::Script,
+            K::Error,
+            K::LetKw,
+        ] {
+            assert!(!kind.is_statement(), "{kind:?} isn't a statement");
+        }
     }
 }

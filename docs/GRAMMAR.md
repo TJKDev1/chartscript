@@ -472,7 +472,7 @@ statement instead of swallowing the rest of the file:
   statements.
 - **100 per script.** A script reports at most 100 errors, syntax and type errors together, in the
   order they appear in the script. If there are more, a last line says how many: `and 37 more
-  errors`.
+  errors`. The message for a bug in ChartScript is always reported, past the 100 too.
 - **No knock-on errors.** The type checker skips the smallest statement that holds a syntax error
   and checks the rest. A name such a statement declares is still declared, and its uses give no
   errors of their own.

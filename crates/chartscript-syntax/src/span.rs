@@ -2,6 +2,8 @@
 
 use alloc::vec::Vec;
 
+use crate::token::Token;
+
 /// A range of bytes in a script's source: `start` is included and `end` isn't.
 ///
 /// Offsets fit in a `u32` because a script is at most
@@ -131,17 +133,46 @@ impl LineIndex {
     }
 }
 
-fn to_usize(offset: u32) -> usize {
+/// `offset` as a `usize`, which every target the crate builds for can hold.
+pub(crate) fn to_usize(offset: u32) -> usize {
     usize::try_from(offset).unwrap_or(usize::MAX)
 }
 
-fn to_u32(offset: usize) -> u32 {
+/// `offset` as a `u32`, saturating. Offsets and indices fit for a script within the size limit.
+pub(crate) fn to_u32(offset: usize) -> u32 {
     u32::try_from(offset).unwrap_or(u32::MAX)
+}
+
+/// The span of `token`, or an empty span at the end of `source` if there's no token, as for an
+/// error at the next token when the script has ended.
+pub(crate) fn span_or_end(token: Option<&Token>, source: &str) -> Span {
+    token.map_or_else(
+        || {
+            let end = to_u32(source.len());
+            Span::new(end, end)
+        },
+        |found| found.span,
+    )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{LineColumn, LineIndex, Span};
+    use super::{LineColumn, LineIndex, Span, span_or_end};
+    use crate::token::{SyntaxKind, Token};
+
+    #[test]
+    fn a_tokens_span_or_the_end() {
+        let token = Token {
+            kind: SyntaxKind::Ident,
+            span: Span::new(1, 2),
+        };
+        assert_eq!(
+            span_or_end(Some(&token), "abc"),
+            Span::new(1, 2),
+            "the token's"
+        );
+        assert_eq!(span_or_end(None, "abc"), Span::new(3, 3), "the end");
+    }
 
     fn at(line: u32, column: u32) -> LineColumn {
         LineColumn { line, column }
