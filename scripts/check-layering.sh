@@ -16,6 +16,8 @@ set -euo pipefail
 declare -A allowed=(
   # The crate embedders use. The other crates and their lists are in ADR 0011.
   [chartscript]=""
+  # Tokens, the lexer, the parser and the syntax tree: the bottom layer (ADR 0011).
+  [chartscript-syntax]=""
 )
 
 # crate -> space-separated patterns that no crate in its resolved dependency tree may match.
@@ -24,6 +26,7 @@ library_forbidden="wgpu* winit* wasmtime* wasmi* extism* pyo3* tokio* async-std*
 library_forbidden+=" wasm-bindgen* js-sys web-sys"
 declare -A forbidden=(
   [chartscript]="$library_forbidden"
+  [chartscript-syntax]="$library_forbidden"
 )
 
 meta=$(cargo metadata --format-version 1 --no-deps --locked)
