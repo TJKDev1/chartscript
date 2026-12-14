@@ -165,5 +165,5 @@ error@86..87: `=` assigns a value; write `==` to compare
 error@96..101: `input` only goes at the top level of a script, outside every block
 error@122..123: expected the end of the line after `2`, found `3`
 error@140..141: comparisons don't chain; write `a < b and b < c`
-error@158..159: expected a statement, found `-`
+error@158..159: a statement can't start with `-`; to continue the line before, move `-` to the end of that line
 error@167..168: this `)` has no `(` to close; remove it

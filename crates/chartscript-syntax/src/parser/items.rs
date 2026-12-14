@@ -164,11 +164,13 @@ fn placement(p: &mut Parser<'_>) -> Result<(), Stuck> {
     Ok(())
 }
 
-/// Reads one of a strategy's options, a `named_arg`: `name: value` (GRAMMAR.md §3). One without
-/// its name is reported and read as a value.
+/// Reads one of a strategy's options, a `named_arg`: `name: value` (GRAMMAR.md §3). A value
+/// without its name is reported and read as a value.
 fn strategy_option(p: &mut Parser<'_>) -> Result<(), Stuck> {
-    if p.nth(1)? != Some(SyntaxKind::Colon) {
-        expected(p, Expected::Name)?;
+    // A name followed by `=` is an argument's mistake, which `arg` reports.
+    let named = matches!(p.nth(1)?, Some(SyntaxKind::Colon | SyntaxKind::Equals));
+    if !named && p.at_value()? {
+        error_here(p, SyntaxErrorKind::UnnamedStrategyOption)?;
     }
     arg(p)
 }
@@ -799,7 +801,18 @@ mod tests {
             (
                 "chartscript 1\nstrategy \"s\", 10_000",
                 r#"(VersionLine chartscript 1 ;) (StrategyHeader strategy (Text " s ") , (Arg (Literal 10_000)))"#,
-                &[("10_000", "expected a name after `,`, found `10_000`")],
+                &[(
+                    "10_000",
+                    "a strategy's options are named, as in `capital: 10_000`",
+                )],
+            ),
+            (
+                "chartscript 1\nstrategy \"s\", capital = 1",
+                r#"(VersionLine chartscript 1 ;) (StrategyHeader strategy (Text " s ") , (Arg capital = (Literal 1)))"#,
+                &[(
+                    "=",
+                    r#"a named argument is written `name: value`, as in `title: "RSI"`"#,
+                )],
             ),
             (
                 "chartscript 1\nindicator \"s\" on pane",

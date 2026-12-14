@@ -26,6 +26,28 @@ const ASSIGN_OPS: [SyntaxKind; 5] = [
     SyntaxKind::SlashEquals,
 ];
 
+/// The binary operators and `-`, which can't start a statement: a line that starts with one was
+/// usually meant to continue the line before (GRAMMAR.md §2). `and` and `or` aren't here, because
+/// the lexer joins a line that starts with either to the line before (GRAMMAR.md §2, rule 4).
+/// `..` and `..=` are, since a `for` loop's range can be broken before them.
+const OPERATORS: [SyntaxKind; 15] = [
+    SyntaxKind::Plus,
+    SyntaxKind::Minus,
+    SyntaxKind::Star,
+    SyntaxKind::Slash,
+    SyntaxKind::ModKw,
+    SyntaxKind::QuestionQuestion,
+    SyntaxKind::EqualsEquals,
+    SyntaxKind::BangEquals,
+    SyntaxKind::Less,
+    SyntaxKind::LessEquals,
+    SyntaxKind::Greater,
+    SyntaxKind::GreaterEquals,
+    SyntaxKind::IsKw,
+    SyntaxKind::DotDot,
+    SyntaxKind::DotDotEquals,
+];
+
 /// Reads a `statement`, from its first token to its end (GRAMMAR.md §4). Always takes at least
 /// one token, if the next is not the end of a statement.
 ///
@@ -50,6 +72,18 @@ pub(super) fn statement(p: &mut Parser<'_>) -> Result<(), Stuck> {
         Some(SyntaxKind::UseKw) => error_statement(p, Some(SyntaxErrorKind::MisplacedUse)),
         Some(SyntaxKind::IndicatorKw | SyntaxKind::StrategyKw | SyntaxKind::LibraryKw) => {
             error_statement(p, Some(SyntaxErrorKind::ExtraHeader))
+        }
+        Some(SyntaxKind::ElseKw) => error_statement(p, Some(SyntaxErrorKind::ElseWithoutIf)),
+        Some(operator) if OPERATORS.contains(&operator) => {
+            // The line before can't go on if it opens or closes a block.
+            let continues = p
+                .last()
+                .is_none_or(|last| !matches!(p.source_at(last), "{" | "}"));
+            let error = SyntaxErrorKind::LineStartsWithOperator {
+                operator,
+                continues,
+            };
+            error_statement(p, Some(error))
         }
         // The lexer has reported it.
         Some(SyntaxKind::Error) => error_statement(p, None),
@@ -202,6 +236,18 @@ fn name_stmt(p: &mut Parser<'_>) -> Result<(), Stuck> {
         marker.complete(p, SyntaxKind::AssignStmt);
         return Ok(());
     }
+    if target.kind() == SyntaxKind::NameExpr && p.at(SyntaxKind::EqualsEquals)? {
+        // As in `x == 1`: reported, then read as the assignment it was likely meant to be. Only a
+        // plain name can be assigned, so `x.y == 1` is a value on its own.
+        p.end_region(region);
+        let marker = target.precede(p)?;
+        error_here(p, SyntaxErrorKind::CompareInAssignment)?;
+        p.bump();
+        expr(p)?;
+        end_statement(p)?;
+        marker.complete(p, SyntaxKind::AssignStmt);
+        return Ok(());
+    }
     let after_target = p.position();
     let value = operators_after(p, start, target)?;
     p.end_region(region);
@@ -254,6 +300,7 @@ fn if_branches(p: &mut Parser<'_>) -> Result<(), Stuck> {
             if !p.eat(SyntaxKind::IfKw)? {
                 block_after(p, Expected::Token("{"))?;
                 branch.complete(p, SyntaxKind::ElseBranch);
+                p.read_final_else();
                 return Ok(());
             }
         } else {
@@ -639,14 +686,14 @@ mod tests {
         check_parses(&[
             ("x", "(ExprStmt (NameExpr x))", &[("x", VALUE_ON_ITS_OWN)]),
             (
+                "x.y == 1",
+                "(ExprStmt (BinaryExpr (PostfixExpr (NameExpr x) (FieldSuffix . y)) == (Literal 1)))",
+                &[("x.y == 1", VALUE_ON_ITS_OWN)],
+            ),
+            (
                 "x + 1",
                 "(ExprStmt (BinaryExpr (NameExpr x) + (Literal 1)))",
                 &[("x + 1", VALUE_ON_ITS_OWN)],
-            ),
-            (
-                "x == 1",
-                "(ExprStmt (BinaryExpr (NameExpr x) == (Literal 1)))",
-                &[("x == 1", VALUE_ON_ITS_OWN)],
             ),
             (
                 "f()[1]",
@@ -674,6 +721,24 @@ mod tests {
                 &[("x", "expected the end of the line after `)`, found `x`")],
             ),
         ]);
+    }
+
+    /// The message for an `else` with no `if` (GRAMMAR.md §7, "Messages").
+    const ELSE_WITHOUT_IF: &str =
+        "this `else` has no `if` before it; an `else` follows the `}` of an `if`";
+
+    /// The message for an `else` after an `if`'s final `else` (GRAMMAR.md §7, "Messages").
+    const ELSE_AFTER_FINAL_ELSE: &str = "an `if` has one final `else`, after its `else if` branches; remove this one, or make the one before it `else if`";
+
+    // GRAMMAR.md §7, "Messages": `==` as a statement after a plain name is reported and read as the
+    // assignment it was likely meant to be.
+    #[test]
+    fn comparisons_as_statements() {
+        check_parses(&[(
+            "x == 1",
+            "(AssignStmt (NameExpr x) == (Literal 1))",
+            &[("==", "`==` compares two values; write `=` to assign")],
+        )]);
     }
 
     /// The message for a value on its own (GRAMMAR.md §7, "Messages").
@@ -1079,41 +1144,100 @@ mod tests {
     }
 
     // GRAMMAR.md §4: the first token picks the statement, and a line that starts with an operator
-    // is an error (GRAMMAR.md §2). A value on its own before such a line isn't reported as well:
-    // the line after says what's wrong.
+    // is an error that suggests moving the operator to the end of the line before (GRAMMAR.md §2).
+    // A value on its own before such a line isn't reported as well: the line after says what's
+    // wrong.
     #[test]
     fn what_starts_a_statement() {
         check_parses(&[
             (
                 "- x",
                 "(Error - x)",
-                &[("-", "expected a statement, found `-`")],
+                &[(
+                    "-",
+                    "a statement can't start with `-`; to continue the line before, move `-` to the end of that line",
+                )],
             ),
             (
                 "+ x",
                 "(Error + x)",
-                &[("+", "expected a statement, found `+`")],
+                &[(
+                    "+",
+                    "a statement can't start with `+`; to continue the line before, move `+` to the end of that line",
+                )],
             ),
             (
                 "a\n    - b",
                 "(ExprStmt (NameExpr a)) ; (Error - b)",
-                &[("-", "expected a statement, found `-`")],
+                &[(
+                    "-",
+                    "a statement can't start with `-`; to continue the line before, move `-` to the end of that line",
+                )],
+            ),
+            (
+                "..= n",
+                "(Error ..= n)",
+                &[(
+                    "..=",
+                    "a statement can't start with `..=`; to continue the line before, move `..=` to the end of that line",
+                )],
             ),
             (
                 "* x",
                 "(Error * x)",
-                &[("*", "expected a statement, found `*`")],
+                &[(
+                    "*",
+                    "a statement can't start with `*`; to continue the line before, move `*` to the end of that line",
+                )],
             ),
             (
                 "mod x",
                 "(Error mod x)",
-                &[("mod", "expected a statement, found `mod`")],
+                &[(
+                    "mod",
+                    "a statement can't start with `mod`; to continue the line before, move `mod` to the end of that line",
+                )],
             ),
             (
                 "== x",
                 "(Error == x)",
-                &[("==", "expected a statement, found `==`")],
+                &[(
+                    "==",
+                    "a statement can't start with `==`; to continue the line before, move `==` to the end of that line",
+                )],
             ),
+        ]);
+    }
+
+    // GRAMMAR.md §2: a line that starts with an operator after a line that opens or closes a block
+    // can't continue that line, so the message doesn't suggest it.
+    #[test]
+    fn operators_next_to_braces() {
+        check_parses(&[
+            (
+                "if a {\n    + b\n}",
+                "(IfStmt (IfBranch if (NameExpr a) (Block { (Error + b) })))",
+                &[(
+                    "+",
+                    "a statement can't start with `+`; it starts with a name or a keyword such as `let`",
+                )],
+            ),
+            (
+                "if a {\n}\n- b",
+                "(IfStmt (IfBranch if (NameExpr a) (Block { }))) ; (Error - b)",
+                &[(
+                    "-",
+                    "a statement can't start with `-`; it starts with a name or a keyword such as `let`",
+                )],
+            ),
+        ]);
+    }
+
+    // GRAMMAR.md §4: `not`, `,`, `then` and other tokens that start no statement are reported once,
+    // and the line skipped; after the header, `then` joins its line (GRAMMAR.md §2, rule 4).
+    #[test]
+    fn what_else_starts_no_statement() {
+        check_parses(&[
             (
                 "not x",
                 "(Error not x)",
@@ -1124,11 +1248,19 @@ mod tests {
                 "(Error , x)",
                 &[(",", "expected a statement, found `,`")],
             ),
+            (
+                "then x",
+                "",
+                &[(
+                    "then",
+                    r#"expected the end of the line after `"t"`, found `then`"#,
+                )],
+            ),
         ]);
     }
 
-    // GRAMMAR.md §4: a line that starts with a character the lexer couldn't read, an `else` with
-    // no `if`, a `then`, or a second header is no statement, and is reported once.
+    // GRAMMAR.md §4: a line that starts with a character the lexer couldn't read is no statement,
+    // and gives the lexer's one error.
     #[test]
     fn other_lines_that_are_no_statement() {
         check_parses(&[
@@ -1142,14 +1274,43 @@ mod tests {
                 "(Error 1.5h + 1)",
                 &[("1.5h", "timeframes are whole numbers; write `90m`")],
             ),
+        ]);
+    }
+
+    // GRAMMAR.md §7, "Messages": an `else` with no `if` before it, at the start of a statement or
+    // after one, says so, and one after an `if`'s final `else` says that instead. The rest of the
+    // line is skipped, brackets and all.
+    #[test]
+    fn stray_elses() {
+        check_parses(&[
+            ("else { }", "", &[("else", ELSE_WITHOUT_IF)]),
             (
-                "else { }",
-                "",
-                &[(
-                    "else",
-                    r#"expected the end of the line after `"t"`, found `else`"#,
-                )],
+                "x = 1 else { }",
+                "(AssignStmt (NameExpr x) = (Literal 1) (Error else { }))",
+                &[("else", ELSE_WITHOUT_IF)],
             ),
+            (
+                "if a {\n    else { }\n}",
+                "(IfStmt (IfBranch if (NameExpr a) (Block { (Error else { }) })))",
+                &[("else", ELSE_WITHOUT_IF)],
+            ),
+            (
+                "if a { } else { } else { }",
+                "(IfStmt (IfBranch if (NameExpr a) (Block { })) (ElseBranch else (Block { })) (Error else { }))",
+                &[("else", ELSE_AFTER_FINAL_ELSE)],
+            ),
+            (
+                "x = if a then b else c else d",
+                "(AssignStmt (NameExpr x) = (IfExpr (IfExprBranch if (NameExpr a) then (NameExpr b)) (ElseExprBranch else (NameExpr c))) (Error else d))",
+                &[("else", ELSE_AFTER_FINAL_ELSE)],
+            ),
+        ]);
+    }
+
+    // GRAMMAR.md §3: a second header is reported, and its line skipped.
+    #[test]
+    fn extra_headers() {
+        check_parses(&[
             (
                 r#"indicator "again""#,
                 r#"(Error indicator " again ")"#,
@@ -1172,14 +1333,6 @@ mod tests {
                 &[(
                     "library",
                     "a script has one header, right after the version line; remove this one",
-                )],
-            ),
-            (
-                "then x",
-                "",
-                &[(
-                    "then",
-                    r#"expected the end of the line after `"t"`, found `then`"#,
                 )],
             ),
         ]);

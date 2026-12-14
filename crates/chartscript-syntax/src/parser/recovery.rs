@@ -61,7 +61,8 @@ const fn ends_statement(kind: SyntaxKind) -> bool {
     matches!(kind, SyntaxKind::Newline | SyntaxKind::CloseBrace)
 }
 
-/// Ends a statement: anything before its end is an error, and is skipped.
+/// Ends a statement: anything before its end is an error, and is skipped. An `else` there has no
+/// `if` before it, or follows one's final `else`, and gets a message that says so.
 ///
 /// # Errors
 ///
@@ -70,7 +71,13 @@ pub(super) fn end_statement(p: &mut Parser<'_>) -> Result<(), Stuck> {
     if at_statement_end(p)? {
         return Ok(());
     }
-    expected(p, Expected::LineEnd)?;
+    if !p.at(SyntaxKind::ElseKw)? {
+        expected(p, Expected::LineEnd)?;
+    } else if p.after_final_else() {
+        error_here(p, SyntaxErrorKind::ElseAfterFinalElse)?;
+    } else {
+        error_here(p, SyntaxErrorKind::ElseWithoutIf)?;
+    }
     skip_to_statement_end(p)
 }
 

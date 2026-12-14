@@ -97,6 +97,9 @@ pub(crate) struct Parser<'a> {
     last: Option<Span>,
     /// Where the text being read started, while the parser reads one.
     text_start: Option<u32>,
+    /// The [`position`](Self::position) right after the last final `else` branch read, of an
+    /// `if` statement or expression, so an `else` there is known to follow one.
+    final_else_end: Option<usize>,
 }
 
 /// Parses `source` into a [`SyntaxTree`] (GRAMMAR.md §3, §4 and §7).
@@ -161,6 +164,7 @@ impl<'a> Parser<'a> {
             writes: 0,
             last: None,
             text_start: None,
+            final_else_end: None,
         }
     }
 
@@ -283,6 +287,21 @@ impl<'a> Parser<'a> {
     /// How many tokens the parser has taken, to tell whether a rule took any.
     pub(crate) const fn position(&self) -> usize {
         self.next
+    }
+
+    /// The source at `span`.
+    pub(crate) fn source_at(&self, span: Span) -> &'a str {
+        span.text(self.source)
+    }
+
+    /// Notes that the parser has just read an `if`'s final `else` branch.
+    pub(crate) const fn read_final_else(&mut self) {
+        self.final_else_end = Some(self.next);
+    }
+
+    /// Whether the parser has just read an `if`'s final `else` branch, and taken nothing since.
+    pub(crate) fn after_final_else(&self) -> bool {
+        self.final_else_end == Some(self.next)
     }
 
     /// The source of the last token taken that isn't empty or a line end, for an error to quote:
