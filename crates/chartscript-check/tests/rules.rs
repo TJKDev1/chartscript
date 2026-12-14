@@ -225,6 +225,11 @@ mod tests {
             hides,
         );
         fails(
+            "let r = 1\nif close > open {\n    let r = 2\n}",
+            "r",
+            "`r` is already declared on line 3, and a name can't hide another; pick another name",
+        );
+        fails(
             "for i in 0..2 {\n    for i in 0..2 {\n    }\n}",
             "i",
             "`i` is already declared on line 3, and a name can't hide another; pick another name",

@@ -29,7 +29,10 @@ impl Builtin {
     /// Whether a script written for `version` has this built-in.
     #[must_use]
     pub fn is_in(&self, version: LanguageVersion) -> bool {
-        self.since <= version && self.until.is_none_or(|until| version < until)
+        match self.until {
+            Some(until) => (self.since..until).contains(&version),
+            None => (self.since..).contains(&version),
+        }
     }
 
     /// Whether a script may declare a name of its own with this name.

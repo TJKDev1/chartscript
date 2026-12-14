@@ -19,7 +19,7 @@ pub(super) fn closest<'c>(
     let mut limit = name.len().max(3).checked_div(3).unwrap_or(1);
     let mut best = None;
     for candidate in candidates {
-        if candidate.len().abs_diff(name.len()) > limit || candidate.len() > MAX_LENGTH {
+        if candidate.len().abs_diff(name.len()) > limit {
             continue;
         }
         if let Some(found) = distance(name.as_bytes(), candidate.as_bytes(), limit) {
@@ -35,8 +35,8 @@ pub(super) fn closest<'c>(
 }
 
 /// The edit distance from `a` to `b`, counting an insertion, a deletion, a change or a swap of two
-/// letters side by side as one edit, and ignoring case. `None` if it's more than `limit`. Both are
-/// at most [`MAX_LENGTH`] bytes.
+/// letters side by side as one edit, and ignoring case. `None` if it's more than `limit`, and
+/// for a `b` longer than [`MAX_LENGTH`] bytes, which has no room in the table.
 fn distance(a: &[u8], b: &[u8], limit: usize) -> Option<usize> {
     // Three rows of the usual table, so a comparison allocates nothing.
     let mut before = [0_usize; MAX_LENGTH + 1];
@@ -132,6 +132,14 @@ mod tests {
             distance(b"abcd", b"wxyz", 3),
             None,
             "every row past the limit"
+        );
+        let long = "a".repeat(MAX_LENGTH + 1);
+        assert_eq!(distance(b"a", long.as_bytes(), 64), None, "no room for `b`");
+        let at_limit = "a".repeat(MAX_LENGTH);
+        assert_eq!(
+            distance(b"a", at_limit.as_bytes(), 64),
+            Some(MAX_LENGTH - 1),
+            "room for `b` at the limit"
         );
     }
 

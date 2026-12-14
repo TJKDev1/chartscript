@@ -56,6 +56,8 @@ pub(super) struct Resolver<'a> {
     /// of the walk, when every later declaration is known, and are worked out only for those kept.
     unresolved: Vec<Unresolved<'a>>,
     errors: Vec<CheckError>,
+    /// The name of the `let`, `state`, `input` or `use` being walked, whose value can't read it.
+    declaring: Option<&'a str>,
 }
 
 #[derive(Clone, Debug)]
@@ -98,6 +100,8 @@ struct Unresolved<'a> {
     span: Span,
     scope: ScopeId,
     in_function: bool,
+    /// Whether it's the name of the declaration it's in, as in `let x = x + 1`.
+    in_own_declaration: bool,
     assigned: bool,
 }
 
@@ -134,6 +138,7 @@ impl<'a> Resolver<'a> {
             uses: Vec::new(),
             unresolved: Vec::new(),
             errors: Vec::new(),
+            declaring: None,
         }
     }
 
@@ -192,6 +197,9 @@ impl<'a> Resolver<'a> {
             self.resolve(node, is_assigned(node, parent));
             false
         } else {
+            if let Some((name, _)) = statement_name(node) {
+                self.declaring = Some(name.text());
+            }
             true
         }
     }
@@ -200,6 +208,7 @@ impl<'a> Resolver<'a> {
     /// `use`, whose value is resolved by now, and closes the scope `node` opened.
     fn leave(&mut self, node: SyntaxNode<'a>) {
         if let Some((name, kind)) = statement_name(node) {
+            self.declaring = None;
             self.declare(name, kind, node, false);
         }
         if self.open.last().is_some_and(|open| open.node == node.id()) {
@@ -402,6 +411,7 @@ impl<'a> Resolver<'a> {
             span,
             scope: self.current_scope(),
             in_function: self.functions_open > 0,
+            in_own_declaration: self.declaring == Some(name),
             assigned,
         });
     }
@@ -494,15 +504,14 @@ impl<'a> Resolver<'a> {
                 CheckErrorKind::FunctionReadsScriptValue { declared }
             };
         }
+        if name.in_own_declaration {
+            return CheckErrorKind::UsedInOwnDeclaration;
+        }
         let declared = self
             .declarations
             .get(found.index())
             .map_or(name.span, |declaration| declaration.name);
-        if declared.start < name.span.start {
-            CheckErrorKind::UsedInOwnDeclaration
-        } else {
-            CheckErrorKind::UsedBeforeDeclaration { declared }
-        }
+        CheckErrorKind::UsedBeforeDeclaration { declared }
     }
 
     fn error(&mut self, span: Span, kind: CheckErrorKind) {
