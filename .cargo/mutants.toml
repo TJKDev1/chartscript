@@ -16,6 +16,9 @@ exclude_re = [
   # because `push` keeps such an error only if it starts earlier, so `<` and `<=` keep the same
   # errors.
   'replace < with <= in KeptErrors::keeps',
+  # Answering true always works out every message, kept or not, and `push` still keeps the same
+  # errors. Only the time differs, which the limits tests bound far above one run's.
+  'replace KeptErrors::keeps -> bool with true',
   # The history pass skips statements with a syntax error and `Error` nodes. Walking into them
   # finds nothing, because the earlier passes give nothing in them a name or a type, so skipping
   # one or both only saves the work.

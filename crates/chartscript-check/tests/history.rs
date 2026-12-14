@@ -425,6 +425,13 @@ mod tests {
             "`==` with `na` is always false, because `na` equals nothing, not even `na`; write \
              `close is na`",
         );
+        // `not na` is no bare `na`: only the type checker's error, never the history one.
+        assert!(
+            errors("let a = close == (not na)")
+                .iter()
+                .all(|(_, message)| !message.contains("always false")),
+            "`not` isn't `-`"
+        );
         // A side that can't be `na` gets the type checker's error alone, on either side.
         assert_eq!(
             errors("let hit = true\nlet a = na == hit").len(),
