@@ -11,10 +11,10 @@ exclude_re = [
   # Merging two variables links the one with fewer merged into it to the other. With as many on
   # each side, either way round keeps the chains as short, so no test can tell `>` from `>=`.
   'replace > with >= in TypeTable::merge',
-  # `keeps_error` only saves the work of a suggestion for an error that won't be kept. It can
-  # differ for an error that starts exactly where, or before, the latest kept one only when an
-  # unknown argument is found after 100 errors later in the source, and the walk finds arguments
-  # in source order, so no script reaches it.
-  "replace < with == in Checker<.a>::keeps_error",
-  "replace < with <= in Checker<.a>::keeps_error",
+  # `keeps_error` only saves the work of a message for an error that won't be kept: answering
+  # true more often does the same work for nothing, and answering false for a kept error needs
+  # an argument error that starts before one of 100 errors kept already. The walk finds argument
+  # errors in source order, and every error found later starts after them, so no script reaches
+  # it. The limits tests bound the time a script takes, not this shortcut.
+  "in Checker<.a>::keeps_error",
 ]
