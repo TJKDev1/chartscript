@@ -141,6 +141,7 @@ impl fmt::Display for Names<'_> {
         Ok(())
     }
 }
+
 /// The name of a value type with no article: "number", "colour", "text".
 pub(super) const fn value_name(value: ValueType) -> &'static str {
     match value {
@@ -149,7 +150,7 @@ pub(super) const fn value_name(value: ValueType) -> &'static str {
         ValueType::Text => "text",
         ValueType::Color => "colour",
         ValueType::Dash => "dash",
-        ValueType::Kind => "plot kind",
+        ValueType::PlotKind => "plot kind",
         ValueType::Shape => "marker shape",
         ValueType::Place => "place",
         ValueType::Side => "side",
@@ -168,7 +169,7 @@ const fn value_plural(value: ValueType) -> &'static str {
         ValueType::Text => "text",
         ValueType::Color => "colours",
         ValueType::Dash => "dashes",
-        ValueType::Kind => "plot kinds",
+        ValueType::PlotKind => "plot kinds",
         ValueType::Shape => "marker shapes",
         ValueType::Place => "places",
         ValueType::Side => "sides",
@@ -206,7 +207,7 @@ mod tests {
             (number.clone(), "a number"),
             (text.clone(), "text"),
             (TypeName::Value(ValueType::Color), "a colour"),
-            (TypeName::Value(ValueType::Kind), "a plot kind"),
+            (TypeName::Value(ValueType::PlotKind), "a plot kind"),
             (TypeName::Value(ValueType::Risk), "a multiple of the stop"),
             (
                 TypeName::OneOf(&[ValueType::Number, ValueType::Fraction]),

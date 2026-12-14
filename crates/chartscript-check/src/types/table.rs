@@ -3,7 +3,8 @@
 //! A type the checker doesn't know yet is a variable: the items of `list(capacity: 5)` until
 //! something is pushed, a `state` that starts as `na`, a parameter before the body uses it.
 //! [`TypeTable::unify`] makes two types one, binding variables as it goes, and fails when they
-//! can't be.
+//! can't be. A failed unification puts back every slot it changed, so an error names the types
+//! as they were and leaves no half-bound type behind to cause a second error.
 //!
 //! Every walk over a type is bounded. A record holds at most 64 fields, counting those of the
 //! records inside it (ADR 0014), so a type the script can have is at most 65 levels deep and
@@ -17,7 +18,7 @@ use alloc::vec::Vec;
 use chartscript_syntax::Span;
 
 use super::{Field, Type};
-use crate::builtins::ValueType;
+use crate::builtins::{TYPE_KEYWORDS, ValueType};
 use crate::errors::TypeName;
 
 /// The most fields a record may have, counting those of the records inside it (ADR 0014).
@@ -35,24 +36,8 @@ const DESCRIBED_DEPTH: usize = 2;
 /// far fewer, so only a crafted script reaches it.
 const UNIFY_STEPS: usize = 4_096;
 
-/// Every value type, in the order of their slots at the start of the table.
-const VALUE_TYPES: [ValueType; 13] = [
-    ValueType::Number,
-    ValueType::Bool,
-    ValueType::Text,
-    ValueType::Color,
-    ValueType::Dash,
-    ValueType::Kind,
-    ValueType::Shape,
-    ValueType::Place,
-    ValueType::Side,
-    ValueType::Timeframe,
-    ValueType::Fraction,
-    ValueType::Risk,
-    ValueType::Symbol,
-];
-
-/// The slot of `Nothing`, after the value types.
+/// The slot of `Nothing`, after the 13 value types, which start the table in the order of
+/// [`TYPE_KEYWORDS`].
 const NOTHING: Type = Type(13);
 /// The slot of `Unknown`.
 const UNKNOWN: Type = Type(14);
@@ -104,6 +89,9 @@ pub(super) struct TypeTable {
     slots: Vec<Slot>,
     /// Steps left in the unification under way.
     steps: usize,
+    /// Each slot the unification under way changed, with what it held before, so a failed one
+    /// can put them back.
+    trail: Vec<(Type, Slot)>,
     /// Fields read from a variable that turned out to be a type without them, as the field's
     /// span and the type.
     pub(super) missing_fields: Vec<(Span, String, Type)>,
@@ -111,20 +99,24 @@ pub(super) struct TypeTable {
 
 impl TypeTable {
     pub(super) fn new() -> Self {
-        let mut slots: Vec<Slot> = VALUE_TYPES.iter().map(|ty| Slot::Value(*ty)).collect();
+        let mut slots: Vec<Slot> = TYPE_KEYWORDS
+            .iter()
+            .map(|(_, ty)| Slot::Value(*ty))
+            .collect();
         slots.push(Slot::Nothing);
         slots.push(Slot::Unknown);
         Self {
             slots,
             steps: 0,
+            trail: Vec::new(),
             missing_fields: Vec::new(),
         }
     }
 
     pub(super) fn value(ty: ValueType) -> Type {
-        let index = VALUE_TYPES
+        let index = TYPE_KEYWORDS
             .iter()
-            .position(|known| *known == ty)
+            .position(|(_, known)| *known == ty)
             .and_then(|index| u32::try_from(index).ok());
         index.map_or(UNKNOWN, Type)
     }
@@ -219,10 +211,23 @@ impl TypeTable {
         }
     }
 
-    /// Makes `a` and `b` one type, binding the variables in them.
+    /// Makes `a` and `b` one type, binding the variables in them. If they can't be, every slot is
+    /// put back as it was.
     pub(super) fn unify(&mut self, a: Type, b: Type) -> Result<(), Mismatch> {
         self.steps = UNIFY_STEPS;
-        self.unify_at(a, b, 0)
+        self.trail.clear();
+        let missing = self.missing_fields.len();
+        let unified = self.unify_at(a, b, 0);
+        if unified.is_err() {
+            while let Some((ty, slot)) = self.trail.pop() {
+                if let Some(changed) = self.slots.get_mut(ty.index()) {
+                    *changed = slot;
+                }
+            }
+            self.missing_fields.truncate(missing);
+        }
+        self.trail.clear();
+        unified
     }
 
     fn unify_at(&mut self, first: Type, second: Type, depth: usize) -> Result<(), Mismatch> {
@@ -295,6 +300,7 @@ impl TypeTable {
         let Some(Slot::Var { na, fields, size }) = self.take(from, into) else {
             return Err(Mismatch::Different);
         };
+        self.save(into);
         if let Some(Slot::Var {
             na: into_na,
             fields: into_fields,
@@ -304,6 +310,10 @@ impl TypeTable {
             *into_na |= na;
             into_fields.extend(fields);
             *into_size = into_size.saturating_add(size);
+            // `na` is a number or a colour, and neither has fields.
+            if *into_na && !into_fields.is_empty() {
+                return Err(Mismatch::Different);
+            }
         }
         Ok(())
     }
@@ -319,8 +329,16 @@ impl TypeTable {
 
     /// Replaces the slot of `ty` with a link to `to`, giving back what it held.
     fn take(&mut self, ty: Type, to: Type) -> Option<Slot> {
+        self.save(ty);
         let slot = self.slots.get_mut(ty.index())?;
         Some(core::mem::replace(slot, Slot::Link(to)))
+    }
+
+    /// Keeps what the slot of `ty` holds, to put back if the unification fails.
+    fn save(&mut self, ty: Type) {
+        if let Some(slot) = self.slots.get(ty.index()) {
+            self.trail.push((ty, slot.clone()));
+        }
     }
 
     /// Checks a field read from a variable now bound to `ty`.
@@ -749,6 +767,65 @@ mod tests {
         assert_eq!(table.missing_fields.len(), 1, "one field missing");
         assert_eq!(table.missing_fields[0].0, span, "where it was read");
         assert!(table.is_unknown(missing_result), "an unknown field");
+    }
+
+    // A failed unification puts back every slot it bound and every field it found missing, so
+    // the types an error names are the ones the script wrote, and no half-bound type gives a
+    // second error.
+    #[test]
+    fn a_failed_unification_changes_nothing() {
+        let mut table = TypeTable::new();
+        let na = table.var(true);
+        let pending = table.var(false);
+        let bar = table.var(false);
+        table.expect_field(
+            pending,
+            PendingField {
+                name: String::from("bar"),
+                result: bar,
+                span: Span::new(1, 4),
+            },
+        );
+        let color = TypeTable::value(ValueType::Color);
+        let a = record(&mut table, &[("a", na), ("b", pending), ("c", number())]);
+        let top = record(&mut table, &[("top", number())]);
+        let b = record(&mut table, &[("a", color), ("b", top), ("c", text())]);
+        assert_eq!(table.unify(a, b), Err(Mismatch::Different), "`c` differs");
+        assert!(table.is_var(na), "`a` is `na` again");
+        assert!(table.is_var(pending), "`b` isn't known again");
+        assert!(table.missing_fields.is_empty(), "nor is its field missing");
+        assert_eq!(
+            table.describe(a).to_string(),
+            "a record with `a`, `b` and `c`",
+            "the record as it was"
+        );
+        assert_eq!(table.unify(na, color), Ok(()), "a later unification binds");
+        assert!(table.is(na, ValueType::Color), "and keeps what it bound");
+    }
+
+    // ADR 0005: `na` is a number or a colour, so a value whose fields are read can't be `na`.
+    #[test]
+    fn na_has_no_fields() {
+        let mut table = TypeTable::new();
+        let read = table.var(false);
+        let price = table.var(false);
+        table.expect_field(
+            read,
+            PendingField {
+                name: String::from("price"),
+                result: price,
+                span: Span::new(1, 6),
+            },
+        );
+        let na = table.var(true);
+        assert_eq!(table.unify(read, na), Err(Mismatch::Different), "merged");
+        assert_eq!(
+            table.unify(na, read),
+            Err(Mismatch::Different),
+            "either way"
+        );
+        let plain = table.var(false);
+        assert_eq!(table.unify(plain, na), Ok(()), "`na` with no fields merges");
     }
 
     // ADR 0014: a record has at most 64 fields, counting those of the records inside it.
