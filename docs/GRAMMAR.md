@@ -36,16 +36,19 @@ A byte order mark (U+FEFF) at the very start is skipped.
 - `//` starts a comment that runs to the end of the line.
 - A line end is LF or CRLF. A run of line ends, including blank and comment-only lines between
   them, is one `NL` token. A CR on its own is an error (§7), in text and comments too, because
-  some editors show it as a line end. It ends a comment.
+  some editors show it as a line end. In a comment, it also ends the comment.
 
 The lexer drops an `NL`:
 
 1. at the start of the file;
-2. inside `( )` and `[ ]`, at any depth, unless a `{` opened inside them is nearer, which no valid
-   script has;
+2. inside `( )` and `[ ]`, at any depth, but not inside a `{` opened within them, which only an
+   invalid script has;
 3. after a token that can't end a statement: `,` `(` `[` `{` `=` `+=` `-=` `*=` `/=` `:` `+` `-` `*` `/`
    `mod` `??` `==` `!=` `<` `<=` `>` `>=` `is` `and` `or` `not` `then` `else` `..` `..=`;
 4. before a token that can't start a statement: `}` `then` `else` `and` `or`.
+
+For rules 3 and 4, `&&`, `||` and `!`, which are errors (§7), count as the `and`, `or` and `not`
+they were written for, so the one mistake gives one error.
 
 Rule 3 lets a long expression break after an operator or a comma. Rule 4 lets it break before
 `then`, `else`, `and` or `or`, and lets `else` start the line after a `}`. A line that starts with `-`
@@ -98,9 +101,9 @@ decides by what it read:
 | `m` `h` `d` `w` `mo`, after a number with no `.` or exponent | `TIMEFRAME` |
 | anything else | An error. `1.5h` gets "timeframes are whole numbers; write `90m`", and `5mod` gets "put a space before `mod`" |
 
-`10_000` is ten thousand. A `_` must sit between two digits: `1__0` and `1_` are errors. `_1` isn't a
-number either, and it's an error as a name, because a name starts with a letter. A `%` that doesn't
-follow a number is an error that suggests `mod`.
+`10_000` is ten thousand. A `_` must sit between two digits: `1__0` and `1_` are errors. `_1` is
+neither a number nor a name, because a name starts with a letter, so it's an error. A `%` that
+doesn't follow a number is an error that suggests `mod`.
 
 A `NUMBER` is the 64-bit floating-point number nearest its decimal value, and a `PERCENT` the one
 nearest a hundredth of it, rounded once. A literal whose value rounds past the largest number is an
@@ -117,7 +120,8 @@ VERSION_RANGE = digits "." ( "x" | digits ( "." ( "x" | digits ) )? )
 `VERSION` is `1.0` or `1.0.2`. `VERSION_RANGE` is `1.x`, `1.2`, `1.2.x` or `1.2.3`.
 
 The lexer reads a `VERSION` when the previous token is `version`, and a `VERSION_RANGE` when the
-previous two are `use` and a `TEXT`. Anywhere else, `1.10` is the number 1.1.
+previous two are `use` and a `TEXT`, in each case only on the same line as that previous token.
+Anywhere else, `1.10` is the number 1.1.
 
 ```
 LANGUAGE_VERSION = "1"…"9" digit*
@@ -135,18 +139,20 @@ are. LANGUAGE.md §2 gives the errors for a version line that's wrong or missing
 TEXT          = '"' ( char | escape | "{{" | "}}" | interpolation )* '"'
 char          = any character except '"', "\", "{", "}" and a line end
 escape        = "\" ( '"' | "\" | "n" | "t" | "u{" hex+ "}" )
-interpolation = "{" expr ( ":" digits )? "}"
+interpolation = "{" expr format? "}"
+format        = ":" digits       // no spaces inside it or before the "}"
 ```
 
 - Text can't span lines. A line end inside quotes is an error, and so is a lone `}`, which suggests
   `}}`.
 - `\u{…}` holds the hex code of a Unicode character: at most `10FFFF`, and not `D800` to `DFFF`.
-- For an interpolation, the lexer takes everything up to the next `}`, which can't contain `"`, `{` or
-  a line end; a `{` whose `}` doesn't come first is an error that suggests `{{`. If what the lexer
-  took ends in `:` and digits outside any parentheses, they set the decimals. The parser
-  then reads the rest as an `expr`. So `{close:2}` is `close` with two decimals, and
-  `{f(a: 1):2}` is `f(a: 1)` with two. At most 20 decimals: `{close:21}` is an error, "a number
-  prints with at most 20 decimals" ([ADR 0013](adr/0013-bit-identical-numbers.md)).
+- For an interpolation, the lexer takes everything up to the next `}`, which can't contain `"`, `{`
+  or a line end; a `{` whose `}` doesn't come first is an error that suggests `{{`. If what the
+  lexer took ends in `:` and digits outside any parentheses, they set the decimals. The parser then
+  reads the rest as an `expr`. So `{close:2}` is `close` with two decimals, and `{f(a: 1):2}` is
+  `f(a: 1)` with two, but in `{close: 2}` and `{close:2 }` the `:` is part of the expression. At
+  most 20 decimals: `{close:21}` is an error, "a number prints with at most 20 decimals"
+  ([ADR 0013](adr/0013-bit-identical-numbers.md)).
 
 ### Colours
 
@@ -497,8 +503,8 @@ The messages for the common syntax errors, which tests check in full:
 | `version 1` | a library's version is two or three whole numbers, such as `1.0` or `1.0.2` |
 | `use "levels" 1` | a version range is written `1.x`, `1.2`, `1.2.x` or `1.2.3` |
 | `"RSI` and the line end | this text is never closed; add `"` before the line ends |
-| `"{close"` | this `{` is never closed; close it with `}`, or write `{{` for a brace |
-| `"a } b"` | this `}` closes nothing; write `}}` for a brace in text |
+| `"{close"` | this `{` is never closed; add `}` after the expression, or write `{{` for a brace |
+| `"a } b"` | this `}` has no `{` to close; write `}}` for a brace in text |
 | `"\q"` | `\q` isn't an escape; write `\\` for a backslash |
 | `"\u{D800}"` | a `\u` escape holds a character's code in hex, as in `\u{1F600}` |
 | `"{close:21}"` | a number prints with at most 20 decimals |

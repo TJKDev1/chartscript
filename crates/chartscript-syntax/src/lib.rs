@@ -31,6 +31,7 @@
 
 extern crate alloc;
 
+mod bytes;
 mod errors;
 mod lexer;
 mod span;
@@ -41,7 +42,7 @@ mod version_line;
 
 pub use errors::{Bracket, Fix, SyntaxError, SyntaxErrorKind};
 pub use lexer::{Lexed, lex};
-pub use span::{LineColumn, Span};
+pub use span::{LineColumn, LineIndex, Span};
 pub use token::{SyntaxKind, Token};
 pub use version_line::{LanguageVersion, VersionError, VersionErrorKind, read_version};
 

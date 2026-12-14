@@ -181,7 +181,7 @@ pub enum SyntaxKind {
 }
 
 /// The reserved words of GRAMMAR.md §2, which can't be names.
-const KEYWORDS: [(SyntaxKind, &str); 29] = [
+const KEYWORDS: [(SyntaxKind, &str); 28] = [
     (SyntaxKind::IndicatorKw, "indicator"),
     (SyntaxKind::StrategyKw, "strategy"),
     (SyntaxKind::LibraryKw, "library"),
@@ -210,9 +210,11 @@ const KEYWORDS: [(SyntaxKind, &str); 29] = [
     (SyntaxKind::NaKw, "na"),
     (SyntaxKind::TrueKw, "true"),
     (SyntaxKind::FalseKw, "false"),
-    // Not reserved, but the lexer gives it a kind of its own on the version line.
-    (SyntaxKind::ChartscriptKw, "chartscript"),
 ];
+
+/// The version line's first word. It isn't reserved, but the lexer gives it a kind of its own
+/// there (ADR 0016).
+pub(crate) const VERSION_LINE_WORD: (SyntaxKind, &str) = (SyntaxKind::ChartscriptKw, "chartscript");
 
 /// The symbols of GRAMMAR.md §2.
 const SYMBOLS: [(SyntaxKind, &str); 27] = [
@@ -245,6 +247,18 @@ const SYMBOLS: [(SyntaxKind, &str); 27] = [
     (SyntaxKind::DotDotEquals, "..="),
 ];
 
+/// Each opening bracket and the token that closes it. A table rather than two `match`es, so the
+/// pairs are written once for both directions.
+const BRACKET_PAIRS: [(SyntaxKind, SyntaxKind); 4] = [
+    (SyntaxKind::OpenParen, SyntaxKind::CloseParen),
+    (SyntaxKind::OpenBracket, SyntaxKind::CloseBracket),
+    (SyntaxKind::OpenBrace, SyntaxKind::CloseBrace),
+    (
+        SyntaxKind::InterpolationOpen,
+        SyntaxKind::InterpolationClose,
+    ),
+];
+
 impl SyntaxKind {
     /// Whether the parser skips tokens of this kind: spaces, comments, line ends that don't end a
     /// statement, and a byte order mark.
@@ -263,8 +277,28 @@ impl SyntaxKind {
         KEYWORDS
             .iter()
             .chain(&SYMBOLS)
+            .chain([&VERSION_LINE_WORD])
             .find(|(kind, _)| *kind == self)
             .map(|(_, text)| *text)
+    }
+
+    /// The kind of token that closes this one, if this is an opening bracket: `)` for `(`, `]`
+    /// for `[`, `}` for `{`, and an interpolation's `}` for its `{`.
+    #[must_use]
+    pub fn closing_bracket(self) -> Option<Self> {
+        BRACKET_PAIRS
+            .iter()
+            .find(|(open, _)| *open == self)
+            .map(|(_, close)| *close)
+    }
+
+    /// The kind of token this one closes, if this is a closing bracket: `(` for `)`, and so on.
+    #[must_use]
+    pub fn opening_bracket(self) -> Option<Self> {
+        BRACKET_PAIRS
+            .iter()
+            .find(|(_, close)| *close == self)
+            .map(|(open, _)| *open)
     }
 }
 
@@ -272,13 +306,14 @@ impl SyntaxKind {
 pub(crate) fn keyword(word: &str) -> Option<SyntaxKind> {
     KEYWORDS
         .iter()
-        .find(|(kind, text)| *text == word && *kind != SyntaxKind::ChartscriptKw)
+        .find(|(_, text)| *text == word)
         .map(|(kind, _)| *kind)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{KEYWORDS, SyntaxKind, keyword};
+    use crate::token::SyntaxKind as K;
 
     // GRAMMAR.md §2, "Names and keywords": these are keywords and can't be used as names.
     #[test]
@@ -289,7 +324,7 @@ mod tests {
             let kind = keyword(word).unwrap_or_else(|| panic!("{word} is a keyword"));
             assert_eq!(kind.text(), Some(word), "{word} spells itself");
         }
-        assert_eq!(KEYWORDS.len(), 29, "28 reserved words and `chartscript`");
+        assert_eq!(KEYWORDS.len(), 28, "28 reserved words");
     }
 
     // GRAMMAR.md §2: words with a meaning in one place are ordinary names elsewhere.
@@ -321,6 +356,28 @@ mod tests {
             "the version line's word"
         );
         assert_eq!(SyntaxKind::Ident.text(), None, "a name has no fixed text");
+    }
+
+    // GRAMMAR.md §2, "Symbols": brackets pair up, and an interpolation's braces too.
+    #[test]
+    fn brackets_know_their_partners() {
+        let pairs = [
+            (K::OpenParen, K::CloseParen),
+            (K::OpenBracket, K::CloseBracket),
+            (K::OpenBrace, K::CloseBrace),
+            (K::InterpolationOpen, K::InterpolationClose),
+        ];
+        for (open, close) in pairs {
+            assert_eq!(open.closing_bracket(), Some(close), "{open:?}");
+            assert_eq!(close.opening_bracket(), Some(open), "{close:?}");
+            assert_eq!(open.opening_bracket(), None, "{open:?} closes nothing");
+            assert_eq!(close.closing_bracket(), None, "{close:?} opens nothing");
+        }
+        assert_eq!(
+            K::TextStart.closing_bracket(),
+            None,
+            "a text isn't a bracket"
+        );
     }
 
     #[test]

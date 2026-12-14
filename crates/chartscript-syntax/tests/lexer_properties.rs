@@ -4,9 +4,59 @@
 //! don't match, unclosed text and interpolations, units, versions, lone CRs and non-ASCII
 //! characters. The fuzz target (#13) explores further; this keeps the properties in the test suite.
 
+// Clippy's `tests_outside_test_module` wants tests in a `#[cfg(test)]` module, and inside it the
+// helpers may use `unwrap`, `panic!` and indexing, as clippy.toml allows in tests.
 #[cfg(test)]
 mod tests {
-    use chartscript_syntax::{Lexed, SyntaxKind, lex};
+    use chartscript_syntax::{Lexed, SyntaxKind, Token, lex};
+
+    /// GRAMMAR.md §2, rule 3: tokens that can't end a statement.
+    const CANNOT_END: &[SyntaxKind] = &[
+        SyntaxKind::Comma,
+        SyntaxKind::OpenParen,
+        SyntaxKind::OpenBracket,
+        SyntaxKind::OpenBrace,
+        SyntaxKind::Equals,
+        SyntaxKind::PlusEquals,
+        SyntaxKind::MinusEquals,
+        SyntaxKind::StarEquals,
+        SyntaxKind::SlashEquals,
+        SyntaxKind::Colon,
+        SyntaxKind::Plus,
+        SyntaxKind::Minus,
+        SyntaxKind::Star,
+        SyntaxKind::Slash,
+        SyntaxKind::ModKw,
+        SyntaxKind::QuestionQuestion,
+        SyntaxKind::EqualsEquals,
+        SyntaxKind::BangEquals,
+        SyntaxKind::Less,
+        SyntaxKind::LessEquals,
+        SyntaxKind::Greater,
+        SyntaxKind::GreaterEquals,
+        SyntaxKind::IsKw,
+        SyntaxKind::AndKw,
+        SyntaxKind::OrKw,
+        SyntaxKind::NotKw,
+        SyntaxKind::ThenKw,
+        SyntaxKind::ElseKw,
+        SyntaxKind::DotDot,
+        SyntaxKind::DotDotEquals,
+    ];
+
+    /// GRAMMAR.md §2, rule 4: tokens that can't start a statement.
+    const CANNOT_START: &[SyntaxKind] = &[
+        SyntaxKind::CloseBrace,
+        SyntaxKind::ThenKw,
+        SyntaxKind::ElseKw,
+        SyntaxKind::AndKw,
+        SyntaxKind::OrKw,
+    ];
+
+    /// Fragments for scripts that are mostly brackets, nested and crossed every way.
+    const BRACKET_FRAGMENTS: &[&str] = &[
+        "(", ")", "[", "]", "{", "}", "\"{", "}\"", "\"", "\n", "let ", "x", ",", "&&", "\n||",
+    ];
 
     const FRAGMENTS: &[&str] = &[
         "chartscript 1\n",
@@ -114,10 +164,10 @@ mod tests {
             usize::try_from(self.next().checked_rem(divisor).unwrap()).unwrap()
         }
 
-        fn script(&mut self) -> String {
-            let length = self.below(40);
+        fn script(&mut self, fragments: &[&str], most: usize) -> String {
+            let length = self.below(most);
             (0..length)
-                .map(|_| FRAGMENTS[self.below(FRAGMENTS.len())])
+                .map(|_| fragments[self.below(fragments.len())])
                 .collect()
         }
 
@@ -130,7 +180,7 @@ mod tests {
     }
 
     fn check(source: &str) {
-        let lexed = lex(source).unwrap_or_else(|error| panic!("{source:?} is small: {error}"));
+        let lexed = lex(source).unwrap_or_else(|error| panic!("{source:?} is small: {error:?}"));
         assert_eq!(
             lex(source).as_ref(),
             Ok(&lexed),
@@ -158,13 +208,8 @@ mod tests {
                 text.is_some(),
                 "{token:?} covers whole characters of {source:?}"
             );
-            let may_be_empty = matches!(
-                token.kind,
-                SyntaxKind::CloseParen
-                    | SyntaxKind::CloseBracket
-                    | SyntaxKind::CloseBrace
-                    | SyntaxKind::TextEnd
-            );
+            let may_be_empty =
+                token.kind.opening_bracket().is_some() || token.kind == SyntaxKind::TextEnd;
             assert!(
                 may_be_empty || !token.span.is_empty(),
                 "{token:?} is empty in {source:?}"
@@ -186,46 +231,45 @@ mod tests {
     /// ADR 0015: the lexer never fails silently. Each `Error` token has an error that points at it,
     /// there's at most one error per byte, and they come in source order.
     fn error_tokens_have_errors(source: &str, lexed: &Lexed) {
+        let starts: Vec<u32> = lexed.errors.iter().map(|error| error.span.start).collect();
+        assert!(starts.is_sorted(), "errors in source order: {source:?}");
         for token in lexed
             .tokens
             .iter()
             .filter(|token| token.kind == SyntaxKind::Error)
         {
-            let explained = lexed.errors.iter().any(|error| error.span == token.span);
-            assert!(
-                explained,
-                "{token:?} has an error in {source:?}: {:?}",
-                lexed.errors
-            );
+            let first = starts.partition_point(|start| *start < token.span.start);
+            let explained = lexed.errors[first..]
+                .iter()
+                .take_while(|error| error.span.start == token.span.start)
+                .any(|error| error.span == token.span);
+            assert!(explained, "{token:?} has an error in {source:?}");
         }
         assert!(
             lexed.errors.len() <= source.len().saturating_add(1),
             "at most one error per byte: {source:?}"
         );
-        let starts: Vec<u32> = lexed.errors.iter().map(|error| error.span.start).collect();
-        assert!(starts.is_sorted(), "errors in source order: {source:?}");
         for error in &lexed.errors {
-            assert!(!error.to_string().is_empty(), "{error:?} has a message");
+            let message = error.message(source).to_string();
+            assert!(!message.is_empty(), "{error:?} has a message");
         }
     }
 
-    /// GRAMMAR.md §7: after the lexer closes brackets, every opening one has its closing one.
+    /// GRAMMAR.md §7: after the lexer closes brackets, every opening one has its closing one, and
+    /// so does every text.
     fn brackets_match(source: &str, lexed: &Lexed) {
-        let pairs = [
-            (SyntaxKind::OpenParen, SyntaxKind::CloseParen),
-            (SyntaxKind::OpenBracket, SyntaxKind::CloseBracket),
-            (SyntaxKind::OpenBrace, SyntaxKind::CloseBrace),
-            (
-                SyntaxKind::InterpolationOpen,
-                SyntaxKind::InterpolationClose,
-            ),
-            (SyntaxKind::TextStart, SyntaxKind::TextEnd),
-        ];
+        let closing = |kind: SyntaxKind| {
+            if kind == SyntaxKind::TextStart {
+                Some(SyntaxKind::TextEnd)
+            } else {
+                kind.closing_bracket()
+            }
+        };
         let mut open = Vec::new();
         for token in &lexed.tokens {
-            if let Some((_, close)) = pairs.iter().find(|(opening, _)| *opening == token.kind) {
-                open.push(*close);
-            } else if pairs.iter().any(|(_, close)| *close == token.kind) {
+            if let Some(close) = closing(token.kind) {
+                open.push(close);
+            } else if token.kind.opening_bracket().is_some() || token.kind == SyntaxKind::TextEnd {
                 assert_eq!(
                     open.pop(),
                     Some(token.kind),
@@ -236,49 +280,87 @@ mod tests {
         assert_eq!(open, [], "everything is closed in {source:?}");
     }
 
-    /// GRAMMAR.md §2: no `NL` at the start, inside `( )` or `[ ]` (unless a block inside them is
-    /// nearer), or twice in a run of line ends.
+    /// GRAMMAR.md §2: each run of line ends, with the blank and comment-only lines in it, has an
+    /// `NL` exactly where none of the four rules drops it, and the `NL` is its first line end.
     fn newlines_follow_the_rules(source: &str, lexed: &Lexed) {
-        let mut seen_code = false;
-        let mut since_code = 0_u32;
-        let mut open = Vec::new();
+        let mut open: Vec<SyntaxKind> = Vec::new();
+        let mut previous: Option<SyntaxKind> = None;
+        // The current run's line ends, and the bracket open where it started.
+        let mut run: Vec<SyntaxKind> = Vec::new();
+        let mut innermost = None;
         for token in &lexed.tokens {
-            let opening = [
-                SyntaxKind::OpenParen,
-                SyntaxKind::OpenBracket,
-                SyntaxKind::OpenBrace,
-            ];
-            let closing = [
-                SyntaxKind::CloseParen,
-                SyntaxKind::CloseBracket,
-                SyntaxKind::CloseBrace,
-            ];
-            if opening.contains(&token.kind) {
-                open.push(token.kind);
-            } else if closing.contains(&token.kind) {
+            if matches!(token.kind, SyntaxKind::LineEnd | SyntaxKind::Newline) {
+                if run.is_empty() {
+                    innermost = open.last().copied();
+                }
+                run.push(token.kind);
+                continue;
+            }
+            if token.kind.is_trivia() {
+                continue;
+            }
+            let kind = as_keyword(source, token);
+            if !run.is_empty() {
+                let ends = ends_statement(previous, innermost) && !CANNOT_START.contains(&kind);
+                check_run(source, &run, ends);
+                run.clear();
+            }
+            previous = Some(kind);
+            if kind.closing_bracket().is_some() {
+                open.push(kind);
+            } else if kind.opening_bracket().is_some() {
                 open.pop();
             }
-            if token.kind == SyntaxKind::Newline {
-                assert!(seen_code, "no NL before the first token: {source:?}");
-                let in_brackets = matches!(
-                    open.last(),
-                    Some(SyntaxKind::OpenParen | SyntaxKind::OpenBracket)
-                );
-                assert!(!in_brackets, "no NL inside brackets: {source:?}");
-                since_code = since_code.saturating_add(1);
-                assert_eq!(since_code, 1, "one NL per run: {source:?}");
-            } else if !token.kind.is_trivia() {
-                seen_code = true;
-                since_code = 0;
-            }
         }
+        check_run(source, &run, ends_statement(previous, innermost));
+    }
+
+    /// Rules 1 to 3: whether a line end after `previous`, inside `innermost`, may end a statement.
+    fn ends_statement(previous: Option<SyntaxKind>, innermost: Option<SyntaxKind>) -> bool {
+        let in_brackets = matches!(
+            innermost,
+            Some(SyntaxKind::OpenParen | SyntaxKind::OpenBracket)
+        );
+        previous.is_some_and(|kind| !CANNOT_END.contains(&kind)) && !in_brackets
+    }
+
+    /// The token's kind, or the keyword an `&&`, `||` or `!` stands for (GRAMMAR.md §2).
+    fn as_keyword(source: &str, token: &Token) -> SyntaxKind {
+        match (token.kind, token.span.text(source)) {
+            (SyntaxKind::Error, "&&") => SyntaxKind::AndKw,
+            (SyntaxKind::Error, "||") => SyntaxKind::OrKw,
+            (SyntaxKind::Error, "!") => SyntaxKind::NotKw,
+            (kind, _) => kind,
+        }
+    }
+
+    fn check_run(source: &str, run: &[SyntaxKind], ends: bool) {
+        let expected: Vec<SyntaxKind> = (0..run.len())
+            .map(|index| {
+                if index == 0 && ends {
+                    SyntaxKind::Newline
+                } else {
+                    SyntaxKind::LineEnd
+                }
+            })
+            .collect();
+        assert_eq!(run, expected, "the run's NL in {source:?}");
     }
 
     #[test]
     fn generated_scripts_keep_the_properties() {
         let mut random = Random(0x9e37_79b9_7f4a_7c15);
         for _ in 0..4_000 {
-            check(&random.script());
+            check(&random.script(FRAGMENTS, 40));
+        }
+    }
+
+    // GRAMMAR.md §7, "Recovery": brackets of every kind, nested and crossed.
+    #[test]
+    fn bracket_scripts_keep_the_properties() {
+        let mut random = Random(0x0123_4567_89ab_cdef);
+        for _ in 0..4_000 {
+            check(&random.script(BRACKET_FRAGMENTS, 80));
         }
     }
 
@@ -309,9 +391,27 @@ mod tests {
         ] {
             check(source);
         }
-        // Deep nesting is the parser's limit (GRAMMAR.md §7), so the lexer reads it in one pass.
-        check(&"(".repeat(100_000));
-        check(&"{".repeat(100_000));
-        check(&"\"{(".repeat(10_000));
+    }
+
+    // ADR 0001, "Hostile input": deep nesting is the parser's limit (GRAMMAR.md §7), so the lexer
+    // reads it in one pass, whatever kinds of bracket it mixes.
+    #[test]
+    fn deep_and_crossed_brackets_keep_the_properties() {
+        let count: usize = 100_000;
+        for (open, close) in [
+            ("(", ""),
+            ("{", ""),
+            ("\"{(", ""),
+            ("([{", ""),
+            ("{(", ")}"),
+            ("[", ")"),
+            ("(", "}"),
+            ("{", "]"),
+            ("([", "}"),
+        ] {
+            let mut source = open.repeat(count.checked_div(open.len()).unwrap());
+            source.push_str(&close.repeat(count.checked_div(open.len()).unwrap()));
+            check(&source);
+        }
     }
 }

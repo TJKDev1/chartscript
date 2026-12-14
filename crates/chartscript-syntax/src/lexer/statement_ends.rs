@@ -7,6 +7,7 @@
 
 use alloc::vec::Vec;
 
+use super::SYMBOLS_FOR_KEYWORDS;
 use crate::token::{SyntaxKind, Token};
 
 /// Rule 3: tokens that can't end a statement, so a line end after one continues it.
@@ -53,7 +54,18 @@ const CANNOT_START: [SyntaxKind; 5] = [
 ];
 
 /// Turns the first line end of each run that ends a statement into a `Newline`.
-pub(super) fn mark_statement_ends(tokens: &mut [Token]) {
+pub(super) fn mark_statement_ends(source: &str, tokens: &mut [Token]) {
+    let line_ends = statement_ends(source, tokens);
+    for index in line_ends {
+        if let Some(token) = tokens.get_mut(index) {
+            token.kind = SyntaxKind::Newline;
+        }
+    }
+}
+
+/// The indices of the line ends that end a statement.
+fn statement_ends(source: &str, tokens: &[Token]) -> Vec<usize> {
+    let mut ends = Vec::new();
     // Every bracket is matched by now, so this stack mirrors the tokens' nesting exactly.
     let mut open: Vec<SyntaxKind> = Vec::new();
     let mut previous: Option<SyntaxKind> = None;
@@ -61,26 +73,42 @@ pub(super) fn mark_statement_ends(tokens: &mut [Token]) {
     // after the run, so the decision waits for it.
     let mut candidate: Option<usize> = None;
     let mut run_started = false;
-    for index in 0..tokens.len() {
-        let Some(&Token { kind, .. }) = tokens.get(index) else {
-            break;
-        };
-        if kind == SyntaxKind::LineEnd && !run_started {
+    for (index, token) in tokens.iter().enumerate() {
+        if token.kind == SyntaxKind::LineEnd && !run_started {
             run_started = true;
             candidate = ends_statement(previous, open.last().copied()).then_some(index);
         }
-        if kind.is_trivia() {
+        if token.kind.is_trivia() {
             continue;
         }
+        let kind = as_keyword(source, *token);
         if CANNOT_START.contains(&kind) {
             candidate = None;
         }
-        mark(tokens, candidate.take());
+        ends.extend(candidate.take());
         run_started = false;
         previous = Some(kind);
-        track_brackets(&mut open, kind);
+        if kind.closing_bracket().is_some() {
+            open.push(kind);
+        } else if kind.opening_bracket().is_some() {
+            open.pop();
+        }
     }
-    mark(tokens, candidate);
+    ends.extend(candidate);
+    ends
+}
+
+/// The token's kind, or for an `&&`, `||` or `!`, the keyword it was written for. They're errors,
+/// but continue a line as their keywords do, so the one mistake gives one error (GRAMMAR.md §2).
+fn as_keyword(source: &str, token: Token) -> SyntaxKind {
+    if token.kind != SyntaxKind::Error {
+        return token.kind;
+    }
+    let text = token.span.text(source);
+    SYMBOLS_FOR_KEYWORDS
+        .iter()
+        .find(|(written, _)| *written == text)
+        .map_or(token.kind, |(_, instead)| *instead)
 }
 
 /// Rules 1 to 3: whether a line end after `previous`, inside the innermost bracket `innermost`,
@@ -98,67 +126,21 @@ fn ends_statement(previous: Option<SyntaxKind>, innermost: Option<SyntaxKind>) -
     !in_brackets && !CANNOT_END.contains(&previous_kind)
 }
 
-fn mark(tokens: &mut [Token], line_end: Option<usize>) {
-    if let Some(token) = line_end.and_then(|index| tokens.get_mut(index)) {
-        token.kind = SyntaxKind::Newline;
-    }
-}
-
-fn track_brackets(open: &mut Vec<SyntaxKind>, kind: SyntaxKind) {
-    const OPENING: [SyntaxKind; 4] = [
-        SyntaxKind::OpenParen,
-        SyntaxKind::OpenBracket,
-        SyntaxKind::OpenBrace,
-        SyntaxKind::InterpolationOpen,
-    ];
-    const CLOSING: [SyntaxKind; 4] = [
-        SyntaxKind::CloseParen,
-        SyntaxKind::CloseBracket,
-        SyntaxKind::CloseBrace,
-        SyntaxKind::InterpolationClose,
-    ];
-    if OPENING.contains(&kind) {
-        open.push(kind);
-    } else if CLOSING.contains(&kind) {
-        open.pop();
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use alloc::string::String;
     use alloc::vec::Vec;
 
     use crate::lexer::lex;
+    use crate::testing::{VERSION_LINE_TOKENS, shape};
     use crate::token::SyntaxKind as K;
-
-    /// The significant tokens of `code` after the version line, with each `NL` shown as `;`.
-    fn statements(code: &str) -> String {
-        let source = alloc::format!("chartscript 1\n{code}");
-        let lexed = lex(&source).unwrap();
-        let texts: Vec<&str> = lexed
-            .tokens
-            .iter()
-            .filter(|token| !token.kind.is_trivia())
-            .skip(3)
-            .map(|token| {
-                if token.kind == K::Newline {
-                    ";"
-                } else {
-                    token.span.text(&source)
-                }
-            })
-            .collect();
-        texts.join(" ")
-    }
 
     // GRAMMAR.md §2: a line end ends a statement, and a run of them, with blank and comment-only
     // lines, is one `NL`.
     #[test]
     fn a_run_of_line_ends_is_one_newline() {
-        assert_eq!(statements("a = 1\nb = 2"), "a = 1 ; b = 2", "one line end");
+        assert_eq!(shape("a = 1\nb = 2"), "a = 1 ; b = 2", "one line end");
         assert_eq!(
-            statements("a = 1\n\n  // c\r\n\nb = 2\n"),
+            shape("a = 1\n\n  // c\r\n\nb = 2\n"),
             "a = 1 ; b = 2 ;",
             "a run"
         );
@@ -190,19 +172,20 @@ mod tests {
     // GRAMMAR.md §2, rule 2: inside `( )` and `[ ]`, at any depth, but not inside a block.
     #[test]
     fn no_newline_inside_brackets() {
-        assert_eq!(statements("f(a\n, b\n)"), "f ( a , b )", "inside ( )");
-        assert_eq!(statements("x[\n1\n]"), "x [ 1 ]", "inside [ ]");
-        assert_eq!(statements("f(g(\na\n))"), "f ( g ( a ) )", "nested");
+        assert_eq!(shape("f(a\n, b\n)"), "f ( a , b )", "inside ( )");
+        assert_eq!(shape("x[\n1\n]"), "x [ 1 ]", "inside [ ]");
+        assert_eq!(shape("f(g(\na\n))"), "f ( g ( a ) )", "nested");
         assert_eq!(
-            statements("if a {\nx = 1\ny = 2\n}"),
+            shape("if a {\nx = 1\ny = 2\n}"),
             "if a { x = 1 ; y = 2 }",
             "a block is not brackets"
         );
         assert_eq!(
-            statements("f(a)\nb"),
-            "f ( a ) ; b",
-            "after the brackets close"
+            shape("f({\nx\ny\n})"),
+            "f ( { x ; y } )",
+            "a block inside brackets"
         );
+        assert_eq!(shape("f(a)\nb"), "f ( a ) ; b", "after the brackets close");
     }
 
     // GRAMMAR.md §2, rule 3: after a token that can't end a statement.
@@ -215,12 +198,12 @@ mod tests {
         ];
         for token in continuing {
             let code = alloc::format!("a {token}\nb");
-            let found = statements(&code);
+            let found = shape(&code);
             assert!(!found.contains(';'), "{token} continues the line: {found}");
         }
         for token in ["a", "1", ")", "]", "}", "\"t\"", "na", "true", "x.if"] {
             let code = alloc::format!("{token}\nb");
-            let found = statements(&code);
+            let found = shape(&code);
             assert!(found.contains(';'), "{token} can end a statement: {found}");
         }
     }
@@ -230,43 +213,81 @@ mod tests {
     fn no_newline_before_a_token_that_cannot_start_a_statement() {
         for token in ["}", "then", "else", "and", "or"] {
             let code = alloc::format!("if x {{ a\n\n  // c\n{token}");
-            let found = statements(&code);
+            let found = shape(&code);
             assert!(
                 !found.contains(';'),
                 "{token} continues the line before: {found}"
             );
         }
         assert_eq!(
-            statements("a\n-b"),
+            shape("a\n-b"),
             "a ; - b",
             "a line that starts with `-` is a new statement"
         );
         assert_eq!(
-            statements("a\nnot b"),
+            shape("a\nnot b"),
             "a ; not b",
             "and so is one that starts with `not`"
         );
     }
 
+    // GRAMMAR.md §2, rules 3 and 4, and §7: `&&`, `||` and `!` are errors, but continue a line as
+    // `and`, `or` and `not` would.
+    #[test]
+    fn symbols_for_keywords_continue_the_line() {
+        assert_eq!(shape("a &&\nb"), "a && b", "after `&&`");
+        assert_eq!(shape("a ||\nb"), "a || b", "after `||`");
+        assert_eq!(shape("a = !\nb"), "a = ! b", "after `!`");
+        assert_eq!(shape("a\n&& b"), "a && b", "before `&&`");
+        assert_eq!(shape("a\n|| b"), "a || b", "before `||`");
+        assert_eq!(
+            shape("a\n! b"),
+            "a ; ! b",
+            "`!` can start a statement, as `not` can"
+        );
+        assert_eq!(shape("a @\nb"), "a @ ; b", "other errors end a statement");
+    }
+
     // GRAMMAR.md §6: the awkward spots from the examples.
     #[test]
     fn the_grammar_examples() {
-        let code = "plot(r, \"RSI\",\n     color: if r > upper then down\n            else if r < lower then up\n            else muted)\n\nif close > open {\n    streak = streak[1] + 1\n}\nelse {\n    streak = 0\n}";
-        let expected = "plot ( r , \" RSI \" , color : if r > upper then down else if r < lower then up else muted ) ; if close > open { streak = streak [ 1 ] + 1 } else { streak = 0 }";
-        assert_eq!(statements(code), expected, "GRAMMAR.md §6");
+        let code = concat!(
+            "plot(r, \"RSI\",\n",
+            "     color: if r > upper then down\n",
+            "            else if r < lower then up\n",
+            "            else muted)\n",
+            "\n",
+            "if close > open {\n",
+            "    streak = streak[1] + 1\n",
+            "}\n",
+            "else {\n",
+            "    streak = 0\n",
+            "}",
+        );
+        let expected = concat!(
+            "plot ( r , \" RSI \" , color : if r > upper then down else if r < lower then up ",
+            "else muted ) ; if close > open { streak = streak [ 1 ] + 1 } else { streak = 0 }",
+        );
+        assert_eq!(shape(code), expected, "GRAMMAR.md §6");
     }
 
     // GRAMMAR.md §2 and §7: the line end after a bracket the lexer closed ends the statement.
     #[test]
     fn a_closed_bracket_ends_the_statement() {
         assert_eq!(
-            statements("plot(r,\nlet x = 1"),
-            "plot ( r ,  ; let x = 1",
+            shape("plot(r,\nlet x = 1"),
+            "plot ( r , <)> ; let x = 1",
             "after the empty `)`"
         );
         let version_line = lex("chartscript 1\nx").unwrap();
+        let significant: Vec<K> = version_line
+            .tokens
+            .iter()
+            .map(|token| token.kind)
+            .filter(|kind| !kind.is_trivia())
+            .collect();
         assert_eq!(
-            version_line.tokens[3].kind,
+            significant[VERSION_LINE_TOKENS - 1],
             K::Newline,
             "the version line ends with NL"
         );

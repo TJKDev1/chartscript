@@ -3,11 +3,9 @@
 //! `"RSI {r:1}"` is `TextStart`, `TextChunk` (`RSI `), `InterpolationOpen`, the expression's own
 //! tokens (`r`), `InterpolationFormat` (`:1`), `InterpolationClose` and `TextEnd` (ADR 0015).
 
-use alloc::format;
-use alloc::string::String;
-
 use super::Lexer;
 use super::literals::is_digits;
+use crate::bytes::{is_line_end, run_length};
 use crate::errors::{SyntaxError, SyntaxErrorKind};
 use crate::span::Span;
 use crate::token::SyntaxKind;
@@ -24,8 +22,8 @@ impl Lexer<'_> {
         self.push(SyntaxKind::TextStart, 1);
         let mut chunk_start = self.pos;
         loop {
-            let rest = self.rest();
-            match rest {
+            let before = self.pos;
+            match self.rest() {
                 [] | [b'\n', ..] | [b'\r', b'\n', ..] => {
                     self.end_chunk(chunk_start);
                     self.emit(SyntaxKind::TextEnd, self.pos, self.pos);
@@ -41,7 +39,7 @@ impl Lexer<'_> {
                     return;
                 }
                 [b'{', b'{', ..] | [b'}', b'}', ..] => self.pos = self.pos.saturating_add(2),
-                [b'\\', ..] => match self.escape() {
+                [b'\\', ..] => match self.escape_length() {
                     Ok(length) => self.pos = self.pos.saturating_add(length),
                     Err((length, error)) => {
                         self.end_chunk(chunk_start);
@@ -49,13 +47,29 @@ impl Lexer<'_> {
                         chunk_start = self.pos;
                     }
                 },
-                [b'{' | b'}' | b'\r', ..] => {
+                [b'{', ..] => {
                     self.end_chunk(chunk_start);
-                    self.lex_brace_or_cr();
+                    self.lex_interpolation();
+                    chunk_start = self.pos;
+                }
+                [b'}', ..] => {
+                    self.end_chunk(chunk_start);
+                    self.push_error(1, SyntaxErrorKind::LoneBraceInText);
+                    chunk_start = self.pos;
+                }
+                [b'\r', ..] => {
+                    self.end_chunk(chunk_start);
+                    self.push_error(1, SyntaxErrorKind::LoneCarriageReturn);
                     chunk_start = self.pos;
                 }
                 // Every byte that ends a chunk is ASCII, so a chunk always ends between characters.
                 [_, ..] => self.pos = self.pos.saturating_add(1),
+            }
+            // As in `lex_to_end`: a step that took no bytes would be a bug, and would loop.
+            if self.pos == before {
+                self.end_chunk(chunk_start);
+                self.stop();
+                return;
             }
         }
     }
@@ -67,34 +81,22 @@ impl Lexer<'_> {
         }
     }
 
-    /// Reads an interpolation at a `{`, or the error for a lone `}` or a CR on its own in text.
-    fn lex_brace_or_cr(&mut self) {
-        match self.rest() {
-            [b'{', ..] => self.lex_interpolation(),
-            [b'}', ..] => self.push_error(1, SyntaxErrorKind::LoneBraceInText),
-            _ => self.push_error(1, SyntaxErrorKind::LoneCarriageReturn),
-        }
-    }
-
     /// The length of the escape at `pos`, or the length and error of one that isn't valid.
-    fn escape(&self) -> Result<usize, (usize, SyntaxErrorKind)> {
+    fn escape_length(&self) -> Result<usize, (usize, SyntaxErrorKind)> {
         let rest = self.rest_text();
         match rest.as_bytes() {
             [_, b'"' | b'\\' | b'n' | b't', ..] => Ok(2),
-            [_, b'u', ..] => unicode_escape(rest.as_bytes()),
-            [] | [_] | [_, b'\n' | b'\r', ..] => Err((
-                1,
-                SyntaxErrorKind::UnknownEscape {
-                    escape: String::from("\\"),
-                },
-            )),
+            [_, b'u', ..] => unicode_escape_length(rest.as_bytes()),
+            [] | [_] | [_, b'\n' | b'\r', ..] => {
+                Err((1, SyntaxErrorKind::UnknownEscape { character: None }))
+            }
             [_, ..] => {
-                let escaped = rest
-                    .get(1..)
-                    .and_then(|after| after.chars().next())
-                    .unwrap_or('\\');
-                let escape = format!("\\{escaped}");
-                Err((escape.len(), SyntaxErrorKind::UnknownEscape { escape }))
+                let escaped = rest.get(1..).and_then(|after| after.chars().next());
+                let length = escaped.map_or(0, char::len_utf8).saturating_add(1);
+                Err((
+                    length,
+                    SyntaxErrorKind::UnknownEscape { character: escaped },
+                ))
             }
         }
     }
@@ -104,27 +106,25 @@ impl Lexer<'_> {
     /// first, the `{` is an error instead.
     fn lex_interpolation(&mut self) {
         let rest = self.rest();
-        let length = rest
-            .iter()
-            .skip(1)
-            .position(|byte| matches!(byte, b'}' | b'"' | b'{' | b'\n' | b'\r'))
-            .map_or(rest.len(), |inside| inside.saturating_add(1));
+        let inside = rest.get(1..).unwrap_or_default();
+        let length = run_length(inside, |byte| {
+            !matches!(byte, b'}' | b'"' | b'{') && !is_line_end(byte)
+        })
+        .saturating_add(1);
         if rest.get(length) != Some(&b'}') {
             self.push_error(1, SyntaxErrorKind::InterpolationNotClosed);
             return;
         }
-        let inside = rest.get(1..length).unwrap_or_default();
+        let expression = rest.get(1..length).unwrap_or_default();
         let close = self.pos.saturating_add(length);
         self.push(SyntaxKind::InterpolationOpen, 1);
-        let format = format_start(inside).map(|colon| self.pos.saturating_add(colon));
+        let format_colon = format_start(expression).map(|colon| self.pos.saturating_add(colon));
         // Read the expression up to its format or the `}`, then go back to reading text. The
         // expression can't hold a `"`, so this never reads a text inside a text.
-        let text_end = core::mem::replace(&mut self.end, format.unwrap_or(close));
-        while self.pos < self.end {
-            self.lex_token();
-        }
+        let text_end = core::mem::replace(&mut self.end, format_colon.unwrap_or(close));
+        self.lex_to_end();
         self.end = text_end;
-        if format.is_some() {
+        if format_colon.is_some() {
             self.lex_format(close.saturating_sub(self.pos));
         }
         self.push(SyntaxKind::InterpolationClose, 1);
@@ -133,15 +133,17 @@ impl Lexer<'_> {
     /// Reads the `:` and digits of length `length` that set an interpolation's decimals.
     fn lex_format(&mut self, length: usize) {
         let digits = self.rest_text().get(1..length).unwrap_or("");
+        if !is_digits(digits) {
+            self.push_error(length, SyntaxErrorKind::MisplacedUnderscore);
+            return;
+        }
         let decimals = digits
             .chars()
             .filter_map(|digit| digit.to_digit(10))
             .fold(0_u32, |value, digit| {
                 value.saturating_mul(10).saturating_add(digit)
             });
-        if !is_digits(digits) {
-            self.push_error(length, SyntaxErrorKind::MisplacedUnderscore);
-        } else if decimals > MAX_DECIMALS {
+        if decimals > MAX_DECIMALS {
             self.push_error(length, SyntaxErrorKind::TooManyDecimals);
         } else {
             self.push(SyntaxKind::InterpolationFormat, length);
@@ -151,15 +153,15 @@ impl Lexer<'_> {
 
 /// Where an interpolation's format starts: the `:` of a `:` and digits that end it, outside any
 /// parentheses. In `{f(a: 1):2}` that's the second `:`.
-fn format_start(inside: &[u8]) -> Option<usize> {
-    let digits = inside
+fn format_start(expression: &[u8]) -> Option<usize> {
+    let digits = expression
         .iter()
         .rev()
         .take_while(|byte| byte.is_ascii_digit() || **byte == b'_')
         .count();
-    let digits_start = inside.len().saturating_sub(digits);
+    let digits_start = expression.len().saturating_sub(digits);
     let colon = digits_start.checked_sub(1)?;
-    let depth = inside
+    let depth = expression
         .get(..colon)
         .unwrap_or_default()
         .iter()
@@ -168,8 +170,8 @@ fn format_start(inside: &[u8]) -> Option<usize> {
             b')' => depth.saturating_sub(1),
             _ => depth,
         });
-    let is_format = inside.get(colon) == Some(&b':')
-        && inside.get(digits_start).is_some_and(u8::is_ascii_digit)
+    let is_format = expression.get(colon) == Some(&b':')
+        && expression.get(digits_start).is_some_and(u8::is_ascii_digit)
         && depth == 0;
     is_format.then_some(colon)
 }
@@ -177,30 +179,26 @@ fn format_start(inside: &[u8]) -> Option<usize> {
 /// The length of a `\u{…}` escape at the start of `rest`, or its length and error if it isn't a
 /// character's code in hex braces. A broken one runs to its `}`, if one comes before anything
 /// that ends a chunk, so the rest of it isn't read as text.
-fn unicode_escape(rest: &[u8]) -> Result<usize, (usize, SyntaxErrorKind)> {
+fn unicode_escape_length(rest: &[u8]) -> Result<usize, (usize, SyntaxErrorKind)> {
     let error = |length| Err((length, SyntaxErrorKind::BadUnicodeEscape));
     if rest.get(2) != Some(&b'{') {
         return error(2);
     }
     let after_brace = rest.get(3..).unwrap_or_default();
-    let inside = after_brace
-        .get(
-            ..after_brace
-                .iter()
-                .take_while(|byte| !matches!(byte, b'}' | b'"' | b'{' | b'\\' | b'\n' | b'\r'))
-                .count(),
-        )
-        .unwrap_or_default();
-    let close = inside.len().saturating_add(3);
+    let code_length = run_length(after_brace, |byte| {
+        !matches!(byte, b'}' | b'"' | b'{' | b'\\') && !is_line_end(byte)
+    });
+    let code = after_brace.get(..code_length).unwrap_or_default();
+    let close = code_length.saturating_add(3);
     if rest.get(close) != Some(&b'}') {
         return error(close);
     }
-    let code = inside.iter().try_fold(0_u32, |code, byte| {
+    let value = code.iter().try_fold(0_u32, |value, byte| {
         let digit = char::from(*byte).to_digit(16)?;
-        Some(code.saturating_mul(16).saturating_add(digit))
+        Some(value.saturating_mul(16).saturating_add(digit))
     });
     let length = close.saturating_add(1);
-    if !inside.is_empty() && code.and_then(char::from_u32).is_some() {
+    if !code.is_empty() && value.and_then(char::from_u32).is_some() {
         Ok(length)
     } else {
         error(length)
@@ -210,42 +208,22 @@ fn unicode_escape(rest: &[u8]) -> Result<usize, (usize, SyntaxErrorKind)> {
 #[cfg(test)]
 mod tests {
     use alloc::borrow::ToOwned;
-    use alloc::string::{String, ToString};
+    use alloc::string::String;
     use alloc::vec::Vec;
 
-    use crate::testing::{errors, significant};
+    use crate::testing::{failures, owned, owned_tokens, shape, tokens_after_version_line};
     use crate::token::SyntaxKind as K;
 
-    fn tokens(code: &str) -> Vec<(K, String)> {
-        let source = alloc::format!("chartscript 1\n{code}");
-        significant(&source)[3..]
-            .iter()
-            .map(|(kind, text)| (*kind, text.to_string()))
-            .collect()
-    }
-
     fn expect(code: &str, wanted: &[(K, &str)]) {
-        let expected: Vec<(K, String)> = wanted
-            .iter()
-            .map(|(kind, text)| (*kind, text.to_string()))
-            .collect();
-        assert_eq!(tokens(code), expected, "{code}");
-    }
-
-    fn failures(code: &str) -> Vec<(String, String)> {
-        let source = alloc::format!("chartscript 1\n{code}");
-        errors(&source)
-            .into_iter()
-            .map(|(text, message)| (text.to_owned(), message))
-            .collect()
+        assert_eq!(
+            tokens_after_version_line(code),
+            owned_tokens(wanted),
+            "{code}"
+        );
     }
 
     fn failure(code: &str, wrong: &str, message: &str) {
-        assert_eq!(
-            failures(code),
-            [(wrong.to_owned(), message.to_owned())],
-            "{code}"
-        );
+        assert_eq!(failures(code), owned(&[(wrong, message)]), "{code}");
     }
 
     // ADR 0015: text is several tokens, so the language server can complete names inside `{…}`.
@@ -286,30 +264,26 @@ mod tests {
     // any parentheses.
     #[test]
     fn the_format_is_outside_parentheses() {
-        let found = tokens("\"{f(a: 1):2}\"");
-        let kinds: Vec<K> = found.iter().map(|(kind, _)| *kind).collect();
-        assert!(
-            kinds.contains(&K::Colon),
-            "the named argument's `:` is a token: {found:?}"
+        assert_eq!(
+            shape("\"{f(a: 1):2}\""),
+            "\" { f ( a : 1 ) :2 } \"",
+            "the second `:` starts the format"
         );
         assert_eq!(
-            found[found.len() - 3],
-            (K::InterpolationFormat, ":2".to_owned()),
-            "the format"
+            shape("\"{f(a:2)}\""),
+            "\" { f ( a : 2 ) } \"",
+            "inside parentheses"
         );
-        let inner = tokens("\"{f(a:2)}\"");
-        assert!(
-            !inner
-                .iter()
-                .any(|(kind, _)| *kind == K::InterpolationFormat),
-            "inside parentheses: {inner:?}"
+        assert_eq!(
+            shape("\"{f(a:2}\""),
+            "\" { f ( a : 2 <)> } \"",
+            "inside a parenthesis that isn't closed"
         );
-        let names = tokens("\"{a:b}\"");
-        assert!(
-            !names
-                .iter()
-                .any(|(kind, _)| *kind == K::InterpolationFormat),
-            "not digits: {names:?}"
+        assert_eq!(shape("\"{a:b}\""), "\" { a : b } \"", "not digits");
+        assert_eq!(
+            tokens_after_version_line("\"{x1}\"")[2],
+            (K::Ident, "x1".to_owned()),
+            "digits without a `:`"
         );
         expect(
             "\"{close:1_0}\"",
@@ -324,20 +298,33 @@ mod tests {
         );
     }
 
+    // GRAMMAR.md §2: the format is `:` and digits right before the `}`, with no spaces.
+    #[test]
+    fn the_format_has_no_spaces() {
+        assert_eq!(
+            shape("\"{close :2}\""),
+            "\" { close :2 } \"",
+            "a space before `:`"
+        );
+        assert_eq!(
+            shape("\"{close : 2}\""),
+            "\" { close : 2 } \"",
+            "a space after `:`"
+        );
+        assert_eq!(
+            shape("\"{close:2 }\""),
+            "\" { close : 2 } \"",
+            "a space before `}}`"
+        );
+    }
+
     // GRAMMAR.md §2: at most 20 decimals.
     #[test]
     fn at_most_20_decimals() {
-        assert!(failures("\"{close:20}\"").is_empty(), "20 decimals");
-        failure(
-            "\"{close:21}\"",
-            ":21",
-            "a number prints with at most 20 decimals",
-        );
-        failure(
-            "\"{close:99999999999}\"",
-            ":99999999999",
-            "a number prints with at most 20 decimals",
-        );
+        assert_eq!(failures("\"{close:20}\""), [], "20 decimals");
+        let message = "a number prints with at most 20 decimals";
+        failure("\"{close:21}\"", ":21", message);
+        failure("\"{close:99999999999}\"", ":99999999999", message);
         failure(
             "\"{close:1_}\"",
             ":1_",
@@ -352,26 +339,20 @@ mod tests {
         failure("x = \"abc\ny = 1", "\"", message);
         failure("x = \"abc\r\ny = 1", "\"", message);
         failure("x = \"abc", "\"", message);
-        let found = tokens("x = \"abc\ny");
         assert_eq!(
-            found[4],
-            (K::TextEnd, String::new()),
-            "an empty TextEnd: {found:?}"
-        );
-        assert_eq!(
-            found[6],
-            (K::Ident, "y".to_owned()),
-            "the next line is code: {found:?}"
+            shape("x = \"abc\ny"),
+            "x = \" abc <\"> ; y",
+            "an empty TextEnd, and the next line is code"
         );
     }
 
-    // GRAMMAR.md §2: a lone `}` in text suggests `}}`.
+    // GRAMMAR.md §2 and §7: a lone `}` in text suggests `}}`.
     #[test]
     fn a_lone_closing_brace() {
         failure(
             "\"a } b\"",
             "}",
-            "this `}` closes nothing; write `}}` for a brace in text",
+            "this `}` has no `{` to close; write `}}` for a brace in text",
         );
         expect(
             "\"a } b\"",
@@ -385,11 +366,12 @@ mod tests {
         );
     }
 
-    // GRAMMAR.md §2: an interpolation's `}` comes before any `"`, `{` or line end.
+    // GRAMMAR.md §2 and §7: an interpolation's `}` comes before any `"`, `{` or line end.
     #[test]
     fn an_interpolation_that_is_never_closed() {
-        let message = "this `{` is never closed; close it with `}`, or write `{{` for a brace";
-        failure("\"a { b\"", "{", message);
+        let message =
+            "this `{` is never closed; add `}` after the expression, or write `{{` for a brace";
+        failure("\"{close\"", "{", message);
         failure("\"a {b {c}\"", "{", message);
         let found = failures("\"a {b\nc");
         assert_eq!(
@@ -411,6 +393,11 @@ mod tests {
             r#""a \é""#,
             r"\é",
             r"`\é` isn't an escape; write `\\` for a backslash",
+        );
+        failure(
+            "\"a \\\t\"",
+            "\\\t",
+            r"`\` and U+0009 aren't an escape; write `\\` for a backslash",
         );
         let found = failures("\"a \\\nb");
         assert_eq!(found.len(), 2, "the escape, and the text that isn't closed");
@@ -442,8 +429,9 @@ mod tests {
         ] {
             failure(&alloc::format!("\"{code}\""), wrong, message);
         }
-        assert!(
-            failures(r#""\u{10FFFF}\u{0}""#).is_empty(),
+        assert_eq!(
+            failures(r#""\u{10FFFF}\u{0}""#),
+            [],
             "the largest and the smallest"
         );
     }
@@ -476,13 +464,12 @@ mod tests {
                 (K::TextEnd, "\""),
             ],
         );
-        let comment = tokens("\"{a // b}\"");
         assert_eq!(
-            comment[3],
-            (K::InterpolationClose, "}".to_owned()),
+            shape("\"{a // b}\""),
+            "\" { a } \"",
             "a comment stops at the `}}`"
         );
-        let quote = tokens("\"{'a}\"");
+        let quote: Vec<(K, String)> = tokens_after_version_line("\"{'a}\"");
         assert_eq!(
             quote[2],
             (K::Error, "'".to_owned()),

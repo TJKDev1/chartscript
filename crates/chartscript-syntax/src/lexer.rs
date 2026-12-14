@@ -3,7 +3,7 @@
 //! It runs in three steps. [`Lexer`] reads the tokens as written, turning anything it can't read
 //! into an `Error` token with an error. [`brackets`] then closes brackets left open where
 //! GRAMMAR.md §7 says, and [`statement_ends`] turns the line ends that end a statement into
-//! `Newline` tokens.
+//! `Newline` tokens. `literals` and `text` hold the first step's readers for numbers and text.
 
 mod brackets;
 mod literals;
@@ -12,25 +12,31 @@ mod text;
 
 use alloc::vec::Vec;
 
+use crate::bytes::{is_line_end, is_space, is_word, run_length};
 use crate::errors::{SyntaxError, SyntaxErrorKind};
 use crate::span::Span;
 use crate::token::{SyntaxKind, Token, keyword};
-use crate::version_line::{self, VersionLine};
+use crate::version_line::{self, LanguageVersion, VersionLine};
 
 /// A script's tokens, ready for the parser, and the errors found while reading them.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Lexed {
     /// Every token in source order, trivia included. Their spans cover the source exactly, one
     /// after another, so printing them gives the source back. Two kinds of token are empty: a
     /// closing bracket the lexer added, and the end of a text that was never closed.
     pub tokens: Vec<Token>,
-    /// The errors, in the order of their spans' starts. There are at most as many as the source
-    /// has bytes, plus one: each points at its own `Error` token or bracket, except one for the
-    /// version line, which an empty script has too.
+    /// The errors, in the order of their spans' starts. At most one per byte of source, plus one
+    /// for the version line, so a hostile script can't make the list grow faster than itself.
+    /// Every error but the version line's points at a token of its own: an `Error` token, an
+    /// opening bracket, or the `"` of a text that's never closed.
     ///
     /// They aren't yet limited to one per statement and 100 per script (GRAMMAR.md §7). The parser
     /// does that, because it knows where statements end.
     pub errors: Vec<SyntaxError>,
+    /// The language version the version line names, or `None` if the line is wrong or missing,
+    /// or names a version this compiler doesn't support. Then an error says why.
+    pub version: Option<LanguageVersion>,
 }
 
 /// Reads `source` into tokens.
@@ -52,11 +58,31 @@ pub fn lex(source: &str) -> Result<Lexed, SyntaxError> {
             kind,
         });
     }
-    let (read, mut errors) = Lexer::new(source).run();
-    let mut tokens = brackets::close_brackets(source, read, &mut errors);
-    statement_ends::mark_statement_ends(&mut tokens);
+    let read = Lexer::new(source).run();
+    let mut errors = read.errors;
+    let mut tokens = brackets::close_brackets(read.tokens, &mut errors);
+    statement_ends::mark_statement_ends(source, &mut tokens);
     errors.sort_by_key(|error| error.span.start);
-    Ok(Lexed { tokens, errors })
+    Ok(Lexed {
+        tokens,
+        errors,
+        version: read.version,
+    })
+}
+
+/// Symbols from other languages and the keywords to write instead (GRAMMAR.md §7). Each is an
+/// `Error` token, which continues a line as its keyword would (GRAMMAR.md §2).
+pub(crate) const SYMBOLS_FOR_KEYWORDS: [(&str, SyntaxKind); 3] = [
+    ("&&", SyntaxKind::AndKw),
+    ("||", SyntaxKind::OrKw),
+    ("!", SyntaxKind::NotKw),
+];
+
+/// What the first step read.
+struct Read {
+    tokens: Vec<Token>,
+    errors: Vec<SyntaxError>,
+    version: Option<LanguageVersion>,
 }
 
 /// Reads tokens as written, from `pos` up to `end`.
@@ -73,6 +99,9 @@ struct Lexer<'a> {
     /// The kind of the last token that isn't trivia. It decides what a word or a number after it
     /// is: a word after `.` is a name, and digits after `version` are a library's version.
     last_significant: Option<SyntaxKind>,
+    /// Whether a line end came after the last token that isn't trivia. A version after `version`,
+    /// or after `use` and a text, is read as one only on the same line.
+    line_ended: bool,
     /// Whether the text being read, or the last one read, started right after `use`.
     text_after_use: bool,
 }
@@ -88,31 +117,61 @@ impl<'a> Lexer<'a> {
             errors: Vec::new(),
             version_line: None,
             last_significant: None,
+            line_ended: false,
             text_after_use: false,
         }
     }
 
-    fn run(mut self) -> (Vec<Token>, Vec<SyntaxError>) {
+    fn run(mut self) -> Read {
         if self.source.starts_with('\u{feff}') {
             self.push(SyntaxKind::Bom, '\u{feff}'.len_utf8());
         }
+        let mut version = None;
         match version_line::scan(self.source) {
             Ok(line) => {
-                if let Err(error) = version_line::check(self.source, &line) {
-                    self.errors.push(error.into());
+                match version_line::check(self.source, &line) {
+                    Ok(supported) => version = Some(supported),
+                    Err(error) => self.errors.push(error.into()),
                 }
                 self.version_line = Some(line);
             }
             Err(missing) => self.errors.push(missing.into()),
         }
-        while self.pos < self.end {
-            self.lex_token();
+        self.lex_to_end();
+        Read {
+            tokens: self.tokens,
+            errors: self.errors,
+            version,
         }
-        (self.tokens, self.errors)
     }
 
-    /// Reads one token, or the several of a text. Each call takes at least one byte, so the
-    /// lexer can't loop forever.
+    /// Reads tokens up to `end`. Each token takes at least one byte. If one ever doesn't, which
+    /// would be a bug, the rest goes in one `Error` token, so the lexer can't loop forever
+    /// (ADR 0015, "Progress").
+    fn lex_to_end(&mut self) {
+        while self.pos < self.end {
+            let before = self.pos;
+            self.lex_token();
+            if self.pos == before {
+                self.stop();
+            }
+        }
+    }
+
+    /// Puts everything from `pos` to `end` in one `Error` token, with an error that asks for a bug
+    /// report. It moves `pos` itself rather than through `push`, so it works even if `push` is
+    /// what broke.
+    fn stop(&mut self) {
+        let start = self.pos;
+        self.pos = self.end;
+        self.emit(SyntaxKind::Error, start, self.pos);
+        self.errors.push(SyntaxError {
+            span: Span::from_offsets(start, self.pos),
+            kind: SyntaxErrorKind::Internal,
+        });
+    }
+
+    /// Reads one token, or the several of a text.
     fn lex_token(&mut self) {
         if self.lex_version_line() {
             return;
@@ -124,10 +183,8 @@ impl<'a> Lexer<'a> {
             [b'\r', b'\n', ..] => self.push(SyntaxKind::LineEnd, 2),
             [b'\r', ..] => self.push_error(1, SyntaxErrorKind::LoneCarriageReturn),
             [b'/', b'/', ..] => {
-                self.push(
-                    SyntaxKind::Comment,
-                    run_length(rest, |byte| byte != b'\n' && byte != b'\r'),
-                );
+                let length = run_length(rest, |byte| !is_line_end(byte));
+                self.push(SyntaxKind::Comment, length);
             }
             [b'"', ..] => self.lex_text(),
             [b'#', ..] => self.lex_color(),
@@ -147,7 +204,8 @@ impl<'a> Lexer<'a> {
     }
 
     /// Reads `chartscript` and the version after it as the version line's tokens, if `pos` is at
-    /// either. [`version_line::check`] has already reported what's wrong with them.
+    /// either. The line can follow comments and blank lines, which are lexed normally, so this is
+    /// checked at each token. [`version_line::check`] has already reported what's wrong with them.
     fn lex_version_line(&mut self) -> bool {
         let Some(line) = &self.version_line else {
             return false;
@@ -186,26 +244,25 @@ impl<'a> Lexer<'a> {
             self.push(kind, length);
             return;
         }
-        let (symbol, keyword) = match rest {
-            [b'&', b'&', ..] => ("&&", SyntaxKind::AndKw),
-            [b'|', b'|', ..] => ("||", SyntaxKind::OrKw),
-            [b'!', ..] => ("!", SyntaxKind::NotKw),
-            _ => {
-                let character = self
-                    .rest_text()
-                    .chars()
-                    .next()
-                    .unwrap_or(char::REPLACEMENT_CHARACTER);
-                self.push_error(
-                    character.len_utf8(),
-                    SyntaxErrorKind::UnknownCharacter { character },
-                );
-                return;
-            }
-        };
+        let found = SYMBOLS_FOR_KEYWORDS
+            .iter()
+            .find(|(written, _)| rest.starts_with(written.as_bytes()));
+        if let Some(&(written, instead)) = found {
+            let kind = SyntaxErrorKind::SymbolForKeyword {
+                symbol: written,
+                keyword: instead,
+            };
+            self.push_error(written.len(), kind);
+            return;
+        }
+        let character = self
+            .rest_text()
+            .chars()
+            .next()
+            .unwrap_or(char::REPLACEMENT_CHARACTER);
         self.push_error(
-            symbol.len(),
-            SyntaxErrorKind::SymbolForKeyword { symbol, keyword },
+            character.len_utf8(),
+            SyntaxErrorKind::UnknownCharacter { character },
         );
     }
 
@@ -246,17 +303,28 @@ impl<'a> Lexer<'a> {
             span: Span::from_offsets(start, end),
         });
         if kind.is_trivia() {
+            self.line_ended |= kind == SyntaxKind::LineEnd;
             return;
         }
         if kind == SyntaxKind::TextStart {
             self.text_after_use = self.last_significant == Some(SyntaxKind::UseKw);
         }
         self.last_significant = Some(kind);
+        self.line_ended = false;
     }
 
-    /// Whether the next token comes right after `use` and a text, where a version range goes.
+    /// Whether the next token comes right after `version`, on the same line, where a library's
+    /// version goes.
+    fn after_version(&self) -> bool {
+        !self.line_ended && self.last_significant == Some(SyntaxKind::VersionKw)
+    }
+
+    /// Whether the next token comes right after `use` and a text, on the same line, where a
+    /// version range goes.
     fn after_use_and_text(&self) -> bool {
-        self.text_after_use && self.last_significant == Some(SyntaxKind::TextEnd)
+        !self.line_ended
+            && self.text_after_use
+            && self.last_significant == Some(SyntaxKind::TextEnd)
     }
 }
 
@@ -299,29 +367,12 @@ fn symbol(rest: &[u8]) -> Option<(SyntaxKind, usize)> {
 /// The length of `'text'` up to its closing `'` on the same line, or 1 for a `'` with none.
 fn single_quoted_length(rest: &[u8]) -> usize {
     let inside = rest.get(1..).unwrap_or_default();
-    let length = inside
-        .iter()
-        .take_while(|byte| !matches!(byte, b'\'' | b'\n' | b'\r'))
-        .count();
+    let length = run_length(inside, |byte| byte != b'\'' && !is_line_end(byte));
     if inside.get(length) == Some(&b'\'') {
         length.saturating_add(2)
     } else {
         1
     }
-}
-
-/// The number of bytes at the start of `rest` that `belongs` accepts.
-fn run_length(rest: &[u8], belongs: impl Fn(u8) -> bool) -> usize {
-    rest.iter().take_while(|byte| belongs(**byte)).count()
-}
-
-fn is_space(byte: u8) -> bool {
-    byte == b' ' || byte == b'\t'
-}
-
-/// A letter, digit or `_`: what follows the first letter of a name, or a number's unit.
-fn is_word(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
 #[cfg(test)]
@@ -330,11 +381,13 @@ mod tests {
     use alloc::string::ToString;
     use alloc::vec::Vec;
 
-    use super::lex;
+    use super::{Lexer, lex};
     use crate::errors::SyntaxErrorKind;
-    use crate::testing::{errors, significant};
+    use crate::testing::{
+        failures, owned, owned_tokens, script, shape, significant, tokens_after_version_line,
+    };
     use crate::token::SyntaxKind as K;
-    use crate::{MAX_SCRIPT_BYTES, Span};
+    use crate::{LanguageVersion, MAX_SCRIPT_BYTES, Span};
 
     // GRAMMAR.md §7, "Limits": a script is at most 1 MiB.
     #[test]
@@ -356,7 +409,7 @@ mod tests {
         let error = lex(&source).expect_err("2 MB is too large");
         assert_eq!(error.span, Span::new(0, 0), "points at the start");
         assert_eq!(
-            error.to_string(),
+            error.message(&source).to_string(),
             "this script is 2000000 bytes, and a script can be at most 1048576 (1 MiB)",
             "the message"
         );
@@ -371,11 +424,8 @@ mod tests {
         assert_eq!(lexed.tokens[0].kind, K::Bom, "a BOM token first");
         assert_eq!(lexed.errors, [], "no errors");
         assert_eq!(
-            errors("chartscript 1\nx\u{feff}"),
-            [(
-                "\u{feff}",
-                "U+FEFF can only appear in text and comments".to_owned()
-            )],
+            failures("x\u{feff}"),
+            owned(&[("\u{feff}", "U+FEFF can only appear in text and comments")]),
             "a BOM later on"
         );
     }
@@ -383,22 +433,22 @@ mod tests {
     // GRAMMAR.md §2: spaces and tabs separate tokens, and `//` starts a comment to the line end.
     #[test]
     fn spaces_tabs_and_comments_are_trivia() {
-        let lexed = lex("chartscript 1 \t// a comment\r\n").unwrap();
-        let kinds: Vec<K> = lexed.tokens.iter().map(|token| token.kind).collect();
+        let source = "chartscript 1 \t// a comment\r\n";
+        let lexed = lex(source).unwrap();
+        let kinds: Vec<(K, &str)> = lexed
+            .tokens
+            .iter()
+            .map(|token| (token.kind, token.span.text(source)))
+            .collect();
         let expected = [
-            K::ChartscriptKw,
-            K::Whitespace,
-            K::LanguageVersion,
-            K::Whitespace,
-            K::Comment,
-            K::Newline,
+            (K::ChartscriptKw, "chartscript"),
+            (K::Whitespace, " "),
+            (K::LanguageVersion, "1"),
+            (K::Whitespace, " \t"),
+            (K::Comment, "// a comment"),
+            (K::Newline, "\r\n"),
         ];
-        assert_eq!(kinds, expected, "the tokens");
-        assert_eq!(
-            lexed.tokens[4].span.len(),
-            12,
-            "the comment stops before the CRLF"
-        );
+        assert_eq!(kinds, expected, "the comment stops before the CRLF");
     }
 
     // GRAMMAR.md §2 and §7: a CR on its own is an error, even in a comment, which it ends.
@@ -406,19 +456,15 @@ mod tests {
     fn a_lone_cr_is_an_error() {
         let message =
             "a line ends with LF or CRLF, not CR alone; save the script with other line ends";
+        assert_eq!(failures("\rx"), owned(&[("\r", message)]), "in code");
         assert_eq!(
-            errors("chartscript 1\rx"),
-            [("\r", message.to_owned())],
-            "after code"
-        );
-        assert_eq!(
-            errors("chartscript 1 // a\rb"),
-            [("\r", message.to_owned())],
+            failures("// a\rb"),
+            owned(&[("\r", message)]),
             "in a comment"
         );
         assert_eq!(
-            significant("chartscript 1 // a\rb").last(),
-            Some(&(K::Ident, "b")),
+            tokens_after_version_line("// a\rb").last(),
+            Some(&(K::Ident, "b".to_owned())),
             "b is code"
         );
     }
@@ -426,17 +472,20 @@ mod tests {
     // GRAMMAR.md §2, "Names and keywords": a name is a letter, then letters, digits and `_`.
     #[test]
     fn names_and_keywords() {
-        let tokens = significant("chartscript 1\nlet fast_len2 = x");
         let expected = [
             (K::LetKw, "let"),
             (K::Ident, "fast_len2"),
             (K::Equals, "="),
             (K::Ident, "x"),
         ];
-        assert_eq!(tokens[3..], expected, "a declaration");
         assert_eq!(
-            significant("chartscript 1\nLet")[3],
-            (K::Ident, "Let"),
+            tokens_after_version_line("let fast_len2 = x"),
+            owned_tokens(&expected),
+            "a declaration"
+        );
+        assert_eq!(
+            tokens_after_version_line("Let"),
+            owned_tokens(&[(K::Ident, "Let")]),
             "keywords are lower case"
         );
     }
@@ -444,20 +493,24 @@ mod tests {
     // GRAMMAR.md §2: after `.`, any word is a name, keywords included.
     #[test]
     fn a_word_after_a_dot_is_a_name() {
-        let tokens = significant("chartscript 1\nlv.select(x).if");
-        assert_eq!(
-            tokens[4..6],
-            [(K::Dot, "."), (K::Ident, "select")],
-            "a name after `.`"
-        );
-        assert_eq!(
-            tokens[9..],
-            [(K::Dot, "."), (K::Ident, "if")],
-            "a keyword after `.`"
-        );
-        assert_eq!(
-            significant("chartscript 1\nx. if")[5],
+        let expected = [
+            (K::Ident, "lv"),
+            (K::Dot, "."),
+            (K::Ident, "select"),
+            (K::OpenParen, "("),
+            (K::Ident, "x"),
+            (K::CloseParen, ")"),
+            (K::Dot, "."),
             (K::Ident, "if"),
+        ];
+        assert_eq!(
+            tokens_after_version_line("lv.select(x).if"),
+            owned_tokens(&expected),
+            "names after `.`, keywords included"
+        );
+        assert_eq!(
+            tokens_after_version_line("x. if"),
+            owned_tokens(&[(K::Ident, "x"), (K::Dot, "."), (K::Ident, "if")]),
             "spaces between"
         );
     }
@@ -472,8 +525,8 @@ mod tests {
             "the version line"
         );
         assert_eq!(
-            tokens[3..],
-            [(K::Ident, "chartscript"), (K::Number, "2")],
+            tokens_after_version_line("chartscript 2"),
+            owned_tokens(&[(K::Ident, "chartscript"), (K::Number, "2")]),
             "a later line"
         );
     }
@@ -481,12 +534,10 @@ mod tests {
     // GRAMMAR.md §2, "Names and keywords": a name starts with a letter.
     #[test]
     fn a_name_cannot_start_with_an_underscore() {
+        let message = "a name starts with a letter, not `_`";
         assert_eq!(
-            errors("chartscript 1\n_1 + _x2"),
-            [
-                ("_1", "a name starts with a letter, not `_`".to_owned()),
-                ("_x2", "a name starts with a letter, not `_`".to_owned()),
-            ],
+            failures("_1 + _x2"),
+            owned(&[("_1", message), ("_x2", message)]),
             "names starting with `_`"
         );
     }
@@ -494,29 +545,19 @@ mod tests {
     // GRAMMAR.md §2, "Symbols".
     #[test]
     fn symbols() {
-        let source =
-            "chartscript 1\n( ) [ ] { } , : . = += -= *= /= == != < <= > >= + - * / ?? .. ..=";
-        let tokens = significant(source);
-        let texts: Vec<&str> = tokens[3..]
-            .iter()
-            .map(|(kind, text)| {
-                assert_eq!(kind.text(), Some(*text), "{text} has its own kind");
-                *text
-            })
-            .collect();
-        assert_eq!(texts.len(), 27, "every symbol");
-        assert_eq!(
-            significant("chartscript 1\na...b")[4..6],
-            [(K::DotDot, ".."), (K::Dot, ".")],
-            "..."
-        );
+        let code = "( ) [ ] { } , : . = += -= *= /= == != < <= > >= + - * / ?? .. ..=";
+        let tokens = tokens_after_version_line(code);
+        for (kind, text) in &tokens {
+            assert_eq!(kind.text(), Some(text.as_str()), "{text} has its own kind");
+        }
+        assert_eq!(tokens.len(), 27, "every symbol");
+        assert_eq!(shape("a...b"), "a .. . b", "the longest symbol first");
     }
 
     // GRAMMAR.md §7: symbols from other languages name the keyword to write instead.
     #[test]
     fn symbols_from_other_languages() {
-        let found = errors("chartscript 1\na && b || !c & d | e ? f");
-        let wanted = [
+        let expected = [
             ("&&", "write `and` instead of `&&`"),
             ("||", "write `or` instead of `||`"),
             ("!", "write `not` instead of `!`"),
@@ -524,26 +565,24 @@ mod tests {
             ("|", "`|` can only appear in text and comments"),
             ("?", "`?` can only appear in text and comments"),
         ];
-        let expected: Vec<(&str, alloc::string::String)> = wanted
-            .iter()
-            .map(|(text, message)| (*text, message.to_string()))
-            .collect();
-        assert_eq!(found, expected, "each symbol");
+        assert_eq!(
+            failures("a && b || !c & d | e ? f"),
+            owned(&expected),
+            "each symbol"
+        );
     }
 
     // GRAMMAR.md §2: names are ASCII, so other characters can only be in text and comments.
     #[test]
     fn unknown_characters() {
+        let expected = [
+            ("é", "`é` can only appear in text and comments"),
+            ("@", "`@` can only appear in text and comments"),
+            ("\u{a0}", "U+00A0 can only appear in text and comments"),
+        ];
         assert_eq!(
-            errors("chartscript 1\nprix_é @ \u{a0}"),
-            [
-                ("é", "`é` can only appear in text and comments".to_owned()),
-                ("@", "`@` can only appear in text and comments".to_owned()),
-                (
-                    "\u{a0}",
-                    "U+00A0 can only appear in text and comments".to_owned()
-                ),
-            ],
+            failures("prix_é @ \u{a0}"),
+            owned(&expected),
             "non-ASCII and unknown characters"
         );
     }
@@ -553,13 +592,13 @@ mod tests {
     fn single_quotes() {
         let message = "text goes in double quotes, as in `\"RSI\"`";
         assert_eq!(
-            errors("chartscript 1\nx = 'RSI'"),
-            [("'RSI'", message.to_owned())],
+            failures("x = 'RSI'"),
+            owned(&[("'RSI'", message)]),
             "closed"
         );
         assert_eq!(
-            errors("chartscript 1\nx = 'RSI\n"),
-            [("'", message.to_owned())],
+            failures("x = 'RSI\n"),
+            owned(&[("'", message)]),
             "not closed"
         );
     }
@@ -568,48 +607,54 @@ mod tests {
     #[test]
     fn a_percent_sign_without_a_number() {
         let message = "`%` only makes fractions such as `25%`; write `x mod 2` for the remainder";
+        assert_eq!(failures("x % 2"), owned(&[("%", message)]), "x % 2");
         assert_eq!(
-            errors("chartscript 1\nx % 2"),
-            [("%", message.to_owned())],
-            "x % 2"
-        );
-        assert_eq!(
-            significant("chartscript 1\n25%")[3],
-            (K::Percent, "25%"),
+            tokens_after_version_line("25%"),
+            owned_tokens(&[(K::Percent, "25%")]),
             "25%"
         );
     }
 
-    // ADR 0016: the version line's tokens, and the error the lexer reports for it.
+    // ADR 0016, "The line": the version line's tokens, after comments and blank lines.
     #[test]
-    fn the_version_line() {
+    fn the_version_line_tokens() {
         let tokens = significant("// top\n\nchartscript 7 x");
-        assert_eq!(
-            tokens[..3],
-            [
-                (K::ChartscriptKw, "chartscript"),
-                (K::LanguageVersion, "7"),
-                (K::Ident, "x")
-            ],
-            "tokens"
-        );
+        let expected = [
+            (K::ChartscriptKw, "chartscript"),
+            (K::LanguageVersion, "7"),
+            (K::Ident, "x"),
+        ];
+        assert_eq!(tokens, expected, "tokens");
+    }
+
+    // ADR 0016 and LANGUAGE.md §2: a version that isn't a whole number is an `Error` token, with
+    // the version line's error and no other.
+    #[test]
+    fn a_version_that_is_not_a_whole_number_is_an_error_token() {
         let lexed = lex("Chartscript 2.0").unwrap();
-        assert_eq!(
-            lexed.tokens[2].kind,
-            K::Error,
-            "a version that isn't a whole number"
-        );
+        assert_eq!(lexed.tokens[2].kind, K::Error, "the version");
+        assert_eq!(lexed.errors.len(), 1, "one error");
         assert!(
             matches!(lexed.errors[0].kind, SyntaxErrorKind::Version(_)),
-            "one version error"
+            "a version error"
         );
-        assert_eq!(lexed.errors.len(), 1, "only that error");
-        let missing = lex("indicator \"x\"").unwrap();
+        assert_eq!(lexed.version, None, "no version");
+    }
+
+    // ADR 0016: a script without the line gets an error at its first token, and no version.
+    #[test]
+    fn a_missing_version_line() {
+        let source = "indicator \"x\"";
+        let missing = lex(source).unwrap();
         assert_eq!(
-            missing.errors[0].span.text("indicator \"x\""),
+            missing.errors[0].span.text(source),
             "indicator",
-            "a missing line"
+            "points at the first token"
         );
+        assert_eq!(missing.version, None, "no version");
+        let found = lex("chartscript 1").unwrap();
+        assert_eq!(found.version, Some(LanguageVersion::V1), "version 1");
+        assert_eq!(lex("chartscript 9").unwrap().version, None, "too new");
     }
 
     // ADR 0015: errors come in the order of the source, whichever step found them.
@@ -618,5 +663,42 @@ mod tests {
         let lexed = lex("chartscript 1\nf(a @ \n let x = 1").unwrap();
         let starts: Vec<u32> = lexed.errors.iter().map(|error| error.span.start).collect();
         assert_eq!(starts, [15, 18], "the `(` before the `@`");
+    }
+
+    // ADR 0015, "Progress": if reading ever stopped moving, the rest would be one `Error` token
+    // with an error asking for a bug report, so the lexer can't loop forever.
+    #[test]
+    fn stopping_puts_the_rest_in_one_error_token() {
+        let source = script("x y z");
+        let mut lexer = Lexer::new(&source);
+        lexer.pos = source.len().saturating_sub(3);
+        lexer.stop();
+        assert_eq!(lexer.pos, source.len(), "at the end");
+        let token = lexer.tokens.last().unwrap();
+        assert_eq!(
+            (token.kind, token.span.text(&source)),
+            (K::Error, "y z"),
+            "the rest"
+        );
+        let error = lexer.errors.last().unwrap();
+        assert_eq!(error.span, token.span, "the error points at the token");
+        assert_eq!(error.kind, SyntaxErrorKind::Internal, "an internal error");
+    }
+
+    // ADR 0015, "Progress": the guard stops only a step that took no bytes.
+    #[test]
+    fn reading_stops_only_without_progress() {
+        let source = script("x");
+        let mut lexer = Lexer::new(&source);
+        lexer.lex_to_end();
+        assert!(
+            lexer
+                .errors
+                .iter()
+                .all(|error| error.kind != SyntaxErrorKind::Internal),
+            "no internal error: {:?}",
+            lexer.errors
+        );
+        assert_eq!(lexer.pos, source.len(), "read to the end");
     }
 }

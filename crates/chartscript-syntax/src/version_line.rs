@@ -9,8 +9,10 @@ use core::fmt;
 use core::num::NonZeroU16;
 use core::ops::Range;
 
+use crate::bytes::{is_line_end, is_space, is_word, run_end, run_length};
 use crate::errors::Fix;
 use crate::span::Span;
+use crate::token::VERSION_LINE_WORD;
 
 /// A version of the ChartScript language: 1, 2, …
 ///
@@ -125,7 +127,7 @@ pub enum VersionErrorKind {
 }
 
 impl VersionErrorKind {
-    fn fix(&self) -> Option<&Fix> {
+    pub(crate) fn fix(&self) -> Option<&Fix> {
         match self {
             Self::Missing { fix }
             | Self::NotAWholeNumber { fix, .. }
@@ -213,7 +215,7 @@ pub(crate) fn scan(source: &str) -> Result<VersionLine, VersionError> {
     };
     let first = skip_blank_lines_and_comments(bytes, after_bom);
     let word_end = run_end(bytes, first, |byte| byte.is_ascii_alphabetic());
-    if !text(source, &(first..word_end)).eq_ignore_ascii_case("chartscript") {
+    if !text(source, &(first..word_end)).eq_ignore_ascii_case(VERSION_LINE_WORD.1) {
         return Err(missing(source, after_bom, first));
     }
     let version_start = run_end(bytes, word_end, is_space);
@@ -241,7 +243,7 @@ pub(crate) fn check(source: &str, line: &VersionLine) -> Result<LanguageVersion,
         ));
     }
     let fix = rewrite(source, line, version);
-    if text(source, &line.word) != "chartscript" {
+    if text(source, &line.word) != VERSION_LINE_WORD.1 {
         return Err(error(
             &line.word,
             VersionErrorKind::UpperCase {
@@ -359,15 +361,20 @@ fn line_end(source: &str) -> &'static str {
     if crlf { "\r\n" } else { "\n" }
 }
 
+/// The first byte from `from` that isn't in a blank line or a comment. Each step skips at least
+/// one byte, so this always ends.
 fn skip_blank_lines_and_comments(bytes: &[u8], from: usize) -> usize {
     let mut at = from;
     loop {
-        match bytes.get(at..).unwrap_or_default() {
-            [b' ' | b'\t' | b'\n', ..] => at = at.saturating_add(1),
-            [b'\r', b'\n', ..] => at = at.saturating_add(2),
-            [b'/', b'/', ..] => at = run_end(bytes, at, |byte| byte != b'\n' && byte != b'\r'),
+        let skipped = match bytes.get(at..).unwrap_or_default() {
+            [b' ' | b'\t' | b'\n', ..] => 1,
+            [b'\r', b'\n', ..] => 2,
+            [b'/', b'/', comment @ ..] => {
+                run_length(comment, |byte| !is_line_end(byte)).saturating_add(2)
+            }
             _ => return at,
-        }
+        };
+        at = at.saturating_add(skipped);
     }
 }
 
@@ -393,7 +400,7 @@ fn code_after(bytes: &[u8], from: usize) -> Option<Range<usize>> {
     let (mut in_text, mut escaped) = (false, false);
     while let Some(&byte) = bytes.get(at) {
         let comment = !in_text && byte == b'/' && bytes.get(at.saturating_add(1)) == Some(&b'/');
-        if byte == b'\n' || byte == b'\r' || comment {
+        if is_line_end(byte) || comment {
             break;
         }
         if escaped {
@@ -411,27 +418,8 @@ fn code_after(bytes: &[u8], from: usize) -> Option<Range<usize>> {
     Some(start..end)
 }
 
-/// The end of the run of bytes from `from` that `belongs` accepts.
-fn run_end(bytes: &[u8], from: usize, belongs: impl Fn(u8) -> bool) -> usize {
-    let run = bytes
-        .get(from..)
-        .unwrap_or_default()
-        .iter()
-        .take_while(|byte| belongs(**byte))
-        .count();
-    from.saturating_add(run)
-}
-
 fn text<'a>(source: &'a str, range: &Range<usize>) -> &'a str {
     source.get(range.clone()).unwrap_or("")
-}
-
-fn is_space(byte: u8) -> bool {
-    byte == b' ' || byte == b'\t'
-}
-
-fn is_word(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
 #[cfg(test)]
@@ -607,6 +595,22 @@ mod tests {
                 "chartscript 1\n\"a\\\"//\" c",
             ),
             ("chartscript 1 x\r\ny", "x", "chartscript 1\r\nx\r\ny"),
+            ("chartscript 1 x// y", "x", "chartscript 1\nx// y"),
+            (
+                "chartscript 1 \"ab\" // c",
+                "\"ab\"",
+                "chartscript 1\n\"ab\" // c",
+            ),
+            (
+                "chartscript 1 \"a\\\\\" // c",
+                "\"a\\\\\"",
+                "chartscript 1\n\"a\\\\\" // c",
+            ),
+            (
+                "chartscript 1 x\\\"//\" y",
+                "x\\\"//\" y",
+                "chartscript 1\nx\\\"//\" y",
+            ),
         ];
         let message =
             "the version line holds only the version; start a new line after `chartscript 1`";
@@ -687,5 +691,7 @@ mod tests {
             .map(LanguageVersion::get)
             .to_vec();
         assert_eq!(all, [1, 1], "version 1 is the newest today");
+        let two = LanguageVersion(core::num::NonZeroU16::new(2).unwrap());
+        assert_eq!(two.get(), 2, "a later version's number");
     }
 }

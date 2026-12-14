@@ -32,12 +32,13 @@ pub chartscript_syntax::SyntaxErrorKind::BadLibraryVersion
 pub chartscript_syntax::SyntaxErrorKind::BadUnicodeEscape
 pub chartscript_syntax::SyntaxErrorKind::BadVersionRange
 pub chartscript_syntax::SyntaxErrorKind::BracketNotClosed
-pub chartscript_syntax::SyntaxErrorKind::BracketNotClosed::after: alloc::string::String
+pub chartscript_syntax::SyntaxErrorKind::BracketNotClosed::after: chartscript_syntax::Span
 pub chartscript_syntax::SyntaxErrorKind::BracketNotClosed::bracket: chartscript_syntax::Bracket
 pub chartscript_syntax::SyntaxErrorKind::BracketNotOpened
 pub chartscript_syntax::SyntaxErrorKind::BracketNotOpened::bracket: chartscript_syntax::Bracket
 pub chartscript_syntax::SyntaxErrorKind::FractionalTimeframe
 pub chartscript_syntax::SyntaxErrorKind::FractionalTimeframe::suggestion: core::option::Option<alloc::string::String>
+pub chartscript_syntax::SyntaxErrorKind::Internal
 pub chartscript_syntax::SyntaxErrorKind::InterpolationNotClosed
 pub chartscript_syntax::SyntaxErrorKind::LoneBraceInText
 pub chartscript_syntax::SyntaxErrorKind::LoneCarriageReturn
@@ -58,7 +59,7 @@ pub chartscript_syntax::SyntaxErrorKind::TooManyDecimals
 pub chartscript_syntax::SyntaxErrorKind::UnknownCharacter
 pub chartscript_syntax::SyntaxErrorKind::UnknownCharacter::character: char
 pub chartscript_syntax::SyntaxErrorKind::UnknownEscape
-pub chartscript_syntax::SyntaxErrorKind::UnknownEscape::escape: alloc::string::String
+pub chartscript_syntax::SyntaxErrorKind::UnknownEscape::character: core::option::Option<char>
 pub chartscript_syntax::SyntaxErrorKind::UnknownUnit
 pub chartscript_syntax::SyntaxErrorKind::UnknownUnit::unit: alloc::string::String
 pub chartscript_syntax::SyntaxErrorKind::Version(chartscript_syntax::VersionErrorKind)
@@ -68,8 +69,6 @@ impl core::cmp::Eq for chartscript_syntax::SyntaxErrorKind
 impl core::cmp::PartialEq for chartscript_syntax::SyntaxErrorKind
 pub fn chartscript_syntax::SyntaxErrorKind::eq(&self, &Self) -> bool
 impl core::fmt::Debug for chartscript_syntax::SyntaxErrorKind
-pub fn chartscript_syntax::SyntaxErrorKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::fmt::Display for chartscript_syntax::SyntaxErrorKind
 pub fn chartscript_syntax::SyntaxErrorKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for chartscript_syntax::SyntaxErrorKind
 impl core::marker::Forget for chartscript_syntax::SyntaxErrorKind
@@ -160,7 +159,9 @@ pub chartscript_syntax::SyntaxKind::VersionRange
 pub chartscript_syntax::SyntaxKind::WhenKw
 pub chartscript_syntax::SyntaxKind::Whitespace
 impl chartscript_syntax::SyntaxKind
+pub fn chartscript_syntax::SyntaxKind::closing_bracket(self) -> core::option::Option<Self>
 pub const fn chartscript_syntax::SyntaxKind::is_trivia(self) -> bool
+pub fn chartscript_syntax::SyntaxKind::opening_bracket(self) -> core::option::Option<Self>
 pub fn chartscript_syntax::SyntaxKind::text(self) -> core::option::Option<&'static str>
 impl core::clone::Clone for chartscript_syntax::SyntaxKind
 pub fn chartscript_syntax::SyntaxKind::clone(&self) -> Self
@@ -266,9 +267,10 @@ impl core::marker::Unpin for chartscript_syntax::LanguageVersion
 impl core::marker::UnsafeUnpin for chartscript_syntax::LanguageVersion
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::LanguageVersion
 impl core::panic::unwind_safe::UnwindSafe for chartscript_syntax::LanguageVersion
-pub struct chartscript_syntax::Lexed
+#[non_exhaustive] pub struct chartscript_syntax::Lexed
 pub chartscript_syntax::Lexed::errors: alloc::vec::Vec<chartscript_syntax::SyntaxError>
 pub chartscript_syntax::Lexed::tokens: alloc::vec::Vec<chartscript_syntax::Token>
+pub chartscript_syntax::Lexed::version: core::option::Option<chartscript_syntax::LanguageVersion>
 impl core::clone::Clone for chartscript_syntax::Lexed
 pub fn chartscript_syntax::Lexed::clone(&self) -> Self
 impl core::cmp::Eq for chartscript_syntax::Lexed
@@ -311,6 +313,27 @@ impl core::marker::Unpin for chartscript_syntax::LineColumn
 impl core::marker::UnsafeUnpin for chartscript_syntax::LineColumn
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::LineColumn
 impl core::panic::unwind_safe::UnwindSafe for chartscript_syntax::LineColumn
+pub struct chartscript_syntax::LineIndex
+impl chartscript_syntax::LineIndex
+pub fn chartscript_syntax::LineIndex::line_column(&self, &str, u32) -> chartscript_syntax::LineColumn
+pub fn chartscript_syntax::LineIndex::new(&str) -> Self
+impl core::clone::Clone for chartscript_syntax::LineIndex
+pub fn chartscript_syntax::LineIndex::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_syntax::LineIndex
+impl core::cmp::PartialEq for chartscript_syntax::LineIndex
+pub fn chartscript_syntax::LineIndex::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_syntax::LineIndex
+pub fn chartscript_syntax::LineIndex::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for chartscript_syntax::LineIndex
+impl core::marker::Forget for chartscript_syntax::LineIndex
+impl core::marker::Freeze for chartscript_syntax::LineIndex
+impl core::marker::Move for chartscript_syntax::LineIndex
+impl core::marker::Send for chartscript_syntax::LineIndex
+impl core::marker::Sync for chartscript_syntax::LineIndex
+impl core::marker::Unpin for chartscript_syntax::LineIndex
+impl core::marker::UnsafeUnpin for chartscript_syntax::LineIndex
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::LineIndex
+impl core::panic::unwind_safe::UnwindSafe for chartscript_syntax::LineIndex
 pub struct chartscript_syntax::Span
 pub chartscript_syntax::Span::end: u32
 pub chartscript_syntax::Span::start: u32
@@ -339,9 +362,12 @@ impl core::marker::Unpin for chartscript_syntax::Span
 impl core::marker::UnsafeUnpin for chartscript_syntax::Span
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::Span
 impl core::panic::unwind_safe::UnwindSafe for chartscript_syntax::Span
-pub struct chartscript_syntax::SyntaxError
+#[non_exhaustive] pub struct chartscript_syntax::SyntaxError
 pub chartscript_syntax::SyntaxError::kind: chartscript_syntax::SyntaxErrorKind
 pub chartscript_syntax::SyntaxError::span: chartscript_syntax::Span
+impl chartscript_syntax::SyntaxError
+pub fn chartscript_syntax::SyntaxError::fix(&self) -> core::option::Option<&chartscript_syntax::Fix>
+pub fn chartscript_syntax::SyntaxError::message<'a>(&'a self, &'a str) -> impl core::fmt::Display + 'a
 impl core::clone::Clone for chartscript_syntax::SyntaxError
 pub fn chartscript_syntax::SyntaxError::clone(&self) -> Self
 impl core::cmp::Eq for chartscript_syntax::SyntaxError
@@ -349,10 +375,7 @@ impl core::cmp::PartialEq for chartscript_syntax::SyntaxError
 pub fn chartscript_syntax::SyntaxError::eq(&self, &Self) -> bool
 impl core::convert::From<chartscript_syntax::VersionError> for chartscript_syntax::SyntaxError
 pub fn chartscript_syntax::SyntaxError::from(chartscript_syntax::VersionError) -> Self
-impl core::error::Error for chartscript_syntax::SyntaxError
 impl core::fmt::Debug for chartscript_syntax::SyntaxError
-pub fn chartscript_syntax::SyntaxError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::fmt::Display for chartscript_syntax::SyntaxError
 pub fn chartscript_syntax::SyntaxError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for chartscript_syntax::SyntaxError
 impl core::marker::Forget for chartscript_syntax::SyntaxError

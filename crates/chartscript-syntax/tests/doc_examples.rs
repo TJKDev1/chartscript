@@ -2,6 +2,7 @@
 //! "Tests"). A block that starts with the version line is a whole script, and any other block is
 //! a fragment, read after one. #13 goes further and parses them.
 
+// Clippy's `tests_outside_test_module` wants tests in a `#[cfg(test)]` module, even here.
 #[cfg(test)]
 mod tests {
     use chartscript_syntax::lex;
@@ -96,7 +97,10 @@ mod tests {
                 let errors: Vec<String> = lexed
                     .errors
                     .iter()
-                    .map(|error| format!("{:?}: {error}", error.span.text(&script)))
+                    .map(|error| {
+                        let text = error.span.text(&script);
+                        format!("{text:?}: {}", error.message(&script))
+                    })
                     .collect();
                 assert_eq!(
                     errors,

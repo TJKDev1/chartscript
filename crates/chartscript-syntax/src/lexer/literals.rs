@@ -4,15 +4,17 @@ use alloc::format;
 use alloc::string::String;
 use core::fmt::Write as _;
 
-use super::{Lexer, is_word, run_length};
+use super::Lexer;
+use crate::bytes::{is_word, run_length};
 use crate::errors::SyntaxErrorKind;
 use crate::token::{SyntaxKind, keyword};
 
 impl Lexer<'_> {
     /// Reads a token that starts with a digit: a library's version after `version`, a version
-    /// range after `use` and a text, and a number with its unit anywhere else.
+    /// range after `use` and a text, each on the same line, and a number with its unit anywhere
+    /// else.
     pub(super) fn lex_number(&mut self) {
-        if self.last_significant == Some(SyntaxKind::VersionKw) {
+        if self.after_version() {
             self.lex_version(
                 SyntaxKind::Version,
                 is_library_version,
@@ -133,10 +135,12 @@ impl<'a> NumberLiteral<'a> {
             return Err(SyntaxErrorKind::MisplacedUnderscore);
         }
         let whole_number = self.fraction.is_none() && self.exponent.is_none();
-        let (kind, hundredths) = match self.unit {
-            "" => (SyntaxKind::Number, false),
-            "%" => (SyntaxKind::Percent, true),
-            "R" => (SyntaxKind::Risk, false),
+        // A percent is the number nearest a hundredth of the literal, rounded once (GRAMMAR.md §2),
+        // so its decimal point moves two places.
+        let (kind, shift) = match self.unit {
+            "" => (SyntaxKind::Number, 0),
+            "%" => (SyntaxKind::Percent, 2),
+            "R" => (SyntaxKind::Risk, 0),
             "m" | "h" | "d" | "w" | "mo" if whole_number => return Ok(SyntaxKind::Timeframe),
             "m" | "h" | "d" | "w" | "mo" => {
                 return Err(SyntaxErrorKind::FractionalTimeframe {
@@ -145,8 +149,7 @@ impl<'a> NumberLiteral<'a> {
             }
             unit => return Err(unknown_unit(unit)),
         };
-        // A percent is the number nearest a hundredth of the literal, rounded once (GRAMMAR.md §2).
-        let value = self.value(if hundredths { 2 } else { 0 });
+        let value = self.value(shift);
         if value.is_some_and(f64::is_infinite) {
             return Err(SyntaxErrorKind::NumberTooLarge);
         }
@@ -186,10 +189,11 @@ impl<'a> NumberLiteral<'a> {
         }
     }
 
-    /// The timeframe as a whole number of its unit or a smaller one, such as `90m` for `1.5h`. A
-    /// month has no fixed length, so `mo` has no smaller unit.
+    /// The timeframe as a whole number of its unit or a smaller one, such as `90m` for `1.5h` or
+    /// `2mo` for `2.0mo`. A month has no fixed length, so `mo` has no smaller unit.
     fn whole_timeframe(&self) -> Option<String> {
         let units: &[(&str, u64)] = match self.unit {
+            "mo" => &[("mo", 1)],
             "w" => &[("w", 1), ("d", 7), ("h", 168), ("m", 10_080)],
             "d" => &[("d", 1), ("h", 24), ("m", 1_440)],
             "h" => &[("h", 1), ("m", 60)],
@@ -235,7 +239,7 @@ fn unknown_unit(unit: &str) -> SyntaxErrorKind {
     let letters =
         unit.trim_end_matches(|character: char| character.is_ascii_digit() || character == '_');
     match keyword(letters) {
-        Some(keyword) => SyntaxErrorKind::SpaceBeforeKeyword { keyword },
+        Some(kind) => SyntaxErrorKind::SpaceBeforeKeyword { keyword: kind },
         None => SyntaxErrorKind::UnknownUnit {
             unit: String::from(unit),
         },
@@ -254,8 +258,7 @@ pub(super) fn is_digits(run: &str) -> bool {
 
 /// A library's version: `1.0` or `1.0.2`.
 fn is_library_version(text: &str) -> bool {
-    let parts = text.split('.');
-    (2..=3).contains(&parts.clone().count()) && parts.into_iter().all(is_digits)
+    (2..=3).contains(&text.split('.').count()) && text.split('.').all(is_digits)
 }
 
 /// A version range: `1.x`, `1.2`, `1.2.x` or `1.2.3`.
@@ -288,43 +291,19 @@ fn starts_with_digit(bytes: &[u8], at: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use alloc::borrow::ToOwned;
-    use alloc::string::{String, ToString};
-    use alloc::vec::Vec;
+    use alloc::string::String;
 
-    use crate::testing::{errors, significant};
+    use crate::testing::{failures, owned, owned_tokens, tokens_after_version_line};
     use crate::token::SyntaxKind as K;
 
-    /// The tokens of `code` on the line after the version line.
-    fn tokens(code: &str) -> Vec<(K, String)> {
-        let source = alloc::format!("chartscript 1\n{code}");
-        let found = significant(&source);
-        found[3..]
-            .iter()
-            .map(|(kind, text)| (*kind, text.to_string()))
-            .collect()
-    }
-
     fn one(code: &str) -> (K, String) {
-        let found = tokens(code);
+        let found = tokens_after_version_line(code);
         assert_eq!(found.len(), 1, "{code} is one token: {found:?}");
         found[0].clone()
     }
 
-    /// The errors of `code` on the line after the version line.
-    fn failures(code: &str) -> Vec<(String, String)> {
-        let source = alloc::format!("chartscript 1\n{code}");
-        errors(&source)
-            .into_iter()
-            .map(|(text, message)| (text.to_owned(), message))
-            .collect()
-    }
-
     fn failure(code: &str, message: &str) {
-        assert_eq!(
-            failures(code),
-            [(code.to_owned(), message.to_owned())],
-            "{code}"
-        );
+        assert_eq!(failures(code), owned(&[(code, message)]), "{code}");
     }
 
     // GRAMMAR.md §2, "Numbers and unit literals": NUMBER.
@@ -353,10 +332,10 @@ mod tests {
                 "`{unit}` isn't a unit; a number can end in `%`, `R`, `m`, `h`, `d`, `w` or `mo`"
             )
         };
-        assert_eq!(failures("1e"), [("1e".to_owned(), unit("e"))], "1e");
-        assert_eq!(failures("1e+"), [("1e".to_owned(), unit("e"))], "1e+");
+        assert_eq!(failures("1e"), owned(&[("1e", &unit("e"))]), "1e");
+        assert_eq!(failures("1e+"), owned(&[("1e", &unit("e"))]), "1e+");
         assert_eq!(
-            tokens("1e+")[1],
+            tokens_after_version_line("1e+")[1],
             (K::Plus, "+".to_owned()),
             "the + is a token"
         );
@@ -365,14 +344,14 @@ mod tests {
     // GRAMMAR.md §2: a `.` is a decimal point only when a digit follows it, so `1..5` is a range.
     #[test]
     fn a_point_needs_a_digit_after_it() {
-        let written = [(K::Number, "1"), (K::DotDot, ".."), (K::Number, "5")];
-        let range: Vec<(K, String)> = written
-            .iter()
-            .map(|(kind, text)| (*kind, text.to_string()))
-            .collect();
-        assert_eq!(tokens("1..5"), range, "1..5");
+        let range = [(K::Number, "1"), (K::DotDot, ".."), (K::Number, "5")];
         assert_eq!(
-            tokens("1.x")[1],
+            tokens_after_version_line("1..5"),
+            owned_tokens(&range),
+            "1..5"
+        );
+        assert_eq!(
+            tokens_after_version_line("1.x")[1],
             (K::Dot, ".".to_owned()),
             "1.x is 1, `.` and x"
         );
@@ -404,6 +383,8 @@ mod tests {
     fn a_timeframe_is_a_whole_number() {
         let cases = [
             ("1.5h", "timeframes are whole numbers; write `90m`"),
+            ("2.0mo", "timeframes are whole numbers; write `2mo`"),
+            ("1e1mo", "timeframes are whole numbers; write `10mo`"),
             ("0.5d", "timeframes are whole numbers; write `12h`"),
             ("1.5w", "timeframes are whole numbers; write `252h`"),
             ("0.25w", "timeframes are whole numbers; write `42h`"),
@@ -457,7 +438,11 @@ mod tests {
             let digits = literal.trim_start_matches(|digit: char| digit.is_ascii_digit());
             failure(literal, &alloc::format!("`{digits}` {unit}"));
         }
-        assert_eq!(tokens("5mod 2").len(), 2, "the error token and 2");
+        assert_eq!(
+            tokens_after_version_line("5mod 2").len(),
+            2,
+            "the error token and 2"
+        );
     }
 
     // GRAMMAR.md §2: a number that rounds past the largest one is an error, and a percent is
@@ -482,7 +467,11 @@ mod tests {
             "1e-99999999999999999999",
             "1.7976931348623157e308",
         ] {
-            assert_eq!(tokens(literal).len(), 1, "{literal} is fine");
+            assert_eq!(
+                tokens_after_version_line(literal).len(),
+                1,
+                "{literal} is fine"
+            );
         }
     }
 
@@ -502,7 +491,8 @@ mod tests {
     #[test]
     fn library_versions() {
         for version in ["1.0", "1.0.2", "10_0.1"] {
-            let found = tokens(&alloc::format!("library \"x\" version {version}"));
+            let found =
+                tokens_after_version_line(&alloc::format!("library \"x\" version {version}"));
             assert_eq!(
                 found.last(),
                 Some(&(K::Version, version.to_owned())),
@@ -512,11 +502,7 @@ mod tests {
         let message = "a library's version is two or three whole numbers, such as `1.0` or `1.0.2`";
         for version in ["1", "1.0.2.3", "1.x", "1.0.", "1a.0"] {
             let found = failures(&alloc::format!("library \"x\" version {version}"));
-            assert_eq!(
-                found,
-                [(version.to_owned(), message.to_owned())],
-                "{version}"
-            );
+            assert_eq!(found, owned(&[(version, message)]), "{version}");
         }
     }
 
@@ -524,20 +510,36 @@ mod tests {
     #[test]
     fn versions_only_follow_version_or_use() {
         assert_eq!(one("1.10"), (K::Number, "1.10".to_owned()), "a number");
+        let after = |code: &str, index: usize| tokens_after_version_line(code)[index].clone();
         assert_eq!(
-            tokens("x.version 1.0")[3],
+            after("x.version 1.0", 3),
             (K::Number, "1.0".to_owned()),
             "after `.`, a name"
         );
         assert_eq!(
-            tokens("\"a\" 1.x")[3],
+            after("\"a\" 1.x", 3),
             (K::Number, "1".to_owned()),
             "a text without `use`"
         );
         assert_eq!(
-            tokens("use x 1.x")[2],
+            after("use x 1.x", 2),
             (K::Number, "1".to_owned()),
             "`use` without a text"
+        );
+        assert_eq!(
+            after("library \"x\" version\n1.0", 6),
+            (K::Number, "1.0".to_owned()),
+            "`version` on the line before"
+        );
+        assert_eq!(
+            after("use \"lib\"\n1.5", 5),
+            (K::Number, "1.5".to_owned()),
+            "`use` and a text on the line before"
+        );
+        assert_eq!(
+            after("use \"lib\" // c\n1.5", 5),
+            (K::Number, "1.5".to_owned()),
+            "and a comment"
         );
     }
 
@@ -545,7 +547,7 @@ mod tests {
     #[test]
     fn version_ranges() {
         for range in ["1.x", "1.2", "1.2.x", "1.2.3"] {
-            let found = tokens(&alloc::format!("use \"lib{{x}}\" {range} as l"));
+            let found = tokens_after_version_line(&alloc::format!("use \"lib{{x}}\" {range} as l"));
             assert!(
                 found.contains(&(K::VersionRange, range.to_owned())),
                 "{range}: {found:?}"
@@ -554,7 +556,7 @@ mod tests {
         let message = "a version range is written `1.x`, `1.2`, `1.2.x` or `1.2.3`";
         for range in ["1", "1.x.2", "1.x.x", "1.2.3.4", "1.y"] {
             let found = failures(&alloc::format!("use \"lib\" {range} as l"));
-            assert_eq!(found, [(range.to_owned(), message.to_owned())], "{range}");
+            assert_eq!(found, owned(&[(range, message)]), "{range}");
         }
     }
 }
