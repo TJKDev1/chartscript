@@ -7,5 +7,12 @@ name = "chartscript"
 version = "0.0.0"
 
 [[package]]
+name = "chartscript-check"
+version = "0.0.0"
+dependencies = [
+ "chartscript-syntax",
+]
+
+[[package]]
 name = "chartscript-syntax"
 version = "0.0.0"

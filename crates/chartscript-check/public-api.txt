@@ -1,0 +1,365 @@
+pub mod chartscript_check
+pub mod chartscript_check::builtins
+#[non_exhaustive] pub enum chartscript_check::builtins::BuiltinKind
+pub chartscript_check::builtins::BuiltinKind::Constant(chartscript_check::builtins::ConstantType)
+pub chartscript_check::builtins::BuiltinKind::Function
+pub chartscript_check::builtins::BuiltinKind::Method
+pub chartscript_check::builtins::BuiltinKind::Reserved
+pub chartscript_check::builtins::BuiltinKind::Value
+impl core::clone::Clone for chartscript_check::builtins::BuiltinKind
+pub fn chartscript_check::builtins::BuiltinKind::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_check::builtins::BuiltinKind
+impl core::cmp::PartialEq for chartscript_check::builtins::BuiltinKind
+pub fn chartscript_check::builtins::BuiltinKind::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_check::builtins::BuiltinKind
+pub fn chartscript_check::builtins::BuiltinKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for chartscript_check::builtins::BuiltinKind
+pub fn chartscript_check::builtins::BuiltinKind::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for chartscript_check::builtins::BuiltinKind
+impl core::marker::StructuralPartialEq for chartscript_check::builtins::BuiltinKind
+impl core::marker::Forget for chartscript_check::builtins::BuiltinKind
+impl core::marker::Freeze for chartscript_check::builtins::BuiltinKind
+impl core::marker::Move for chartscript_check::builtins::BuiltinKind
+impl core::marker::Send for chartscript_check::builtins::BuiltinKind
+impl core::marker::Sync for chartscript_check::builtins::BuiltinKind
+impl core::marker::Unpin for chartscript_check::builtins::BuiltinKind
+impl core::marker::UnsafeUnpin for chartscript_check::builtins::BuiltinKind
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::builtins::BuiltinKind
+impl core::panic::unwind_safe::UnwindSafe for chartscript_check::builtins::BuiltinKind
+#[non_exhaustive] pub enum chartscript_check::builtins::ConstantType
+pub chartscript_check::builtins::ConstantType::Color
+pub chartscript_check::builtins::ConstantType::Dash
+pub chartscript_check::builtins::ConstantType::Kind
+pub chartscript_check::builtins::ConstantType::Place
+pub chartscript_check::builtins::ConstantType::Shape
+pub chartscript_check::builtins::ConstantType::Side
+impl core::clone::Clone for chartscript_check::builtins::ConstantType
+pub fn chartscript_check::builtins::ConstantType::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_check::builtins::ConstantType
+impl core::cmp::PartialEq for chartscript_check::builtins::ConstantType
+pub fn chartscript_check::builtins::ConstantType::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_check::builtins::ConstantType
+pub fn chartscript_check::builtins::ConstantType::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for chartscript_check::builtins::ConstantType
+pub fn chartscript_check::builtins::ConstantType::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for chartscript_check::builtins::ConstantType
+impl core::marker::StructuralPartialEq for chartscript_check::builtins::ConstantType
+impl core::marker::Forget for chartscript_check::builtins::ConstantType
+impl core::marker::Freeze for chartscript_check::builtins::ConstantType
+impl core::marker::Move for chartscript_check::builtins::ConstantType
+impl core::marker::Send for chartscript_check::builtins::ConstantType
+impl core::marker::Sync for chartscript_check::builtins::ConstantType
+impl core::marker::Unpin for chartscript_check::builtins::ConstantType
+impl core::marker::UnsafeUnpin for chartscript_check::builtins::ConstantType
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::builtins::ConstantType
+impl core::panic::unwind_safe::UnwindSafe for chartscript_check::builtins::ConstantType
+#[non_exhaustive] pub enum chartscript_check::builtins::DocFile
+pub chartscript_check::builtins::DocFile::Builtins
+pub chartscript_check::builtins::DocFile::Language
+impl core::clone::Clone for chartscript_check::builtins::DocFile
+pub fn chartscript_check::builtins::DocFile::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_check::builtins::DocFile
+impl core::cmp::PartialEq for chartscript_check::builtins::DocFile
+pub fn chartscript_check::builtins::DocFile::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_check::builtins::DocFile
+pub fn chartscript_check::builtins::DocFile::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for chartscript_check::builtins::DocFile
+pub fn chartscript_check::builtins::DocFile::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for chartscript_check::builtins::DocFile
+impl core::marker::StructuralPartialEq for chartscript_check::builtins::DocFile
+impl core::marker::Forget for chartscript_check::builtins::DocFile
+impl core::marker::Freeze for chartscript_check::builtins::DocFile
+impl core::marker::Move for chartscript_check::builtins::DocFile
+impl core::marker::Send for chartscript_check::builtins::DocFile
+impl core::marker::Sync for chartscript_check::builtins::DocFile
+impl core::marker::Unpin for chartscript_check::builtins::DocFile
+impl core::marker::UnsafeUnpin for chartscript_check::builtins::DocFile
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::builtins::DocFile
+impl core::panic::unwind_safe::UnwindSafe for chartscript_check::builtins::DocFile
+#[non_exhaustive] pub struct chartscript_check::builtins::Builtin
+pub chartscript_check::builtins::Builtin::doc: chartscript_check::builtins::DocSection
+pub chartscript_check::builtins::Builtin::kind: chartscript_check::builtins::BuiltinKind
+pub chartscript_check::builtins::Builtin::name: &'static str
+pub chartscript_check::builtins::Builtin::since: chartscript_syntax::version_line::LanguageVersion
+pub chartscript_check::builtins::Builtin::until: core::option::Option<chartscript_syntax::version_line::LanguageVersion>
+impl chartscript_check::builtins::Builtin
+pub const fn chartscript_check::builtins::Builtin::can_be_declared(&self) -> bool
+pub const fn chartscript_check::builtins::Builtin::is_bare_name(&self) -> bool
+pub fn chartscript_check::builtins::Builtin::is_in(&self, chartscript_syntax::version_line::LanguageVersion) -> bool
+impl core::clone::Clone for chartscript_check::builtins::Builtin
+pub fn chartscript_check::builtins::Builtin::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_check::builtins::Builtin
+impl core::cmp::PartialEq for chartscript_check::builtins::Builtin
+pub fn chartscript_check::builtins::Builtin::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_check::builtins::Builtin
+pub fn chartscript_check::builtins::Builtin::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for chartscript_check::builtins::Builtin
+impl core::marker::StructuralPartialEq for chartscript_check::builtins::Builtin
+impl core::marker::Forget for chartscript_check::builtins::Builtin
+impl core::marker::Freeze for chartscript_check::builtins::Builtin
+impl core::marker::Move for chartscript_check::builtins::Builtin
+impl core::marker::Send for chartscript_check::builtins::Builtin
+impl core::marker::Sync for chartscript_check::builtins::Builtin
+impl core::marker::Unpin for chartscript_check::builtins::Builtin
+impl core::marker::UnsafeUnpin for chartscript_check::builtins::Builtin
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::builtins::Builtin
+impl core::panic::unwind_safe::UnwindSafe for chartscript_check::builtins::Builtin
+#[non_exhaustive] pub struct chartscript_check::builtins::DocSection
+pub chartscript_check::builtins::DocSection::file: chartscript_check::builtins::DocFile
+pub chartscript_check::builtins::DocSection::section: u8
+impl core::clone::Clone for chartscript_check::builtins::DocSection
+pub fn chartscript_check::builtins::DocSection::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_check::builtins::DocSection
+impl core::cmp::PartialEq for chartscript_check::builtins::DocSection
+pub fn chartscript_check::builtins::DocSection::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_check::builtins::DocSection
+pub fn chartscript_check::builtins::DocSection::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for chartscript_check::builtins::DocSection
+pub fn chartscript_check::builtins::DocSection::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for chartscript_check::builtins::DocSection
+pub fn chartscript_check::builtins::DocSection::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for chartscript_check::builtins::DocSection
+impl core::marker::StructuralPartialEq for chartscript_check::builtins::DocSection
+impl core::marker::Forget for chartscript_check::builtins::DocSection
+impl core::marker::Freeze for chartscript_check::builtins::DocSection
+impl core::marker::Move for chartscript_check::builtins::DocSection
+impl core::marker::Send for chartscript_check::builtins::DocSection
+impl core::marker::Sync for chartscript_check::builtins::DocSection
+impl core::marker::Unpin for chartscript_check::builtins::DocSection
+impl core::marker::UnsafeUnpin for chartscript_check::builtins::DocSection
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::builtins::DocSection
+impl core::panic::unwind_safe::UnwindSafe for chartscript_check::builtins::DocSection
+pub const chartscript_check::builtins::BUILTINS: &[chartscript_check::builtins::Builtin]
+pub fn chartscript_check::builtins::builtin(&str, chartscript_syntax::version_line::LanguageVersion) -> core::option::Option<&'static chartscript_check::builtins::Builtin>
+#[non_exhaustive] pub enum chartscript_check::CheckErrorKind
+pub chartscript_check::CheckErrorKind::DeclaredTwice
+pub chartscript_check::CheckErrorKind::DeclaredTwice::could_assign: bool
+pub chartscript_check::CheckErrorKind::DeclaredTwice::first: chartscript_syntax::span::Span
+pub chartscript_check::CheckErrorKind::FunctionAssignsScriptValue
+pub chartscript_check::CheckErrorKind::FunctionAssignsScriptValue::declared: chartscript_check::ScriptValue
+pub chartscript_check::CheckErrorKind::FunctionReadsScriptValue
+pub chartscript_check::CheckErrorKind::FunctionReadsScriptValue::declared: chartscript_check::ScriptValue
+pub chartscript_check::CheckErrorKind::HidesBuiltin
+pub chartscript_check::CheckErrorKind::HidesBuiltin::builtin: &'static chartscript_check::builtins::Builtin
+pub chartscript_check::CheckErrorKind::HidesName
+pub chartscript_check::CheckErrorKind::HidesName::outer: chartscript_syntax::span::Span
+pub chartscript_check::CheckErrorKind::NotAssignable
+pub chartscript_check::CheckErrorKind::NotAssignable::name: chartscript_check::NameKind
+pub chartscript_check::CheckErrorKind::ReturnOutsideFunction
+pub chartscript_check::CheckErrorKind::UnknownName
+pub chartscript_check::CheckErrorKind::UnknownName::suggestion: core::option::Option<alloc::string::String>
+pub chartscript_check::CheckErrorKind::UsedBeforeDeclaration
+pub chartscript_check::CheckErrorKind::UsedBeforeDeclaration::declared: chartscript_syntax::span::Span
+pub chartscript_check::CheckErrorKind::UsedInOwnDeclaration
+impl core::clone::Clone for chartscript_check::CheckErrorKind
+pub fn chartscript_check::CheckErrorKind::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_check::CheckErrorKind
+impl core::cmp::PartialEq for chartscript_check::CheckErrorKind
+pub fn chartscript_check::CheckErrorKind::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_check::CheckErrorKind
+pub fn chartscript_check::CheckErrorKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for chartscript_check::CheckErrorKind
+impl core::marker::Forget for chartscript_check::CheckErrorKind
+impl core::marker::Freeze for chartscript_check::CheckErrorKind
+impl core::marker::Move for chartscript_check::CheckErrorKind
+impl core::marker::Send for chartscript_check::CheckErrorKind
+impl core::marker::Sync for chartscript_check::CheckErrorKind
+impl core::marker::Unpin for chartscript_check::CheckErrorKind
+impl core::marker::UnsafeUnpin for chartscript_check::CheckErrorKind
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::CheckErrorKind
+impl core::panic::unwind_safe::UnwindSafe for chartscript_check::CheckErrorKind
+#[non_exhaustive] pub enum chartscript_check::DeclarationKind
+pub chartscript_check::DeclarationKind::Function
+pub chartscript_check::DeclarationKind::Input
+pub chartscript_check::DeclarationKind::Let
+pub chartscript_check::DeclarationKind::Library
+pub chartscript_check::DeclarationKind::LoopVariable
+pub chartscript_check::DeclarationKind::Parameter
+pub chartscript_check::DeclarationKind::State
+impl core::clone::Clone for chartscript_check::DeclarationKind
+pub fn chartscript_check::DeclarationKind::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_check::DeclarationKind
+impl core::cmp::PartialEq for chartscript_check::DeclarationKind
+pub fn chartscript_check::DeclarationKind::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_check::DeclarationKind
+pub fn chartscript_check::DeclarationKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for chartscript_check::DeclarationKind
+pub fn chartscript_check::DeclarationKind::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for chartscript_check::DeclarationKind
+impl core::marker::StructuralPartialEq for chartscript_check::DeclarationKind
+impl core::marker::Forget for chartscript_check::DeclarationKind
+impl core::marker::Freeze for chartscript_check::DeclarationKind
+impl core::marker::Move for chartscript_check::DeclarationKind
+impl core::marker::Send for chartscript_check::DeclarationKind
+impl core::marker::Sync for chartscript_check::DeclarationKind
+impl core::marker::Unpin for chartscript_check::DeclarationKind
+impl core::marker::UnsafeUnpin for chartscript_check::DeclarationKind
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::DeclarationKind
+impl core::panic::unwind_safe::UnwindSafe for chartscript_check::DeclarationKind
+#[non_exhaustive] pub enum chartscript_check::NameKind
+pub chartscript_check::NameKind::Builtin(chartscript_check::builtins::BuiltinKind)
+pub chartscript_check::NameKind::Declared(chartscript_check::DeclarationKind)
+impl core::clone::Clone for chartscript_check::NameKind
+pub fn chartscript_check::NameKind::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_check::NameKind
+impl core::cmp::PartialEq for chartscript_check::NameKind
+pub fn chartscript_check::NameKind::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_check::NameKind
+pub fn chartscript_check::NameKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for chartscript_check::NameKind
+pub fn chartscript_check::NameKind::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for chartscript_check::NameKind
+impl core::marker::StructuralPartialEq for chartscript_check::NameKind
+impl core::marker::Forget for chartscript_check::NameKind
+impl core::marker::Freeze for chartscript_check::NameKind
+impl core::marker::Move for chartscript_check::NameKind
+impl core::marker::Send for chartscript_check::NameKind
+impl core::marker::Sync for chartscript_check::NameKind
+impl core::marker::Unpin for chartscript_check::NameKind
+impl core::marker::UnsafeUnpin for chartscript_check::NameKind
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::NameKind
+impl core::panic::unwind_safe::UnwindSafe for chartscript_check::NameKind
+#[non_exhaustive] pub enum chartscript_check::Resolution
+pub chartscript_check::Resolution::Builtin(&'static chartscript_check::builtins::Builtin)
+pub chartscript_check::Resolution::Declared(chartscript_check::DeclarationId)
+pub chartscript_check::Resolution::Unresolved
+impl core::clone::Clone for chartscript_check::Resolution
+pub fn chartscript_check::Resolution::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_check::Resolution
+impl core::cmp::PartialEq for chartscript_check::Resolution
+pub fn chartscript_check::Resolution::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_check::Resolution
+pub fn chartscript_check::Resolution::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for chartscript_check::Resolution
+impl core::marker::StructuralPartialEq for chartscript_check::Resolution
+impl core::marker::Forget for chartscript_check::Resolution
+impl core::marker::Freeze for chartscript_check::Resolution
+impl core::marker::Move for chartscript_check::Resolution
+impl core::marker::Send for chartscript_check::Resolution
+impl core::marker::Sync for chartscript_check::Resolution
+impl core::marker::Unpin for chartscript_check::Resolution
+impl core::marker::UnsafeUnpin for chartscript_check::Resolution
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::Resolution
+impl core::panic::unwind_safe::UnwindSafe for chartscript_check::Resolution
+#[non_exhaustive] pub enum chartscript_check::ScriptValue
+pub chartscript_check::ScriptValue::Let
+pub chartscript_check::ScriptValue::State
+impl core::clone::Clone for chartscript_check::ScriptValue
+pub fn chartscript_check::ScriptValue::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_check::ScriptValue
+impl core::cmp::PartialEq for chartscript_check::ScriptValue
+pub fn chartscript_check::ScriptValue::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_check::ScriptValue
+pub fn chartscript_check::ScriptValue::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for chartscript_check::ScriptValue
+pub fn chartscript_check::ScriptValue::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for chartscript_check::ScriptValue
+impl core::marker::StructuralPartialEq for chartscript_check::ScriptValue
+impl core::marker::Forget for chartscript_check::ScriptValue
+impl core::marker::Freeze for chartscript_check::ScriptValue
+impl core::marker::Move for chartscript_check::ScriptValue
+impl core::marker::Send for chartscript_check::ScriptValue
+impl core::marker::Sync for chartscript_check::ScriptValue
+impl core::marker::Unpin for chartscript_check::ScriptValue
+impl core::marker::UnsafeUnpin for chartscript_check::ScriptValue
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::ScriptValue
+impl core::panic::unwind_safe::UnwindSafe for chartscript_check::ScriptValue
+#[non_exhaustive] pub struct chartscript_check::CheckError
+pub chartscript_check::CheckError::kind: chartscript_check::CheckErrorKind
+pub chartscript_check::CheckError::span: chartscript_syntax::span::Span
+impl chartscript_check::CheckError
+pub fn chartscript_check::CheckError::message<'a>(&'a self, &'a str) -> impl core::fmt::Display + 'a
+impl core::clone::Clone for chartscript_check::CheckError
+pub fn chartscript_check::CheckError::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_check::CheckError
+impl core::cmp::PartialEq for chartscript_check::CheckError
+pub fn chartscript_check::CheckError::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_check::CheckError
+pub fn chartscript_check::CheckError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for chartscript_check::CheckError
+impl core::marker::Forget for chartscript_check::CheckError
+impl core::marker::Freeze for chartscript_check::CheckError
+impl core::marker::Move for chartscript_check::CheckError
+impl core::marker::Send for chartscript_check::CheckError
+impl core::marker::Sync for chartscript_check::CheckError
+impl core::marker::Unpin for chartscript_check::CheckError
+impl core::marker::UnsafeUnpin for chartscript_check::CheckError
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::CheckError
+impl core::panic::unwind_safe::UnwindSafe for chartscript_check::CheckError
+#[non_exhaustive] pub struct chartscript_check::Declaration
+pub chartscript_check::Declaration::kind: chartscript_check::DeclarationKind
+pub chartscript_check::Declaration::name: chartscript_syntax::span::Span
+pub chartscript_check::Declaration::node: chartscript_syntax::tree::NodeId
+pub chartscript_check::Declaration::skipped: bool
+impl core::clone::Clone for chartscript_check::Declaration
+pub fn chartscript_check::Declaration::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_check::Declaration
+impl core::cmp::PartialEq for chartscript_check::Declaration
+pub fn chartscript_check::Declaration::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_check::Declaration
+pub fn chartscript_check::Declaration::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for chartscript_check::Declaration
+impl core::marker::StructuralPartialEq for chartscript_check::Declaration
+impl core::marker::Forget for chartscript_check::Declaration
+impl core::marker::Freeze for chartscript_check::Declaration
+impl core::marker::Move for chartscript_check::Declaration
+impl core::marker::Send for chartscript_check::Declaration
+impl core::marker::Sync for chartscript_check::Declaration
+impl core::marker::Unpin for chartscript_check::Declaration
+impl core::marker::UnsafeUnpin for chartscript_check::Declaration
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::Declaration
+impl core::panic::unwind_safe::UnwindSafe for chartscript_check::Declaration
+pub struct chartscript_check::DeclarationId(_)
+impl chartscript_check::DeclarationId
+pub const fn chartscript_check::DeclarationId::get(self) -> u32
+impl core::clone::Clone for chartscript_check::DeclarationId
+pub fn chartscript_check::DeclarationId::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_check::DeclarationId
+impl core::cmp::Ord for chartscript_check::DeclarationId
+pub fn chartscript_check::DeclarationId::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for chartscript_check::DeclarationId
+pub fn chartscript_check::DeclarationId::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for chartscript_check::DeclarationId
+pub fn chartscript_check::DeclarationId::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for chartscript_check::DeclarationId
+pub fn chartscript_check::DeclarationId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for chartscript_check::DeclarationId
+pub fn chartscript_check::DeclarationId::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for chartscript_check::DeclarationId
+impl core::marker::StructuralPartialEq for chartscript_check::DeclarationId
+impl core::marker::Forget for chartscript_check::DeclarationId
+impl core::marker::Freeze for chartscript_check::DeclarationId
+impl core::marker::Move for chartscript_check::DeclarationId
+impl core::marker::Send for chartscript_check::DeclarationId
+impl core::marker::Sync for chartscript_check::DeclarationId
+impl core::marker::Unpin for chartscript_check::DeclarationId
+impl core::marker::UnsafeUnpin for chartscript_check::DeclarationId
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::DeclarationId
+impl core::panic::unwind_safe::UnwindSafe for chartscript_check::DeclarationId
+pub struct chartscript_check::Names
+impl chartscript_check::Names
+pub fn chartscript_check::Names::declaration(&self, chartscript_check::DeclarationId) -> core::option::Option<&chartscript_check::Declaration>
+pub fn chartscript_check::Names::declarations(&self) -> &[chartscript_check::Declaration]
+pub fn chartscript_check::Names::declared_by(&self, chartscript_syntax::tree::NodeId) -> core::option::Option<chartscript_check::DeclarationId>
+pub fn chartscript_check::Names::errors(&self) -> &[chartscript_check::CheckError]
+pub const fn chartscript_check::Names::more_errors(&self) -> usize
+pub fn chartscript_check::Names::resolution(&self, chartscript_syntax::tree::NodeId) -> core::option::Option<chartscript_check::Resolution>
+pub fn chartscript_check::Names::uses(&self) -> &[(chartscript_syntax::tree::NodeId, chartscript_check::Resolution)]
+impl core::clone::Clone for chartscript_check::Names
+pub fn chartscript_check::Names::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_check::Names
+impl core::cmp::PartialEq for chartscript_check::Names
+pub fn chartscript_check::Names::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_check::Names
+pub fn chartscript_check::Names::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for chartscript_check::Names
+impl core::marker::Forget for chartscript_check::Names
+impl core::marker::Freeze for chartscript_check::Names
+impl core::marker::Move for chartscript_check::Names
+impl core::marker::Send for chartscript_check::Names
+impl core::marker::Sync for chartscript_check::Names
+impl core::marker::Unpin for chartscript_check::Names
+impl core::marker::UnsafeUnpin for chartscript_check::Names
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::Names
+impl core::panic::unwind_safe::UnwindSafe for chartscript_check::Names
+pub fn chartscript_check::resolve_names(&chartscript_syntax::tree::SyntaxTree) -> chartscript_check::Names

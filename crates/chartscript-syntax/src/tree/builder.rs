@@ -40,7 +40,7 @@ use crate::errors::{SyntaxError, SyntaxErrorKind};
 use crate::lexer::Lexed;
 use crate::span::{Span, span_or_end, to_u32, to_usize};
 use crate::token::{SyntaxKind, Token};
-use crate::tree::{Node, SyntaxTree};
+use crate::tree::{Node, NodeId, SyntaxTree};
 
 /// One step of the parser's walk over its tokens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,13 +95,14 @@ pub(crate) fn build(
             break;
         }
     }
-    let (nodes, errors, more_errors) = builder.end();
+    let (nodes, kept) = builder.end();
     SyntaxTree {
         source: source.into(),
         tokens: lexed.tokens,
         nodes,
-        errors,
-        more_errors,
+        errors: kept.errors,
+        more_errors: kept.more,
+        broken_statements: kept.broken_statements,
         version: lexed.version,
     }
 }
@@ -327,10 +328,9 @@ impl<'a> Builder<'a> {
         });
     }
 
-    /// Closes every node still open and returns the nodes, the errors kept and how many past
-    /// [`MAX_ERRORS`] were left out. Tokens the parser didn't take go in one `Error` node, and the
-    /// trivia after the last of them goes to the root.
-    fn end(mut self) -> (Vec<Node>, Vec<SyntaxError>, usize) {
+    /// Closes every node still open and returns the nodes and the errors kept. Tokens the parser
+    /// didn't take go in one `Error` node, and the trivia after the last of them goes to the root.
+    fn end(mut self) -> (Vec<Node>, Kept) {
         let unclosed = self.open.len().saturating_sub(1);
         if unclosed > 0 {
             self.report_bug();
@@ -352,8 +352,8 @@ impl<'a> Builder<'a> {
             self.place(error, true);
         }
         self.close_innermost();
-        let (errors, more_errors) = keep_errors(self.found, self.nodes.len());
-        (self.nodes, errors, more_errors)
+        let kept = keep_errors(self.found, self.nodes.len());
+        (self.nodes, kept)
     }
 
     fn push_node(&mut self, kind: SyntaxKind, statement: bool) {
@@ -490,16 +490,25 @@ impl<'a> Builder<'a> {
     }
 }
 
-/// Applies GRAMMAR.md §7's limits to the errors `found` in a tree of `nodes` nodes, and returns
-/// the errors kept and how many were left out past [`MAX_ERRORS`].
+/// The errors [`keep_errors`] keeps, and what it learns about the rest.
+struct Kept {
+    /// The errors kept, in source order.
+    errors: Vec<SyntaxError>,
+    /// How many were left out past [`MAX_ERRORS`].
+    more: usize,
+    /// Every statement that holds an error, kept or not, in pre-order.
+    broken_statements: Vec<NodeId>,
+}
+
+/// Applies GRAMMAR.md §7's limits to the errors `found` in a tree of `nodes` nodes.
 ///
 /// The errors go in source order, the lexer's first at a tie. Of those, the first in each statement
 /// is kept, and of those the first [`MAX_ERRORS`]. An internal error is kept past them, so a bug is
 /// never hidden.
-fn keep_errors(mut found: Vec<Found>, nodes: usize) -> (Vec<SyntaxError>, usize) {
+fn keep_errors(mut found: Vec<Found>, nodes: usize) -> Kept {
     found.sort_by_key(|error| (error.error.span.start, !error.from_lexer));
     let mut has_error = vec![false; nodes];
-    let mut kept = Vec::new();
+    let mut errors = Vec::new();
     let mut counted: usize = 0;
     let mut more: usize = 0;
     for Found {
@@ -507,7 +516,7 @@ fn keep_errors(mut found: Vec<Found>, nodes: usize) -> (Vec<SyntaxError>, usize)
     } in found
     {
         if error.kind == SyntaxErrorKind::Internal {
-            kept.push(error);
+            errors.push(error);
             continue;
         }
         if let Some(seen) = statement.and_then(|index| has_error.get_mut(index)) {
@@ -517,13 +526,23 @@ fn keep_errors(mut found: Vec<Found>, nodes: usize) -> (Vec<SyntaxError>, usize)
             *seen = true;
         }
         if counted < MAX_ERRORS {
-            kept.push(error);
+            errors.push(error);
             counted = counted.saturating_add(1);
         } else {
             more = more.saturating_add(1);
         }
     }
-    (kept, more)
+    let broken_statements = has_error
+        .iter()
+        .enumerate()
+        .filter(|(_, broken)| **broken)
+        .map(|(index, _)| NodeId::new(to_u32(index)))
+        .collect();
+    Kept {
+        errors,
+        more,
+        broken_statements,
+    }
 }
 
 #[cfg(test)]
@@ -867,7 +886,7 @@ mod tests {
         // A cheap check before the walks over every level, so a bug that makes walking slow fails
         // here first.
         let deepest = tree
-            .node(NodeId::for_tests(u32::try_from(depth).unwrap()))
+            .node(NodeId::new(u32::try_from(depth).unwrap()))
             .unwrap();
         assert_eq!(deepest.elements().count(), 1, "the innermost holds `a`");
         check_tree_of_any_depth(&tree);
@@ -993,6 +1012,54 @@ mod tests {
             [0, 0],
             "the version line's and the parser's, not the `@`"
         );
+    }
+
+    /// The kind and text of each statement `built` says holds an error.
+    fn broken(built: &SyntaxTree) -> Vec<(K, &str)> {
+        built
+            .broken_statements()
+            .iter()
+            .map(|id| {
+                let node = built.node(*id).unwrap();
+                (node.kind(), node.text().trim())
+            })
+            .collect()
+    }
+
+    // ADR 0015, "Errors and recovery": the statements that hold an error are the innermost ones,
+    // so the `if` around a broken `let` and the statements beside it aren't broken.
+    #[test]
+    fn broken_statements_are_the_innermost() {
+        let built =
+            crate::parse("chartscript 1\nindicator \"x\"\nif c {\n    let b = 1 2\n}\nlet d = 3")
+                .unwrap();
+        assert_eq!(
+            broken(&built),
+            [(K::LetDecl, "let b = 1 2")],
+            "the inner `let`"
+        );
+    }
+
+    // ADR 0015, "Errors and recovery": an `Error` node where a statement goes is the statement
+    // that holds its error, and a missing version line breaks no statement.
+    #[test]
+    fn an_error_statement_is_broken_and_a_missing_version_line_breaks_none() {
+        let built = crate::parse("indicator \"x\"\n@\nlet a = 1").unwrap();
+        assert_eq!(broken(&built), [(K::Error, "@")], "only the `@`");
+    }
+
+    // GRAMMAR.md §7, "How many errors": a statement whose error is past the first 100 is broken
+    // too, though the error isn't kept.
+    #[test]
+    fn statements_past_100_errors_are_broken_too() {
+        let source = alloc::format!(
+            "chartscript 1\nindicator \"x\"\n{}",
+            "let = 1\n".repeat(150)
+        );
+        let built = crate::parse(&source).unwrap();
+        assert_eq!(built.errors().len(), MAX_ERRORS, "100 kept");
+        assert_eq!(built.broken_statements().len(), 150, "150 broken");
+        assert!(built.broken_statements().is_sorted(), "in pre-order");
     }
 
     // GRAMMAR.md §7: an error with no token after it, as in an empty script, is the root's.
