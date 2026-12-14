@@ -180,8 +180,8 @@ a gap.
   hash it after every bar on native and on WASM and compare.
 - A built-in's algorithm, including the order in which it adds things up, is part of its definition:
   `sma` by a running sum and `sma` by adding up the window give different bits. The indicator code
-  shared with the `ind.*` plugins (#3) fixes each algorithm, and changing one changes the language,
-  under its version (#6).
+  shared with the `ind.*` plugins (ADR 0012) fixes each algorithm, and changing one changes the
+  language, under its version (ADR 0016).
 - Porting `exp`, `log` and `pow` is a task of its own (#91), as is each maths function added later.
 - Clippy's message for each banned maths function, `std` or `libm`, names ADR 0013 and the
   correctly rounded port to use instead.

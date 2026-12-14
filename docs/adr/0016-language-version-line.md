@@ -73,11 +73,11 @@ same outputs, on every app that supports N. Changes collect in the next version 
 release ships it, so versions come with releases.
 
 The outputs include the built-ins' values, and those come from the engine's shared indicator
-maths (#3), not from ChartScript's own code. So the values that maths gives are part of each
-language version. An engine change that alters any of them, even in the last bit, is a language
-change: the compiler keeps the old result for the versions before it with a `Change` entry, or
-the new result waits for a new version. How the numbers stay the same bit for bit across machines
-is #4.
+maths ([ADR 0012](0012-indicator-maths-in-the-engine.md)), not from ChartScript's own code. So the
+values that maths gives are part of each language version. An engine change that alters any of
+them, even in the last bit, is a language change: the compiler keeps the old result for the
+versions before it with a `Change` entry, or the new result waits for a new version.
+[ADR 0013](0013-bit-identical-numbers.md) keeps the numbers the same bit for bit across machines.
 
 The one exception is a bug, where the compiler doesn't do what the docs of that version say. Fixing
 it changes every version that has it.

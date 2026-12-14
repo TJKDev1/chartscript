@@ -228,7 +228,8 @@ from the first bar again. Source order is the simplest stable order.
 **History reads.** On bar `t`, `x[n]` with `n` of 1 or more reads the ring at `(t - n) mod D`, a
 position from 0 to `D - 1`. Rings start filled with the empty value, so a read from before the first
 bar gives it. A computed `n` is rounded down, and an `n` that is `na`, below 0 or above `D` gives
-the empty value.
+the empty value. A constant `n` that is negative or not a whole number, such as `x[-1]` or
+`x[1.5]`, is a compile error, as a constant list place is (ADR 0017).
 
 A `state` gives its initial value before the first bar instead (ADR 0003):
 
@@ -344,9 +345,10 @@ any moment.
 
 On the open bar the VM also keeps ADR 0018's undo log: each drawing added, to be removed, and each
 drawing that stood at the last close and was replaced or pushed out, to be put back. A drawing added
-and then pushed out in the same bar leaves the log again, so it holds at most 1,000 entries per
-kind. Each run starts by undoing the log, and so starts from the drawings the last closed bar left.
-The final pass logs nothing. After a run the node sends the host the drawings that changed.
+and then replaced or pushed out in the same bar leaves the log again, so it holds at most 1,000
+entries per kind. Each run starts by undoing the log, and so starts from the drawings the last
+closed bar left. The final pass logs nothing. After a run the node sends the host the drawings that
+changed.
 
 ### Fuel
 

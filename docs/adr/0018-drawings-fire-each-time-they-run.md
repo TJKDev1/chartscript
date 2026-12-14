@@ -53,17 +53,22 @@ Option 3. Drawings made on the open bar roll back the way `state` does.
   is what a reload over history draws too.
 - **Which blocks run on ticks.** `on tick` and `on every tick` blocks run on ticks, and in the final
   pass too, whenever their condition allows (LANGUAGE.md §8). `on tick` can run on several ticks of
-  one bar, because its condition only asks that it wasn't true on the last closed bar. A plain
+  one bar, because [ADR 0014](0014-the-vm.md) amends ADR 0002: the block runs on every tick where
+  the condition holds and didn't on the last closed bar, where ADR 0002 ran it on the first only.
+  Its drawings are then as provisional as those of `on every tick`: each tick takes them back and
+  draws them again, so they follow the latest tick, and the final pass decides what stays. A plain
   `when`, `on close` and `on every bar` run only in the final pass. Nothing the final pass draws is
   taken back: it starts after the last undo, so every drawing it replaces or pushes out stood when
   the bar before closed, and stays gone.
 
 **The undo log.** The script keeps one log for the open bar. A drawing added on the open bar is
 logged so it can be removed, and a drawing that stood when the last bar closed is logged when it's
-replaced or dropped by the cap, so it can be put back. A run that changes more than 500 drawings of
-a kind needs no more log than one that changes 500: at most 500 of each kind stood before it, and
-at most 500 of the new ones still stand. Undoing costs 1 unit of fuel for each entry, charged to
-the run that starts with it. The final pass logs nothing, so the next bar starts with an empty log.
+replaced or dropped by the cap, so it can be put back. A drawing added and then replaced or pushed
+out in the same bar leaves the log again, because there's nothing to undo. So the log holds at
+most 1,000 entries per kind, however many drawings a run makes: at most 500 of each kind stood
+before it, and at most 500 of the new ones still stand. Undoing costs 1 unit of fuel for each
+entry, charged to the run that starts with it. The final pass logs nothing, so the next bar starts
+with an empty log.
 
 The node sends the host the drawings as they stand after a run, not every call, so a key redrawn
 many times in one run costs one update. Over history, when the script first loads or reruns after
@@ -75,8 +80,7 @@ a revision, the node sends the set that stands after the last bar once.
   ZigZag's last leg follows price on the open bar.
 - A loop that draws without a key adds drawings on every bar it runs, as in Pine. Over a long
   history, the cap of 500 per kind keeps the newest.
-- The VM keeps one undo log for the drawings made on the open bar, bounded by the cap of 500 per
-  kind. A run of the VM (ADR 0014) starts by undoing it, as it starts by copying back the carried
-  state.
+- The VM keeps one undo log for the drawings made on the open bar, at most 1,000 entries per kind.
+  A run of the VM (ADR 0014) starts by undoing it, as it starts by copying back the carried state.
 - The rule "each effect fires at most once per bar" now covers alerts and orders only.
   LANGUAGE.md §3 and §8 and BUILTINS.md §14 say so.

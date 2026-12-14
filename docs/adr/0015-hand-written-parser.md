@@ -59,9 +59,9 @@ For the tree:
 ## Decision
 
 Option 4 with tree B: a hand-written lexer and recursive-descent parser with no dependencies,
-building a lossless syntax tree. It goes in whichever crate the layout decision (#2) gives the
-syntax. It reads the version line first and then uses that version's keywords and rules
-([ADR 0016](0016-language-version-line.md)).
+building a lossless syntax tree. It goes in `chartscript-syntax`
+([ADR 0011](0011-crates-and-the-plugin.md)). It reads the version line first and then uses that
+version's keywords and rules ([ADR 0016](0016-language-version-line.md)).
 
 GRAMMAR.md §7 states what a script sees: the limits on size and nesting, how the parser recovers
 after an error, and the messages. This ADR gives the reasons, and how the parser keeps those rules.

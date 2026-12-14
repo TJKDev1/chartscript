@@ -312,8 +312,9 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
 - In a script that starts `in pane`, every `label` passes `at:`.
 
 **History and data (§3, §5, §10)**
-- In `x[n]`, an `n` that's a constant, such as `-1`, must be 0 or more. A computed `n` is rounded
-  down when the script runs, and one that is `na` or below 0 gives the type's empty value.
+- In `x[n]`, an `n` that's a constant must be a whole number, 0 or more: `x[-1]` and `x[1.5]` are
+  errors. A computed `n` is rounded down when the script runs, and one that is `na` or below 0
+  gives the type's empty value.
 - `x[n]` isn't allowed on a list, on a name declared inside an `if`, `when` or `for` block, or on a
   type with no history: `dash`, `kind`, `shape`, `place`, `timeframe`, `fraction`, `risk`, `symbol`
   ([ADR 0005](adr/0005-values-of-every-type.md)).

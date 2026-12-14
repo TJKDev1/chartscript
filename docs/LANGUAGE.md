@@ -104,7 +104,7 @@ orders.
 **No look-ahead.** These rules keep a backtest to what live trading would have known:
 
 - `x[n]` needs `n ≥ 0`. A negative index is a compile error, or the type's empty value when `n` is
-  computed.
+  computed. A constant index must also be a whole number: `x[1.5]` is an error too.
 - `bars(4h)` on a 1-hour chart gives, for each chart bar, the newest 4-hour bar that closed at or before
   that chart bar closed. Another symbol's bars line up by the same rule.
 - `intrabars(1m)` on a 1-hour chart gives the one-minute bars inside the chart bar. On the open bar it
@@ -351,11 +351,12 @@ for i in 0..length {
 ```
 
 `for` loops over a range, whose bounds are fixed before the loop starts, or over a list. Each run of
-a bar gets 1,000,000 units of fuel: one for each operator, call, assignment and history read that
-runs and each pass of a loop, and more for a built-in that looks back over a window (BUILTINS.md
-§2). A script that runs out of fuel in a bar's final pass stops, and the error names the line it
-was on. A tick that runs out is skipped, and the open bar keeps what the last tick gave
-([ADR 0014](adr/0014-the-vm.md)).
+a bar gets 1,000,000 units of fuel: one for each operator, call, assignment, history read and loop
+that runs and each pass of a loop, and more for a built-in that looks back over a window
+(BUILTINS.md §2), for list operations that copy records or move items (BUILTINS.md §12), and for
+each 16 bytes of text that a join or `{…}` makes. A script that runs out of fuel in a bar's final
+pass stops, and the error names the line it was on. A tick that runs out is skipped, and the open
+bar keeps what the last tick gave ([ADR 0014](adr/0014-the-vm.md)).
 
 ### Events: `when`
 
