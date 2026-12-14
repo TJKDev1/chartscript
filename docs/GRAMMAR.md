@@ -35,12 +35,14 @@ A byte order mark (U+FEFF) at the very start is skipped.
 - Spaces and tabs separate tokens and are otherwise ignored.
 - `//` starts a comment that runs to the end of the line.
 - A line end is LF or CRLF. A run of line ends, including blank and comment-only lines between
-  them, is one `NL` token. A CR on its own is an error (§7).
+  them, is one `NL` token. A CR on its own is an error (§7), in text and comments too, because
+  some editors show it as a line end. It ends a comment.
 
 The lexer drops an `NL`:
 
 1. at the start of the file;
-2. inside `( )` and `[ ]`, at any depth;
+2. inside `( )` and `[ ]`, at any depth, unless a `{` opened inside them is nearer, which no valid
+   script has;
 3. after a token that can't end a statement: `,` `(` `[` `{` `=` `+=` `-=` `*=` `/=` `:` `+` `-` `*` `/`
    `mod` `??` `==` `!=` `<` `<=` `>` `>=` `is` `and` `or` `not` `then` `else` `..` `..=`;
 4. before a token that can't start a statement: `}` `then` `else` `and` `or`.
@@ -96,8 +98,9 @@ decides by what it read:
 | `m` `h` `d` `w` `mo`, after a number with no `.` or exponent | `TIMEFRAME` |
 | anything else | An error. `1.5h` gets "timeframes are whole numbers; write `90m`", and `5mod` gets "put a space before `mod`" |
 
-`10_000` is ten thousand. A `_` must sit between two digits: `1__0` and `1_` are errors, and `_1` is a
-name. A `%` that doesn't follow a number is an error that suggests `mod`.
+`10_000` is ten thousand. A `_` must sit between two digits: `1__0` and `1_` are errors. `_1` isn't a
+number either, and it's an error as a name, because a name starts with a letter. A `%` that doesn't
+follow a number is an error that suggests `mod`.
 
 A `NUMBER` is the 64-bit floating-point number nearest its decimal value, and a `PERCENT` the one
 nearest a hundredth of it, rounded once. A literal whose value rounds past the largest number is an
@@ -137,8 +140,10 @@ interpolation = "{" expr ( ":" digits )? "}"
 
 - Text can't span lines. A line end inside quotes is an error, and so is a lone `}`, which suggests
   `}}`.
+- `\u{…}` holds the hex code of a Unicode character: at most `10FFFF`, and not `D800` to `DFFF`.
 - For an interpolation, the lexer takes everything up to the next `}`, which can't contain `"`, `{` or
-  a line end. If that ends in `:` and digits outside any parentheses, they set the decimals. The parser
+  a line end; a `{` whose `}` doesn't come first is an error that suggests `{{`. If what the lexer
+  took ends in `:` and digits outside any parentheses, they set the decimals. The parser
   then reads the rest as an `expr`. So `{close:2}` is `close` with two decimals, and
   `{f(a: 1):2}` is `f(a: 1)` with two. At most 20 decimals: `{close:21}` is an error, "a number
   prints with at most 20 decimals" ([ADR 0013](adr/0013-bit-identical-numbers.md)).
@@ -443,6 +448,9 @@ statement instead of swallowing the rest of the file:
   unaffected.
 - A `{…}` in text isn't a bracket here. Its closing `}` doesn't close anything else, and a `(` or
   `[` opened inside it is closed at the end of the `{…}`.
+- A `)` or `]` closes the nearest open bracket of its kind inside the same `{…}`, closing any `(` or
+  `[` opened inside that one first. A closing bracket with nothing of its kind to close is an error.
+- Every bracket still open at the end of the script, `{` included, is closed there.
 - To close a bracket, the lexer adds the matching closing bracket, holding no text, right after the
   last token before the place where it closes. The parser reads it like one the script wrote, and
   the error points at the opening bracket.
@@ -470,6 +478,7 @@ The messages for the common syntax errors, which tests check in full:
 | Script | Message |
 |---|---|
 | `plot(r, "RSI"`, then a line starting with `let` | this `(` is never closed; add `)` after `"RSI"` |
+| `if a {` and no `}` | this `{` is never closed; add `}` where its block ends |
 | `x = 2)` | this `)` has no `(` to close; remove it |
 | `let t = if a b else c` | an `if` expression needs `then`; add `then` after `a` |
 | `let t = if a then b` | an `if` expression needs `else`, so it has a value on every bar; add `else` and a value, such as `else na` |
@@ -478,7 +487,26 @@ The messages for the common syntax errors, which tests check in full:
 | `a < b < c` | comparisons don't chain; write `a < b and b < c` |
 | `x % 2` | `%` only makes fractions such as `25%`; write `x mod 2` for the remainder |
 | `1.5h` | timeframes are whole numbers; write `90m` |
+| `1.5mo`, which no smaller unit makes whole | timeframes are whole numbers, such as `90m` or `4h` |
 | `5mod 2` | put a space before `mod` |
+| `5x` | `x` isn't a unit; a number can end in `%`, `R`, `m`, `h`, `d`, `w` or `mo` |
+| `1_` | a `_` in a number goes between two digits, as in `10_000` |
+| `1e309` | this number is too large; the largest is about 1.8e308 |
+| `_x` | a name starts with a letter, not `_` |
+| `#fff` | a colour is `#` and 6 or 8 hex digits, such as `#7c5cff` |
+| `version 1` | a library's version is two or three whole numbers, such as `1.0` or `1.0.2` |
+| `use "levels" 1` | a version range is written `1.x`, `1.2`, `1.2.x` or `1.2.3` |
+| `"RSI` and the line end | this text is never closed; add `"` before the line ends |
+| `"{close"` | this `{` is never closed; close it with `}`, or write `{{` for a brace |
+| `"a } b"` | this `}` closes nothing; write `}}` for a brace in text |
+| `"\q"` | `\q` isn't an escape; write `\\` for a backslash |
+| `"\u{D800}"` | a `\u` escape holds a character's code in hex, as in `\u{1F600}` |
+| `"{close:21}"` | a number prints with at most 20 decimals |
+| `a && b` | write `and` instead of `&&` |
+| `a \|\| b` | write `or` instead of `\|\|` |
+| `!a` | write `not` instead of `!` |
+| `'RSI'` | text goes in double quotes, as in `"RSI"` |
+| `@`, or `é` outside text | `@` can only appear in text and comments |
 | `x = a +` at the end of the script | expected a value after `+`, found the end of the script |
 | A CR on its own | a line ends with LF or CRLF, not CR alone; save the script with other line ends |
 | 300 nested `(` | this nests more than 256 levels deep; move part of it into a `let` |

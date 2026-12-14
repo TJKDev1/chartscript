@@ -52,7 +52,9 @@ and the script's text is kept as it is:
 | `Chartscript 1` | write `chartscript` in lower case: `chartscript 1` |
 | Anything else, such as `indicator "x"` | a script starts with the ChartScript version it's written for; add `chartscript 1` as its first line |
 
-The version is what follows `chartscript` up to the next space, tab, comment or line end. Each
+The version is what follows `chartscript` up to the next space, tab, comment or line end. A line
+with several of these problems gets one error: for the version if it isn't a whole number, then for
+the case of `chartscript`, then for code after the version, then for a version that's too new. Each
 error points at the part of the line that's wrong, or at the first token when the line is missing,
 and has a fix that edits only the version line:
 
