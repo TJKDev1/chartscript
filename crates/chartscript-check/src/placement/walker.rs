@@ -5,24 +5,24 @@ use alloc::vec::Vec;
 
 use chartscript_syntax::ast::{
     AstNode, BinaryExpr, BinaryOp, CallSuffix, ElseBranch, ElseExprBranch, Expr, FnDecl, ForStmt,
-    IfExpr, IfStmt, IndexSuffix, InputDecl, InputDefault, NameExpr, PostfixExpr, Suffix, UnaryOp,
-    WhenStmt,
+    IfExpr, IfStmt, IndexSuffix, NameExpr, PostfixExpr, Suffix, WhenStmt,
 };
 use chartscript_syntax::{Children, NodeId, Span, SyntaxKind, SyntaxNode, SyntaxToken, SyntaxTree};
 
 use super::{Placement, StatefulCall, StatefulKind};
-use crate::builtins::{Builtin, BuiltinKind, Gap, ParamType, ReservedUse, Role};
+use crate::builtins::{Builtin, Gap, ParamType, ReservedUse, Role};
+use crate::constants::fold::{Constness, Folder, Rule};
 use crate::errors::{
     CheckError, CheckErrorKind, Enclosing, KeptErrors, Keyword, PlacementError, Skipped,
 };
 use crate::history::{History, HistoryOf};
 use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
-use crate::written::plain_name;
 
 pub(super) struct Walker<'a> {
     tree: &'a SyntaxTree,
     names: &'a Names,
     history: &'a History,
+    folder: Folder<'a>,
     /// The places open now that limit what may go in them, outermost first. A function is only
     /// declared at the top level (GRAMMAR.md §3), so in one these are its body and the places in it.
     frames: Vec<Frame>,
@@ -73,35 +73,15 @@ enum Place {
 }
 
 /// A `for` loop's bounds.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 enum Bounds {
-    /// A range, whose ends are both constants or not.
-    Range(Constness),
+    /// A range whose ends are both constants, given that every call passes a constant for each
+    /// parameter they read (ADR 0006). The constants pass checks the calls.
+    ConstantRange,
+    /// A range with an end that isn't a constant.
+    Range,
     /// A loop over a list.
     List,
-}
-
-/// Whether an expression is a constant: a literal, an input whose default isn't a series, or
-/// arithmetic on them (LANGUAGE.md §9).
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Constness {
-    /// A constant, given the parameters it reads are (ADR 0006). Each is listed once, so a bound
-    /// that reads one parameter many times costs no more to pass on.
-    Constant(BTreeSet<DeclarationId>),
-    NotConstant,
-}
-
-impl Constness {
-    /// Whether two values are both constants, given the parameters either reads are.
-    fn and(self, other: Self) -> Self {
-        match (self, other) {
-            (Self::Constant(mut params), Self::Constant(more)) => {
-                params.extend(more);
-                Self::Constant(params)
-            }
-            (Self::NotConstant, _) | (_, Self::NotConstant) => Self::NotConstant,
-        }
-    }
 }
 
 /// What the walk found in a function's body.
@@ -109,12 +89,7 @@ impl Constness {
 struct Function {
     /// The function's declaration, `None` if the names pass didn't declare it.
     id: Option<DeclarationId>,
-    /// Its parameters in order, `None` for one the names pass didn't declare.
-    params: Vec<Option<DeclarationId>>,
     stateful: bool,
-    /// The parameters every call passes a constant, because they bound a `for` that holds a
-    /// stateful call, directly or through the functions the body calls (ADR 0006).
-    needs_constant: BTreeSet<DeclarationId>,
 }
 
 impl<'a> Walker<'a> {
@@ -123,6 +98,7 @@ impl<'a> Walker<'a> {
             tree,
             names,
             history,
+            folder: Folder::new(tree, names),
             frames: Vec::new(),
             pending: BTreeMap::new(),
             functions: BTreeMap::new(),
@@ -212,13 +188,8 @@ impl<'a> Walker<'a> {
 
     /// Opens the body of `function`.
     fn open_function(&mut self, function: FnDecl<'a>) {
-        let params = function
-            .params()
-            .map(|param| self.names.declared_by(param.syntax().id()))
-            .collect();
         self.current = Some(Function {
             id: self.names.declared_by(function.syntax().id()),
-            params,
             ..Function::default()
         });
         self.frames.push(Frame {
@@ -295,12 +266,17 @@ impl<'a> Walker<'a> {
     fn open_loop(&mut self, statement: ForStmt<'a>) {
         let bounds = if statement.range_operator().is_some() {
             let ends = [statement.range_start(), statement.range_end()];
-            let constness = ends
-                .into_iter()
-                .flatten()
-                .map(|end| self.constness(end))
-                .fold(Constness::Constant(BTreeSet::new()), Constness::and);
-            Bounds::Range(constness)
+            let constant = ends.into_iter().flatten().all(|end| {
+                matches!(
+                    self.folder.fold(end, Rule::LoopBound),
+                    Constness::Constant(_)
+                )
+            });
+            if constant {
+                Bounds::ConstantRange
+            } else {
+                Bounds::Range
+            }
         } else {
             Bounds::List
         };
@@ -395,8 +371,7 @@ impl<'a> Walker<'a> {
     }
 
     /// Checks a call at `span` of the declaration `id`, if it's a function: that it isn't the
-    /// function the call is in, that it passes a constant where one is needed, and, if the
-    /// function is stateful, where the call is.
+    /// function the call is in and, if the function is stateful, where the call is.
     fn check_function_call(
         &mut self,
         postfix: PostfixExpr<'a>,
@@ -412,58 +387,13 @@ impl<'a> Walker<'a> {
             self.push_error(span, PlacementError::FunctionCallsItself);
             return;
         }
-        let Some(function) = self.functions.get(&id) else {
-            return;
-        };
-        let stateful = function.stateful;
-        // Every parameter is passed in order (LANGUAGE.md §7). A named one has an error already.
-        let needed: Vec<(Expr<'a>, DeclarationId)> = call
-            .args()
-            .map_while(|arg| arg.name().is_none().then(|| arg.value()))
-            .zip(&function.params)
-            .filter_map(|(value, declared)| {
-                let param = (*declared)?;
-                function
-                    .needs_constant
-                    .contains(&param)
-                    .then_some((value?, param))
-            })
-            .collect();
-        for (value, param) in needed {
-            self.check_constant_argument(value, id, param);
-        }
+        let stateful = self
+            .functions
+            .get(&id)
+            .is_some_and(|function| function.stateful);
         if stateful {
             let kind = StatefulKind::Function(id);
             self.check_stateful_call(span, call.syntax().id(), kind, postfix);
-        }
-    }
-
-    /// Checks that `value`, passed to the parameter `param` of the function `function`, is a
-    /// constant (ADR 0006). One that reads the parameters of the function the call is in makes
-    /// them need constants too.
-    fn check_constant_argument(
-        &mut self,
-        value: Expr<'a>,
-        function: DeclarationId,
-        param: DeclarationId,
-    ) {
-        match self.constness(value) {
-            Constness::Constant(params) => {
-                if let Some(current) = &mut self.current {
-                    current.needs_constant.extend(params);
-                }
-            }
-            Constness::NotConstant => {
-                let name = |id| self.names.declaration(id).map(|found| found.name);
-                let (Some(function_name), Some(parameter)) = (name(function), name(param)) else {
-                    return;
-                };
-                let error = PlacementError::LoopBoundNotConstant {
-                    function: function_name,
-                    parameter,
-                };
-                self.push_error(value.syntax().span(), error);
-            }
         }
     }
 
@@ -543,9 +473,8 @@ impl<'a> Walker<'a> {
     ) {
         self.stateful_calls.push(StatefulCall { node, kind });
         let mut skipped = None;
-        let mut needed = BTreeSet::new();
-        for frame in &mut self.frames {
-            let place = match &mut frame.place {
+        for frame in &self.frames {
+            let place = match &frame.place {
                 Place::Function => continue,
                 Place::Block(keyword) => Skipped::Block(*keyword),
                 Place::ElseIfCondition => Skipped::ElseIfCondition,
@@ -556,14 +485,11 @@ impl<'a> Walker<'a> {
                     node: statement,
                     bounds,
                 } => match bounds {
-                    Bounds::Range(Constness::Constant(params)) => {
+                    Bounds::ConstantRange => {
                         self.unrolled_loops.insert(*statement);
-                        // The loop's first stateful call passes its parameters on, so each
-                        // later one in a long loop costs nothing more.
-                        needed.append(params);
                         continue;
                     }
-                    Bounds::Range(Constness::NotConstant) => Skipped::LoopWithoutConstantBounds,
+                    Bounds::Range => Skipped::LoopWithoutConstantBounds,
                     Bounds::List => Skipped::LoopOverList,
                 },
             };
@@ -571,7 +497,6 @@ impl<'a> Walker<'a> {
         }
         if let Some(function) = &mut self.current {
             function.stateful = true;
-            function.needs_constant.append(&mut needed);
         }
         if let Some(place) = skipped
             && span.start >= self.quiet_until
@@ -634,91 +559,6 @@ impl<'a> Walker<'a> {
         self.push_error(name.syntax().span(), error);
     }
 
-    /// Whether `expr` is a constant, and the parameters it reads if it is (BUILTINS.md §2,
-    /// ADR 0006). A loop over a stack, so brackets nested to the limit need no deep native stack.
-    fn constness(&self, expr: Expr<'a>) -> Constness {
-        let mut params = BTreeSet::new();
-        let mut stack = Vec::from([expr]);
-        while let Some(found) = stack.pop() {
-            let constant = match found {
-                Expr::Literal(_) => true,
-                Expr::Paren(paren) => {
-                    stack.extend(paren.expr());
-                    true
-                }
-                Expr::Unary(unary) if unary.op() == Some(UnaryOp::Negate) => {
-                    stack.extend(unary.operand());
-                    true
-                }
-                Expr::Binary(binary) => {
-                    stack.extend(binary.first());
-                    stack.extend(binary.steps().filter_map(|step| step.operand));
-                    binary
-                        .steps()
-                        .all(|step| step.op().is_some_and(is_arithmetic))
-                }
-                Expr::Name(name) => self.is_constant_name(name, &mut params),
-                Expr::Unary(_)
-                | Expr::IsNa(_)
-                | Expr::If(_)
-                | Expr::Postfix(_)
-                | Expr::Text(_)
-                | _ => false,
-            };
-            if !constant {
-                return Constness::NotConstant;
-            }
-        }
-        Constness::Constant(params)
-    }
-
-    /// Whether `name` is a constant: an input whose default isn't a series, or a parameter, which
-    /// is added to `params`. A name with an error of its own counts as one, so it gets no second
-    /// error.
-    fn is_constant_name(&self, name: NameExpr<'a>, params: &mut BTreeSet<DeclarationId>) -> bool {
-        let id = match self.names.resolution(name.syntax().id()) {
-            Some(Resolution::Declared(id)) => id,
-            Some(Resolution::Builtin(_)) => return false,
-            Some(Resolution::Unresolved) | None => return true,
-        };
-        let Some(declaration) = self.names.declaration(id) else {
-            return true;
-        };
-        if declaration.skipped {
-            return true;
-        }
-        match declaration.kind {
-            DeclarationKind::Input => !self.is_series_input(declaration.node),
-            DeclarationKind::Parameter => {
-                params.insert(id);
-                true
-            }
-            DeclarationKind::Let
-            | DeclarationKind::State
-            | DeclarationKind::Function
-            | DeclarationKind::LoopVariable
-            | DeclarationKind::Library => false,
-        }
-    }
-
-    /// Whether the input `node` has a series for its default, such as `close`, so it's a column
-    /// the user picks and not a constant (BUILTINS.md §11).
-    fn is_series_input(&self, node: NodeId) -> bool {
-        let default = self
-            .tree
-            .node(node)
-            .and_then(InputDecl::cast)
-            .and_then(InputDecl::default)
-            .and_then(InputDefault::value);
-        let Some(name) = default.and_then(plain_name) else {
-            return false;
-        };
-        matches!(
-            self.names.resolution(name.syntax().id()),
-            Some(Resolution::Builtin(builtin)) if builtin.kind == BuiltinKind::Value
-        )
-    }
-
     /// The outermost block or function open, for a statement that only goes at the top level.
     fn enclosing(&self) -> Option<Enclosing> {
         self.frames.iter().find_map(|frame| match frame.place {
@@ -775,25 +615,4 @@ fn keyword_span(node: SyntaxNode<'_>, keyword: SyntaxKind) -> Span {
     node.tokens()
         .find(|token| token.kind() == keyword)
         .map_or_else(|| node.span(), SyntaxToken::span)
-}
-
-/// Whether `op` is arithmetic, which keeps a constant a constant (BUILTINS.md §2).
-const fn is_arithmetic(op: BinaryOp) -> bool {
-    match op {
-        BinaryOp::Add
-        | BinaryOp::Subtract
-        | BinaryOp::Multiply
-        | BinaryOp::Divide
-        | BinaryOp::Mod => true,
-        BinaryOp::Or
-        | BinaryOp::And
-        | BinaryOp::Coalesce
-        | BinaryOp::Equal
-        | BinaryOp::NotEqual
-        | BinaryOp::Less
-        | BinaryOp::LessOrEqual
-        | BinaryOp::Greater
-        | BinaryOp::GreaterOrEqual
-        | _ => false,
-    }
 }

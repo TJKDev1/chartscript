@@ -414,6 +414,8 @@ pub enum Operator {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum InputPart {
+    /// The default, after `=`.
+    Default,
     /// `from 1`
     From,
     /// `to 100`
@@ -942,6 +944,7 @@ fn write_no_field(
 /// How a message names a part of an input.
 const fn input_part_text(part: InputPart) -> &'static str {
     match part {
+        InputPart::Default => "the default",
         InputPart::From => "the lower bound",
         InputPart::To => "the upper bound",
         InputPart::Step => "the step",

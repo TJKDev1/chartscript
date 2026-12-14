@@ -23,4 +23,7 @@ exclude_re = [
   # finds nothing, because the earlier passes give nothing in them a name or a type, so skipping
   # one or both only saves the work.
   'history/walker\.rs:.*replace \|\| with && in Walker<.a>::enter',
+  # The constants pass skips them for the same reason: no name in them resolves and no argument
+  # in them has a parameter, so walking into one finds nothing to check.
+  'constants/walker\.rs:.*replace \|\| with && in Walker<.a>::enter',
 ]

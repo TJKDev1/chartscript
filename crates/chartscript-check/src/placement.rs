@@ -18,15 +18,14 @@
 //!   such as `(a + b)[1]`, counts as a stateful call, and so does a call of a stateful function:
 //!   one that declares `state`, calls something stateful, or reads the history of a parameter, of
 //!   its own `let` or `state`, or of a computed value (ADR 0003, ADR 0006);
-//! - that every call passes a constant to a parameter that bounds a `for` holding a stateful call,
-//!   directly or through the functions it calls (ADR 0006);
 //! - that `all` goes only in `exit(all)`, and `live` nowhere (BUILTINS.md §3).
 //!
 //! It's a pass of its own because it needs what the earlier passes found: [`resolve_names`] says
 //! which built-in or function each call is, and [`check_history`] which reads are of a computed
 //! value. Functions are declared above their calls, so by the time the walk meets a call, it has
-//! walked the function's body and knows whether it's stateful and which parameters need constants.
-//! One walk in source order is enough.
+//! walked the function's body and knows whether it's stateful. One walk in source order is enough.
+//! A `for` whose bounds read a function's parameters counts as having constant bounds here, and
+//! [`check_constants`] checks that every call passes a constant for them (ADR 0006).
 //!
 //! The result is [`Placement`]: the errors, and for the compiler each stateful call, each stateful
 //! function and each `for` that holds a stateful call. The compiler gives each call its own state
@@ -38,6 +37,7 @@
 //! The walk keeps an explicit stack, one entry per node open, so a script at the nesting limit
 //! needs no deep native stack.
 //!
+//! [`check_constants`]: crate::check_constants
 //! [`check_history`]: crate::check_history
 //! [`resolve_names`]: crate::resolve_names
 

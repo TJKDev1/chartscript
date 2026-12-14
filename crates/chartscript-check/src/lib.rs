@@ -1,18 +1,21 @@
 //! ChartScript's checker: what a script means, past its syntax (ADR 0011).
 //!
 //! It reads the syntax tree from `chartscript-syntax` through its typed views and skips each
-//! statement that holds a syntax error, so a mistake gives one error (ADR 0015). Four passes run
+//! statement that holds a syntax error, so a mistake gives one error (ADR 0015). Five passes run
 //! so far. [`resolve_names`] finds the declaration or [built-in](builtins) each name means, with
 //! the errors LANGUAGE.md §6 lists for names. [`check_types`] then works out the type of every
 //! value and checks each call's arguments against the built-ins' signatures, with the errors
 //! LANGUAGE.md §7 lists for types and calls. [`check_history`] checks each read of history, of a
 //! `state` and of `na`, and gives how far back each value is read (LANGUAGE.md §5).
 //! [`check_placement`] checks where effects, outputs, `when`, `state` and stateful calls go, and
-//! lists what keeps state (LANGUAGE.md §8 and §9). A later pass checks constants (#18).
+//! lists what keeps state (LANGUAGE.md §8 and §9). [`check_constants`] checks the arguments that
+//! must be constants, such as lengths, works out their values and checks the inputs passed as
+//! them (BUILTINS.md §2).
 //!
 //! ```
 //! use chartscript_check::{
-//!     TypeKind, builtins::ValueType, check_history, check_placement, check_types, resolve_names,
+//!     Folded, TypeKind, builtins::ValueType, check_constants, check_history, check_placement,
+//!     check_types, resolve_names,
 //! };
 //! use chartscript_syntax::parse;
 //!
@@ -32,12 +35,16 @@
 //! let placement = check_placement(&tree, &names, &history);
 //! assert!(placement.errors().is_empty());
 //! assert_eq!(placement.stateful_calls().len(), 1, "`ema` keeps state");
+//! let constants = check_constants(&tree, &names, &types, &history, &placement);
+//! assert!(constants.errors().is_empty());
+//! assert_eq!(constants.values()[0].value, Folded::Number(12.0), "`ema`'s length");
 //! ```
 #![no_std]
 
 extern crate alloc;
 
 pub mod builtins;
+mod constants;
 mod errors;
 mod history;
 mod names;
@@ -45,11 +52,13 @@ mod placement;
 mod types;
 mod written;
 
+pub use constants::{Constants, Folded, FoldedConstant, InputLimits, check_constants};
 pub use errors::{
-    Arity, Brackets, CheckError, CheckErrorKind, Enclosing, HistoryError, InputPart, Keyword,
-    NameKind, Operator, PlacementError, ScriptValue, Skipped, TypeError, TypeName, WrittenAs,
+    Arity, Brackets, CheckError, CheckErrorKind, ConstantError, ConstantUse, Enclosing,
+    HistoryError, InputPart, Keyword, NameKind, Operator, PlacementError, ScriptValue, Sets,
+    Skipped, TypeError, TypeName, ValueFrom, WrittenAs,
 };
 pub use history::{Depth, History, HistoryOf, HistoryRead, check_history};
 pub use names::{Declaration, DeclarationId, DeclarationKind, Names, Resolution, resolve_names};
 pub use placement::{Placement, StatefulCall, StatefulKind, check_placement};
-pub use types::{Field, Type, TypeKind, Types, check_types};
+pub use types::{BuiltinParam, Field, Type, TypeKind, Types, check_types};

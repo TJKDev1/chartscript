@@ -351,6 +351,39 @@ pub struct Param {
     pub ty: ParamType,
     /// How a call passes it.
     pub passing: Passing,
+    /// Whether its value must be a constant, and which constants it takes (BUILTINS.md §2).
+    pub constancy: Constancy,
+}
+
+/// The most bars a length counts, and the most items a list holds (BUILTINS.md §2).
+pub const MAX_LENGTH: u32 = 10_000;
+
+/// Whether a parameter's value must be a constant, and which constants it takes.
+///
+/// A constant is a literal, an input whose default isn't a series, a `let` that holds one and
+/// nothing assigns again, a parameter that every call passes one for, or arithmetic on them
+/// (BUILTINS.md §2, ADR 0006).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Constancy {
+    /// Any value, which may change from bar to bar.
+    Varies,
+    /// A length: a constant whole number of bars or items, from `from` to [`MAX_LENGTH`],
+    /// because the script reserves its memory before the first bar.
+    Length {
+        /// The least it takes: 1 for most lengths.
+        from: u32,
+    },
+    /// A constant whole number of bars, either way: `offset:`.
+    Offset,
+    /// A constant of any value: `hline`'s price, `fade`'s opacity and `mix`'s share.
+    Constant,
+    /// A literal or an input, with nothing worked out from it, because each becomes an edge in
+    /// the engine's graph: `tf` and `symbol:` (BUILTINS.md §11).
+    LiteralOrInput,
+    /// A place in a list: any value, and a constant one is a whole number, 0 or more
+    /// (BUILTINS.md §12).
+    Place,
 }
 
 /// How a call passes a parameter (BUILTINS.md §1).
@@ -495,6 +528,7 @@ const fn arg(name: &'static str, ty: ParamType) -> Param {
         name,
         ty,
         passing: Passing::InOrder,
+        constancy: Constancy::Varies,
     }
 }
 
@@ -504,6 +538,7 @@ const fn optional(name: &'static str, ty: ParamType, default: &'static str) -> P
         name,
         ty,
         passing: Passing::Optional { default },
+        constancy: Constancy::Varies,
     }
 }
 
@@ -513,6 +548,24 @@ const fn required(name: &'static str, ty: ParamType) -> Param {
         name,
         ty,
         passing: Passing::ByName,
+        constancy: Constancy::Varies,
+    }
+}
+
+impl Param {
+    /// The same parameter, taking a length from 1 (BUILTINS.md §2).
+    const fn length(self) -> Self {
+        self.length_from(1)
+    }
+
+    /// The same parameter, taking a length from `from` (BUILTINS.md §2).
+    const fn length_from(self, from: u32) -> Self {
+        self.taking(Constancy::Length { from })
+    }
+
+    /// The same parameter, taking values as `constancy` says.
+    const fn taking(self, constancy: Constancy) -> Self {
+        Self { constancy, ..self }
     }
 }
 
@@ -541,13 +594,15 @@ const GIVES_COLOR: Returns = Returns::Value(Color);
 const GIVES_NOTHING: Returns = Returns::Nothing;
 
 const SRC: Param = arg("src", NUMBER);
-const LENGTH: Param = arg("length", NUMBER);
+const LENGTH: Param = arg("length", NUMBER).length();
 const X: Param = arg("x", NUMBER);
-const TF: Param = arg("tf", TIMEFRAME);
-const INDEX: Param = arg("i", NUMBER);
+const TF: Param = arg("tf", TIMEFRAME).taking(Constancy::LiteralOrInput);
+const INDEX: Param = arg("i", NUMBER).taking(Constancy::Place);
 const TITLE: Param = arg("title", TEXT);
-const OFFSET: Param = optional("offset", NUMBER, "0");
+const OFFSET: Param = optional("offset", NUMBER, "0").taking(Constancy::Offset);
 const KEY: Param = optional("key", TEXT, "\"\"");
+/// `symbol:` in `bars` and `new_bar` (BUILTINS.md §11).
+const SYMBOL_OF: Param = optional("symbol", SYMBOL, "s").taking(Constancy::LiteralOrInput);
 
 /// The fields of a bar: `bars`, and each item of `intrabars` (BUILTINS.md §11).
 const BAR: &[(&str, ValueType)] = &[
@@ -671,13 +726,20 @@ pub const BUILTINS: &[Builtin] = &[
     function(
         "fade",
         5,
-        &[arg("color", COLOR), arg("opacity", FRACTION)],
+        &[
+            arg("color", COLOR),
+            arg("opacity", FRACTION).taking(Constancy::Constant),
+        ],
         GIVES_COLOR,
     ),
     function(
         "mix",
         5,
-        &[arg("a", COLOR), arg("b", COLOR), arg("share", FRACTION)],
+        &[
+            arg("a", COLOR),
+            arg("b", COLOR),
+            arg("share", FRACTION).taking(Constancy::Constant),
+        ],
         GIVES_COLOR,
     ),
     // §6. Averages.
@@ -686,7 +748,7 @@ pub const BUILTINS: &[Builtin] = &[
     function("rma", 6, &[SRC, LENGTH], GIVES_NUMBER).stateful(),
     function("wma", 6, &[SRC, LENGTH], GIVES_NUMBER).stateful(),
     function("vwma", 6, &[SRC, LENGTH], GIVES_NUMBER).stateful(),
-    function("hma", 6, &[SRC, LENGTH], GIVES_NUMBER).stateful(),
+    function("hma", 6, &[SRC, LENGTH.length_from(2)], GIVES_NUMBER).stateful(),
     function(
         "vwap",
         6,
@@ -703,9 +765,9 @@ pub const BUILTINS: &[Builtin] = &[
         "stoch",
         7,
         &[
-            optional("length", NUMBER, "14"),
-            optional("k", NUMBER, "1"),
-            optional("d", NUMBER, "3"),
+            optional("length", NUMBER, "14").length(),
+            optional("k", NUMBER, "1").length(),
+            optional("d", NUMBER, "3").length(),
         ],
         Returns::Record(&[("k", Number), ("d", Number)]),
     )
@@ -715,9 +777,9 @@ pub const BUILTINS: &[Builtin] = &[
         7,
         &[
             SRC,
-            optional("fast", NUMBER, "12"),
-            optional("slow", NUMBER, "26"),
-            optional("signal", NUMBER, "9"),
+            optional("fast", NUMBER, "12").length(),
+            optional("slow", NUMBER, "26").length(),
+            optional("signal", NUMBER, "9").length(),
         ],
         Returns::Record(&[("macd", Number), ("signal", Number), ("hist", Number)]),
     )
@@ -727,12 +789,18 @@ pub const BUILTINS: &[Builtin] = &[
         7,
         &[
             optional("src", NUMBER, "hlc3"),
-            optional("length", NUMBER, "20"),
+            optional("length", NUMBER, "20").length(),
         ],
         GIVES_NUMBER,
     )
     .stateful(),
-    function("mfi", 7, &[optional("length", NUMBER, "14")], GIVES_NUMBER).stateful(),
+    function(
+        "mfi",
+        7,
+        &[optional("length", NUMBER, "14").length()],
+        GIVES_NUMBER,
+    )
+    .stateful(),
     function("roc", 7, &[SRC, LENGTH], GIVES_NUMBER).stateful(),
     // §8. Trend and volatility.
     function("tr", 8, &[], GIVES_NUMBER),
@@ -743,7 +811,7 @@ pub const BUILTINS: &[Builtin] = &[
         8,
         &[
             SRC,
-            optional("length", NUMBER, "20"),
+            optional("length", NUMBER, "20").length(),
             optional("mult", NUMBER, "2"),
         ],
         CHANNEL,
@@ -754,20 +822,26 @@ pub const BUILTINS: &[Builtin] = &[
         8,
         &[
             SRC,
-            optional("length", NUMBER, "20"),
+            optional("length", NUMBER, "20").length(),
             optional("mult", NUMBER, "2"),
-            optional("atr_length", NUMBER, "10"),
+            optional("atr_length", NUMBER, "10").length(),
         ],
         CHANNEL,
     )
     .stateful(),
-    function("donchian", 8, &[optional("length", NUMBER, "20")], CHANNEL).stateful(),
+    function(
+        "donchian",
+        8,
+        &[optional("length", NUMBER, "20").length()],
+        CHANNEL,
+    )
+    .stateful(),
     function(
         "adx",
         8,
         &[
-            optional("length", NUMBER, "14"),
-            optional("smoothing", NUMBER, "14"),
+            optional("length", NUMBER, "14").length(),
+            optional("smoothing", NUMBER, "14").length(),
         ],
         Returns::Record(&[("adx", Number), ("plus", Number), ("minus", Number)]),
     )
@@ -777,7 +851,7 @@ pub const BUILTINS: &[Builtin] = &[
         8,
         &[
             optional("factor", NUMBER, "3"),
-            optional("atr_length", NUMBER, "10"),
+            optional("atr_length", NUMBER, "10").length(),
         ],
         Returns::Record(&[("line", Number), ("side", Side)]),
     )
@@ -786,10 +860,10 @@ pub const BUILTINS: &[Builtin] = &[
         "ichimoku",
         8,
         &[
-            optional("conversion", NUMBER, "9"),
-            optional("base", NUMBER, "26"),
-            optional("span_b", NUMBER, "52"),
-            optional("shift", NUMBER, "26"),
+            optional("conversion", NUMBER, "9").length(),
+            optional("base", NUMBER, "26").length(),
+            optional("span_b", NUMBER, "52").length(),
+            optional("shift", NUMBER, "26").length(),
         ],
         Returns::Record(&[
             ("conversion", Number),
@@ -807,14 +881,14 @@ pub const BUILTINS: &[Builtin] = &[
     function(
         "change",
         9,
-        &[SRC, optional("length", NUMBER, "1")],
+        &[SRC, optional("length", NUMBER, "1").length()],
         GIVES_NUMBER,
     )
     .stateful(),
     function(
         "linreg",
         9,
-        &[SRC, LENGTH, optional("offset", NUMBER, "0")],
+        &[SRC, LENGTH, optional("offset", NUMBER, "0").length_from(0)],
         GIVES_NUMBER,
     )
     .stateful(),
@@ -825,7 +899,7 @@ pub const BUILTINS: &[Builtin] = &[
         &[
             arg("cond", BOOL),
             arg("src", Series),
-            optional("occurrence", NUMBER, "0"),
+            optional("occurrence", NUMBER, "0").length_from(0),
         ],
         Returns::SameAsArgument(1),
     )
@@ -859,8 +933,8 @@ pub const BUILTINS: &[Builtin] = &[
         10,
         &[
             SRC,
-            optional("left", NUMBER, "5"),
-            optional("right", NUMBER, "5"),
+            optional("left", NUMBER, "5").length(),
+            optional("right", NUMBER, "5").length(),
         ],
         GIVES_BOOL,
     )
@@ -870,8 +944,8 @@ pub const BUILTINS: &[Builtin] = &[
         10,
         &[
             SRC,
-            optional("left", NUMBER, "5"),
-            optional("right", NUMBER, "5"),
+            optional("left", NUMBER, "5").length(),
+            optional("right", NUMBER, "5").length(),
         ],
         GIVES_BOOL,
     )
@@ -880,21 +954,13 @@ pub const BUILTINS: &[Builtin] = &[
     function(
         "bars",
         11,
-        &[
-            TF,
-            optional("symbol", SYMBOL, "s"),
-            optional("forming", BOOL, "false"),
-        ],
+        &[TF, SYMBOL_OF, optional("forming", BOOL, "false")],
         Returns::Record(BAR),
     ),
     function(
         "new_bar",
         11,
-        &[
-            TF,
-            optional("symbol", SYMBOL, "s"),
-            optional("forming", BOOL, "false"),
-        ],
+        &[TF, SYMBOL_OF, optional("forming", BOOL, "false")],
         GIVES_BOOL,
     ),
     function("intrabars", 11, &[TF], Returns::ListOfRecords(BAR)),
@@ -905,7 +971,7 @@ pub const BUILTINS: &[Builtin] = &[
     function(
         "list",
         12,
-        &[required("capacity", NUMBER)],
+        &[required("capacity", NUMBER).length()],
         Returns::NewList,
     ),
     method("push", &[arg("item", Item)], GIVES_NOTHING),
@@ -934,7 +1000,7 @@ pub const BUILTINS: &[Builtin] = &[
         "hline",
         13,
         &[
-            arg("price", NUMBER),
+            arg("price", NUMBER).taking(Constancy::Constant),
             TITLE,
             optional("color", COLOR, "muted"),
             optional("dash", DASH, "dashed"),

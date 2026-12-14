@@ -682,9 +682,11 @@ way. For that state to stay correct, a stateful call has to run on every bar:
 A function is stateful when it declares `state`, calls something stateful, or reads the history of a
 parameter, of its own `let` or `state`, or of a computed expression, even with `[0]`, because each
 call keeps its own copy of that history. A parameter counts as a constant, for a loop bound or a
-length, when every call passes a constant for it: a literal, an input whose default isn't a series,
-or `+`, `-`, `*`, `/`, `mod`, a leading `-` and brackets on them. A call such as `floor(n / 2)`
-isn't one yet, and neither is a `let`. When every index into a series is bounded by constants, the
+length, when every call passes a constant for it. For a loop bound, a constant is a literal, an
+input whose default isn't a series, or `+`, `-`, `*`, `/`, `mod`, a leading `-` and brackets on
+them. A call such as `floor(n / 2)` isn't one yet, and neither is a `let`. For a length or another
+constant argument, a `let` that holds a constant and that nothing assigns counts too
+(BUILTINS.md §2). When every index into a series is bounded by constants, the
 script keeps just that much history. Otherwise it keeps 5,000 bars and warns
 ([ADR 0006](adr/0006-state-and-loops-in-functions.md)).
 
@@ -826,6 +828,33 @@ for b in intrabars(1m) {
 inner bar that made the high, so most scripts never loop over intrabars themselves.
 
 `tf` and `symbol:` must be literals or inputs, because each becomes an edge in the graph.
+
+Lengths, offsets and a few other arguments are constants, worked out before the first bar
+([BUILTINS.md](BUILTINS.md) §2). The errors for constants:
+
+| Script | Message |
+|---|---|
+| `sma(close, bar_index)` | `sma`'s `length` must be a constant: a literal, an input, or a `let` or arithmetic on them; `bar_index` isn't one |
+| `sma(close, 0)` | `sma` needs `length` from 1 to 10,000; this one is 0 |
+| `sma(close, 2.5)` | `sma` needs a whole number for `length`; this one is 2.5 |
+| `sma(close, length * 2)`, for `input length = 10_000` | `sma` needs `length` from 1 to 10,000; these settings make it 20,000 |
+| `plot(close, "C", offset: 2.5)` | `plot` needs a whole number for `offset`; this one is 2.5 |
+| `bars(tf)`, for `let tf = 1d` | `bars`'s `tf` must be a literal or an input, because it becomes an edge in the engine's graph; `tf` isn't one |
+| `xs.at(-1)` | `at` counts places from the newest item, at 0, so `i` can't be below 0; this one is -1 |
+| `input length = 14 from 1 to 20_000` on line 3, passed to `sma` on line 4 | `length` goes to 20,000, but `sma` on line 4 takes at most 10,000; write `to 10_000` |
+| `input length = 14 from 1 to 100` on line 3, passed to `hma` on line 4 | `length` starts at 1, but `hma` on line 4 needs at least 2; write `from 2` |
+| `input length = 14.5` on line 3, passed to `sma` on line 4 | `length` is a length for `sma` on line 4, so its default must be a whole number; this one is 14.5 |
+| `input n = 1 from -1 to 5` on line 3, read as `close[n]` on line 4 | `n` starts at -1, but `[…]` on line 4 needs at least 0; write `from 0` |
+| `close[n]`, for `input n = -1` | `[…]` counts bars back from 0, so `n` would be a bar that hasn't happened yet; write `1` for the bar before |
+| `f(bar_index)`, for `fn f(n) = ema(close, n)` on line 3 | `f`'s `n` sets `ema`'s `length` on line 3, so every call passes a constant for it; `bar_index` isn't one |
+| `f(0)`, for `fn f(n) = ema(close, n)` on line 3 | `f`'s `n` sets `ema`'s `length` on line 3, which goes from 1 to 10,000; this one is 0 |
+
+The same errors with another length, input part or function name read the same way. A constant
+index `x[n]` below 0, not whole or `na` gives the errors for `x[-1]`, `x[1.5]` and `x[na]` (§5),
+whether it's a number, an input, a `let` or arithmetic. A parameter passed on as a length through
+arithmetic, as in `f(n * 2)`, is checked here for being a constant, and one used as an index or a
+list's place needn't be one. The compiler checks their values in each copy it makes of the function
+([ADR 0014](adr/0014-the-vm.md), "Compiling").
 
 `pivot_high(src, left: 5, right: 5)` is `true` on the bar where a high is confirmed, which is `right`
 bars after the high itself. It can't be confirmed earlier without looking ahead. Draw at the high with

@@ -5,7 +5,8 @@
 //! valid scripts built from the grammar's productions, and those scripts broken by a token added,
 //! dropped or swapped. For every one the checker never panics, keeps at most 100 errors in source
 //! order, resolves every name outside a skipped statement, gives records their fields in order,
-//! records each read of history at its `[…]`, and gives the same result twice.
+//! records each read of history at its `[…]` and each constant at its expression, and gives the
+//! same result twice.
 
 // Clippy's `tests_outside_test_module` wants tests in a `#[cfg(test)]` module, and inside it the
 // helpers may use `unwrap`, `panic!` and indexing, as clippy.toml allows in tests.
@@ -14,8 +15,8 @@ mod tests {
     use core::fmt::Write as _;
 
     use chartscript_check::{
-        CheckErrorKind, Names, Resolution, TypeKind, Types, check_history, check_types,
-        resolve_names,
+        CheckError, CheckErrorKind, History, Names, Resolution, TypeKind, Types, check_constants,
+        check_history, check_placement, check_types, resolve_names,
     };
     use chartscript_syntax::{MAX_ERRORS, SyntaxKind, SyntaxNode, SyntaxTree, parse};
 
@@ -429,6 +430,58 @@ mod tests {
             history,
             "the same twice for {source:?}"
         );
+        check_constants_of(source, tree, names, types, &history);
+    }
+
+    /// Checks the constants of `source`, after its placement: at most 100 errors, in source
+    /// order, each within the source and with a message, each value at an expression in node
+    /// order, and the same twice.
+    fn check_constants_of(
+        source: &str,
+        tree: &SyntaxTree,
+        names: &Names,
+        types: &Types,
+        history: &History,
+    ) {
+        let placement = check_placement(tree, names, history);
+        let constants = check_constants(tree, names, types, history, &placement);
+        check_errors(source, constants.errors(), constants.more_errors());
+        for value in constants.values() {
+            assert!(
+                tree.node(value.node).is_some(),
+                "a value at a node in {source:?}"
+            );
+        }
+        assert!(
+            constants.values().is_sorted_by_key(|value| value.node),
+            "values in node order in {source:?}"
+        );
+        assert_eq!(
+            check_constants(tree, names, types, history, &placement),
+            constants,
+            "the same twice for {source:?}"
+        );
+    }
+
+    /// At most 100 errors, some left out only past them, in source order, each within the source
+    /// and with a message.
+    fn check_errors(source: &str, errors: &[CheckError], more_errors: usize) {
+        assert!(errors.len() <= MAX_ERRORS, "at most 100 in {source:?}");
+        assert!(
+            more_errors == 0 || errors.len() == MAX_ERRORS,
+            "left out only past 100 in {source:?}"
+        );
+        assert!(
+            errors.is_sorted_by_key(|error| error.span.start),
+            "in source order in {source:?}"
+        );
+        for error in errors {
+            assert!(
+                usize::try_from(error.span.end).unwrap() <= source.len(),
+                "within {source:?}"
+            );
+            assert!(!error.message(source).to_string().is_empty(), "a message");
+        }
     }
 
     /// Checks the types of `source`: at most 100 errors, in source order, each within the source

@@ -5,7 +5,8 @@
 //! decide which values have history. It checks:
 //!
 //! - every `x[n]` whose `n` is a literal, with or without `-` and brackets: a whole number, 0 or
-//!   more, and not `na` (LANGUAGE.md §3);
+//!   more, and not `na` (LANGUAGE.md §3). [`check_constants`] checks the other constant indexes,
+//!   such as an input or `2 - 3`, which need their values worked out;
 //! - that `x` in `x[n]` has history: it isn't a list (LANGUAGE.md §5), a type with no history
 //!   such as a timeframe, or a record with a field of one (ADR 0005), a name declared inside an
 //!   `if`, `when` or `for` block, or a loop variable (GRAMMAR.md §5);
@@ -22,6 +23,7 @@
 //! give no error here, because an earlier pass already gave one. The walk keeps an explicit stack,
 //! one entry per node open, so a script at the nesting limit needs no deep native stack.
 //!
+//! [`check_constants`]: crate::check_constants
 //! [`check_types`]: crate::check_types
 
 mod walker;

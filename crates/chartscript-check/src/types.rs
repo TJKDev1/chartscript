@@ -26,7 +26,7 @@ use alloc::vec::Vec;
 
 use chartscript_syntax::{NodeId, SyntaxTree};
 
-use crate::builtins::{Builtin, ValueType};
+use crate::builtins::{Builtin, Param, ValueType};
 use crate::errors::CheckError;
 use crate::names::{DeclarationId, Names};
 use table::{Slot, TypeTable};
@@ -51,6 +51,8 @@ pub struct Types {
     declarations: Vec<Option<Type>>,
     /// Each name where the constant wins over the script's declaration, in node order.
     constants: Vec<(NodeId, &'static Builtin)>,
+    /// Each argument matched to a built-in's parameter, by its `Arg` node, in node order.
+    parameters: Vec<(NodeId, BuiltinParam)>,
     /// In source order, at most `MAX_ERRORS`.
     errors: Vec<CheckError>,
     more_errors: usize,
@@ -98,6 +100,18 @@ impl Types {
             .map(|(_, builtin)| *builtin)
     }
 
+    /// The built-in and its parameter the argument `arg`, an `Arg` node, was matched to, or
+    /// `None` if it's an argument of a function the script declares or has an error of its own
+    /// (BUILTINS.md §1).
+    #[must_use]
+    pub fn parameter(&self, arg: NodeId) -> Option<BuiltinParam> {
+        let found = self.parameters.binary_search_by_key(&arg, |(id, _)| *id);
+        found
+            .ok()
+            .and_then(|index| self.parameters.get(index))
+            .map(|(_, param)| *param)
+    }
+
     /// The errors, in source order: the first [`MAX_ERRORS`](chartscript_syntax::MAX_ERRORS).
     #[must_use]
     pub fn errors(&self) -> &[CheckError] {
@@ -110,6 +124,16 @@ impl Types {
     pub const fn more_errors(&self) -> usize {
         self.more_errors
     }
+}
+
+/// A built-in, or a list method, and one of its parameters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct BuiltinParam {
+    /// The built-in.
+    pub builtin: &'static Builtin,
+    /// The parameter.
+    pub param: &'static Param,
 }
 
 /// A type in [`Types`]. [`Types::kind`] says what it is.

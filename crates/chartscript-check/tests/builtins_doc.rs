@@ -6,8 +6,8 @@
 #[cfg(test)]
 mod tests {
     use chartscript_check::builtins::{
-        BUILTINS, Builtin, BuiltinKind, DocFile, Gap, ParamType, Returns, Role, STRATEGY_OPTIONS,
-        TYPE_KEYWORDS, ValueType, builtin,
+        BUILTINS, Builtin, BuiltinKind, Constancy, DocFile, Gap, MAX_LENGTH, ParamType, Returns,
+        Role, STRATEGY_OPTIONS, TYPE_KEYWORDS, ValueType, builtin,
     };
     use chartscript_syntax::LanguageVersion;
 
@@ -142,7 +142,14 @@ mod tests {
         let start = LANGUAGE_MD.find("## 10. Built-ins").unwrap();
         let end = LANGUAGE_MD.find("## 11. Strategies").unwrap();
         let mut names = Vec::new();
-        for line in LANGUAGE_MD.get(start..end).unwrap().lines() {
+        // The groups are the section's first table; the table of errors for constants follows.
+        let table = LANGUAGE_MD
+            .get(start..end)
+            .unwrap()
+            .lines()
+            .skip_while(|line| !line.starts_with('|'))
+            .take_while(|line| line.starts_with('|'));
+        for line in table {
             let Some(row) = line.strip_prefix('|') else {
                 continue;
             };
@@ -573,5 +580,118 @@ mod tests {
         assert_eq!(name_in("Name"), None, "a heading");
         assert_eq!(name_in("25%"), None, "a literal");
         assert_eq!(code_spans("a `b` c `d(e)`"), ["b", "d(e)"], "the spans");
+    }
+
+    /// A parameter that BUILTINS.md §2's table of constant parameters names, and what it takes.
+    #[derive(Debug)]
+    struct ConstantRow {
+        /// The built-in, for a parameter written `hma`'s `length` or `offset` of `plot`; `None`
+        /// for every built-in's parameter of that name.
+        builtin: Option<String>,
+        param: String,
+        takes: String,
+    }
+
+    /// The rows of BUILTINS.md §2's table of constant parameters, one per parameter named.
+    fn constant_rows() -> Vec<ConstantRow> {
+        let mut rows = Vec::new();
+        let table = BUILTINS_MD
+            .lines()
+            .skip_while(|line| !line.starts_with("| Constant parameters |"))
+            .skip(2)
+            .take_while(|line| line.starts_with('|'));
+        for line in table {
+            let mut columns = line.trim_matches('|').split('|');
+            let (names, takes) = (columns.next().unwrap(), columns.next().unwrap().trim());
+            let spans = code_spans(names);
+            if let Some((param, builtins)) = names.split_once(" of ") {
+                // `offset` of `plot`, `marker` and `label`.
+                for builtin in code_spans(builtins) {
+                    rows.push(ConstantRow {
+                        builtin: Some(builtin.to_owned()),
+                        param: code_spans(param)[0].to_owned(),
+                        takes: takes.to_owned(),
+                    });
+                }
+                continue;
+            }
+            // `hma`'s `length`, or `length` on its own: each span, and the text after it.
+            let pieces: Vec<&str> = names.split('`').collect();
+            let after_each = pieces.iter().skip(2).step_by(2);
+            let mut owner = None;
+            for (span, after) in spans.iter().zip(after_each) {
+                if after.starts_with("'s") {
+                    owner = Some((*span).to_owned());
+                    continue;
+                }
+                rows.push(ConstantRow {
+                    builtin: owner.take(),
+                    param: (*span).to_owned(),
+                    takes: takes.to_owned(),
+                });
+            }
+        }
+        rows
+    }
+
+    /// What a parameter with `constancy` takes, as BUILTINS.md §2's table writes it.
+    fn written_constancy(constancy: Constancy) -> Option<String> {
+        assert_eq!(MAX_LENGTH, 10_000, "the table writes 10,000");
+        match constancy {
+            Constancy::Varies => None,
+            Constancy::Length { from } => Some(format!("A whole number from {from} to 10,000")),
+            Constancy::Offset => Some(String::from("A whole number")),
+            Constancy::Constant => Some(String::from("A constant")),
+            Constancy::LiteralOrInput => Some(String::from(
+                "A literal or an input, nothing worked out from it (§11)",
+            )),
+            Constancy::Place => Some(String::from(
+                "Any number. A constant is a whole number, 0 or more (§12)",
+            )),
+            _ => panic!("a new constancy"),
+        }
+    }
+
+    // BUILTINS.md §2: each parameter takes what the table of constant parameters says, and the
+    // table names no parameter that isn't one.
+    #[test]
+    fn constant_parameters_match_builtins_md() {
+        let rows = constant_rows();
+        assert!(rows.len() > 25, "{rows:?}");
+        let mut used = vec![false; rows.len()];
+        for entry in BUILTINS {
+            let Some(signature) = entry.signature else {
+                continue;
+            };
+            for param in signature.params {
+                let own = rows.iter().position(|row| {
+                    row.builtin.as_deref() == Some(entry.name) && row.param == param.name
+                });
+                let any = rows
+                    .iter()
+                    .position(|row| row.builtin.is_none() && row.param == param.name);
+                let found = own.or(any);
+                if let Some(at) = found {
+                    used[at] = true;
+                    // The constants pass checks a value against the one type it takes.
+                    assert!(
+                        matches!(param.ty, ParamType::Value(_)),
+                        "`{}`'s `{}` takes one type",
+                        entry.name,
+                        param.name
+                    );
+                }
+                assert_eq!(
+                    found.map(|at| rows[at].takes.clone()),
+                    written_constancy(param.constancy),
+                    "`{}`'s `{}`",
+                    entry.name,
+                    param.name
+                );
+            }
+        }
+        for (row, was_used) in rows.iter().zip(used) {
+            assert!(was_used, "{row:?} is a built-in's parameter");
+        }
     }
 }

@@ -321,7 +321,6 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
 
 **Arguments (§7)**
 - Positional arguments come before named ones, and each name appears once.
-- `fade`'s opacity and `mix`'s share are constants.
 - `record(…)` takes one or more arguments, all named ([ADR 0007](adr/0007-record-values.md)).
 - In a script that starts `in pane`, every `label` passes `at:`.
 
@@ -336,13 +335,14 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
 - `==`, `!=`, `<`, `<=`, `>` and `>=` don't take a bare `na`, in brackets or after `-`, beside a
   number or a colour, or beside another `na` (§5). `is na` tests for it.
 - On the first bar, `x[n]` on a `state` is its initial value, for any `n`.
-- Lengths, `capacity`, `occurrence` and `offset:` are constants: literals, inputs, or arithmetic on
-  them. Each length is a whole number in its range, from 1 to 10,000 for most, and an input passed
-  as one can't have a `from … to` outside that range ([BUILTINS.md](BUILTINS.md) §2 lists the
-  lengths and their ranges). Inside a function, a parameter is a constant when every call passes
-  one ([ADR 0006](adr/0006-state-and-loops-in-functions.md)).
-- The first argument of `bars`, `new_bar` and `intrabars`, and the `symbol:` argument, must be a
-  literal or an input.
+- Lengths, `capacity`, `occurrence`, `offset:`, `hline`'s price, `fade`'s opacity and `mix`'s
+  share are constants: literals, inputs, `let`s that hold a constant and that nothing assigns, or
+  arithmetic on them. Each length is a whole number in its range, from 1 to 10,000 for most, an
+  offset is a whole number, and an input passed as one can't have a `from … to` outside that range
+  ([BUILTINS.md](BUILTINS.md) §2 lists them and their ranges). Inside a function, a parameter is a
+  constant when every call passes one ([ADR 0006](adr/0006-state-and-loops-in-functions.md)).
+- The first argument of `bars`, `new_bar`, `intrabars`, `intrabar_delta` and `intrabar_high_time`,
+  and the `symbol:` argument, must be a literal or an input.
 - History on a value counts the bars of its clock, the chart's or a `bars(…)` call's, and a stateful
   call steps once per bar of it ([BUILTINS.md](BUILTINS.md) §11).
 - A script reads at most 8 symbols.

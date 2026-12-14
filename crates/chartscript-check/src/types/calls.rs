@@ -15,9 +15,10 @@ use chartscript_syntax::{Span, SyntaxToken};
 use super::checker::{Checker, Expect, Place, Typed, span_of};
 use super::expressions::Operand;
 use super::table::{MAX_FIELDS, PendingField, Slot, TypeTable};
-use super::{Field, Type};
+use super::{BuiltinParam, Field, Type};
 use crate::builtins::{
-    BUILTINS, Builtin, BuiltinKind, ParamType, Passing, Returns, Signature, ValueType, builtin,
+    BUILTINS, Builtin, BuiltinKind, Param, ParamType, Passing, Returns, Signature, ValueType,
+    builtin,
 };
 use crate::errors::{TypeError, TypeName};
 use crate::names::Resolution;
@@ -28,6 +29,8 @@ use crate::written::{BareNa, bare_na, pine_nz_callee};
 /// declares has one, which all its calls share.
 pub(super) struct Callee<'s> {
     name: String,
+    /// The built-in called, for a built-in or a list method.
+    builtin: Option<&'static Builtin>,
     params: Vec<CalleeParam<'s>>,
     /// Each parameter's place, by its name.
     places: BTreeMap<&'s str, usize>,
@@ -41,6 +44,8 @@ struct CalleeParam<'s> {
     name: &'s str,
     passing: Passing,
     takes: Takes,
+    /// The built-in's parameter, for a built-in.
+    builtin: Option<&'static Param>,
 }
 
 /// What a parameter takes.
@@ -51,7 +56,15 @@ enum Takes {
 }
 
 impl<'s> Callee<'s> {
-    pub(super) fn builtin(name: &str, signature: &'static Signature) -> Self {
+    /// The built-in or list method `builtin`, which has the signature `signature`.
+    pub(super) fn builtin(builtin: &'static Builtin, signature: &'static Signature) -> Self {
+        let mut callee = Self::options(builtin.name, signature);
+        callee.builtin = Some(builtin);
+        callee
+    }
+
+    /// Options passed as arguments, as a header's are, named `name`.
+    pub(super) fn options(name: &str, signature: &'static Signature) -> Self {
         let params = signature
             .params
             .iter()
@@ -59,6 +72,7 @@ impl<'s> Callee<'s> {
                 name: param.name,
                 passing: param.passing,
                 takes: Takes::Builtin(param.ty),
+                builtin: Some(param),
             })
             .collect();
         Self::new(name, params, signature.repeats_last)
@@ -71,6 +85,7 @@ impl<'s> Callee<'s> {
                 name: param,
                 passing: Passing::InOrder,
                 takes: Takes::Type(*ty),
+                builtin: None,
             })
             .collect();
         Self::new(name, params, false)
@@ -94,6 +109,7 @@ impl<'s> Callee<'s> {
         };
         Callee {
             name: String::from(name),
+            builtin: None,
             params,
             places,
             repeats_last,
@@ -390,7 +406,7 @@ impl<'a> Checker<'a> {
                 let Some(signature) = &method.signature else {
                     return Typed::unknown();
                 };
-                let callee = Callee::builtin(method.name, signature);
+                let callee = Callee::builtin(method, signature);
                 self.arguments(&callee, args, item, Some(span));
                 if signature.returns == Returns::Item {
                     Typed::of(item.unwrap_or(TypeTable::unknown()))
@@ -428,7 +444,7 @@ impl<'a> Checker<'a> {
         if signature.returns == Returns::NewRecord {
             return self.record_call(&args, span);
         }
-        let callee = Callee::builtin(builtin.name, signature);
+        let callee = Callee::builtin(builtin, signature);
         let given = self.arguments(&callee, args, None, Some(span));
         // GRAMMAR.md §5: `label`'s default `at:` is `close`, a price, which a pane has no scale
         // for.
@@ -512,6 +528,16 @@ impl<'a> Checker<'a> {
                 self.expr(value, Expect::default());
                 continue;
             };
+            if let Some(builtin) = callee.builtin
+                && let Some(builtin_param) =
+                    callee.params.get(param).and_then(|found| found.builtin)
+            {
+                let matched_to = BuiltinParam {
+                    builtin,
+                    param: builtin_param,
+                };
+                self.parameters.push((arg.syntax().id(), matched_to));
+            }
             let typed = self.argument(callee, param, value, item);
             let argument = GivenArgument {
                 ty: typed.ty,
