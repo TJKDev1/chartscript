@@ -155,7 +155,7 @@ const METHOD: BuiltinKind = BuiltinKind::Method;
 const RESERVED: BuiltinKind = BuiltinKind::Reserved;
 const COLOR: BuiltinKind = BuiltinKind::Constant(ConstantType::Color);
 const DASH: BuiltinKind = BuiltinKind::Constant(ConstantType::Dash);
-const KIND: BuiltinKind = BuiltinKind::Constant(ConstantType::Kind);
+const PLOT_KIND: BuiltinKind = BuiltinKind::Constant(ConstantType::Kind);
 const SHAPE: BuiltinKind = BuiltinKind::Constant(ConstantType::Shape);
 const PLACE: BuiltinKind = BuiltinKind::Constant(ConstantType::Place);
 const SIDE: BuiltinKind = BuiltinKind::Constant(ConstantType::Side);
@@ -176,11 +176,11 @@ pub const BUILTINS: &[Builtin] = &[
     v1("solid", DASH, 3),
     v1("dashed", DASH, 3),
     v1("dotted", DASH, 3),
-    v1("line", KIND, 3),
-    v1("histogram", KIND, 3),
-    v1("area", KIND, 3),
-    v1("dots", KIND, 3),
-    v1("steps", KIND, 3),
+    v1("line", PLOT_KIND, 3),
+    v1("histogram", PLOT_KIND, 3),
+    v1("area", PLOT_KIND, 3),
+    v1("dots", PLOT_KIND, 3),
+    v1("steps", PLOT_KIND, 3),
     v1("circle", SHAPE, 3),
     v1("square", SHAPE, 3),
     v1("diamond", SHAPE, 3),
@@ -357,7 +357,7 @@ mod tests {
     }
 
     #[test]
-    fn kinds_and_sections() {
+    fn each_entry_cites_its_section() {
         let up = builtin("up", LanguageVersion::V1).unwrap();
         assert_eq!(
             up.kind,

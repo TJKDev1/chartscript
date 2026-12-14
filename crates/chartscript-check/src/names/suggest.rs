@@ -5,7 +5,7 @@
 const MAX_LENGTH: usize = 32;
 
 /// The candidate closest to `name` by edit distance, ignoring case, if one is close enough: at
-/// most a third of `name`'s length away, and at most 1 for a name of 5 letters or fewer.
+/// most `max(len, 3) / 3` edits away, rounded down: 1 up to 5 letters, 2 up to 8.
 ///
 /// The first candidate wins a tie. Each comparison costs at most `MAX_LENGTH²` steps, and a
 /// candidate whose length alone puts it too far costs nothing more.

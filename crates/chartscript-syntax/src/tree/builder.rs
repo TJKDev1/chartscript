@@ -101,7 +101,7 @@ pub(crate) fn build(
         tokens: lexed.tokens,
         nodes,
         errors: kept.errors,
-        more_errors: kept.more,
+        more_errors: kept.more_errors,
         broken_statements: kept.broken_statements,
         version: lexed.version,
     }
@@ -495,7 +495,7 @@ struct Kept {
     /// The errors kept, in source order.
     errors: Vec<SyntaxError>,
     /// How many were left out past [`MAX_ERRORS`].
-    more: usize,
+    more_errors: usize,
     /// Every statement that holds an error, kept or not, in pre-order.
     broken_statements: Vec<NodeId>,
 }
@@ -510,7 +510,7 @@ fn keep_errors(mut found: Vec<Found>, nodes: usize) -> Kept {
     let mut has_error = vec![false; nodes];
     let mut errors = Vec::new();
     let mut counted: usize = 0;
-    let mut more: usize = 0;
+    let mut more_errors: usize = 0;
     for Found {
         error, statement, ..
     } in found
@@ -529,7 +529,7 @@ fn keep_errors(mut found: Vec<Found>, nodes: usize) -> Kept {
             errors.push(error);
             counted = counted.saturating_add(1);
         } else {
-            more = more.saturating_add(1);
+            more_errors = more_errors.saturating_add(1);
         }
     }
     let broken_statements = has_error
@@ -540,7 +540,7 @@ fn keep_errors(mut found: Vec<Found>, nodes: usize) -> Kept {
         .collect();
     Kept {
         errors,
-        more,
+        more_errors,
         broken_statements,
     }
 }

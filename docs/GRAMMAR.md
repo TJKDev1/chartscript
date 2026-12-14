@@ -301,7 +301,7 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
 - Libraries that use each other can't form a cycle.
 
 **Names (§4, §6, §9)**
-- A name is declared once per scope, is used only below its declaration, inner scopes can't hide
+- A name is declared once per scope and used only below its declaration. Inner scopes can't hide
   outer names, and built-in names can't be declared again. Inputs and functions share the top-level
   scope. LANGUAGE.md §6, "Scopes", gives the scopes and the messages.
 - The constants in [BUILTINS.md](BUILTINS.md) §3 are the exception. A script may declare one of

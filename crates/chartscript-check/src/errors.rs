@@ -45,7 +45,7 @@ pub enum CheckErrorKind {
     /// A name used above its declaration (LANGUAGE.md §6).
     UsedBeforeDeclaration {
         /// The name in the declaration.
-        declared: Span,
+        declaration: Span,
     },
     /// A name read in its own declaration, as in `let x = x + 1`, before it has a value.
     UsedInOwnDeclaration,
@@ -73,18 +73,21 @@ pub enum CheckErrorKind {
     /// A function that reads the script's `let` or `state` (LANGUAGE.md §9).
     FunctionReadsScriptValue {
         /// How the script declared it.
-        declared: ScriptValue,
+        keyword: ScriptValue,
     },
     /// A function that assigns the script's `let` or `state` (LANGUAGE.md §9).
     FunctionAssignsScriptValue {
         /// How the script declared it.
-        declared: ScriptValue,
+        keyword: ScriptValue,
     },
     /// An assignment to a name that isn't a `let` or a `state` (GRAMMAR.md §5).
     NotAssignable {
         /// What the name is.
-        name: NameKind,
+        what: NameKind,
     },
+    /// A name in the header that isn't built in. The header comes before every declaration, and
+    /// its options take constants only (LANGUAGE.md §6).
+    NameInHeader,
 }
 
 /// How the script declared a value outside its functions.
@@ -124,15 +127,16 @@ impl fmt::Display for Message<'_> {
                     "`{name}` isn't declared; declare it above this line, as in `let {name} = …`"
                 ),
             },
-            CheckErrorKind::UsedBeforeDeclaration { declared } => write!(
+            CheckErrorKind::UsedBeforeDeclaration { declaration } => write!(
                 f,
                 "`{name}` is used before its declaration on line {}; move the declaration above \
                  this line",
-                self.line(*declared)
+                self.line(*declaration)
             ),
             CheckErrorKind::UsedInOwnDeclaration => write!(
                 f,
-                "`{name}` is read in its own declaration, where it has no value yet"
+                "`{name}` is read in its own declaration, where it has no value yet; read last \
+                 bar's value with `{name}[1]` after the declaration, or use another name"
             ),
             CheckErrorKind::DeclaredTwice {
                 first,
@@ -140,7 +144,7 @@ impl fmt::Display for Message<'_> {
             } => self.declared_twice(f, name, *first, *could_assign),
             CheckErrorKind::HidesName { outer } => write!(
                 f,
-                "`{name}` is already declared on line {}, and a name can't hide another; pick \
+                "`{name}` is already declared on line {}, outside this block or function; pick \
                  another name",
                 self.line(*outer)
             ),
@@ -153,22 +157,21 @@ impl fmt::Display for Message<'_> {
             CheckErrorKind::ReturnOutsideFunction => {
                 f.write_str("`return` only goes in a function's body")
             }
-            CheckErrorKind::FunctionReadsScriptValue { declared } => write!(
-                f,
-                "`{name}` is the script's {}, which a function can't read; pass it in as a \
-                 parameter",
-                keyword(*declared)
-            ),
-            CheckErrorKind::FunctionAssignsScriptValue { declared } => write!(
-                f,
-                "`{name}` is the script's {}, which a function can't change; return the new \
-                 value and assign it outside the function",
-                keyword(*declared)
-            ),
-            CheckErrorKind::NotAssignable { name: kind } => write!(
+            CheckErrorKind::FunctionReadsScriptValue { keyword } => {
+                function_touches(f, name, *keyword, false)
+            }
+            CheckErrorKind::FunctionAssignsScriptValue { keyword } => {
+                function_touches(f, name, *keyword, true)
+            }
+            CheckErrorKind::NotAssignable { what } => write!(
                 f,
                 "`{name}` is {}, so it can't be assigned; declare a `let` for the new value",
-                name_kind(*kind)
+                name_kind(*what)
+            ),
+            CheckErrorKind::NameInHeader => write!(
+                f,
+                "`{name}` isn't built in, and the header's options take constants only; write \
+                 the value itself, as in `capital: 10_000`"
             ),
         }
     }
@@ -197,8 +200,32 @@ impl Message<'_> {
     }
 }
 
+/// The message for a function that reads the script's `let` or `state` `name`, or assigns it when
+/// `assigned`.
+fn function_touches(
+    f: &mut fmt::Formatter<'_>,
+    name: &str,
+    value: ScriptValue,
+    assigned: bool,
+) -> fmt::Result {
+    let keyword = keyword_text(value);
+    if assigned {
+        write!(
+            f,
+            "`{name}` is the script's {keyword}, which a function can't change; return the new \
+             value and assign it outside the function"
+        )
+    } else {
+        write!(
+            f,
+            "`{name}` is the script's {keyword}, which a function can't read; pass it in as a \
+             parameter"
+        )
+    }
+}
+
 /// The keyword that declared `value`, in backticks.
-const fn keyword(value: ScriptValue) -> &'static str {
+const fn keyword_text(value: ScriptValue) -> &'static str {
     match value {
         ScriptValue::Let => "`let`",
         ScriptValue::State => "`state`",
@@ -210,11 +237,12 @@ const fn builtin_kind(kind: BuiltinKind) -> &'static str {
     match kind {
         BuiltinKind::Function => "a built-in function",
         BuiltinKind::Value => "a built-in value",
+        // Constants and methods can be declared, so they never get here.
         BuiltinKind::Constant(_) | BuiltinKind::Method | BuiltinKind::Reserved => "reserved",
     }
 }
 
-/// What a name is, with an article: "an input", "built in".
+/// What a name is, for "… is X, so it can't be assigned": "an input", "built in".
 fn name_kind(kind: NameKind) -> &'static str {
     match kind {
         NameKind::Declared(declared) => match declared {

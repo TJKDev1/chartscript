@@ -28,16 +28,13 @@ const SUGGESTED_DECLARATIONS: usize = 500;
 /// A scope's index in [`Resolver::scopes`].
 type ScopeId = usize;
 
+/// The walk's state: what is visible now, and what `finish` needs to explain the names that
+/// resolved to nothing.
 pub(super) struct Resolver<'a> {
     tree: &'a SyntaxTree,
     version: LanguageVersion,
-    /// Every scope opened so far, to find a declaration after its scope closed.
-    scopes: Vec<Scope>,
-    /// The scopes open now, the script's first.
-    open: Vec<OpenScope>,
-    /// How many of the open scopes are functions' bodies: 0 or 1, because functions are only
-    /// declared at the top level.
-    functions_open: usize,
+
+    // What decides how a name resolves as the walk goes.
     /// Each name visible now and the declarations of it, the visible one last. A name has more
     /// than one only after an error, or when a function's name repeats one of the script's `let`
     /// or `state`.
@@ -45,19 +42,33 @@ pub(super) struct Resolver<'a> {
     /// The names declared in the open scopes, innermost last, so closing a scope takes its own
     /// out of `visible`.
     declared_names: Vec<&'a str>,
+    /// The scopes open now, the script's first.
+    open: Vec<OpenScope>,
+    /// Whether the walk is in a function's body. Functions are only declared at the top level, so
+    /// they never nest.
+    in_function: bool,
+    /// Whether the walk is in the script's header, whose options take constants only.
+    in_header: bool,
+    /// The name of the `let`, `state`, `input` or `use` being walked, whose value can't read it.
+    declaring: Option<&'a str>,
+
+    // What `finish` reads to explain a name that resolved to nothing.
+    /// Every scope opened so far, to find a declaration after its scope closed.
+    scopes: Vec<Scope>,
     /// The first declaration of each name in each scope, open or closed.
     first_in_scope: BTreeMap<(ScopeId, &'a str), DeclarationId>,
-    declarations: Vec<Declaration>,
-    /// Where each declaration is, by its index.
+    /// Where each declaration is visible from, by its index. Only suggestions read it, because the
+    /// walk's order already decides what's visible.
     placements: Vec<Placement>,
-    declared_by: Vec<(NodeId, DeclarationId)>,
-    uses: Vec<(NodeId, Resolution)>,
     /// The names that resolved to nothing, in source order. The errors for them wait for the end
     /// of the walk, when every later declaration is known, and are worked out only for those kept.
     unresolved: Vec<Unresolved<'a>>,
+
+    // What the walk gives back.
+    declarations: Vec<Declaration>,
+    declared_by: Vec<(NodeId, DeclarationId)>,
+    uses: Vec<(NodeId, Resolution)>,
     errors: Vec<CheckError>,
-    /// The name of the `let`, `state`, `input` or `use` being walked, whose value can't read it.
-    declaring: Option<&'a str>,
 }
 
 #[derive(Clone, Debug)]
@@ -126,19 +137,20 @@ impl<'a> Resolver<'a> {
         Self {
             tree,
             version: tree.version().unwrap_or(LanguageVersion::NEWEST),
-            scopes: Vec::new(),
-            open: Vec::new(),
-            functions_open: 0,
             visible: BTreeMap::new(),
             declared_names: Vec::new(),
+            open: Vec::new(),
+            in_function: false,
+            in_header: false,
+            declaring: None,
+            scopes: Vec::new(),
             first_in_scope: BTreeMap::new(),
-            declarations: Vec::new(),
             placements: Vec::new(),
+            unresolved: Vec::new(),
+            declarations: Vec::new(),
             declared_by: Vec::new(),
             uses: Vec::new(),
-            unresolved: Vec::new(),
             errors: Vec::new(),
-            declaring: None,
         }
     }
 
@@ -148,15 +160,15 @@ impl<'a> Resolver<'a> {
         let root = self.tree.root();
         self.open_scope(ScopeKind::Script, root.id());
         let mut stack: Vec<(SyntaxNode<'a>, Children<'a>)> = Vec::from([(root, root.children())]);
-        while let Some((open, children)) = stack.last_mut() {
-            let parent = *open;
+        while let Some((entry, children)) = stack.last_mut() {
+            let node = *entry;
             if let Some(child) = children.next() {
-                if self.enter(child, parent) {
+                if self.enter(child, node) {
                     stack.push((child, child.children()));
                 }
             } else {
                 stack.pop();
-                self.leave(parent);
+                self.leave(node);
             }
         }
         self.finish()
@@ -164,26 +176,23 @@ impl<'a> Resolver<'a> {
 
     /// Handles `node` before its children, and says whether to walk into them.
     fn enter(&mut self, node: SyntaxNode<'a>, parent: SyntaxNode<'a>) -> bool {
-        if self
-            .tree
-            .broken_statements()
-            .binary_search(&node.id())
-            .is_ok()
-        {
-            self.declare_skipped(node);
-            return false;
-        }
         let kind = node.kind();
-        if kind == SyntaxKind::Error {
+        if self.is_broken(node) {
+            self.declare_skipped(node);
             false
+        } else if kind == SyntaxKind::Error {
+            false
+        } else if is_header(node) {
+            self.in_header = true;
+            true
         } else if kind == SyntaxKind::FnDecl {
             if let Some(name) = FnDecl::cast(node).and_then(FnDecl::name) {
                 self.declare(name, DeclarationKind::Function, node, false);
             }
             self.open_scope(ScopeKind::Function, node.id());
             true
-        } else if let Some(param) = Param::cast(node) {
-            if let Some(name) = param.name() {
+        } else if kind == SyntaxKind::Param {
+            if let Some(name) = Param::cast(node).and_then(Param::name) {
                 self.declare(name, DeclarationKind::Parameter, node, false);
             }
             false
@@ -197,6 +206,7 @@ impl<'a> Resolver<'a> {
             self.resolve(node, is_assigned(node, parent));
             false
         } else {
+            // A let, state, input or use: its value is walked before `leave` declares its name.
             if let Some((name, _)) = statement_name(node) {
                 self.declaring = Some(name.text());
             }
@@ -204,9 +214,20 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// Whether `node` is a statement that holds a syntax error, which the walk skips.
+    fn is_broken(&self, node: SyntaxNode<'a>) -> bool {
+        self.tree
+            .broken_statements()
+            .binary_search(&node.id())
+            .is_ok()
+    }
+
     /// Handles `node` after its children: declares the name of a `let`, `state`, `input` or
     /// `use`, whose value is resolved by now, and closes the scope `node` opened.
     fn leave(&mut self, node: SyntaxNode<'a>) {
+        if is_header(node) {
+            self.in_header = false;
+        }
         if let Some((name, kind)) = statement_name(node) {
             self.declaring = None;
             self.declare(name, kind, node, false);
@@ -246,7 +267,7 @@ impl<'a> Resolver<'a> {
 
     /// GRAMMAR.md §5: `return` only goes in a function's body.
     fn check_return(&mut self, statement: SyntaxNode<'a>) {
-        if self.functions_open > 0 {
+        if self.in_function {
             return;
         }
         let keyword = statement
@@ -270,7 +291,7 @@ impl<'a> Resolver<'a> {
             names_before: self.declared_names.len(),
         });
         if kind == ScopeKind::Function {
-            self.functions_open = self.functions_open.saturating_add(1);
+            self.in_function = true;
         }
     }
 
@@ -279,7 +300,7 @@ impl<'a> Resolver<'a> {
             return;
         };
         if self.scope_kind(closed.id) == Some(ScopeKind::Function) {
-            self.functions_open = self.functions_open.saturating_sub(1);
+            self.in_function = false;
         }
         for name in self.declared_names.drain(closed.names_before..) {
             if let Some(declarations) = self.visible.get_mut(name) {
@@ -304,6 +325,7 @@ impl<'a> Resolver<'a> {
         if !skipped && let Some(error) = self.declaration_error(text, kind) {
             self.error(name.span(), error);
         }
+        // A script is at most 1 MiB, so it has far fewer than u32::MAX declarations.
         let id = DeclarationId(u32::try_from(self.declarations.len()).unwrap_or(u32::MAX));
         let scope = self.current_scope();
         self.declarations.push(Declaration {
@@ -312,18 +334,9 @@ impl<'a> Resolver<'a> {
             node: node.id(),
             skipped,
         });
-        let visible_from = match kind {
-            DeclarationKind::Let
-            | DeclarationKind::State
-            | DeclarationKind::Input
-            | DeclarationKind::Library => node.span().end,
-            DeclarationKind::Function
-            | DeclarationKind::Parameter
-            | DeclarationKind::LoopVariable => name.span().start,
-        };
         self.placements.push(Placement {
             scope,
-            visible_from,
+            visible_from: visible_from(kind, name, node),
         });
         if let Some(open) = self.scopes.get_mut(scope) {
             open.declarations.push(id);
@@ -342,14 +355,21 @@ impl<'a> Resolver<'a> {
         }
         let existing = self.visible_declaration(name)?;
         let declared = self.declarations.get(existing.index())?;
-        if self.scope_of(existing) == Some(self.current_scope()) {
+        let scope = self.current_scope();
+        if self.scope_of(existing) == Some(scope) {
+            // The first declaration, which a third one names too.
+            let first = self
+                .first_in_scope
+                .get(&(scope, name))
+                .and_then(|first| self.declarations.get(first.index()))
+                .unwrap_or(declared);
             let could_assign = is_variable(kind) && is_variable(declared.kind);
             return Some(CheckErrorKind::DeclaredTwice {
-                first: declared.name,
+                first: first.name,
                 could_assign,
             });
         }
-        if self.functions_open > 0 && self.script_value(existing).is_some() {
+        if self.in_function && self.script_value(existing).is_some() {
             // The function can't see it, so its own name hides nothing.
             return None;
         }
@@ -359,21 +379,31 @@ impl<'a> Resolver<'a> {
     }
 
     /// Resolves the `NameExpr` `node`, which an assignment changes when `assigned`.
+    ///
+    /// In a function the script's `let` and `state` are invisible (LANGUAGE.md §9), so their
+    /// names mean a built-in there if one has the name, such as the constant `up` (ADR 0004).
+    /// Otherwise the name resolves to nothing, and [`finish`](Self::finish) explains why.
     fn resolve(&mut self, node: SyntaxNode<'a>, assigned: bool) {
         let Some(name) = NameExpr::cast(node).and_then(NameExpr::name) else {
             return;
         };
         let text = name.text();
-        let resolution = if let Some(id) = self.visible_declaration(text) {
-            self.check_use(id, name.span(), assigned);
+        let declared = self
+            .visible_declaration(text)
+            .filter(|id| !self.in_function || self.script_value(*id).is_none());
+        let resolution = if let Some(id) = declared {
+            self.check_assignment(id, name.span(), assigned);
             Resolution::Declared(id)
         } else if let Some(found) = builtin(text, self.version).filter(|found| found.is_bare_name())
         {
             if assigned {
-                let kind = NameKind::Builtin(found.kind);
-                self.error(name.span(), CheckErrorKind::NotAssignable { name: kind });
+                let what = NameKind::Builtin(found.kind);
+                self.error(name.span(), CheckErrorKind::NotAssignable { what });
             }
             Resolution::Builtin(found)
+        } else if self.in_header {
+            self.error(name.span(), CheckErrorKind::NameInHeader);
+            Resolution::Unresolved
         } else {
             self.unresolved(text, name.span(), assigned);
             Resolution::Unresolved
@@ -381,26 +411,15 @@ impl<'a> Resolver<'a> {
         self.uses.push((node.id(), resolution));
     }
 
-    /// Checks a use of the visible declaration `id`: a function can't touch the script's `let`
-    /// and `state` (LANGUAGE.md §9), and only those two can be assigned (GRAMMAR.md §5).
-    fn check_use(&mut self, id: DeclarationId, span: Span, assigned: bool) {
-        if self.functions_open > 0
-            && let Some(declared) = self.script_value(id)
-        {
-            let error = if assigned {
-                CheckErrorKind::FunctionAssignsScriptValue { declared }
-            } else {
-                CheckErrorKind::FunctionReadsScriptValue { declared }
-            };
-            self.error(span, error);
-            return;
-        }
+    /// Checks an assignment to the declaration `id`: only a `let` or a `state` can be assigned
+    /// (GRAMMAR.md §5).
+    fn check_assignment(&mut self, id: DeclarationId, span: Span, assigned: bool) {
         let Some(kind) = self.declarations.get(id.index()).map(|found| found.kind) else {
             return;
         };
         if assigned && !is_variable(kind) {
-            let name = NameKind::Declared(kind);
-            self.error(span, CheckErrorKind::NotAssignable { name });
+            let what = NameKind::Declared(kind);
+            self.error(span, CheckErrorKind::NotAssignable { what });
         }
     }
 
@@ -410,7 +429,7 @@ impl<'a> Resolver<'a> {
             name,
             span,
             scope: self.current_scope(),
-            in_function: self.functions_open > 0,
+            in_function: self.in_function,
             in_own_declaration: self.declaring == Some(name),
             assigned,
         });
@@ -428,6 +447,8 @@ impl<'a> Resolver<'a> {
             .map(Pending::Unresolved);
         let mut pending: Vec<Pending<'a>> = found.chain(unresolved).collect();
         pending.sort_by_key(Pending::start);
+        // This caps the name errors alone. GRAMMAR.md §7 caps syntax and check errors together,
+        // which the checker's driver does when it merges the lists (#102).
         let more_errors = pending.len().saturating_sub(MAX_ERRORS);
         pending.truncate(MAX_ERRORS);
         let errors = pending
@@ -451,7 +472,8 @@ impl<'a> Resolver<'a> {
 
     /// The error for a name that resolved to nothing: it's declared later in a scope around it,
     /// or in its own declaration, or it's the script's `let` or `state` read in a function, or
-    /// it's unknown.
+    /// it's unknown. The innermost scope that declares it decides, so a function's own local
+    /// declared below the use wins over the script's `let`.
     fn unresolved_error(&self, name: &Unresolved<'a>) -> CheckErrorKind {
         let mut scope = Some(name.scope);
         while let Some(id) = scope {
@@ -496,22 +518,22 @@ impl<'a> Resolver<'a> {
     /// around it.
     fn declared_elsewhere(&self, name: &Unresolved<'a>, found: DeclarationId) -> CheckErrorKind {
         if name.in_function
-            && let Some(declared) = self.script_value(found)
+            && let Some(keyword) = self.script_value(found)
         {
             return if name.assigned {
-                CheckErrorKind::FunctionAssignsScriptValue { declared }
+                CheckErrorKind::FunctionAssignsScriptValue { keyword }
             } else {
-                CheckErrorKind::FunctionReadsScriptValue { declared }
+                CheckErrorKind::FunctionReadsScriptValue { keyword }
             };
         }
         if name.in_own_declaration {
             return CheckErrorKind::UsedInOwnDeclaration;
         }
-        let declared = self
+        let declaration = self
             .declarations
             .get(found.index())
             .map_or(name.span, |declaration| declaration.name);
-        CheckErrorKind::UsedBeforeDeclaration { declared }
+        CheckErrorKind::UsedBeforeDeclaration { declaration }
     }
 
     fn error(&mut self, span: Span, kind: CheckErrorKind) {
@@ -555,7 +577,22 @@ impl<'a> Resolver<'a> {
     }
 }
 
-/// The name a `let`, `state`, `input` or `use` declares, and what it is.
+/// Where the scope of a declaration sees it from: a `let`, `state`, `input` or `use` after its
+/// statement, so its value can't read it, and the rest from their name.
+fn visible_from(kind: DeclarationKind, name: SyntaxToken<'_>, node: SyntaxNode<'_>) -> u32 {
+    match kind {
+        DeclarationKind::Let
+        | DeclarationKind::State
+        | DeclarationKind::Input
+        | DeclarationKind::Library => node.span().end,
+        DeclarationKind::Function | DeclarationKind::Parameter | DeclarationKind::LoopVariable => {
+            name.span().start
+        }
+    }
+}
+
+/// The name a `let`, `state`, `input` or `use` declares, and what it is, or `None` for any other
+/// node.
 fn statement_name(node: SyntaxNode<'_>) -> Option<(SyntaxToken<'_>, DeclarationKind)> {
     if let Some(declaration) = LetDecl::cast(node) {
         Some((declaration.name()?, DeclarationKind::Let))
@@ -566,6 +603,14 @@ fn statement_name(node: SyntaxNode<'_>) -> Option<(SyntaxToken<'_>, DeclarationK
     } else {
         Some((UseDecl::cast(node)?.alias()?, DeclarationKind::Library))
     }
+}
+
+/// Whether `node` is a header that takes options: an indicator's or a strategy's.
+fn is_header(node: SyntaxNode<'_>) -> bool {
+    matches!(
+        node.kind(),
+        SyntaxKind::IndicatorHeader | SyntaxKind::StrategyHeader
+    )
 }
 
 /// Whether `name`, a `NameExpr`, is what its parent assigns.

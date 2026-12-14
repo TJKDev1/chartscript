@@ -82,10 +82,11 @@ mod tests {
             .collect()
     }
 
+    /// `expected` as owned pairs, to compare with [`resolutions`].
     fn pairs(expected: &[(&str, &str)]) -> Vec<(String, String)> {
         expected
             .iter()
-            .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
+            .map(|(name, what)| ((*name).to_owned(), (*what).to_owned()))
             .collect()
     }
 
@@ -114,7 +115,8 @@ mod tests {
     #[test]
     fn not_in_its_own_declaration() {
         resolves("let x = 1\nx = x + 1");
-        let message = "`x` is read in its own declaration, where it has no value yet";
+        let message = "`x` is read in its own declaration, where it has no value yet; read last \
+                       bar's value with `x[1]` after the declaration, or use another name";
         fails("let x = x + 1", "x", message);
         fails("state x = x[1]", "x", message);
         fails("input x = x \"X\"", "x", message);
@@ -203,12 +205,23 @@ mod tests {
         );
     }
 
+    // LANGUAGE.md §6: each declaration after the first names the first.
+    #[test]
+    fn declared_again_names_the_first() {
+        let message = "`a` is already declared on line 3; to change it, write `a = …`";
+        assert_eq!(
+            errors("let a = 1\nlet a = 2\nlet a = 3"),
+            pairs(&[("a", message), ("a", message)]),
+            "both name line 3"
+        );
+    }
+
     // LANGUAGE.md §6: inner scopes can't hide outer names.
     #[test]
     fn no_name_hides_another() {
         resolves("let a = 1\nif close > open {\n    let b = a\n}");
-        let hides = "`length` is already declared on line 3, and a name can't hide another; pick \
-                     another name";
+        let hides = "`length` is already declared on line 3, outside this block or function; \
+                     pick another name";
         fails(
             "input length = 14 \"L\"\nif close > open {\n    let length = 2\n}",
             "length",
@@ -227,17 +240,17 @@ mod tests {
         fails(
             "let r = 1\nif close > open {\n    let r = 2\n}",
             "r",
-            "`r` is already declared on line 3, and a name can't hide another; pick another name",
+            "`r` is already declared on line 3, outside this block or function; pick another name",
         );
         fails(
             "for i in 0..2 {\n    for i in 0..2 {\n    }\n}",
             "i",
-            "`i` is already declared on line 3, and a name can't hide another; pick another name",
+            "`i` is already declared on line 3, outside this block or function; pick another name",
         );
         fails(
             "fn f(a) {\n    if a > 0 {\n        let a = 1\n    }\n    return a\n}",
             "a",
-            "`a` is already declared on line 3, and a name can't hide another; pick another name",
+            "`a` is already declared on line 3, outside this block or function; pick another name",
         );
     }
 
@@ -248,6 +261,60 @@ mod tests {
         resolves("let r = 1\nfn f(r) = r");
         resolves("state mid = 1\nfn f(a) {\n    let mid = a\n    return mid\n}");
         resolves("fn f(a) {\n    let mid = a\n    return mid\n}\nlet mid = 1");
+    }
+
+    // LANGUAGE.md §6, "Scopes", and ADR 0004: in a function the script's `let` and `state` are
+    // invisible, so their names mean the built-in if there is one.
+    #[test]
+    fn in_a_function_the_scripts_name_falls_back_to_the_builtin() {
+        let code = "let up = close > open\nfn tint(c) = if c then up else down";
+        resolves(code);
+        assert_eq!(
+            resolutions(code)[2..],
+            pairs(&[
+                ("c", "Parameter"),
+                ("up", "built-in Constant(Color)"),
+                ("down", "built-in Constant(Color)"),
+            ]),
+            "the constants"
+        );
+        fails(
+            "let upper = close > open\nfn tint(c) = if c then upper else c",
+            "upper",
+            "`upper` is the script's `let`, which a function can't read; pass it in as a parameter",
+        );
+    }
+
+    // LANGUAGE.md §6, "Scopes": the header comes before every declaration, so its options take
+    // constants only.
+    #[test]
+    fn the_header_takes_constants_only() {
+        let header = |options: &str| {
+            format!("chartscript 1\nstrategy \"s\" on chart, {options}\ninput cap = 1 \"C\"\n")
+        };
+        let constants = header("capital: 10_000, fees: 0.05%");
+        let tree = parse(&constants).unwrap();
+        assert_eq!(tree.errors(), [], "parses");
+        assert_eq!(resolve_names(&tree).errors(), [], "resolves");
+        let named = header("capital: cap");
+        let broken = parse(&named).unwrap();
+        assert_eq!(broken.errors(), [], "parses");
+        let found: Vec<(&str, String)> = resolve_names(&broken)
+            .errors()
+            .iter()
+            .map(|error| (error.span.text(&named), error.message(&named).to_string()))
+            .collect();
+        assert_eq!(
+            found,
+            [(
+                "cap",
+                String::from(
+                    "`cap` isn't built in, and the header's options take constants only; write \
+                     the value itself, as in `capital: 10_000`"
+                )
+            )],
+            "one error for `cap`"
+        );
     }
 
     // LANGUAGE.md §4: built-in functions and values can't be declared again, and neither can the
@@ -422,6 +489,12 @@ mod tests {
             "`peak` is the script's `state`, which a function can't change; return the new value \
              and assign it outside the function",
         );
+        // A function's own local declared below the use is the one used too early.
+        fails(
+            "let r = 1\nfn f(a) {\n    let y = r\n    let r = 2\n    return y\n}",
+            "r",
+            "`r` is used before its declaration on line 6; move the declaration above this line",
+        );
         fails(
             "state peak = 0\nfn f(a) = peak[1]",
             "peak",
@@ -521,15 +594,11 @@ mod tests {
             names.errors().is_sorted_by_key(|error| error.span.start),
             "in source order"
         );
-        let kinds_ok = names.errors().iter().skip(1).all(|error| {
-            error.kind == CheckErrorKind::UnknownName { suggestion: None }
-                || matches!(
-                    &error.kind,
-                    CheckErrorKind::UnknownName {
-                        suggestion: Some(_)
-                    }
-                )
-        });
+        let kinds_ok = names
+            .errors()
+            .iter()
+            .skip(1)
+            .all(|error| matches!(error.kind, CheckErrorKind::UnknownName { .. }));
         assert!(kinds_ok, "all unknown names");
     }
 
@@ -764,7 +833,7 @@ mod tests {
 
     // A library holds functions, which resolve as in a script.
     #[test]
-    fn a_library() {
+    fn functions_in_a_library_resolve() {
         let source = "chartscript 1\nlibrary \"l\" version 1.0\nfn helper(a) = a\n\
                       export fn mid(a, b) = helper(a + b) / 2\nexport fn bad(a) = nope\n";
         let tree = parse(source).unwrap();

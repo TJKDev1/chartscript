@@ -136,20 +136,21 @@ pub chartscript_check::CheckErrorKind::DeclaredTwice
 pub chartscript_check::CheckErrorKind::DeclaredTwice::could_assign: bool
 pub chartscript_check::CheckErrorKind::DeclaredTwice::first: chartscript_syntax::span::Span
 pub chartscript_check::CheckErrorKind::FunctionAssignsScriptValue
-pub chartscript_check::CheckErrorKind::FunctionAssignsScriptValue::declared: chartscript_check::ScriptValue
+pub chartscript_check::CheckErrorKind::FunctionAssignsScriptValue::keyword: chartscript_check::ScriptValue
 pub chartscript_check::CheckErrorKind::FunctionReadsScriptValue
-pub chartscript_check::CheckErrorKind::FunctionReadsScriptValue::declared: chartscript_check::ScriptValue
+pub chartscript_check::CheckErrorKind::FunctionReadsScriptValue::keyword: chartscript_check::ScriptValue
 pub chartscript_check::CheckErrorKind::HidesBuiltin
 pub chartscript_check::CheckErrorKind::HidesBuiltin::builtin: &'static chartscript_check::builtins::Builtin
 pub chartscript_check::CheckErrorKind::HidesName
 pub chartscript_check::CheckErrorKind::HidesName::outer: chartscript_syntax::span::Span
+pub chartscript_check::CheckErrorKind::NameInHeader
 pub chartscript_check::CheckErrorKind::NotAssignable
-pub chartscript_check::CheckErrorKind::NotAssignable::name: chartscript_check::NameKind
+pub chartscript_check::CheckErrorKind::NotAssignable::what: chartscript_check::NameKind
 pub chartscript_check::CheckErrorKind::ReturnOutsideFunction
 pub chartscript_check::CheckErrorKind::UnknownName
 pub chartscript_check::CheckErrorKind::UnknownName::suggestion: core::option::Option<alloc::string::String>
 pub chartscript_check::CheckErrorKind::UsedBeforeDeclaration
-pub chartscript_check::CheckErrorKind::UsedBeforeDeclaration::declared: chartscript_syntax::span::Span
+pub chartscript_check::CheckErrorKind::UsedBeforeDeclaration::declaration: chartscript_syntax::span::Span
 pub chartscript_check::CheckErrorKind::UsedInOwnDeclaration
 impl core::clone::Clone for chartscript_check::CheckErrorKind
 pub fn chartscript_check::CheckErrorKind::clone(&self) -> Self

@@ -6,20 +6,14 @@
 //! `NameExpr`, and the errors. Later checks look a name up there instead of resolving it again,
 //! and keep what they learn about a declaration, such as its type, by its [`DeclarationId`].
 //!
-//! The rules:
+//! The rules are LANGUAGE.md §6, "Scopes".
 //!
-//! - A name is visible from its declaration to the end of the scope it's declared in: the script,
-//!   a function's parameters and body, or a block. A `let`, `state` or `input` is visible after
-//!   its whole statement, so it can't read itself. A function is visible from its name, so a call
-//!   of itself resolves, and the placement rules (#17) give the error for it. A `for` loop's
-//!   variable is visible in its block.
-//! - A name can't be declared twice in one scope, can't hide a name of a scope around it, and
-//!   can't be a built-in function, value or reserved name. A constant's name may be declared
-//!   (ADR 0004), and its use then resolves to the script's declaration: the type checker finds the
-//!   constant instead where a place expects the constant's type.
-//! - A function can't read or assign the script's `let` and `state`. Its own names may repeat
-//!   them, because it can't see them.
-//! - Only a `let` or a `state` can be assigned.
+//! Later checks look a name up in [`Names`] and accept two things without an error of their own:
+//! a [`Resolution::Unresolved`] and a [`Declaration::skipped`]. A name that is also a constant
+//! resolves to the script's declaration if there is one, except in a function, which can't see the
+//! script's `let` and `state`. The type checker decides where the
+//! constant wins (ADR 0004). `live` and `all` resolve to the built-in, and the placement rules
+//! (#17) limit where they may go.
 //!
 //! A statement that holds a syntax error is skipped, as ADR 0015 says. A name it declares is still
 //! declared, with [`Declaration::skipped`] set, so its uses resolve and give no error of their
