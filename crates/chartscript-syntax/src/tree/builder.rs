@@ -278,7 +278,7 @@ impl<'a> Builder<'a> {
         if self.next >= self.tokens.len() {
             return Err(Misfit);
         }
-        self.advance();
+        self.advance_to(self.next.saturating_add(1));
         Ok(())
     }
 
@@ -388,27 +388,22 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// Puts the token at `next` in the innermost open node, and places the lexer's errors that
-    /// point at it.
-    fn advance(&mut self) {
-        if let Some(token) = self.tokens.get(self.next) {
-            // A lexer error starts at the token it points at, which is never empty, so it's
-            // placed as the builder passes that token.
-            while let Some(error) = self
-                .lexer_errors
-                .next_if(|error| error.span.start < token.span.end)
-            {
-                self.place(error, true);
-            }
-        }
-        self.next = self.next.saturating_add(1);
-    }
-
-    /// Advances until `next` is `end`.
+    /// Puts the tokens from `next` up to `end` in the innermost open node, and places the lexer's
+    /// errors that point at them. One step, not a loop over the tokens, so no caller can loop
+    /// forever on it.
     fn advance_to(&mut self, end: usize) {
-        while self.next < end {
-            self.advance();
+        let Some(last) = end.checked_sub(1).and_then(|index| self.tokens.get(index)) else {
+            return;
+        };
+        // A lexer error starts at the token it points at, which is never empty, so it's placed as
+        // the builder passes that token.
+        while let Some(error) = self
+            .lexer_errors
+            .next_if(|error| error.span.start < last.span.end)
+        {
+            self.place(error, true);
         }
+        self.next = self.next.max(end);
     }
 
     /// Places `error` in the innermost open statement. An error about the version line belongs to
@@ -436,20 +431,20 @@ impl<'a> Builder<'a> {
     }
 
     fn skip_trivia(&mut self) {
-        while self.kind_at(self.next).is_some_and(SyntaxKind::is_trivia) {
-            self.advance();
-        }
+        self.advance_to(self.next_significant().unwrap_or(self.tokens.len()));
     }
 
     /// Skips the trivia before the next token, stopping at the first comment on a line of its
     /// own, which belongs to the statement opening there.
     fn skip_trivia_before_own_line_comment(&mut self) {
-        while let Some(kind) = self.kind_at(self.next).filter(|kind| kind.is_trivia()) {
-            if kind == SyntaxKind::Comment && self.starts_line(self.next) {
-                return;
+        let mut end = self.next;
+        while let Some(kind) = self.kind_at(end).filter(|kind| kind.is_trivia()) {
+            if kind == SyntaxKind::Comment && self.starts_line(end) {
+                break;
             }
-            self.advance();
+            end = end.saturating_add(1);
         }
+        self.advance_to(end);
     }
 
     /// Skips spaces and a comment after them, if the comment is on the same line as the token
@@ -973,6 +968,30 @@ mod tests {
             starts,
             [0, 0, 1],
             "the version line's, the parser's at `a`, the `@`"
+        );
+    }
+
+    // GRAMMAR.md §7, "How many errors": a lexer error in a statement that already has one is
+    // dropped.
+    #[test]
+    fn a_lexer_error_after_the_parsers_is_dropped() {
+        let source = "a@";
+        let mut p = Parser::new(source, lex(source).unwrap());
+        let statement = p.start().unwrap();
+        report_here(&mut p);
+        p.bump();
+        p.bump();
+        statement.complete(&mut p, K::Error);
+        let built = p.finish();
+        let starts: Vec<u32> = built
+            .errors()
+            .iter()
+            .map(|error| error.span.start)
+            .collect();
+        assert_eq!(
+            starts,
+            [0, 0],
+            "the version line's and the parser's, not the `@`"
         );
     }
 
