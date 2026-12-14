@@ -287,6 +287,19 @@ market that's rare, because a `tf` bar mostly arrives with the close of a chart 
 `tf` isn't a whole multiple of the chart's timeframe, and with another market whose bars arrive
 while this one is closed.
 
+The log holds each ring position at most once per run (#95). Pass `j` of a run writes position
+`(count + j) mod D` of a ring of length `D`, where `count` is the block's count when the run
+started, so a position comes round again only after `D` passes, and by then the log already holds
+what stood there before the run. So each ring logs the first `D` passes of a run and no more, with
+no flag per position, and `count` says where the logged entries go back. However many `tf` bars
+arrive during one open chart bar, the log is at most the size of the clock's rings, so the rings
+count twice towards the 32 MiB, as the block does, and putting the log back is as fixed in size as
+the second copy. A log of every overwrite, bounded by fuel and paid for per entry as the drawings'
+undo log is, was rejected: the number of `tf` bars that arrive is the market's, not the script's,
+so the market's data would move a script across the memory limit. Copying a clock's rings whole on
+such a tick was rejected too: it costs the whole of a 5,000-bar fallback ring for a tick that
+passes over one `tf` bar.
+
 With `forming: true`, after the passes over complete `tf` bars, the segment runs once more on the
 forming `tf` bar, as a tick of the clock: it starts from a copy of the block, calls `peek`, and
 writes no ring, so `[1]` stays the last complete `tf` bar. The chart's code reads the values this
@@ -387,10 +400,10 @@ The extras:
   value copied back, charged to that run.
 - **Drawings:** undoing the log costs 1 for each entry, charged to the run that starts with it.
 
-Copying the carried state, the ring writes, saving lists on `close` and a clock's second copy cost
-nothing, because the layout fixes their size. The VM charges each stretch of instructions between
-jumps at once, and when the budget runs out it reports the operation a run in source order would
-have stopped at.
+Copying the carried state, the ring writes, saving lists on `close`, a clock's second copy and
+putting back its ring log cost nothing, because the layout fixes or bounds their size (Clocks).
+The VM charges each stretch of instructions between jumps at once, and when the budget runs out it
+reports the operation a run in source order would have stopped at.
 
 **Running out.** A final pass that runs out of fuel, or hits another run-time error, stops the
 script for good. Some of its kernels have taken the bar and others haven't (ADR 0012), so nothing
@@ -431,7 +444,8 @@ across the limit. A number counts 8 bytes, a `word` 4 and a text 1,024, and the 
 - each ring, its length times its value's size;
 - each list, its capacity times its item's size, twice for a `state` list;
 - each kernel, the most memory its docs state;
-- each clock's block, and its carried state and kernels once more for the second copy.
+- each clock's block, and its carried state and kernels once more for the second copy;
+- each clock's rings, once more for the log of the entries a tick overwrites (#95).
 
 The error points at the largest part:
 `Line 3, column 15: this script needs 41 MiB for its state, history, lists and indicators, and a
@@ -447,7 +461,7 @@ default. A script's node holds:
 
 | Part | At most | Bounded by |
 |---|---|---|
-| The script's storage | 32 MiB | The limit above |
+| The script's storage | 32 MiB | The limit above, which counts the clocks' second copies and ring logs |
 | Program and registers | 16 MiB | 250,000 operations, at most 64 bytes each, which a test of the compiler checks |
 | Text a run makes | 16 MiB | Fuel: 1 unit for each 16 bytes |
 | A run's alerts and orders | 16 MiB | One record of at most 64 bytes per statement, besides its text |

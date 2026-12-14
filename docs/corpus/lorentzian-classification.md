@@ -33,7 +33,7 @@ indicator "Lorentzian classification" on chart
 use "kernels" 1.x as kernels
 
 input neighbors = 8 from 1 to 50 "Neighbours"
-input window    = 500 from 50 to 2000 "Bars to learn from"
+input window    = 500 from 50 to 1000 "Bars to learn from"
 input horizon   = 4 from 1 to 20 "Bars ahead"
 
 group "Kernel filter" {
@@ -135,7 +135,9 @@ when bias == short {
 ## Fuel
 
 Each run of a bar gets 1,000,000 units ([ADR 0014](../adr/0014-the-vm.md)). The search runs on
-every bar, ticks included, and at the defaults the whole script needs at most about 84,000.
+every bar, ticks included, and at the defaults the whole script needs at most about 84,000. At the
+largest settings it needs about 882,000, and the `window` input stops at 1,000 bars to keep it
+there.
 
 The search costs 82,339: 3 to make `nearest` and start the loop, then 496 passes, from `horizon`
 to `window`, of at most 166 units each:
@@ -155,9 +157,12 @@ The rest of the script is about 1,700, most of it the six `lowest` and `highest`
 bars in `rescale`, at 201 each.
 
 In general the search costs about `(window − horizon) × (30 + 17 × neighbors)`. At the largest
-settings, 50 neighbours over 2,000 bars, that's about 1.76 million, so the script runs out of fuel
-on its first bar and stops. Fifty neighbours fit about 1,100 bars, and 2,000 bars fit 27
-neighbours.
+settings, 50 neighbours over 1,000 bars with a `horizon` of 1, that's 3 + 999 × 880 = 879,123. The
+rest of the script grows too, to about 3,000: a kernel `span` of 100 adds 75 passes of 14 units,
+and the vote over 50 neighbours about 210. That's about 882,000 in all, which leaves about 118,000
+spare. A `window` of 2,000 would cost about 1.76 million with 50 neighbours, and the script would
+run out of fuel on its first bar and stop. Even 1,100 bars would leave only about 3% spare, so the
+input stops at 1,000.
 
 ## Notes
 

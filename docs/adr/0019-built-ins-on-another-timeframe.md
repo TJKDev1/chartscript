@@ -122,7 +122,8 @@ market that's rare, because a `tf` bar mostly arrives with the close of a chart 
 `tf` isn't a whole multiple of the chart's timeframe, and with another market whose bars arrive
 while this one is closed. In the chart bar's final pass the clock keeps what its passes did, and
 that carries over to the next chart bar. Each clock's block counts twice towards the 32 MiB a
-script's storage may use, once for the second copy.
+script's storage may use, once for the second copy. The log holds each ring position at most once
+per run, so it's never larger than the clock's rings, and they count twice as well (ADR 0014, #95).
 
 **`forming: true`.** The forming `tf` bar plays the part of the open bar. After the passes over
 complete `tf` bars, the segment runs once more on the forming `tf` bar, as a tick of the clock: it
