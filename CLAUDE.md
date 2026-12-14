@@ -33,8 +33,9 @@ prose on commit, and run clippy, tests, layering and `no_std` on push.
 - Valid scripts compile. Invalid ones give an error. No script makes the compiler or the VM
   panic, hang, or allocate without bound. Recursion has a depth limit.
 - No `unsafe`, no `as`, no unchecked integer maths, no `HashMap`, no `std` in library crates.
-- Use only the engine's public plugin SDK, and only in the crates `scripts/check-layering.sh`
-  allows it.
+- Use only two engine crates, each where `scripts/check-layering.sh` allows it: the plugin SDK
+  `achart-sdk` in `chartscript-plugin`, and `achart-indicator-maths` in `chartscript-vm`
+  (ADR 0011, ADR 0012).
 - Don't add a dependency without asking first. Check it builds for `wasm32v1-none` before asking.
 - Nothing from the private app repo goes in here: no keys, exchange agreements or product plans.
 

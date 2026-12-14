@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Checks crate layering: a crate may only depend on the workspace crates and engine (`achart-*`)
 # crates listed for it below, so lower layers can never reach up into higher ones. ChartScript
-# uses only the engine's public plugin SDK, `achart-sdk`, and only where a crate needs it (ADR
-# 0001). The library crates also may not pull in a WASM, async, GPU, window or Python runtime,
-# directly or through another crate.
+# uses two engine crates, each in one crate of ours: `achart-sdk` in the plugin and
+# `achart-indicator-maths` in the VM (ADR 0011, ADR 0012). The library crates also may not pull
+# in a WASM, async, GPU, window or Python runtime, directly or through another crate.
 # Only normal and build dependencies count; dev-dependencies may reach up for tests.
 #
 # Every workspace crate must have an entry. When you add a crate, add its line here; the check
@@ -14,7 +14,7 @@ set -euo pipefail
 
 # crate -> space-separated workspace and engine crates it may depend on.
 declare -A allowed=(
-  # The crate embedders use. The crate layout is settled in #2.
+  # The crate embedders use. The other crates and their lists are in ADR 0011.
   [chartscript]=""
 )
 

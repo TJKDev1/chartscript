@@ -17,10 +17,13 @@ enter(side, size:, stop: na)
 - `src` is any number series: `close`, `hl2`, `rsi(close, 14)`.
 - Unless a row says otherwise, an `na` argument gives `na`.
 
-Each indicator gives the same values as AChart's indicator plugin of the same name (`ind.rsi`,
-`ind.ema`). Where TradingView has the same indicator, both give TradingView's values, because traders
-compare the two. Where TradingView's behaviour is unclear or awkward, such as `na` in the middle of a
-series, the rule below is ChartScript's own.
+The indicators of §6 to §10 and `heikin_ashi` are computed by the engine's
+`achart-indicator-maths` crate, which AChart's indicator plugins such as `ind.rsi` use too. Built
+against the same version of it, both give the same values bit for bit
+([ADR 0012](adr/0012-indicator-maths-in-the-engine.md)). This page specifies what that crate
+computes. Where TradingView has the same indicator, ChartScript gives TradingView's values, because
+traders compare the two. Where TradingView's behaviour is unclear or awkward, such as `na` in the
+middle of a series, the rule below is ChartScript's own.
 
 This page describes the newest language version. A built-in added after version 1 says which version
 added it, and one that a later version removed stays listed and says which version removed it
@@ -29,12 +32,43 @@ added it, and one that a later version removed stays listed and says which versi
 ## 2. Rules for every built-in
 
 **Stateful calls.** `heikin_ashi` and every built-in in §6 to §10 except `tr()` keep values from bar
-to bar, so the placement rules for stateful calls apply (LANGUAGE.md §9). The others don't.
+to bar, so the placement rules for stateful calls apply (LANGUAGE.md §9). The others don't. `tr()`
+reads `close[1]` from the bar's own history and keeps nothing of its own, so it is plain
+([ADR 0012](adr/0012-indicator-maths-in-the-engine.md)).
 
-**Lengths are constants.** Every `length`, `left`, `right`, `capacity` and `occurrence` must be a
-literal, an input, or arithmetic on them, because the script reserves memory for the window before
-the first bar. A length is a whole number of 1 or more: `sma(close, 0)` and `sma(close, 2.5)` are
-errors.
+**Lengths are constants.** Every parameter that counts bars must be a literal, an input, or
+arithmetic on them, because the script reserves memory for the window before the first bar. These
+are `length`, `fast`, `slow`, `signal`, `k`, `d`, `smoothing`, `atr_length`, `conversion`, `base`,
+`span_b`, `shift`, `left`, `right`, `capacity`, `occurrence` and `linreg`'s `offset`. Each is a
+whole number from 1 to 10,000, with three exceptions: `occurrence` and `linreg`'s `offset` start
+at 0, and `hma`'s `length` starts at 2 because `hma` takes a `wma` over half of it
+([ADR 0012](adr/0012-indicator-maths-in-the-engine.md)):
+
+```
+Line 3, column 19: `sma` needs `length` from 1 to 10,000; this one is 0
+Line 3, column 19: `sma` needs a whole number for `length`; this one is 2.5
+```
+
+An input passed as one of these gets that range in the settings window. An input passed as several
+gets the range they all accept: one passed to `sma` and `hma` goes from 2 to 10,000. An input with
+its own `from … to` keeps that range, as long as it fits inside the length's. Its default and its
+`step` must be whole numbers too. Each of these is an error at the input:
+
+```
+Line 1, column 7: `length` goes to 20,000, but `sma` on line 3 takes at most 10,000; write `to 10_000`
+Line 1, column 7: `length` starts at 1, but `hma` on line 4 needs at least 2; write `from 2`
+Line 1, column 7: `length` is a length for `sma` on line 3, so its default must be a whole number; this one is 14.5
+Line 1, column 7: `length` is a length for `sma` on line 3, so its `step` must be a whole number; this one is 0.5
+```
+
+Arithmetic on inputs, such as `length * 2` or `length / 2`, is checked when the settings change,
+before the script reserves anything. Settings that make it too small, too large or not a whole
+number are refused:
+
+```
+Line 3, column 19: `sma` needs `length` from 1 to 10,000; these settings make it 20,000
+Line 3, column 19: `sma` needs a whole number for `length`; these settings make it 7.5
+```
 
 **`na` handling** comes in three kinds, named in the tables below:
 
@@ -336,4 +370,4 @@ Candidates, mostly so more Pine scripts convert:
 - `last_valid(x)`, the most recent value of `x` that wasn't `na`.
 - Text: formatting and joining beyond interpolation.
 
-Each indicator added needs an indicator plugin that gives the same values.
+Each indicator added needs a kernel in `achart-indicator-maths`.
