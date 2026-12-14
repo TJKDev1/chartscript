@@ -14,7 +14,8 @@ You need `jq` and `go` on `PATH` as well.
 rustup show            # installs the pinned toolchain from rust-toolchain.toml
 cargo install --locked lefthook cargo-deny cargo-mutants cargo-shear typos-cli taplo-cli zizmor wasmtime-cli cargo-public-api
 go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
-# cargo-public-api needs rustdoc JSON. The same nightly is pinned in scripts/public-api.sh.
+# cargo-public-api needs rustdoc JSON, and cargo-fuzz needs nightly. The same nightly is pinned
+# in scripts/public-api.sh and CI.
 rustup toolchain install nightly-2026-11-25 --profile minimal
 lefthook install       # git hooks: fmt and prose on commit, message check, clippy, tests,
                        # layering and no_std on push
@@ -134,12 +135,32 @@ Code that does something the docs don't describe is a bug, even when the behavio
   against TradingView's ([ADR 0012](adr/0012-indicator-maths-in-the-engine.md)). Our tests check
   each call: its constants, `na` arguments and short history. Every other built-in has tests
   against reference values here.
-- The parser, the checker and the VM each have a fuzz target.
+- The parser, the checker and the VM each have a fuzz target (see "Fuzzing" below).
 - Unit tests go in a `#[cfg(test)] mod tests` at the bottom of the file. Integration tests go in
   `tests/`.
 - CI runs `cargo mutants` on changed code: it breaks the code on purpose and fails if no test
   notices. If a mutant survives, add the missing assertion. Exclude a mutant in
   `.cargo/mutants.toml` only when no test can tell it apart, with a comment saying why.
+
+### Fuzzing
+
+The targets live in [`fuzz/`](../fuzz/README.md). CI builds them and runs each for a fixed number
+of inputs, about a minute's worth, on a change to the parser, the checker, the targets or the docs
+the seeds come from. To run them for longer:
+
+```sh
+cargo install --locked cargo-fuzz@0.13.2   # the version CI uses
+bash scripts/fuzz-seeds.sh                 # seeds fuzz/corpus/<target>/ from the docs
+cd fuzz
+cargo +nightly-2026-11-25 fuzz list
+cargo +nightly-2026-11-25 fuzz run parse -- -dict=chartscript.dict -max_total_time=600 -max_len=8192 -timeout=10
+```
+
+On macOS, add `-print_funcs=0`: printing new functions calls `atos`, which can stall the run.
+
+A crash or a timeout is a real bug. `cargo fuzz` saves the input in `fuzz/artifacts/<target>/`,
+and `cargo +nightly-2026-11-25 fuzz run <target> <file>` replays it. Fix it in the same PR, with
+a regression test in the crate's `tests/` that holds the input.
 
 ## Commits and workflow
 

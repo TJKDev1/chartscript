@@ -5,8 +5,9 @@
 //! valid scripts, built from the grammar's productions, which must parse with no error; and those
 //! valid scripts broken by a token added, dropped or swapped, so recovery runs from every point of
 //! a real script. For every input the parser never panics, never reports a bug in itself, gives
-//! the source back when printed, and keeps to ADR 0015's limits. The fuzz target (#13) explores
-//! further.
+//! the source back when printed, parses deterministically, builds nodes whose text is their
+//! tokens' and whose children follow each other with no gap, and keeps to ADR 0015's limits. The
+//! fuzz target `parse` (#13) explores further.
 
 // Clippy's `tests_outside_test_module` wants tests in a `#[cfg(test)]` module, and inside it the
 // helpers may use `unwrap`, `panic!` and indexing, as clippy.toml allows in tests.
@@ -15,7 +16,8 @@ mod tests {
     use core::fmt::Write as _;
 
     use chartscript_syntax::{
-        MAX_ERRORS, MAX_NESTING, SyntaxErrorKind, SyntaxKind, SyntaxNode, SyntaxTree, parse,
+        Element, MAX_ERRORS, MAX_NESTING, Span, SyntaxErrorKind, SyntaxKind, SyntaxNode,
+        SyntaxTree, parse,
     };
 
     /// The deepest a parsed tree may be: 3 nodes per level of nesting, 4 at the top level and a
@@ -164,7 +166,14 @@ mod tests {
             .iter()
             .find(|error| error.kind == SyntaxErrorKind::Internal);
         assert!(internal.is_none(), "a bug in the parser on {source:?}");
-        assert_eq!(tree.to_string(), source, "printing gives {source:?} back");
+        let printed = tree.to_string();
+        assert_eq!(printed, source, "printing gives {source:?} back");
+        assert_eq!(
+            parse(source).unwrap(),
+            tree,
+            "{source:?} parses deterministically"
+        );
+        check_structure(&tree);
         assert!(
             tree.nodes().len() <= SyntaxTree::node_limit(tree.tokens().len()),
             "at most the node limit in {source:?}"
@@ -183,6 +192,55 @@ mod tests {
             assert!(node.kind.is_node(), "{node:?} is a node in {source:?}");
         }
         tree
+    }
+
+    /// Checks that every node's text is its tokens' texts joined, with each token starting where
+    /// the one before it ends, and that its children and its own tokens follow each other inside
+    /// it with no gap or overlap. Without recursion, as the tree may be deep.
+    fn check_structure(tree: &SyntaxTree) {
+        let source = tree.source();
+        let whole = Span::new(0, u32::try_from(source.len()).unwrap());
+        assert_eq!(tree.root().span(), whole, "the root covers {source:?}");
+        let mut open = vec![tree.root()];
+        while let Some(node) = open.pop() {
+            let span = node.span();
+            let mut token_end = span.start;
+            let mut joined = String::new();
+            for token in node.tokens() {
+                let token_span = token.span();
+                assert!(
+                    token_span.start == token_end && token_span.start <= token_span.end,
+                    "{token:?} follows the token before it in {node:?} of {source:?}"
+                );
+                token_end = token_span.end;
+                joined.push_str(token.text());
+            }
+            assert_eq!(
+                token_end, span.end,
+                "{node:?} ends at its last token in {source:?}"
+            );
+            assert_eq!(joined, node.text(), "{node:?} is its tokens in {source:?}");
+            let mut element_end = span.start;
+            for element in node.elements() {
+                let element_span = match element {
+                    Element::Node(child) => {
+                        open.push(child);
+                        child.span()
+                    }
+                    Element::Token(token) => token.span(),
+                    _ => panic!("an element this test doesn't know"),
+                };
+                assert_eq!(
+                    element_span.start, element_end,
+                    "{element:?} follows the element before it in {node:?} of {source:?}"
+                );
+                element_end = element_span.end;
+            }
+            assert_eq!(
+                element_end, span.end,
+                "{node:?} ends at its last element in {source:?}"
+            );
+        }
     }
 
     /// The most nodes on a path from `root` down, `root` included, without recursion.

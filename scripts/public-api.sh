@@ -6,7 +6,8 @@
 # Needs cargo-public-api (`cargo install --locked cargo-public-api`) and a nightly toolchain for
 # rustdoc JSON, which the script installs. The nightly is pinned because rustdoc's output
 # changes between nightlies, and the files must not change unless the API does. When you bump
-# it, rerun the script and commit the diff.
+# it, rerun the script and commit the diff, and bump the fuzz job in CI and docs/CONTRIBUTING.md
+# to the same nightly.
 set -euo pipefail
 
 toolchain=nightly-2026-11-25
