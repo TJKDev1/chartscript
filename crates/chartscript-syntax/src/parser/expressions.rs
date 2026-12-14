@@ -905,6 +905,11 @@ mod tests {
                 )],
             ),
             (
+                "f(1: 2)",
+                "(ExprStmt (PostfixExpr (NameExpr f) (CallSuffix ( (Arg (Literal 1)) (Error : 2) ))))",
+                &[(":", "expected `,` or `)` after `1`, found `:`")],
+            ),
+            (
                 "f(a: )",
                 "(ExprStmt (PostfixExpr (NameExpr f) (CallSuffix ( (Arg a :) ))))",
                 &[(")", "expected a value after `:`, found `)`")],

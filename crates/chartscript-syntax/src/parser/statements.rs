@@ -515,6 +515,11 @@ mod tests {
                 )],
             ),
             (
+                "let 5 = 1",
+                "(LetDecl let (BinaryExpr (Literal 5) = (Literal 1)))",
+                &[("5", "expected a name after `let`, found `5`")],
+            ),
+            (
                 "state = 0",
                 "(StateDecl state = (Literal 0))",
                 &[("=", "expected a name after `state`, found `=`")],
@@ -814,6 +819,14 @@ mod tests {
                 "if a\n    x = 1\n    y = 2\nz = 3",
                 "(IfStmt (IfBranch if (NameExpr a) (Block ; (AssignStmt (NameExpr x) = (Literal 1)) ; (AssignStmt (NameExpr y) = (Literal 2))))) ; (AssignStmt (NameExpr z) = (Literal 3))",
                 &[("\n", "expected `{` after `a`, found the end of the line")],
+            ),
+            (
+                "if a\n    x = 1\n    @\n}",
+                "(IfStmt (IfBranch if (NameExpr a) (Block ; (AssignStmt (NameExpr x) = (Literal 1)) ; (Error @) ; })))",
+                &[
+                    ("\n", "expected `{` after `a`, found the end of the line"),
+                    ("@", "`@` can only appear in text and comments"),
+                ],
             ),
             (
                 "if a\nx = 1",
