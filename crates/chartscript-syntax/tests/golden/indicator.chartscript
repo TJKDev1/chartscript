@@ -1,0 +1,31 @@
+// RSI with bands, a streak and an alert.
+chartscript 1
+indicator "RSI bands" in pane
+
+input length = 14 from 2 to 200 "Length"
+group "Levels" {
+    input upper = 70 "Overbought"   // the top band
+    input lower = 30 "Oversold"
+}
+
+fn mid(a, b: number) = (a + b) / 2
+
+let r = rsi(close, length)
+let tint = if r > upper then down
+           else if r < lower then up
+           else muted
+state streak = 0
+if close > open {
+    streak = streak[1] + 1
+} else {
+    streak = 0
+}
+for i in 0..length {
+    // Sums the last bars.
+    total += close[i] ?? 0
+}
+plot(r, "RSI", color: tint, width: 2)
+hline(mid(upper, lower), "Mid", dash: dashed)
+when r is not na and not (r > upper) on every bar {
+    alert("RSI {r:1} on {tf}")
+}

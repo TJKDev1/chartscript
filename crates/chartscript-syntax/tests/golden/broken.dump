@@ -1,0 +1,169 @@
+Script@0..169
+  VersionLine@0..14
+    ChartscriptKw@0..11 "chartscript"
+    Whitespace@11..12 " "
+    LanguageVersion@12..13 "1"
+    Newline@13..14 "\n"
+  IndicatorHeader@14..32
+    IndicatorKw@14..23 "indicator"
+    Whitespace@23..24 " "
+    Text@24..32
+      TextStart@24..25 "\""
+      TextChunk@25..31 "Broken"
+      TextEnd@31..32 "\""
+  Newline@32..33 "\n"
+  LineEnd@33..34 "\n"
+  LetDecl@34..44
+    LetKw@34..37 "let"
+    Whitespace@37..38 " "
+    InKw@38..40 "in"
+    Whitespace@40..41 " "
+    Equals@41..42 "="
+    Whitespace@42..43 " "
+    Literal@43..44
+      Number@43..44 "3"
+  Newline@44..45 "\n"
+  ExprStmt@45..58
+    PostfixExpr@45..58
+      NameExpr@45..49
+        Ident@45..49 "plot"
+      CallSuffix@49..58
+        OpenParen@49..50 "("
+        Arg@50..51
+          NameExpr@50..51
+            Ident@50..51 "r"
+        Comma@51..52 ","
+        Whitespace@52..53 " "
+        Arg@53..58
+          Text@53..58
+            TextStart@53..54 "\""
+            TextChunk@54..57 "RSI"
+            TextEnd@57..58 "\""
+        CloseParen@58..58 ""
+  Newline@58..59 "\n"
+  LetDecl@59..80
+    LetKw@59..62 "let"
+    Whitespace@62..63 " "
+    Ident@63..64 "t"
+    Whitespace@64..65 " "
+    Equals@65..66 "="
+    Whitespace@66..67 " "
+    IfExpr@67..80
+      IfExprBranch@67..73
+        IfKw@67..69 "if"
+        Whitespace@69..70 " "
+        NameExpr@70..71
+          Ident@70..71 "a"
+        Whitespace@71..72 " "
+        NameExpr@72..73
+          Ident@72..73 "b"
+      Whitespace@73..74 " "
+      ElseExprBranch@74..80
+        ElseKw@74..78 "else"
+        Whitespace@78..79 " "
+        NameExpr@79..80
+          Ident@79..80 "c"
+  Newline@80..81 "\n"
+  IfStmt@81..125
+    IfBranch@81..125
+      IfKw@81..83 "if"
+      Whitespace@83..84 " "
+      BinaryExpr@84..89
+        NameExpr@84..85
+          Ident@84..85 "a"
+        Whitespace@85..86 " "
+        Equals@86..87 "="
+        Whitespace@87..88 " "
+        NameExpr@88..89
+          Ident@88..89 "b"
+      Whitespace@89..90 " "
+      Block@90..125
+        OpenBrace@90..91 "{"
+        LineEnd@91..92 "\n"
+        Whitespace@92..96 "    "
+        Error@96..111
+          InputKw@96..101 "input"
+          Whitespace@101..102 " "
+          Ident@102..103 "x"
+          Whitespace@103..104 " "
+          Equals@104..105 "="
+          Whitespace@105..106 " "
+          Number@106..107 "1"
+          Whitespace@107..108 " "
+          TextStart@108..109 "\""
+          TextChunk@109..110 "X"
+          TextEnd@110..111 "\""
+        Newline@111..112 "\n"
+        Whitespace@112..116 "    "
+        AssignStmt@116..123
+          NameExpr@116..117
+            Ident@116..117 "y"
+          Whitespace@117..118 " "
+          Equals@118..119 "="
+          Whitespace@119..120 " "
+          Literal@120..121
+            Number@120..121 "2"
+          Whitespace@121..122 " "
+          Error@122..123
+            Number@122..123 "3"
+        LineEnd@123..124 "\n"
+        CloseBrace@124..125 "}"
+  Newline@125..126 "\n"
+  LetDecl@126..143
+    LetKw@126..129 "let"
+    Whitespace@129..130 " "
+    Ident@130..131 "c"
+    Whitespace@131..132 " "
+    Equals@132..133 "="
+    Whitespace@133..134 " "
+    BinaryExpr@134..143
+      BinaryExpr@134..139
+        NameExpr@134..135
+          Ident@134..135 "a"
+        Whitespace@135..136 " "
+        Less@136..137 "<"
+        Whitespace@137..138 " "
+        NameExpr@138..139
+          Ident@138..139 "b"
+      Whitespace@139..140 " "
+      Less@140..141 "<"
+      Whitespace@141..142 " "
+      NameExpr@142..143
+        Ident@142..143 "c"
+  Newline@143..144 "\n"
+  LetDecl@144..153
+    LetKw@144..147 "let"
+    Whitespace@147..148 " "
+    Ident@148..149 "d"
+    Whitespace@149..150 " "
+    Equals@150..151 "="
+    Whitespace@151..152 " "
+    NameExpr@152..153
+      Ident@152..153 "a"
+  Newline@153..154 "\n"
+  Whitespace@154..158 "    "
+  Error@158..161
+    Minus@158..159 "-"
+    Whitespace@159..160 " "
+    Ident@160..161 "b"
+  Newline@161..162 "\n"
+  AssignStmt@162..168
+    NameExpr@162..163
+      Ident@162..163 "x"
+    Whitespace@163..164 " "
+    Equals@164..165 "="
+    Whitespace@165..166 " "
+    Literal@166..167
+      Number@166..167 "2"
+    Error@167..168
+      Error@167..168 ")"
+  Newline@168..169 "\n"
+error@38..40: `in` is a keyword, so it can't be a name; pick another name
+error@49..50: this `(` is never closed; add `)` after `"RSI"`
+error@72..73: an `if` expression needs `then`; add `then` after `a`
+error@86..87: `=` assigns a value; write `==` to compare
+error@96..101: `input` only goes at the top level of a script, outside every block
+error@122..123: expected the end of the line after `2`, found `3`
+error@140..141: comparisons don't chain; write `a < b and b < c`
+error@158..159: expected a statement, found `-`
+error@167..168: this `)` has no `(` to close; remove it

@@ -1,0 +1,463 @@
+Script@0..722
+  VersionLine@0..56
+    Comment@0..41 "// RSI with bands, a streak and an alert."
+    LineEnd@41..42 "\n"
+    ChartscriptKw@42..53 "chartscript"
+    Whitespace@53..54 " "
+    LanguageVersion@54..55 "1"
+    Newline@55..56 "\n"
+  IndicatorHeader@56..85
+    IndicatorKw@56..65 "indicator"
+    Whitespace@65..66 " "
+    Text@66..77
+      TextStart@66..67 "\""
+      TextChunk@67..76 "RSI bands"
+      TextEnd@76..77 "\""
+    Whitespace@77..78 " "
+    Placement@78..85
+      InKw@78..80 "in"
+      Whitespace@80..81 " "
+      Ident@81..85 "pane"
+  Newline@85..86 "\n"
+  LineEnd@86..87 "\n"
+  InputDecl@87..127
+    InputKw@87..92 "input"
+    Whitespace@92..93 " "
+    Ident@93..99 "length"
+    Whitespace@99..100 " "
+    InputDefault@100..104
+      Equals@100..101 "="
+      Whitespace@101..102 " "
+      Literal@102..104
+        Number@102..104 "14"
+    Whitespace@104..105 " "
+    InputFrom@105..111
+      Ident@105..109 "from"
+      Whitespace@109..110 " "
+      Literal@110..111
+        Number@110..111 "2"
+    Whitespace@111..112 " "
+    InputTo@112..118
+      Ident@112..114 "to"
+      Whitespace@114..115 " "
+      Literal@115..118
+        Number@115..118 "200"
+    Whitespace@118..119 " "
+    Text@119..127
+      TextStart@119..120 "\""
+      TextChunk@120..126 "Length"
+      TextEnd@126..127 "\""
+  Newline@127..128 "\n"
+  GroupDecl@128..230
+    GroupKw@128..133 "group"
+    Whitespace@133..134 " "
+    Text@134..142
+      TextStart@134..135 "\""
+      TextChunk@135..141 "Levels"
+      TextEnd@141..142 "\""
+    Whitespace@142..143 " "
+    OpenBrace@143..144 "{"
+    LineEnd@144..145 "\n"
+    Whitespace@145..149 "    "
+    InputDecl@149..196
+      InputKw@149..154 "input"
+      Whitespace@154..155 " "
+      Ident@155..160 "upper"
+      Whitespace@160..161 " "
+      InputDefault@161..165
+        Equals@161..162 "="
+        Whitespace@162..163 " "
+        Literal@163..165
+          Number@163..165 "70"
+      Whitespace@165..166 " "
+      Text@166..178
+        TextStart@166..167 "\""
+        TextChunk@167..177 "Overbought"
+        TextEnd@177..178 "\""
+      Whitespace@178..181 "   "
+      Comment@181..196 "// the top band"
+    Newline@196..197 "\n"
+    Whitespace@197..201 "    "
+    InputDecl@201..228
+      InputKw@201..206 "input"
+      Whitespace@206..207 " "
+      Ident@207..212 "lower"
+      Whitespace@212..213 " "
+      InputDefault@213..217
+        Equals@213..214 "="
+        Whitespace@214..215 " "
+        Literal@215..217
+          Number@215..217 "30"
+      Whitespace@217..218 " "
+      Text@218..228
+        TextStart@218..219 "\""
+        TextChunk@219..227 "Oversold"
+        TextEnd@227..228 "\""
+    LineEnd@228..229 "\n"
+    CloseBrace@229..230 "}"
+  Newline@230..231 "\n"
+  LineEnd@231..232 "\n"
+  FnDecl@232..266
+    FnKw@232..234 "fn"
+    Whitespace@234..235 " "
+    Ident@235..238 "mid"
+    ParamList@238..252
+      OpenParen@238..239 "("
+      Param@239..240
+        Ident@239..240 "a"
+      Comma@240..241 ","
+      Whitespace@241..242 " "
+      Param@242..251
+        Ident@242..243 "b"
+        Colon@243..244 ":"
+        Whitespace@244..245 " "
+        Ident@245..251 "number"
+      CloseParen@251..252 ")"
+    Whitespace@252..253 " "
+    Equals@253..254 "="
+    Whitespace@254..255 " "
+    BinaryExpr@255..266
+      ParenExpr@255..262
+        OpenParen@255..256 "("
+        BinaryExpr@256..261
+          NameExpr@256..257
+            Ident@256..257 "a"
+          Whitespace@257..258 " "
+          Plus@258..259 "+"
+          Whitespace@259..260 " "
+          NameExpr@260..261
+            Ident@260..261 "b"
+        CloseParen@261..262 ")"
+      Whitespace@262..263 " "
+      Slash@263..264 "/"
+      Whitespace@264..265 " "
+      Literal@265..266
+        Number@265..266 "2"
+  Newline@266..267 "\n"
+  LineEnd@267..268 "\n"
+  LetDecl@268..294
+    LetKw@268..271 "let"
+    Whitespace@271..272 " "
+    Ident@272..273 "r"
+    Whitespace@273..274 " "
+    Equals@274..275 "="
+    Whitespace@275..276 " "
+    PostfixExpr@276..294
+      NameExpr@276..279
+        Ident@276..279 "rsi"
+      CallSuffix@279..294
+        OpenParen@279..280 "("
+        Arg@280..285
+          NameExpr@280..285
+            Ident@280..285 "close"
+        Comma@285..286 ","
+        Whitespace@286..287 " "
+        Arg@287..293
+          NameExpr@287..293
+            Ident@287..293 "length"
+        CloseParen@293..294 ")"
+  Newline@294..295 "\n"
+  LetDecl@295..387
+    LetKw@295..298 "let"
+    Whitespace@298..299 " "
+    Ident@299..303 "tint"
+    Whitespace@303..304 " "
+    Equals@304..305 "="
+    Whitespace@305..306 " "
+    IfExpr@306..387
+      IfExprBranch@306..328
+        IfKw@306..308 "if"
+        Whitespace@308..309 " "
+        BinaryExpr@309..318
+          NameExpr@309..310
+            Ident@309..310 "r"
+          Whitespace@310..311 " "
+          Greater@311..312 ">"
+          Whitespace@312..313 " "
+          NameExpr@313..318
+            Ident@313..318 "upper"
+        Whitespace@318..319 " "
+        ThenKw@319..323 "then"
+        Whitespace@323..324 " "
+        NameExpr@324..328
+          Ident@324..328 "down"
+      LineEnd@328..329 "\n"
+      Whitespace@329..340 "           "
+      IfExprBranch@340..365
+        ElseKw@340..344 "else"
+        Whitespace@344..345 " "
+        IfKw@345..347 "if"
+        Whitespace@347..348 " "
+        BinaryExpr@348..357
+          NameExpr@348..349
+            Ident@348..349 "r"
+          Whitespace@349..350 " "
+          Less@350..351 "<"
+          Whitespace@351..352 " "
+          NameExpr@352..357
+            Ident@352..357 "lower"
+        Whitespace@357..358 " "
+        ThenKw@358..362 "then"
+        Whitespace@362..363 " "
+        NameExpr@363..365
+          Ident@363..365 "up"
+      LineEnd@365..366 "\n"
+      Whitespace@366..377 "           "
+      ElseExprBranch@377..387
+        ElseKw@377..381 "else"
+        Whitespace@381..382 " "
+        NameExpr@382..387
+          Ident@382..387 "muted"
+  Newline@387..388 "\n"
+  StateDecl@388..404
+    StateKw@388..393 "state"
+    Whitespace@393..394 " "
+    Ident@394..400 "streak"
+    Whitespace@400..401 " "
+    Equals@401..402 "="
+    Whitespace@402..403 " "
+    Literal@403..404
+      Number@403..404 "0"
+  Newline@404..405 "\n"
+  IfStmt@405..475
+    IfBranch@405..451
+      IfKw@405..407 "if"
+      Whitespace@407..408 " "
+      BinaryExpr@408..420
+        NameExpr@408..413
+          Ident@408..413 "close"
+        Whitespace@413..414 " "
+        Greater@414..415 ">"
+        Whitespace@415..416 " "
+        NameExpr@416..420
+          Ident@416..420 "open"
+      Whitespace@420..421 " "
+      Block@421..451
+        OpenBrace@421..422 "{"
+        LineEnd@422..423 "\n"
+        Whitespace@423..427 "    "
+        AssignStmt@427..449
+          NameExpr@427..433
+            Ident@427..433 "streak"
+          Whitespace@433..434 " "
+          Equals@434..435 "="
+          Whitespace@435..436 " "
+          BinaryExpr@436..449
+            PostfixExpr@436..445
+              NameExpr@436..442
+                Ident@436..442 "streak"
+              IndexSuffix@442..445
+                OpenBracket@442..443 "["
+                Literal@443..444
+                  Number@443..444 "1"
+                CloseBracket@444..445 "]"
+            Whitespace@445..446 " "
+            Plus@446..447 "+"
+            Whitespace@447..448 " "
+            Literal@448..449
+              Number@448..449 "1"
+        LineEnd@449..450 "\n"
+        CloseBrace@450..451 "}"
+    Whitespace@451..452 " "
+    ElseBranch@452..475
+      ElseKw@452..456 "else"
+      Whitespace@456..457 " "
+      Block@457..475
+        OpenBrace@457..458 "{"
+        LineEnd@458..459 "\n"
+        Whitespace@459..463 "    "
+        AssignStmt@463..473
+          NameExpr@463..469
+            Ident@463..469 "streak"
+          Whitespace@469..470 " "
+          Equals@470..471 "="
+          Whitespace@471..472 " "
+          Literal@472..473
+            Number@472..473 "0"
+        LineEnd@473..474 "\n"
+        CloseBrace@474..475 "}"
+  Newline@475..476 "\n"
+  ForStmt@476..552
+    ForKw@476..479 "for"
+    Whitespace@479..480 " "
+    Ident@480..481 "i"
+    Whitespace@481..482 " "
+    InKw@482..484 "in"
+    Whitespace@484..485 " "
+    Literal@485..486
+      Number@485..486 "0"
+    DotDot@486..488 ".."
+    NameExpr@488..494
+      Ident@488..494 "length"
+    Whitespace@494..495 " "
+    Block@495..552
+      OpenBrace@495..496 "{"
+      LineEnd@496..497 "\n"
+      Whitespace@497..501 "    "
+      AssignStmt@501..550
+        Comment@501..523 "// Sums the last bars."
+        LineEnd@523..524 "\n"
+        Whitespace@524..528 "    "
+        NameExpr@528..533
+          Ident@528..533 "total"
+        Whitespace@533..534 " "
+        PlusEquals@534..536 "+="
+        Whitespace@536..537 " "
+        BinaryExpr@537..550
+          PostfixExpr@537..545
+            NameExpr@537..542
+              Ident@537..542 "close"
+            IndexSuffix@542..545
+              OpenBracket@542..543 "["
+              NameExpr@543..544
+                Ident@543..544 "i"
+              CloseBracket@544..545 "]"
+          Whitespace@545..546 " "
+          QuestionQuestion@546..548 "??"
+          Whitespace@548..549 " "
+          Literal@549..550
+            Number@549..550 "0"
+      LineEnd@550..551 "\n"
+      CloseBrace@551..552 "}"
+  Newline@552..553 "\n"
+  ExprStmt@553..590
+    PostfixExpr@553..590
+      NameExpr@553..557
+        Ident@553..557 "plot"
+      CallSuffix@557..590
+        OpenParen@557..558 "("
+        Arg@558..559
+          NameExpr@558..559
+            Ident@558..559 "r"
+        Comma@559..560 ","
+        Whitespace@560..561 " "
+        Arg@561..566
+          Text@561..566
+            TextStart@561..562 "\""
+            TextChunk@562..565 "RSI"
+            TextEnd@565..566 "\""
+        Comma@566..567 ","
+        Whitespace@567..568 " "
+        Arg@568..579
+          Ident@568..573 "color"
+          Colon@573..574 ":"
+          Whitespace@574..575 " "
+          NameExpr@575..579
+            Ident@575..579 "tint"
+        Comma@579..580 ","
+        Whitespace@580..581 " "
+        Arg@581..589
+          Ident@581..586 "width"
+          Colon@586..587 ":"
+          Whitespace@587..588 " "
+          Literal@588..589
+            Number@588..589 "2"
+        CloseParen@589..590 ")"
+  Newline@590..591 "\n"
+  ExprStmt@591..636
+    PostfixExpr@591..636
+      NameExpr@591..596
+        Ident@591..596 "hline"
+      CallSuffix@596..636
+        OpenParen@596..597 "("
+        Arg@597..614
+          PostfixExpr@597..614
+            NameExpr@597..600
+              Ident@597..600 "mid"
+            CallSuffix@600..614
+              OpenParen@600..601 "("
+              Arg@601..606
+                NameExpr@601..606
+                  Ident@601..606 "upper"
+              Comma@606..607 ","
+              Whitespace@607..608 " "
+              Arg@608..613
+                NameExpr@608..613
+                  Ident@608..613 "lower"
+              CloseParen@613..614 ")"
+        Comma@614..615 ","
+        Whitespace@615..616 " "
+        Arg@616..621
+          Text@616..621
+            TextStart@616..617 "\""
+            TextChunk@617..620 "Mid"
+            TextEnd@620..621 "\""
+        Comma@621..622 ","
+        Whitespace@622..623 " "
+        Arg@623..635
+          Ident@623..627 "dash"
+          Colon@627..628 ":"
+          Whitespace@628..629 " "
+          NameExpr@629..635
+            Ident@629..635 "dashed"
+        CloseParen@635..636 ")"
+  Newline@636..637 "\n"
+  WhenStmt@637..721
+    WhenKw@637..641 "when"
+    Whitespace@641..642 " "
+    BinaryExpr@642..673
+      IsNaExpr@642..653
+        NameExpr@642..643
+          Ident@642..643 "r"
+        Whitespace@643..644 " "
+        IsKw@644..646 "is"
+        Whitespace@646..647 " "
+        NotKw@647..650 "not"
+        Whitespace@650..651 " "
+        NaKw@651..653 "na"
+      Whitespace@653..654 " "
+      AndKw@654..657 "and"
+      Whitespace@657..658 " "
+      UnaryExpr@658..673
+        NotKw@658..661 "not"
+        Whitespace@661..662 " "
+        ParenExpr@662..673
+          OpenParen@662..663 "("
+          BinaryExpr@663..672
+            NameExpr@663..664
+              Ident@663..664 "r"
+            Whitespace@664..665 " "
+            Greater@665..666 ">"
+            Whitespace@666..667 " "
+            NameExpr@667..672
+              Ident@667..672 "upper"
+          CloseParen@672..673 ")"
+    Whitespace@673..674 " "
+    WhenTiming@674..686
+      OnKw@674..676 "on"
+      Whitespace@676..677 " "
+      Ident@677..682 "every"
+      Whitespace@682..683 " "
+      Ident@683..686 "bar"
+    Whitespace@686..687 " "
+    Block@687..721
+      OpenBrace@687..688 "{"
+      LineEnd@688..689 "\n"
+      Whitespace@689..693 "    "
+      ExprStmt@693..719
+        PostfixExpr@693..719
+          NameExpr@693..698
+            Ident@693..698 "alert"
+          CallSuffix@698..719
+            OpenParen@698..699 "("
+            Arg@699..718
+              Text@699..718
+                TextStart@699..700 "\""
+                TextChunk@700..704 "RSI "
+                Interpolation@704..709
+                  InterpolationOpen@704..705 "{"
+                  NameExpr@705..706
+                    Ident@705..706 "r"
+                  InterpolationFormat@706..708 ":1"
+                  InterpolationClose@708..709 "}"
+                TextChunk@709..713 " on "
+                Interpolation@713..717
+                  InterpolationOpen@713..714 "{"
+                  NameExpr@714..716
+                    Ident@714..716 "tf"
+                  InterpolationClose@716..717 "}"
+                TextEnd@717..718 "\""
+            CloseParen@718..719 ")"
+      LineEnd@719..720 "\n"
+      CloseBrace@720..721 "}"
+  Newline@721..722 "\n"

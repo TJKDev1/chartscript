@@ -72,17 +72,19 @@ after an error, and the messages. This ADR gives the reasons, and how the parser
   A larger script gets one error before lexing, and every offset then fits in a `u32`.
 - **Depth.** A script nests at most 256 levels, counted in the language's terms: brackets, `if`,
   operator chains, `-` and `not` (GRAMMAR.md §7). The parser counts exactly those, not tree nodes,
-  so adding a wrapper node to the tree never changes which scripts compile. The parser reads
-  expressions by precedence climbing, and is written so one level costs at most 3 tree levels and
-  4 parser stack frames. So the tree is at most 3 × 256 + 4 = 772 nodes deep, and later passes may
-  recurse over it. The 4 are what level 0 can hold: the script, a top-level item, a part of it
-  such as an input's `from` or a header's argument, and a postfix chain. That needs one promise
-  from the parser: an `input`, `group` or `fn` inside a block is an error, and its tokens go in an
-  `Error` node with no declaration node under it, because a declaration there would add its own
-  parts to the block's level. A test builds a script at
-  the limit from each kind of level, parses it and runs the checker over it on `wasm32` in a stack
-  of `PLUGIN_STACK_SIZE` bytes, the constant the plugin is linked with, so the kind that costs the
-  most stack is covered. The same test checks the tree's depth.
+  so adding a wrapper node to the tree never changes which scripts compile. A chain holds its first
+  operand, which the parser has read by the time it sees the operator, so the parser counts the
+  chain's level for that operand then: the deepest token read since the operand began gets a level
+  deeper. The parser reads expressions by precedence climbing, and is written so one level costs at
+  most 3 tree levels and a few parser stack frames. So the tree is at most 3 × 256 + 4 = 772 nodes
+  deep, and later passes may recurse over it. The 4 are what level 0 can hold: the script, a
+  top-level item, a part of it such as an input's `from` or a header's argument, and a postfix
+  chain. That needs one promise from the parser: an `input`, `group` or `fn` inside a block is an
+  error, and its tokens go in an `Error` node with no declaration node under it, because a
+  declaration there would add its own parts to the block's level. A test builds a script at the
+  limit from each kind of level, parses it and runs the checker over it on `wasm32` in a stack of
+  `PLUGIN_STACK_SIZE` bytes, the constant the plugin is linked with, so the kind that costs the most
+  stack is covered. The same test checks the tree's depth.
 
   An operator chain counts once however long it is, and so does an else-if chain. Counting each
   operator would make a 300-term sum or a long else-if chain invalid forever, though the parser
@@ -91,7 +93,7 @@ after an error, and the messages. This ADR gives the reasons, and how the parser
 - **Progress.** The parser counts how many times it looks at a token or opens a node without taking
   a token, and taking a token resets the count. The most looks between two tokens come from
   unwinding after an error at the depth limit or at the end of the script, when each of up to 256
-  levels looks at the next token a few times as it closes, about 10 today. The limit is 16,384:
+  levels looks at the next token a few times as it closes, at most 2 today. The limit is 16,384:
   256 levels × 16 looks × 4 for margin. At the limit the parser stops with an internal error and
   puts the tokens it hasn't read in one `Error` node, so the tree still holds the whole source. No
   script, valid or not, should reach it, so the fuzz target fails whenever this error appears. A

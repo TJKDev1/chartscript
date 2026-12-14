@@ -1425,6 +1425,43 @@ impl<'a> core::marker::Unpin for chartscript_syntax::Element<'a>
 impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::Element<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::Element<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::Element<'a>
+#[non_exhaustive] pub enum chartscript_syntax::Expected
+pub chartscript_syntax::Expected::FnBody
+pub chartscript_syntax::Expected::Label
+pub chartscript_syntax::Expected::LibraryVersion
+pub chartscript_syntax::Expected::LineEnd
+pub chartscript_syntax::Expected::Name
+pub chartscript_syntax::Expected::Separator
+pub chartscript_syntax::Expected::Separator::bracket: chartscript_syntax::Bracket
+pub chartscript_syntax::Expected::Statement
+pub chartscript_syntax::Expected::Timing
+pub chartscript_syntax::Expected::Title
+pub chartscript_syntax::Expected::Token(&'static str)
+pub chartscript_syntax::Expected::Type
+pub chartscript_syntax::Expected::Value
+pub chartscript_syntax::Expected::VersionRange
+impl core::clone::Clone for chartscript_syntax::Expected
+pub fn chartscript_syntax::Expected::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_syntax::Expected
+impl core::cmp::PartialEq for chartscript_syntax::Expected
+pub fn chartscript_syntax::Expected::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_syntax::Expected
+pub fn chartscript_syntax::Expected::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for chartscript_syntax::Expected
+pub fn chartscript_syntax::Expected::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for chartscript_syntax::Expected
+pub fn chartscript_syntax::Expected::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for chartscript_syntax::Expected
+impl core::marker::StructuralPartialEq for chartscript_syntax::Expected
+impl core::marker::Forget for chartscript_syntax::Expected
+impl core::marker::Freeze for chartscript_syntax::Expected
+impl core::marker::Move for chartscript_syntax::Expected
+impl core::marker::Send for chartscript_syntax::Expected
+impl core::marker::Sync for chartscript_syntax::Expected
+impl core::marker::Unpin for chartscript_syntax::Expected
+impl core::marker::UnsafeUnpin for chartscript_syntax::Expected
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::Expected
+impl core::panic::unwind_safe::UnwindSafe for chartscript_syntax::Expected
 #[non_exhaustive] pub enum chartscript_syntax::Nesting
 pub chartscript_syntax::Nesting::Block
 pub chartscript_syntax::Nesting::Expression
@@ -1449,6 +1486,9 @@ impl core::marker::UnsafeUnpin for chartscript_syntax::Nesting
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::Nesting
 impl core::panic::unwind_safe::UnwindSafe for chartscript_syntax::Nesting
 #[non_exhaustive] pub enum chartscript_syntax::SyntaxErrorKind
+pub chartscript_syntax::SyntaxErrorKind::AssignInComparison
+pub chartscript_syntax::SyntaxErrorKind::AssignToNonName
+pub chartscript_syntax::SyntaxErrorKind::AssignToNonName::operator: chartscript_syntax::SyntaxKind
 pub chartscript_syntax::SyntaxErrorKind::BadColor
 pub chartscript_syntax::SyntaxErrorKind::BadLibraryVersion
 pub chartscript_syntax::SyntaxErrorKind::BadUnicodeEscape
@@ -1458,16 +1498,35 @@ pub chartscript_syntax::SyntaxErrorKind::BracketNotClosed::after: chartscript_sy
 pub chartscript_syntax::SyntaxErrorKind::BracketNotClosed::bracket: chartscript_syntax::Bracket
 pub chartscript_syntax::SyntaxErrorKind::BracketNotOpened
 pub chartscript_syntax::SyntaxErrorKind::BracketNotOpened::bracket: chartscript_syntax::Bracket
+pub chartscript_syntax::SyntaxErrorKind::ChainedComparison
+pub chartscript_syntax::SyntaxErrorKind::ChainedComparison::left: chartscript_syntax::Span
+pub chartscript_syntax::SyntaxErrorKind::ChainedComparison::middle: chartscript_syntax::Span
+pub chartscript_syntax::SyntaxErrorKind::ChainedComparison::rest: chartscript_syntax::Span
+pub chartscript_syntax::SyntaxErrorKind::Expected
+pub chartscript_syntax::SyntaxErrorKind::Expected::after: core::option::Option<chartscript_syntax::Span>
+pub chartscript_syntax::SyntaxErrorKind::Expected::expected: chartscript_syntax::Expected
+pub chartscript_syntax::SyntaxErrorKind::Expected::found: core::option::Option<chartscript_syntax::SyntaxKind>
+pub chartscript_syntax::SyntaxErrorKind::ExportOutsideLibrary
+pub chartscript_syntax::SyntaxErrorKind::ExtraHeader
 pub chartscript_syntax::SyntaxErrorKind::FractionalTimeframe
 pub chartscript_syntax::SyntaxErrorKind::FractionalTimeframe::suggestion: core::option::Option<alloc::string::String>
 pub chartscript_syntax::SyntaxErrorKind::Internal
 pub chartscript_syntax::SyntaxErrorKind::InterpolationNotClosed
+pub chartscript_syntax::SyntaxErrorKind::KeywordAsName
+pub chartscript_syntax::SyntaxErrorKind::KeywordAsName::keyword: chartscript_syntax::SyntaxKind
 pub chartscript_syntax::SyntaxErrorKind::LoneBraceInText
 pub chartscript_syntax::SyntaxErrorKind::LoneCarriageReturn
 pub chartscript_syntax::SyntaxErrorKind::MisplacedUnderscore
+pub chartscript_syntax::SyntaxErrorKind::MisplacedUse
+pub chartscript_syntax::SyntaxErrorKind::MissingElse
+pub chartscript_syntax::SyntaxErrorKind::MissingHeader
+pub chartscript_syntax::SyntaxErrorKind::MissingThen
+pub chartscript_syntax::SyntaxErrorKind::MissingThen::after: chartscript_syntax::Span
 pub chartscript_syntax::SyntaxErrorKind::NameStartsWithUnderscore
 pub chartscript_syntax::SyntaxErrorKind::NestedTooDeep
 pub chartscript_syntax::SyntaxErrorKind::NestedTooDeep::nesting: chartscript_syntax::Nesting
+pub chartscript_syntax::SyntaxErrorKind::NotAFunctionInLibrary
+pub chartscript_syntax::SyntaxErrorKind::NotAnInputInGroup
 pub chartscript_syntax::SyntaxErrorKind::NumberTooLarge
 pub chartscript_syntax::SyntaxErrorKind::PercentWithoutNumber
 pub chartscript_syntax::SyntaxErrorKind::ScriptTooLarge
@@ -1480,12 +1539,15 @@ pub chartscript_syntax::SyntaxErrorKind::SymbolForKeyword::keyword: chartscript_
 pub chartscript_syntax::SyntaxErrorKind::SymbolForKeyword::symbol: &'static str
 pub chartscript_syntax::SyntaxErrorKind::TextNotClosed
 pub chartscript_syntax::SyntaxErrorKind::TooManyDecimals
+pub chartscript_syntax::SyntaxErrorKind::TopLevelOnly
+pub chartscript_syntax::SyntaxErrorKind::TopLevelOnly::keyword: chartscript_syntax::SyntaxKind
 pub chartscript_syntax::SyntaxErrorKind::UnknownCharacter
 pub chartscript_syntax::SyntaxErrorKind::UnknownCharacter::character: char
 pub chartscript_syntax::SyntaxErrorKind::UnknownEscape
 pub chartscript_syntax::SyntaxErrorKind::UnknownEscape::character: core::option::Option<char>
 pub chartscript_syntax::SyntaxErrorKind::UnknownUnit
 pub chartscript_syntax::SyntaxErrorKind::UnknownUnit::unit: alloc::string::String
+pub chartscript_syntax::SyntaxErrorKind::ValueAsStatement
 pub chartscript_syntax::SyntaxErrorKind::Version(chartscript_syntax::VersionErrorKind)
 impl core::clone::Clone for chartscript_syntax::SyntaxErrorKind
 pub fn chartscript_syntax::SyntaxErrorKind::clone(&self) -> Self
@@ -2072,5 +2134,7 @@ impl core::panic::unwind_safe::UnwindSafe for chartscript_syntax::VersionError
 pub const chartscript_syntax::MAX_ERRORS: usize
 pub const chartscript_syntax::MAX_NESTING: usize
 pub const chartscript_syntax::MAX_SCRIPT_BYTES: usize
+pub const chartscript_syntax::PLUGIN_STACK_SIZE: usize
 pub fn chartscript_syntax::lex(&str) -> core::result::Result<chartscript_syntax::Lexed, chartscript_syntax::SyntaxError>
+pub fn chartscript_syntax::parse(&str) -> core::result::Result<chartscript_syntax::SyntaxTree, chartscript_syntax::SyntaxError>
 pub fn chartscript_syntax::read_version(&str) -> core::result::Result<(chartscript_syntax::LanguageVersion, chartscript_syntax::Span), chartscript_syntax::VersionError>

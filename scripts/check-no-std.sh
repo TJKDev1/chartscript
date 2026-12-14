@@ -31,7 +31,11 @@ fi
 cargo check "${packages[@]}" --target wasm32v1-none --locked
 cargo check "${packages[@]}" --target wasm32-unknown-unknown --locked
 if [ "${1-}" = --wasm-tests ]; then
-  # wasmtime is the runner for this target (.cargo/config.toml).
-  cargo test "${packages[@]}" --target wasm32-wasip1 --locked
+  # wasmtime is the runner for this target (.cargo/config.toml). The tests get the stack the
+  # plugin is linked with, `PLUGIN_STACK_SIZE` in chartscript-syntax, so the tests at the nesting
+  # limit run in the stack the compiler gets (ADR 0015, "Limits"). It goes in RUSTFLAGS, because
+  # CI sets that, which would override a `rustflags` in .cargo/config.toml.
+  RUSTFLAGS="${RUSTFLAGS-} -C link-arg=-zstack-size=1048576" \
+    cargo test "${packages[@]}" --target wasm32-wasip1 --locked
 fi
 echo "no-std: ok"

@@ -1,0 +1,11 @@
+chartscript 1
+library "levels" version 1.0.2
+use "maths" 1.x as m
+
+// The middle of two levels.
+export fn mid(a: number, b: number) = (a + b) / 2
+
+export fn band(src, len,) {
+    let width = m.stdev(src, len) * 2
+    return record(top: src + width, bottom: src - width)
+}

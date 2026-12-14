@@ -10,10 +10,35 @@ use crate::span::Span;
 /// [`enter`](Self::enter) as each such level starts and [`leave`](Self::leave) as it ends, and
 /// never for a tree node alone, so adding a wrapper node to the tree never changes which scripts
 /// compile.
+///
+/// A chain of operators or a comparison wraps its first operand, which the parser has read by the
+/// time it sees the operator. So the parser reads expressions in regions: [`begin`](Self::begin)
+/// starts one at an operand, the depth keeps the deepest level reached in it, and
+/// [`wrap`](Self::wrap) counts the chain's level for everything read since, before
+/// [`enter`](Self::enter) counts it for the operands still to come.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Depth {
     /// The levels entered and not yet left. The top level of the script is 0.
     level: usize,
+    /// The deepest level reached since the innermost region began, counting the levels that
+    /// wrap it, and the first token at that level.
+    peak: Peak,
+}
+
+/// The deepest level reached in a region, and the first token at it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Peak {
+    level: usize,
+    at: Span,
+}
+
+impl Default for Peak {
+    fn default() -> Self {
+        Self {
+            level: 0,
+            at: Span::new(0, 0),
+        }
+    }
 }
 
 impl Depth {
@@ -31,6 +56,50 @@ impl Depth {
             });
         }
         self.level = self.level.saturating_add(1);
+        if self.level > self.peak.level {
+            self.peak = Peak {
+                level: self.level,
+                at,
+            };
+        }
+        Ok(())
+    }
+
+    /// Begins a region at the token `at`, and returns the peak of the region around it, for
+    /// [`end`](Self::end).
+    pub(super) fn begin(&mut self, at: Span) -> Peak {
+        core::mem::replace(
+            &mut self.peak,
+            Peak {
+                level: self.level,
+                at,
+            },
+        )
+    }
+
+    /// Ends the innermost region, whose peak counts towards the region around it, `outer`. At a
+    /// tie the outer region's token comes first, so it stays.
+    pub(super) fn end(&mut self, outer: Peak) {
+        if self.peak.level <= outer.level {
+            self.peak = outer;
+        }
+    }
+
+    /// Counts a level around everything read since the innermost region began, as a chain of
+    /// operators wraps its first operand.
+    ///
+    /// # Errors
+    ///
+    /// The region already reaches [`MAX_NESTING`], so the deepest of it would go past. The error
+    /// is at the first token at that depth, and nothing changes.
+    pub(super) fn wrap(&mut self, nesting: Nesting) -> Result<(), SyntaxError> {
+        if self.peak.level >= MAX_NESTING {
+            return Err(SyntaxError {
+                span: self.peak.at,
+                kind: SyntaxErrorKind::NestedTooDeep { nesting },
+            });
+        }
+        self.peak.level = self.peak.level.saturating_add(1);
         Ok(())
     }
 
@@ -40,6 +109,7 @@ impl Depth {
     }
 
     /// The levels entered and not yet left.
+    #[cfg(test)]
     pub(super) const fn level(self) -> usize {
         self.level
     }
@@ -60,7 +130,7 @@ pub(crate) struct Stuck;
 
 impl Progress {
     /// The most looks between two tokens: 256 levels × 16 looks × 4 for margin. Unwinding after
-    /// an error at the depth limit or at the end of the script makes the most, about 10 per level
+    /// an error at the depth limit or at the end of the script makes the most, at most 2 per level
     /// today.
     pub(crate) const LIMIT: u32 = 16_384;
 
@@ -87,7 +157,7 @@ impl Progress {
 mod tests {
     use alloc::string::ToString;
 
-    use super::{Depth, Progress, Stuck};
+    use super::{Depth, Peak, Progress, Stuck};
     use crate::MAX_NESTING;
     use crate::errors::{Nesting, SyntaxErrorKind};
     use crate::span::Span;
@@ -146,5 +216,111 @@ mod tests {
         assert_eq!(progress.look(), Err(Stuck), "and every one after");
         progress.took_token();
         assert_eq!(progress.look(), Ok(()), "a token resets the count");
+    }
+
+    // GRAMMAR.md §7, "Limits": a chain is a level around its first operand, read before the
+    // operator, so the depth counts it for the deepest token read since the region began.
+    #[test]
+    fn wrapping_counts_a_level_for_what_was_read() {
+        let mut depth = Depth::default();
+        let outer = depth.begin(Span::new(0, 1));
+        depth
+            .enter(Span::new(2, 3), Nesting::Expression)
+            .expect("room");
+        depth
+            .enter(Span::new(4, 5), Nesting::Expression)
+            .expect("room");
+        depth.leave();
+        depth.leave();
+        assert_eq!(
+            depth.wrap(Nesting::Expression),
+            Ok(()),
+            "room for the chain"
+        );
+        assert_eq!(
+            depth.peak,
+            Peak {
+                level: 3,
+                at: Span::new(4, 5)
+            },
+            "the deepest token is a level deeper"
+        );
+        depth.end(outer);
+        assert_eq!(depth.peak.level, 3, "the outer region reaches it too");
+    }
+
+    // GRAMMAR.md §7, "Limits": wrapping a region that already reaches the limit is an error at
+    // the first token at that depth, and changes nothing.
+    #[test]
+    fn wrapping_past_the_limit_is_an_error_at_the_deepest_token() {
+        let mut depth = Depth::default();
+        depth.begin(Span::new(0, 1));
+        for level in 0..MAX_NESTING {
+            let at = u32::try_from(level).unwrap();
+            depth
+                .enter(Span::new(at, at + 1), Nesting::Expression)
+                .expect("room");
+        }
+        // A later token at the same depth doesn't move the first one.
+        depth.leave();
+        depth
+            .enter(Span::new(900, 901), Nesting::Expression)
+            .expect("room");
+        let error = depth.wrap(Nesting::Block).expect_err("one level too many");
+        assert_eq!(
+            error.span,
+            Span::new(255, 256),
+            "the first token at level 256"
+        );
+        assert_eq!(
+            error.kind,
+            SyntaxErrorKind::NestedTooDeep {
+                nesting: Nesting::Block
+            },
+            "what nests"
+        );
+        assert_eq!(depth.peak.level, MAX_NESTING, "unchanged");
+    }
+
+    // GRAMMAR.md §7, "Limits": a region begins at the level it's read at, and the first token at
+    // the deepest level stays, so the error points at the first token too deep.
+    #[test]
+    fn regions_keep_the_first_token_at_their_deepest() {
+        let mut depth = Depth::default();
+        depth
+            .enter(Span::new(0, 1), Nesting::Expression)
+            .expect("room");
+        let outer = depth.begin(Span::new(1, 2));
+        assert_eq!(
+            depth.peak,
+            Peak {
+                level: 1,
+                at: Span::new(1, 2)
+            },
+            "a region starts at its own level"
+        );
+        let inner = depth.begin(Span::new(5, 6));
+        depth.end(inner);
+        assert_eq!(
+            depth.peak.at,
+            Span::new(1, 2),
+            "a tie keeps the earlier token"
+        );
+        let deeper = depth.begin(Span::new(7, 8));
+        depth
+            .enter(Span::new(8, 9), Nesting::Expression)
+            .expect("room");
+        depth.leave();
+        depth.end(deeper);
+        assert_eq!(
+            depth.peak,
+            Peak {
+                level: 2,
+                at: Span::new(8, 9)
+            },
+            "a deeper region wins"
+        );
+        depth.end(outer);
+        assert_eq!(depth.peak.level, 2, "and counts outside too");
     }
 }
