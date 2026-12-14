@@ -215,15 +215,17 @@ impl<'a> Closer<'a> {
     /// Closes the innermost open brackets while `inside` accepts their kind. It never closes an
     /// interpolation's `{`, which the lexer closes itself.
     fn close_while(&mut self, inside: impl Fn(SyntaxKind) -> bool) {
-        while let Some(open) = self.open.innermost() {
-            let Some(bracket) = bracket(open.kind) else {
-                return;
-            };
-            if !inside(open.kind) {
+        while let Some(innermost) = self.open.innermost() {
+            if bracket(innermost.kind).is_none() || !inside(innermost.kind) {
                 return;
             }
-            self.open.pop();
-            self.add_closing(open.kind, bracket, open.span);
+            // Close what `pop` returns, so the loop ends with the stack.
+            let Some(open) = self.open.pop() else {
+                return;
+            };
+            if let Some(bracket) = bracket(open.kind) {
+                self.add_closing(open.kind, bracket, open.span);
+            }
         }
     }
 
