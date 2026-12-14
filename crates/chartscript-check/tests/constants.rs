@@ -161,9 +161,9 @@ mod tests {
              `\"RSI {r}\"`",
         );
         fails(
-            "input length = 14 \"Length\"\nlet a = sma(close, lenght)",
-            "lenght",
-            "`lenght` isn't declared; did you mean `length`?",
+            "input fast = 12 \"Fast\"\nlet a = sma(close, fastt)",
+            "fastt",
+            "`fastt` isn't declared; did you mean `fast`?",
         );
     }
 
