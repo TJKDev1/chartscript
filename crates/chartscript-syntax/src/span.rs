@@ -235,6 +235,7 @@ mod tests {
     fn spans_read_their_text() {
         assert_eq!(Span::new(1, 3).text("abcd"), "bc", "a whole span");
         assert_eq!(Span::new(1, 2).text("é"), "", "a span inside a character");
+        assert_eq!(Span::new(1, 3).len(), 2, "two bytes");
         assert_eq!(Span::new(3, 1).len(), 0, "a backwards span");
         assert!(Span::new(2, 2).is_empty(), "an empty span");
         assert!(!Span::new(2, 3).is_empty(), "a span of one byte");
