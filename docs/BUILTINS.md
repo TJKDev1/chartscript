@@ -259,23 +259,60 @@ An equal value on either side means no pivot. Label the pivot itself with
 - **History on `bars` counts `tf` bars:** `bars(1d).close[1]` is the close of the daily bar before.
   These fields don't count as stateful, because the engine supplies them as an input of their own
   (LANGUAGE.md §12). Neither does `new_bar`.
-- **Built-ins step on `tf` bars too** ([ADR 0019](adr/0019-built-ins-on-another-timeframe.md)).
-  A value made only from the fields of one `bars(…)` call is on that call's clock. So is arithmetic
-  on it, a comparison, `??`, an `if` expression, a plain built-in or a `record`, and a `let`
-  assigned only at its declaration. History on such a value counts `tf` bars, and a stateful call
-  on it steps once per `tf` bar: `sma(bars(1d).close, 20)` is the mean of the last 20 daily
-  closes, and an `ema` of it updates when a new daily bar arrives and holds its value in between.
-  When several `tf` bars arrive at once, the call steps once for each, oldest first. With
-  `forming: true`, each chart bar redoes the forming `tf` bar's step, as a tick redoes the open bar.
-- **Everything else steps on chart bars:** a value that mixes the chart's bars or another
-  `bars(…)` call, any `state`, and the built-ins that read the chart bar themselves: `tr` `atr`
-  `adx` `stoch` `mfi` `keltner` `donchian` `supertrend` `ichimoku` `heikin_ashi` `vwma` `vwap`.
-  Giving one of these a `bars` field gets a warning.
-- **A timeframe below the chart's** in `bars` or `new_bar`, or at or above it in `intrabars`, can't
-  be checked until the script runs, because the user picks the chart and the inputs. The script
-  then stops with an error naming the input, and draws nothing until it's changed.
+- **A timeframe below the chart's** in `bars` or `new_bar`, or at or above it in `intrabars`,
+  `intrabar_delta` or `intrabar_high_time`, can't be checked until the script runs, because the user
+  picks the chart and the inputs. The script then stops with an error, naming the input when `tf`
+  comes from one, and draws nothing until the input or the chart changes.
 - **`intrabars`** holds at most 1,440 inner bars per chart bar. On the open bar it holds the ones closed
   so far.
+
+### Clocks
+
+Built-ins step on `tf` bars too ([ADR 0019](adr/0019-built-ins-on-another-timeframe.md)). Every
+series value has a **clock**: the chart's bars, or the bars of one `bars(…)` call. History on a
+value counts the bars of its clock, and a stateful call steps once per bar of the clock it's on.
+So `sma(bars(1d).close, 20)` is the mean of the last 20 daily closes, and an `ema` of the same
+field updates when a new daily bar arrives and holds its value on the chart bars in between.
+
+A value is on the clock of a `bars(…)` call when it's one of these:
+
+- A field of that call. Two `bars` calls share a clock when their `tf`, `symbol:` and `forming:` are
+  written the same: the same input name or equal literals.
+- Arithmetic, a comparison, `??`, an `if` expression, a plain built-in or a `record(…)` whose parts
+  are on that clock, apart from constants.
+- A call of a function or a stateful built-in, other than those below that read the chart bar,
+  when at least one argument is on that clock, the rest are constants, and the body reads no bar
+  field of the chart. The function's whole body then
+  runs on that clock, and its `state` carries from one `tf` bar to the next.
+- A `let` whose every assigned value is on that clock or constant, as are the conditions of the
+  `if` blocks and the bounds of the loops around each assignment.
+
+A constant here is a literal, an input, or arithmetic on them. An input whose default is a series,
+such as `close`, isn't one: it's a chart column, on the chart's clock.
+
+Everything else is on the chart's clock. That includes a bar field such as `close`, a `state` at
+the top level, and a value that mixes two clocks: `sma(close - htf.close, 20)` averages over 20
+chart bars. It also includes these built-ins, which read the chart bar themselves: `tr`, `atr`,
+`adx`, `stoch`, `mfi`, `keltner`, `donchian`, `supertrend`, `ichimoku`, `heikin_ashi`, `vwma` and
+`vwap`. Of these, `keltner`, `vwma` and `vwap` take a source, and give a warning when it's on a
+`bars` clock.
+
+The code on a `bars` clock runs once for every `tf` bar that arrived since the last closed chart
+bar, oldest first, before the rest of the chart bar's run, and its fuel counts towards that run.
+With `forming: true`, it runs once more on each chart bar for the forming `tf` bar, starting again
+from what the last complete one left, as a tick starts again from the last closed bar. When the
+compiler can't bound a history read and keeps 5,000 bars (LANGUAGE.md §9), a value on a `bars`
+clock keeps 5,000 of its `tf` bars.
+
+Two things to watch for, both with a warning:
+
+- **History on two clocks in one expression.** With `ma` on the daily clock,
+  `close > ma and close[1] <= ma[1]` compares the chart bar before with the daily bar before. Write
+  `crossover(close, ma)`, which steps on chart bars, to find a cross on the chart.
+- **A `bool` on a `bars` clock holds for the whole `tf` bar.** `crossover(htf.close, ma)` stays
+  `true` on every chart bar until the next `tf` bar arrives, so a `marker` of it repeats on each of
+  them. Add `and new_bar(…)`, with the same arguments as the `bars` call, to keep only the chart bar
+  where the `tf` bar arrived.
 
 ## 12. Lists
 
@@ -291,15 +328,18 @@ A list keeps its items between bars only when it's declared with `state`.
 | `xs.size()` | How many items it holds |
 | `xs.clear()` | Removes every item |
 
-A place that isn't a whole number from 0 to `size() - 1`, or is `na`, gives the type's empty value
-in `at` and does nothing in `set` and `remove`. The empty value is `na` for numbers, and each
-field's empty value for a record (LANGUAGE.md §5). `for item in xs` visits the items newest first,
-and so does `intrabars`.
+A computed place is rounded down. One that is `na`, below 0 or past the oldest item gives the
+type's empty value in `at` and does nothing in `set` and `remove`. A constant place that is negative
+or not a whole number is a compile error. The empty value is `na` for numbers, and each field's
+empty value for a record (LANGUAGE.md §5). `for item in xs` visits the items newest first, and so
+does `intrabars`.
 
 `push`, `set`, `remove` and `clear` give no value, so each is a statement of its own. They only
-change a list declared with `let` or `state`, and not inside a `for` over that same list. To remove
-several items, loop over the places from the oldest, so a removal doesn't move the items still to
-check ([ADR 0017](adr/0017-removing-and-replacing-list-items.md)):
+change a list declared with `let` or `state`, and not inside a `for` over that same list. A list
+can't be assigned after its declaration. `let copy = xs` copies the items into a new list with the
+same capacity. Each call costs 1 unit of fuel, and `remove` and a copy cost 1 more for each item
+they move. To remove several items, loop over the places from the oldest, so a removal doesn't move
+the items still to check ([ADR 0017](adr/0017-removing-and-replacing-list-items.md)):
 
 ```chartscript
 let count = blocks.size()
@@ -369,8 +409,8 @@ turns it into an ordinary drawing ([ADR 0009](adr/0009-lines-and-boxes.md)).
 - A script keeps at most 500 labels, 500 segments and 500 boxes. Past that, the oldest of that kind
   goes. A replaced drawing counts as new, so the first to go are the ones the script stopped
   redrawing.
-- An `on every tick` block's drawings are taken back before its next run on the same bar and in the
-  bar's final pass, so they follow the latest tick
+- Drawings made on the open bar roll back the way `state` does. Each run on the open bar, the final
+  pass included, starts from the drawings the last closed bar left, so they follow the latest tick
   ([ADR 0018](adr/0018-drawings-fire-each-time-they-run.md)).
 
 **`enter`:**

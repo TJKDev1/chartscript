@@ -42,7 +42,7 @@ when crossunder(close, ma) {
 ## Notes
 
 - `tf` must be the chart's timeframe or higher. Set lower, the script stops with an error naming
-  the input until it's changed.
+  the input, and draws nothing until the input or the chart changes.
 - **A value never changes once drawn.** Each one appears on the chart bar where its `tf` bar
   closed. `bars(tf, forming: true)` would follow the forming `tf` bar instead, and change until it
   closes.

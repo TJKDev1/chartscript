@@ -62,10 +62,12 @@ let name = if leg == short then (if turn > before then "HH" else "LH")
     else (if turn < before then "LL" else "HL")
 
 when turned on every bar {
-    segment(turn_bar[1], turn[1], turn_bar, turn, color: accent, width: 2)
     alert("ZigZag {name} at {turn:2}")
 }
-// The unconfirmed leg follows price on the open bar.
+// On the open bar, the confirmed leg and the unconfirmed one both follow price.
+when turned on every tick {
+    segment(turn_bar[1], turn[1], turn_bar, turn, color: accent, width: 2)
+}
 when extreme is not na on every tick {
     segment(turn_bar, turn, extreme_bar, extreme, color: accent, width: 2, dash: dashed, key: "leg")
 }
@@ -89,11 +91,12 @@ when turned {
 - A list of records in `state`, filled inside an `if` and read with `at`, which gives an `na` price
   before there are three turns (LANGUAGE.md §5).
 - A `segment` between two turns placed by bar index, and a keyed `segment` for the unconfirmed leg
-  ([ADR 0009](../adr/0009-lines-and-boxes.md)). Under `on every tick` the leg is redrawn on each
-  tick, and what the final pass draws is what stays
+  ([ADR 0009](../adr/0009-lines-and-boxes.md)). Both are drawn `on every tick`, so on the open bar
+  a turn found on one tick shows its confirmed leg at once, joined to the new unconfirmed one, and
+  a later tick that undoes the turn takes the confirmed leg back. What the final pass draws is what stays
   ([ADR 0018](../adr/0018-drawings-fire-each-time-they-run.md)).
-- `when … on every bar`, because two turns can come on consecutive bars, and a plain `when` would
-  only fire on the first ([ADR 0002](../adr/0002-when-fires-on-the-change.md)).
+- `when … on every bar` for the alert, because two turns can come on consecutive bars, and a plain
+  `when` would only fire on the first ([ADR 0002](../adr/0002-when-fires-on-the-change.md)).
 
 ## Notes
 

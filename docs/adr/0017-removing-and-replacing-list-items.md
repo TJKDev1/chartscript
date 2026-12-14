@@ -45,18 +45,28 @@ xs.set(i, item)    Replaces the item i places back from the newest
 xs.remove(i)       Removes the item i places back from the newest. Older items move up one place
 ```
 
-- **Places.** `at`, `set` and `remove` take a place counted from the newest, starting at 0. A place
-  that isn't a whole number from 0 to `size() - 1`, `na` included, gives the type's empty value in
-  `at` and does nothing in `set` and `remove`. That matches `at` past the end, and the compiler
-  can't check a computed place. It also settles `at(-1)` and `at(1.5)`, which BUILTINS.md §12
-  didn't cover.
+- **Places.** `at`, `set` and `remove` take a place counted from the newest, starting at 0. A
+  computed place is rounded down, as a computed history index is (ADR 0014). One that is `na`, below
+  0 or past the oldest item gives the type's empty value in `at` and does nothing in `set` and
+  `remove`. That matches `at` past the end, and the compiler can't check a computed place. A
+  constant place that is negative or not a whole number, such as `xs.at(-1)` or `xs.remove(1.5)`, is
+  a compile error, as `x[-1]` is.
 - **`set`** takes an item of the list's type, as `push` does. `push`, `set`, `remove` and `clear`
   give no value, so each is a statement of its own.
 - **Which lists can change.** `push`, `set`, `remove` and `clear` work on a list declared with
   `let` or `state`. On a function's parameter, or on a call's result such as `intrabars(1m)`, they
   are an error: a function only reads its parameters (LANGUAGE.md §9), and a call's list is gone
-  after the statement. A list is a value, so `let copy = pivots` copies the items, and changing
-  one never changes the other.
+  after the statement.
+- **Copies.** A list is a value, so `let copy = pivots` copies the items, and changing one never
+  changes the other. The copy has the capacity of the list it copies. No list can be assigned after
+  its declaration, `let` or `state`:
+
+  ```
+  Line 12, column 5: `targets` is a list, so it can't be assigned; use `clear` and `push` to refill it
+  ```
+
+  A list's capacity is then fixed where it's declared, so the compiler lays out its memory once
+  (ADR 0014), and refilling a list shows its cost in the source: a `clear`, then a `push` per item.
 - **No changes inside a `for` over the same list.** Inside `for item in xs`, at any depth, `push`,
   `set`, `remove` or `clear` on `xs` is an error:
 
@@ -77,9 +87,11 @@ xs.remove(i)       Removes the item i places back from the newest. Older items m
   }
   ```
 
-- **Cost and rollback.** A `state` list changed on the open bar rolls back with the rest of
-  `state` (LANGUAGE.md §3). `remove` moves at most `capacity` items, and the copy rollback keeps
-  holds at most `capacity`, so both stay bounded by the capacity the script declared.
+- **Cost and rollback.** Each call costs 1 unit of fuel (LANGUAGE.md §8), and `remove` and a copy
+  cost 1 more for each item they move: `remove(i)` moves the items older than place `i`, and
+  `let copy = pivots` moves every item. Both are bounded by the capacity the script declared, at
+  most 10,000. A `state` list changed on the open bar rolls back with the rest of `state`
+  (LANGUAGE.md §3), and restoring it costs 1 for each item copied back (ADR 0014).
 
 There's no `insert`, `pop` or `shift`. `remove(0)` drops the newest item and
 `remove(xs.size() - 1)` the oldest. A script that keeps the best `k` items replaces the worst with
@@ -90,7 +102,8 @@ There's no `insert`, `pop` or `shift`. `remove(0)` drops the newest item and
 - Smart Money Concepts drops its used blocks with one loop per side and no second list.
   Lorentzian classification keeps its nearest neighbours in one pass, replacing the farthest with
   `set`.
-- The checker tracks which list each `for` visits, and rejects a change to it inside the loop.
+- The checker tracks which list each `for` visits, and rejects a change to it inside the loop. It
+  also rejects assigning a list, which the old rule allowed for one declared with `let`.
 - Removing from the oldest is a pattern a script has to know. The error for changing a list
   inside a `for` over it points to looping over places. A filter could still come later, on top of
   `remove`, if functions ever become values.

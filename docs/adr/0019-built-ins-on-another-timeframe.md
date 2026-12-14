@@ -38,42 +38,78 @@ chart's or higher, but the user picks it when the script runs.
 ## Decision
 
 Option 2. Every series value has a **clock**: the chart's bars, or the bars of one `bars(…)` call.
+History on a value counts the bars of its clock, and a stateful call steps on the clock of what it
+reads. BUILTINS.md §11 has the full rule for which clock a value is on. Its parts, and why:
 
-- **Which clock.** A field of `bars(tf, symbol: s, forming: f)` is on that call's clock. Two calls
-  with the same `tf`, `symbol:` and `forming:` share one. Arithmetic, comparisons, `??`, `if`
-  expressions, plain built-ins and `record(…)` on values of one clock give a value on that clock.
-  Constants (literals and inputs) fit any clock. Everything else is on the chart's clock: bar
-  fields such as `close`, any `state`, and any value that mixes two clocks.
-- **Names.** A `let` assigned only at its declaration has the clock of that value. A `let`
-  assigned again later is on the chart's clock, because which assignment ran can change from one
-  chart bar to the next.
-- **History on a value counts the bars of its clock.** `bars(1d).close[1]` was already the daily
-  close before. Now `let mid = (htf.high + htf.low) / 2` gives `mid[1]` as the daily middle before,
-  and `ema(htf.close, 20)[1]` the EMA on the daily bar before.
-- **A stateful call steps on the clock of what it reads.** When every series it reads is on one
-  `bars` clock, it steps once per `tf` bar. `sma(htf.close, 20)` is the mean of the last 20 `tf`
-  closes, and `ema(htf.close, 20)` updates when a new `tf` bar arrives and holds its value on the
-  chart bars between. Its result is on that clock. A function's call is compiled for its arguments
-  (ADR 0006), so a call is on a `bars` clock when its arguments are and its body reads no bar field
-  of the chart. Its `state` then carries from one `tf` bar to the next.
+- **A field of `bars(…)` is on that call's clock, and so is what's computed only from it and
+  constants.** That extends the rule history already follows: `bars(1d).close[1]` was already the
+  daily close before, and now `let mid = (htf.high + htf.low) / 2` gives `mid[1]` as the daily
+  middle before. Constants are literals and inputs, except an input whose default is a series such
+  as `close`: the user picks a chart column for it, so it's on the chart's clock.
+- **Two calls share a clock when their arguments are written the same:** the same input name or
+  equal literals, for `tf`, `symbol:` and `forming:`. The checker decides clocks without the inputs'
+  values, so the language server and the compiler agree, and changing an input never moves a value
+  to another clock.
+- **A `let` assigned again stays on clock C** only when every value assigned to it, and every `if`
+  condition and loop bound around those assignments, is on C or constant. Otherwise which assignment
+  ran can change from one chart bar to the next, so it's on the chart's clock.
+- **A function call is on a `bars` clock** when at least one argument is on that clock, the rest
+  are constants, and its body reads no bar field of the chart. A call is compiled for its arguments
+  (ADR 0006), so its whole body runs on that clock, and its `state` carries from one `tf` bar to the
+  next on that clock.
+- **A `state` at the top level is on the chart's clock.** The script assigns it on chart bars. A
+  `state` that should step once per `tf` bar goes in a function called with the field.
+- **Mixing clocks gives the chart's clock.** `sma(close - htf.close, 20)` averages over 20 chart
+  bars, because the value changes on every chart bar. The issue's version of this option made
+  mixing an error, but then a script couldn't average its distance from the daily close.
 - **Built-ins that read the chart bar stay on the chart's clock**, whatever their arguments: `tr`,
   `atr`, `adx`, `stoch`, `mfi`, `keltner`, `donchian`, `supertrend`, `ichimoku`, `heikin_ashi`,
-  `vwma` and `vwap`. When one of them gets a source on a `bars` clock, the compiler warns:
+  `vwma` and `vwap`. Of these, only `keltner`, `vwma` and `vwap` take a source, so only they can be
+  given a value on a `bars` clock, and the compiler warns when one is:
 
   ```
   Line 8, column 12: `vwma` reads this chart's volume, so it steps on chart bars and `htf.close` repeats on each of them
   ```
 
-- **Mixing clocks gives the chart's clock.** `sma(close - htf.close, 20)` averages over 20 chart
-  bars, because the value changes on every chart bar. The issue's version of this option made
-  mixing an error, but then a script couldn't average its distance from the daily close.
-- **Several `tf` bars at once.** When more than one `tf` bar arrived since the chart bar before, as
-  with another market that trades while this one is closed, a call on that clock steps once for
-  each, oldest first. Its value then matches what history on the field shows.
-- **`forming: true`.** The forming `tf` bar plays the part of the open bar. On each chart bar, the
-  calls on that clock start from what the last complete `tf` bar left, as a script's run on a tick
-  starts from the last closed bar (LANGUAGE.md §3). They step for good when the `tf` bar
-  completes. History `[1]` is the last complete `tf` bar.
+- **History reaches back in bars of its clock.** When the compiler can't bound a read and falls
+  back to keeping 5,000 bars (ADR 0006), a value on a `bars` clock keeps 5,000 `tf` bars, because
+  its history is written once per `tf` bar.
+
+Two warnings cover the mistakes the clocks make easy:
+
+- **History on two clocks in one expression.** With `ma` on the daily clock,
+  `close > ma and close[1] <= ma[1]` compares the chart bar before with the daily bar before, which
+  isn't a cross on either. The compiler warns when one expression reads history on values of two
+  clocks, and suggests the call that steps on chart bars:
+
+  ```
+  Line 14, column 31: `close[1]` is the chart bar before but `ma[1]` the daily bar before; to compare chart bars, write `crossover(close, ma)`
+  ```
+
+- **A `bool` on a `bars` clock holds for the whole `tf` bar.** `crossover(htf.close, ma)` is `true`
+  on every chart bar until the next `tf` bar arrives, so a `marker` would repeat on each of them,
+  as would `when … on every bar`. A plain `when` fires once, on the change. BUILTINS.md §11
+  suggests `and new_bar(tf)` to keep only the chart bar where the `tf` bar arrived.
+
+### How it runs
+
+The code on each `bars` clock compiles into a pass of its own. On each chart bar, before the
+chart's code runs, the pass of each clock runs once for every `tf` bar that arrived since the last
+closed chart bar, oldest first, and writes that clock's history. Its fuel counts towards the chart
+bar's run (ADR 0014). On the first chart bar a pass runs once, for the `tf` bar `bars` gives then,
+and on a chart bar where no `tf` bar arrived it doesn't run, so its values hold. When several `tf`
+bars arrive at once, as with another market that trades while this one is closed, the values then
+match what history on the field shows.
+
+The passes are part of the run. On the open chart bar they run on each tick and roll back with the
+rest of the run, the clock's history included (LANGUAGE.md §3), and what they did carries over
+when the chart bar closes.
+
+**`forming: true`.** The forming `tf` bar plays the part of the open bar. The clock keeps a saved
+copy of its state, as the last complete `tf` bar left it. On every chart bar, the pass runs once
+more on the forming `tf` bar, starting from that copy. When the next `tf` bar starts, the pass runs
+on the one that just completed with its final values, and that result becomes the saved copy.
+History `[1]` is the last complete `tf` bar.
 
 **A new `tf` bar.** `new_bar(tf, symbol: s, forming: false)` is `true` on a chart bar where
 `bars(…)` with the same arguments gives a different `tf` bar than on the chart bar before, and on
@@ -82,9 +118,10 @@ because the engine supplies it along with the `bars` edge. Its `tf` and `symbol:
 for `bars`, and its symbol counts towards the limit of 8.
 
 **A timeframe below the chart's.** The chart's timeframe isn't known when the script compiles, and
-the user can change the chart or an input later. When a `bars(tf)` gets a `tf` below the chart's, or
-an `intrabars(tf)` one at the chart's or above, the script doesn't run. The node shows an error and
-draws nothing until the input or the chart changes:
+the user can change the chart or an input later. When `bars(tf)` or `new_bar(tf)` gets a `tf` below
+the chart's, or `intrabars`, `intrabar_delta` or `intrabar_high_time` gets one at the chart's or
+above, the script doesn't run. The node shows an error, naming the input when `tf` comes from one,
+and draws nothing until the input or the chart changes:
 
 ```
 Line 5, column 11: `bars` needs the chart's timeframe or higher; `Timeframe` is 15m and the chart is 1h, so set it to 1h or more
@@ -97,8 +134,9 @@ timeframe the user didn't pick.
 
 - `sma(bars(1d).close, 20)` means what a Pine user expects, and the higher-timeframe average uses
   `sma` and `ema` directly.
-- The checker infers a clock for each value, and the VM keeps history and state per clock. A
-  stateful call on a `bars` clock only does work on the chart bars where a new `tf` bar arrived.
+- The checker infers a clock for each value, and the compiler splits the program into one pass per
+  clock. A stateful call on a `bars` clock only does work on the chart bars where a new `tf` bar
+  arrived. ADR 0014's run, history and fuel need to make room for the passes.
 - Daily `atr`, `stoch` and the others that read the chart bar still have to be written from the
   fields, such as `rma` of a true range built from `htf.high`, `htf.low` and `htf.close[1]`. Giving
   them a `bars` record to read is #86.

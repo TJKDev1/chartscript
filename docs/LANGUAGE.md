@@ -90,15 +90,16 @@ A library has no inputs, outputs or effects. It only defines functions with `exp
 **Bars and ticks.** The script runs once per bar, oldest first. On a live chart the newest bar is still
 open, and every price update to it is a **tick**. On each tick the script runs again on that bar.
 
-**Rollback.** Each run on the open bar starts from the `state` values the last closed bar left, so
-changes on the open bar don't pile up tick after tick. When the bar closes, the script runs one final
+**Rollback.** Each run on the open bar starts from the `state` values and the drawings the last
+closed bar left, so changes on the open bar don't pile up tick after tick. When the bar closes, the script runs one final
 time on its final values, and only then do those `state` values carry over to the next bar.
 
 **Effects** are what a script does outside itself: `alert`, `label`, `segment`, `box`, `enter`, `exit`
-and `cancel`. Only `when` blocks may contain them (§8). Each alert and order statement fires at most
-once per bar, and a drawing each time it runs. Alerts and orders only fire for bars that arrive
-after the script was added. Running over history on load, or again after the data behind a bar was revised, draws plots, markers, labels,
-segments and boxes but fires no alerts or orders.
+and `cancel`. Only `when` blocks may contain them (§8). An alert or order statement fires at most
+once per bar. A drawing statement draws each time it runs. Alerts and orders only fire for bars
+that arrive after the script was added. Running over history on load, or again after the data
+behind a bar was revised, draws plots, markers, labels, segments and boxes but fires no alerts or
+orders.
 
 **No look-ahead.** These rules keep a backtest to what live trading would have known:
 
@@ -206,8 +207,8 @@ let last = pivots.at(0)                 // the newest item, or na when empty
   ([ADR 0017](adr/0017-removing-and-replacing-list-items.md)).
 - `size()` and `clear()` do what they say, and `for item in pivots` visits the items, newest first.
   Inside it, `pivots` can't change. To remove several items, loop over the places from the oldest.
-- Only a list declared with `let` or `state` can change. A list is a value: `let copy = pivots`
-  copies it.
+- Only a list declared with `let` or `state` can change, and no list can be assigned after its
+  declaration. A list is a value: `let copy = pivots` copies it, capacity included.
 - A list can't be read with history: `pivots[1]` is an error. Keep a value in `state` instead.
 - A list may hold records, such as `record(price: high[5], bar: bar_index - 5)` for each pivot.
 - There are no maps.
@@ -232,9 +233,10 @@ state peak = na                     // carries over from bar to bar
 peak = max(peak[1] ?? high, high)
 ```
 
-- **`input`** takes its type from the default. `from a to b` and `step` bound a number, a
-  fraction or a risk multiple (`3R from 1R to 10R step 0.5R`), both ends included. `from [...]`
-  lists choices, and a series default such as `close` lets the user pick a column. A `symbol(...)` default lets the user pick a market. The text at the end is the label in the settings window, and `group`
+- **`input`** takes its type from the default. `from a to b` and `step` bound a number, a fraction
+  or a risk multiple (`3R from 1R to 10R step 0.5R`), both ends included. `from [...]` lists
+  choices, and a series default such as `close` lets the user pick a column. A `symbol(...)` default
+  lets the user pick a market. The text at the end is the label in the settings window, and `group`
   puts inputs in a section.
 - **`let`** declares a variable that starts fresh on every bar. It can be assigned later in the same
   bar, which loops need.
@@ -374,18 +376,21 @@ differences:
 | Form | Runs |
 |---|---|
 | none, or `on close` | In the final pass of a bar where the condition turned true |
-| `on tick` | On the first tick where the condition is true and wasn't on the last closed bar |
+| `on tick` | On every tick, and in the final pass, where the condition is true and wasn't on the last closed bar. Alerts and orders fire on the first of these |
 | `on every bar` | In the final pass of every bar where the condition is true |
-| `on every tick` | On every tick where the condition is true. Alerts and orders fire on the first such tick of each bar, and drawings follow the latest tick |
+| `on every tick` | On every tick, and in the final pass, where the condition is true. Alerts and orders fire on the first of these in each bar |
 
 "The bar before" is always the last closed bar, so a condition that flickers on the open bar fires
 `on tick` once at most. The tick forms suit alerts more than orders. `on every bar` suits a strategy
 that should enter again whenever its condition still holds after an exit.
 
-Drawings from an `on every tick` block are provisional while the bar is open, like `state`. Before
-the block's next run on the bar, and in the bar's final pass, the drawings its earlier runs made are
-taken back, and the ones they replaced come back. Once the bar closes, its drawings are what the
-final pass drew.
+Over history there are no ticks, so `on tick` runs like a plain `when`, and `on every tick` like
+`on every bar`.
+
+Drawings made on the open bar roll back like `state` (§3). Each run, the final pass included, first
+takes back what the bar's earlier runs drew, and brings back what they replaced or pushed out past
+the cap. Once the bar closes, its drawings are what the final pass drew
+([ADR 0018](adr/0018-drawings-fire-each-time-they-run.md)).
 
 ## 9. Functions and libraries
 
@@ -408,11 +413,12 @@ script draws it.
 way. For that state to stay correct, a stateful call has to run on every bar:
 
 - Inside an `if` or `when` block, the branches of `if … then … else`, or the right side of `and` and
-  `or`, a stateful call is an error. The conditions of `when` and of the first `if` in a chain run on
-  every bar, so they may hold one. An `else if` condition runs only when the ones before it were
-  false, so it's part of the `else` branch and may not
-  ([ADR 0021](adr/0021-stateful-calls-in-else-if.md)). The fix the error suggests is a `let`
-  before the `if`.
+  `or`, a stateful call is an error. The condition of a `when` runs on every bar, so it may hold
+  one. So may the condition of the first `if` in a chain, wherever the `if` statement itself may: an
+  `if` inside another block is in a branch too. An `else if` condition runs only when the ones
+  before it were false, so it's part of the `else` branch and may not
+  ([ADR 0021](adr/0021-stateful-calls-in-else-if.md)). The fix the error suggests is a `let` before
+  the `if`.
 - Inside `for`, the loop's bounds must be constants, so the number of copies is fixed.
 
 A function is stateful when it declares `state`, calls something stateful, or reads the history of a
@@ -488,11 +494,9 @@ user can see and change every market a script reads. A script reads at most 8 sy
 a screener's job.
 
 A built-in given a `bars` field steps on that timeframe's bars, as history on the field does:
-`sma(bars(1d).close, 20)` is the mean of the last 20 daily closes, and `ema(bars(1d).close, 20)`
-updates once a day. A value that mixes the chart's bars with another timeframe's steps on chart
-bars. `new_bar(1d)` is `true` on the chart bar where a new daily bar arrives. A `tf` below the
-chart's stops the script with an error ([ADR 0019](adr/0019-built-ins-on-another-timeframe.md),
-BUILTINS.md §11).
+`sma(bars(1d).close, 20)` is the mean of the last 20 daily closes. [BUILTINS.md](BUILTINS.md) §11
+says which values step on which bars, and `new_bar(1d)` tells the chart bar where a new daily bar
+arrives.
 
 `intrabars(tf)` returns a list of records, one per bar of the lower timeframe `tf` inside the chart
 bar:

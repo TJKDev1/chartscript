@@ -38,6 +38,9 @@ Option 2.
   Line 14, column 45: the step of a risk input is a multiple of R; write 0.5R
   ```
 
+  It can offer choices instead, `input reward = 2R from [1R, 2R, 3R] "Target"`, as a number input
+  can, and each choice is an `R` literal too.
+
 - **Using one.** A risk input's name is allowed exactly where an `R` literal is: as the value of
   `take:` or `trail:`. Like `3R`, it needs a stop in the same call, from `stop:` or `stop_price:`.
   Anywhere else it's an error:
@@ -46,8 +49,9 @@ Option 2.
   Line 30, column 9: `reward` is a multiple of the stop, so it can only be the value of `take:` or `trail:`
   ```
 
-  That rules out arithmetic, comparisons, `if` expressions, `let` copies and passing it to a
-  function. `risk` already has no history (ADR 0005).
+  That rules out arithmetic, comparisons, `if` expressions, `let` copies, passing it to a function,
+  and printing it in text: `"Target {reward}"` is an error too, with the same message. `risk`
+  already has no history (ADR 0005).
 - **In the settings window** the value shows with its unit, `3R`, and the bounds and step apply as
   they do to a number.
 

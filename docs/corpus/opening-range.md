@@ -17,7 +17,7 @@ state day_start = na
 state range_high = na
 state range_low = na
 state broken = false
-let new_day = today.time is not na and today.time != day_start[1]
+let new_day = new_bar(1d, forming: true)
 
 if new_day {
     day_start = today.time
@@ -55,8 +55,8 @@ when breaks_down {
 
 ## What it tests
 
-- `bars(1d, forming: true)`, read for its `time` only, to tell when a new day starts
-  (BUILTINS.md §11).
+- `new_bar(1d, forming: true)` to tell when a new day starts, and `bars(1d, forming: true)` read
+  for its `time` only, to time the range from the day's start (BUILTINS.md §11).
 - `state` that resets on one branch of an `if` and grows on another, reading last bar's values as
   `x[1]` ([ADR 0003](../adr/0003-state-reads-before-assignment.md)).
 - `time` arithmetic in milliseconds.
