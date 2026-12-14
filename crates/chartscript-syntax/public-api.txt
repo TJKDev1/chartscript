@@ -2067,6 +2067,7 @@ impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::SyntaxT
 impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::SyntaxToken<'a>
 pub struct chartscript_syntax::SyntaxTree
 impl chartscript_syntax::SyntaxTree
+pub fn chartscript_syntax::SyntaxTree::broken_statements(&self) -> &[chartscript_syntax::NodeId]
 pub fn chartscript_syntax::SyntaxTree::dump(&self) -> impl core::fmt::Display + '_
 pub fn chartscript_syntax::SyntaxTree::errors(&self) -> &[chartscript_syntax::SyntaxError]
 pub const fn chartscript_syntax::SyntaxTree::more_errors(&self) -> usize

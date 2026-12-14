@@ -258,6 +258,42 @@ peak = max(peak[1] ?? high, high)
   `streak = streak[1] + 1` ([ADR 0010](adr/0010-naming-from-the-corpus.md)).
 - A name can't be declared twice in one scope, and inner scopes can't hide outer names.
 
+**Scopes.** The script is a scope, each function's parameters and body are one, and so is each
+block. A name is visible from its declaration to the end of its scope, so a use goes below the
+declaration. A `let`, `state` or `input` is declared at the end of its statement and can't read
+itself. A function's name is visible from the `fn` on, and a `for` loop's variable only inside its
+block. A function can't see the script's `let` and `state` (§9), so its own parameters and locals
+may use their names, and in it such a name means the built-in if there is one. The header comes
+before every declaration, so its options take constants only. Only a `let` or a `state` can be
+assigned.
+
+The errors for names:
+
+| Script | Message |
+|---|---|
+| `rsii(close, 14)` | `rsii` isn't declared; did you mean `rsi`? |
+| `plot(fastt, "Fast")`, with no name near it | `fastt` isn't declared; declare it above this line, as in `let fastt = …` |
+| `let a = b`, with `let b = 1` on line 9 | `b` is used before its declaration on line 9; move the declaration above this line |
+| `let x = x + 1` | `x` is read in its own declaration, where it has no value yet; read last bar's value with `x[1]` after the declaration, or use another name |
+| `let r = 1`, with `let r` on line 3 in the same scope | `r` is already declared on line 3; to change it, write `r = …` |
+| `fn f(a, a)` on line 3 | `a` is already declared on line 3; pick another name |
+| `let length = 2` in a block, with `input length` on line 3 | `length` is already declared on line 3, outside this block or function; pick another name |
+| `let sum = 0` | `sum` is a built-in function (BUILTINS.md §9); pick another name |
+| `let close = 0` | `close` is a built-in value (BUILTINS.md §4); pick another name |
+| `let all = 0` | `all` is reserved (BUILTINS.md §3); pick another name |
+| `return x` outside a function | `return` only goes in a function's body |
+| `r` in a function, for the script's `let r` | `r` is the script's `let`, which a function can't read; pass it in as a parameter |
+| `peak = high` in a function, for the script's `state peak` | `peak` is the script's `state`, which a function can't change; return the new value and assign it outside the function |
+| `length = 3`, for `input length` | `length` is an input, so it can't be assigned; declare a `let` for the new value |
+| `close = 3` | `close` is built in, so it can't be assigned; declare a `let` for the new value |
+| `strategy "s", capital: cap` | `cap` isn't built in, and the header's options take constants only; write the value itself, as in `capital: 10_000` |
+
+Assigning a parameter, a loop variable, a function or a library gives the same message as an input,
+with `a parameter`, `a loop variable`, `a function` or `a library` in place of `an input`. The
+suggestion is the closest in spelling, ignoring case, of the built-ins and the 500 visible names
+declared nearest above, at most a third of the name's letters away, rounded down, and at least one.
+A name longer than 32 letters gets none.
+
 ## 7. Expressions
 
 Operators, from tightest to loosest:

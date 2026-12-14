@@ -298,7 +298,7 @@ fn check_nodes(tree: &SyntaxTree) {
             id < node.subtree_end && node.subtree_end <= count,
             "{node:?} has a range of nodes"
         );
-        let parent = tree.node(NodeId::for_tests(id)).unwrap();
+        let parent = tree.node(NodeId::new(id)).unwrap();
         let mut end = node.first_token;
         for child in parent.children() {
             let child_node = nodes[usize::try_from(child.id().get()).unwrap()];

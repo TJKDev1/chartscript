@@ -39,6 +39,8 @@ pub struct SyntaxTree {
     errors: Vec<SyntaxError>,
     /// How many errors past [`MAX_ERRORS`](crate::MAX_ERRORS) were left out.
     more_errors: usize,
+    /// The statements that hold an error, in pre-order, whether or not the error was kept.
+    broken_statements: Vec<NodeId>,
     version: Option<LanguageVersion>,
 }
 
@@ -70,8 +72,7 @@ impl NodeId {
         self.0
     }
 
-    #[cfg(test)]
-    pub(crate) const fn for_tests(index: u32) -> Self {
+    pub(crate) const fn new(index: u32) -> Self {
         Self(index)
     }
 }
@@ -118,6 +119,20 @@ impl SyntaxTree {
     #[must_use]
     pub const fn more_errors(&self) -> usize {
         self.more_errors
+    }
+
+    /// The statements that hold a syntax error, in pre-order: for each error, the innermost
+    /// statement open where it was found (GRAMMAR.md §7, "How many errors"). Errors past the
+    /// first [`MAX_ERRORS`](crate::MAX_ERRORS) count too, though [`errors`](Self::errors) leaves
+    /// them out.
+    ///
+    /// The checker skips these and checks the rest, so one mistake gives one error (ADR 0015,
+    /// "Errors and recovery"). An `Error` node where a statement goes is a statement of its own,
+    /// so an error in it leaves the block around it unbroken. An error in no statement, such as
+    /// a missing version line, breaks none.
+    #[must_use]
+    pub fn broken_statements(&self) -> &[NodeId] {
+        &self.broken_statements
     }
 
     /// The language version the version line names, if it's right and supported.

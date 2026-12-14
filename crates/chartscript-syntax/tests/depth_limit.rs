@@ -4,7 +4,8 @@
 //! On WASM the tests run in `PLUGIN_STACK_SIZE` bytes of stack, the stack the plugin is linked
 //! with (`scripts/check-no-std.sh --wasm-tests`). Elsewhere each script is parsed on a thread with
 //! that much stack. Each test also walks the tree by recursion, as later passes may, to show the
-//! tree's depth fits in the same stack. The checker (#14) adds its own pass to these tests.
+//! tree's depth fits in the same stack. The checker walks the tree with a stack of its own, and
+//! `chartscript-check/tests/limits.rs` runs it on scripts at the limit in the same stack.
 
 // Clippy's `tests_outside_test_module` wants tests in a `#[cfg(test)]` module, and inside it the
 // helpers may use `unwrap`, `panic!` and indexing, as clippy.toml allows in tests.

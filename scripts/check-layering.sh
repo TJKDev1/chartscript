@@ -18,6 +18,8 @@ declare -A allowed=(
   [chartscript]=""
   # Tokens, the lexer, the parser and the syntax tree: the bottom layer (ADR 0011).
   [chartscript-syntax]=""
+  # Names, types and the rules after parsing; never the VM (ADR 0011).
+  [chartscript-check]="chartscript-syntax"
 )
 
 # crate -> space-separated patterns that no crate in its resolved dependency tree may match.
@@ -27,6 +29,7 @@ library_forbidden+=" wasm-bindgen* js-sys web-sys"
 declare -A forbidden=(
   [chartscript]="$library_forbidden"
   [chartscript-syntax]="$library_forbidden"
+  [chartscript-check]="$library_forbidden"
 )
 
 meta=$(cargo metadata --format-version 1 --no-deps --locked)
