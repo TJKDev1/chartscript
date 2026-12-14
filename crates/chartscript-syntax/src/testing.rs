@@ -5,7 +5,9 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use crate::lexer::lex;
-use crate::token::SyntaxKind;
+use crate::parser::{Marker, Parser};
+use crate::token::{NODE_KINDS, SyntaxKind};
+use crate::tree::SyntaxTree;
 
 /// How many significant tokens the version line `chartscript 1` and its line end are:
 /// `chartscript`, `1` and `NL`.
@@ -97,4 +99,215 @@ pub(crate) fn owned_tokens(tokens: &[(SyntaxKind, &str)]) -> Vec<(SyntaxKind, St
         .iter()
         .map(|(kind, text)| (*kind, (*text).to_owned()))
         .collect()
+}
+
+/// The tree of `source` built from `shape`, which spells out the events a parser would write.
+///
+/// `(Kind` opens a node and `)` completes the innermost one; `(Kind)` is a node with no tokens. Any other word takes the next token,
+/// which must have that text: `;` stands for a `Newline`, `_` for any token, `<)>` for an empty
+/// `)` the lexer added, and `'('` and `')'` for brackets. `)`s may follow a word directly, as in
+/// `(NameExpr a)`.
+pub(crate) fn tree(source: &str, shape: &str) -> SyntaxTree {
+    let mut parser = Parser::new(source, lex(source).expect("test scripts are small"));
+    let mut open: Vec<(Marker, SyntaxKind)> = Vec::new();
+    for word in shape.split_whitespace() {
+        if let Some(opened) = word
+            .strip_prefix('(')
+            .filter(|name| !name.starts_with('\''))
+        {
+            // `(Error)` opens a node and closes it at once.
+            let name = opened.trim_end_matches(')');
+            let kind = node_kind(name).unwrap_or_else(|| panic!("{name} is a node kind"));
+            open.push((parser.start().expect("tests don't get stuck"), kind));
+            close(
+                &mut parser,
+                &mut open,
+                opened.len().saturating_sub(name.len()),
+            );
+            continue;
+        }
+        // A quoted bracket is three characters, and `)`s after it close nodes.
+        let quoted = ["'('", "')'"]
+            .into_iter()
+            .find(|bracket| word.starts_with(bracket));
+        let (text, rest) = if let Some(bracket) = quoted {
+            (bracket.get(1..2).unwrap(), word.get(3..).unwrap())
+        } else {
+            let bare = word.trim_end_matches(')');
+            (bare, word.get(bare.len()..).unwrap())
+        };
+        let closes = rest.len();
+        if !text.is_empty() {
+            take(&mut parser, source, text);
+        }
+        close(&mut parser, &mut open, closes);
+    }
+    assert!(open.is_empty(), "every node in {shape:?} is closed");
+    parser.finish()
+}
+
+/// Completes the `count` innermost open nodes.
+fn close(parser: &mut Parser<'_>, open: &mut Vec<(Marker, SyntaxKind)>, count: usize) {
+    for _ in 0..count {
+        let (marker, kind) = open.pop().expect("a `)` closes an open node");
+        marker.complete(parser, kind);
+    }
+}
+
+/// Takes the next token, checking that its text is `expected`.
+fn take(parser: &mut Parser<'_>, source: &str, expected: &str) {
+    let token = parser
+        .nth_token(0)
+        .expect("tests don't get stuck")
+        .unwrap_or_else(|| panic!("a token {expected:?} is left"));
+    let text = token.span.text(source);
+    let matches = match expected {
+        "_" => true,
+        ";" => token.kind == SyntaxKind::Newline,
+        _ if expected.starts_with('<') && expected.len() > 2 => {
+            text.is_empty()
+                && token.kind.text() == expected.get(1..expected.len().saturating_sub(1))
+        }
+        _ => text == expected,
+    };
+    assert!(matches, "expected {expected:?}, found {text:?}");
+    parser.bump();
+}
+
+/// The node kind called `name`.
+fn node_kind(name: &str) -> Option<SyntaxKind> {
+    NODE_KINDS
+        .iter()
+        .copied()
+        .find(|kind| alloc::format!("{kind:?}") == name)
+}
+
+/// Checks what every tree promises, whatever events built it (ADR 0015): one root over every
+/// token, nodes in pre-order whose ranges nest, at most [`SyntaxTree::node_limit`] nodes, errors
+/// in source order, and printing gives the source back.
+pub(crate) fn check_tree(tree: &SyntaxTree) {
+    let source = tree.source();
+    let nodes = tree.nodes();
+    let tokens = u32::try_from(tree.tokens().len()).unwrap();
+    let count = u32::try_from(nodes.len()).unwrap();
+    let root = nodes.first().expect("a root");
+    assert_eq!(
+        (
+            root.kind,
+            root.first_token,
+            root.end_token,
+            root.subtree_end
+        ),
+        (SyntaxKind::Script, 0, tokens, count),
+        "the root covers everything in {source:?}"
+    );
+    check_nodes(tree);
+    let mut printed = String::new();
+    tree.root()
+        .walk(|step| {
+            if let crate::tree::Step::Token(token) = step {
+                printed.push_str(token.text());
+            }
+            Ok::<(), ()>(())
+        })
+        .unwrap();
+    assert_eq!(printed, source, "walking the tree gives the source back");
+    assert_eq!(
+        tree.to_string(),
+        source,
+        "printing the tree gives the source back"
+    );
+    assert!(
+        nodes.len() <= SyntaxTree::node_limit(tree.tokens().len()),
+        "at most the node limit in {source:?}"
+    );
+    let starts: Vec<u32> = tree.errors().iter().map(|error| error.span.start).collect();
+    assert!(starts.is_sorted(), "errors in source order in {source:?}");
+}
+
+/// Checks that each node of `tree` has a node kind and ranges inside the tree's, and that its
+/// children are inside it, in order.
+fn check_nodes(tree: &SyntaxTree) {
+    let source = tree.source();
+    let nodes = tree.nodes();
+    let tokens = u32::try_from(tree.tokens().len()).unwrap();
+    let count = u32::try_from(nodes.len()).unwrap();
+    for (index, node) in nodes.iter().enumerate() {
+        let id = u32::try_from(index).unwrap();
+        assert!(node.kind.is_node(), "{node:?} has a node kind");
+        assert!(
+            node.first_token <= node.end_token && node.end_token <= tokens,
+            "{node:?} has a range of tokens"
+        );
+        assert!(
+            id < node.subtree_end && node.subtree_end <= count,
+            "{node:?} has a range of nodes"
+        );
+        let parent = tree.node(crate::tree::NodeId::for_tests(id)).unwrap();
+        let mut end = node.first_token;
+        for child in parent.children() {
+            let child_node = nodes[usize::try_from(child.id().get()).unwrap()];
+            assert!(
+                end <= child_node.first_token && child_node.end_token <= node.end_token,
+                "{child:?} is inside {parent:?}, after its siblings, in {source:?}"
+            );
+            assert!(
+                child_node.subtree_end <= node.subtree_end,
+                "{child:?}'s descendants are {parent:?}'s"
+            );
+            end = child_node.end_token;
+        }
+    }
+}
+
+/// A small xorshift generator, so every run checks the same cases.
+pub(crate) struct Random(pub(crate) u64);
+
+impl Random {
+    pub(crate) fn next(&mut self) -> u64 {
+        self.0 ^= self.0.wrapping_shl(13);
+        self.0 ^= self.0.wrapping_shr(7);
+        self.0 ^= self.0.wrapping_shl(17);
+        self.0
+    }
+
+    /// A number from 0 to `bound`, `bound` left out.
+    pub(crate) fn below(&mut self, bound: usize) -> usize {
+        let divisor = u64::try_from(bound.max(1)).unwrap();
+        usize::try_from(self.next().checked_rem(divisor).unwrap()).unwrap()
+    }
+
+    /// One of `items`.
+    pub(crate) fn pick<T: Copy>(&mut self, items: &[T]) -> T {
+        items[self.below(items.len())]
+    }
+
+    /// A script of up to `most` fragments, chosen to hit the trivia rules: comments on lines of
+    /// their own and after code, blank lines, brackets and texts.
+    pub(crate) fn script(&mut self, most: usize) -> String {
+        const FRAGMENTS: &[&str] = &[
+            "chartscript 1\n",
+            "\u{feff}",
+            " ",
+            "\n",
+            "\r\n",
+            "// c\n",
+            " // after\n",
+            "let ",
+            "x",
+            " = ",
+            "+",
+            "(",
+            ")",
+            "{",
+            "}",
+            "\"t {x:1}\"",
+            "if ",
+            "else ",
+            "@",
+            "1",
+        ];
+        let length = self.below(most);
+        (0..length).map(|_| self.pick(FRAGMENTS)).collect()
+    }
 }

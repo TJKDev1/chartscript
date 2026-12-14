@@ -1,4 +1,1362 @@
 pub mod chartscript_syntax
+pub mod chartscript_syntax::ast
+#[non_exhaustive] pub enum chartscript_syntax::ast::AssignOp
+pub chartscript_syntax::ast::AssignOp::Add
+pub chartscript_syntax::ast::AssignOp::Assign
+pub chartscript_syntax::ast::AssignOp::Divide
+pub chartscript_syntax::ast::AssignOp::Multiply
+pub chartscript_syntax::ast::AssignOp::Subtract
+impl core::clone::Clone for chartscript_syntax::ast::AssignOp
+pub fn chartscript_syntax::ast::AssignOp::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_syntax::ast::AssignOp
+impl core::cmp::PartialEq for chartscript_syntax::ast::AssignOp
+pub fn chartscript_syntax::ast::AssignOp::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_syntax::ast::AssignOp
+pub fn chartscript_syntax::ast::AssignOp::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for chartscript_syntax::ast::AssignOp
+pub fn chartscript_syntax::ast::AssignOp::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for chartscript_syntax::ast::AssignOp
+impl core::marker::StructuralPartialEq for chartscript_syntax::ast::AssignOp
+impl core::marker::Forget for chartscript_syntax::ast::AssignOp
+impl core::marker::Freeze for chartscript_syntax::ast::AssignOp
+impl core::marker::Move for chartscript_syntax::ast::AssignOp
+impl core::marker::Send for chartscript_syntax::ast::AssignOp
+impl core::marker::Sync for chartscript_syntax::ast::AssignOp
+impl core::marker::Unpin for chartscript_syntax::ast::AssignOp
+impl core::marker::UnsafeUnpin for chartscript_syntax::ast::AssignOp
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::AssignOp
+impl core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::AssignOp
+#[non_exhaustive] pub enum chartscript_syntax::ast::BinaryOp
+pub chartscript_syntax::ast::BinaryOp::Add
+pub chartscript_syntax::ast::BinaryOp::And
+pub chartscript_syntax::ast::BinaryOp::Coalesce
+pub chartscript_syntax::ast::BinaryOp::Divide
+pub chartscript_syntax::ast::BinaryOp::Equal
+pub chartscript_syntax::ast::BinaryOp::Greater
+pub chartscript_syntax::ast::BinaryOp::GreaterOrEqual
+pub chartscript_syntax::ast::BinaryOp::Less
+pub chartscript_syntax::ast::BinaryOp::LessOrEqual
+pub chartscript_syntax::ast::BinaryOp::Mod
+pub chartscript_syntax::ast::BinaryOp::Multiply
+pub chartscript_syntax::ast::BinaryOp::NotEqual
+pub chartscript_syntax::ast::BinaryOp::Or
+pub chartscript_syntax::ast::BinaryOp::Subtract
+impl core::clone::Clone for chartscript_syntax::ast::BinaryOp
+pub fn chartscript_syntax::ast::BinaryOp::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_syntax::ast::BinaryOp
+impl core::cmp::PartialEq for chartscript_syntax::ast::BinaryOp
+pub fn chartscript_syntax::ast::BinaryOp::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_syntax::ast::BinaryOp
+pub fn chartscript_syntax::ast::BinaryOp::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for chartscript_syntax::ast::BinaryOp
+pub fn chartscript_syntax::ast::BinaryOp::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for chartscript_syntax::ast::BinaryOp
+impl core::marker::StructuralPartialEq for chartscript_syntax::ast::BinaryOp
+impl core::marker::Forget for chartscript_syntax::ast::BinaryOp
+impl core::marker::Freeze for chartscript_syntax::ast::BinaryOp
+impl core::marker::Move for chartscript_syntax::ast::BinaryOp
+impl core::marker::Send for chartscript_syntax::ast::BinaryOp
+impl core::marker::Sync for chartscript_syntax::ast::BinaryOp
+impl core::marker::Unpin for chartscript_syntax::ast::BinaryOp
+impl core::marker::UnsafeUnpin for chartscript_syntax::ast::BinaryOp
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::BinaryOp
+impl core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::BinaryOp
+#[non_exhaustive] pub enum chartscript_syntax::ast::Expr<'a>
+pub chartscript_syntax::ast::Expr::Binary(chartscript_syntax::ast::BinaryExpr<'a>)
+pub chartscript_syntax::ast::Expr::If(chartscript_syntax::ast::IfExpr<'a>)
+pub chartscript_syntax::ast::Expr::IsNa(chartscript_syntax::ast::IsNaExpr<'a>)
+pub chartscript_syntax::ast::Expr::Literal(chartscript_syntax::ast::Literal<'a>)
+pub chartscript_syntax::ast::Expr::Name(chartscript_syntax::ast::NameExpr<'a>)
+pub chartscript_syntax::ast::Expr::Paren(chartscript_syntax::ast::ParenExpr<'a>)
+pub chartscript_syntax::ast::Expr::Postfix(chartscript_syntax::ast::PostfixExpr<'a>)
+pub chartscript_syntax::ast::Expr::Text(chartscript_syntax::ast::Text<'a>)
+pub chartscript_syntax::ast::Expr::Unary(chartscript_syntax::ast::UnaryExpr<'a>)
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::Expr<'a>
+pub fn chartscript_syntax::ast::Expr<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::Expr<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::Expr<'a>
+pub fn chartscript_syntax::ast::Expr<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::Expr<'a>
+pub fn chartscript_syntax::ast::Expr<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::Expr<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::Expr<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::Expr<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::Expr<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::Expr<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::Expr<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::Expr<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::Expr<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::Expr<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::Expr<'a>
+#[non_exhaustive] pub enum chartscript_syntax::ast::FnBody<'a>
+pub chartscript_syntax::ast::FnBody::Block(chartscript_syntax::ast::Block<'a>)
+pub chartscript_syntax::ast::FnBody::Expr(chartscript_syntax::ast::Expr<'a>)
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::FnBody<'a>
+pub fn chartscript_syntax::ast::FnBody<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::FnBody<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::FnBody<'a>
+pub fn chartscript_syntax::ast::FnBody<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::FnBody<'a>
+pub fn chartscript_syntax::ast::FnBody<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::FnBody<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::FnBody<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::FnBody<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::FnBody<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::FnBody<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::FnBody<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::FnBody<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::FnBody<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::FnBody<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::FnBody<'a>
+#[non_exhaustive] pub enum chartscript_syntax::ast::Header<'a>
+pub chartscript_syntax::ast::Header::Indicator(chartscript_syntax::ast::IndicatorHeader<'a>)
+pub chartscript_syntax::ast::Header::Library(chartscript_syntax::ast::LibraryHeader<'a>)
+pub chartscript_syntax::ast::Header::Strategy(chartscript_syntax::ast::StrategyHeader<'a>)
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::Header<'a>
+pub fn chartscript_syntax::ast::Header<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::Header<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::Header<'a>
+pub fn chartscript_syntax::ast::Header<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::Header<'a>
+pub fn chartscript_syntax::ast::Header<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::Header<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::Header<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::Header<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::Header<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::Header<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::Header<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::Header<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::Header<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::Header<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::Header<'a>
+#[non_exhaustive] pub enum chartscript_syntax::ast::Item<'a>
+pub chartscript_syntax::ast::Item::Fn(chartscript_syntax::ast::FnDecl<'a>)
+pub chartscript_syntax::ast::Item::Group(chartscript_syntax::ast::GroupDecl<'a>)
+pub chartscript_syntax::ast::Item::Input(chartscript_syntax::ast::InputDecl<'a>)
+pub chartscript_syntax::ast::Item::Stmt(chartscript_syntax::ast::Stmt<'a>)
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::Item<'a>
+pub fn chartscript_syntax::ast::Item<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::Item<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::Item<'a>
+pub fn chartscript_syntax::ast::Item<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::Item<'a>
+pub fn chartscript_syntax::ast::Item<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::Item<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::Item<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::Item<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::Item<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::Item<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::Item<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::Item<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::Item<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::Item<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::Item<'a>
+#[non_exhaustive] pub enum chartscript_syntax::ast::Stmt<'a>
+pub chartscript_syntax::ast::Stmt::Assign(chartscript_syntax::ast::AssignStmt<'a>)
+pub chartscript_syntax::ast::Stmt::Expr(chartscript_syntax::ast::ExprStmt<'a>)
+pub chartscript_syntax::ast::Stmt::For(chartscript_syntax::ast::ForStmt<'a>)
+pub chartscript_syntax::ast::Stmt::If(chartscript_syntax::ast::IfStmt<'a>)
+pub chartscript_syntax::ast::Stmt::Let(chartscript_syntax::ast::LetDecl<'a>)
+pub chartscript_syntax::ast::Stmt::Return(chartscript_syntax::ast::ReturnStmt<'a>)
+pub chartscript_syntax::ast::Stmt::State(chartscript_syntax::ast::StateDecl<'a>)
+pub chartscript_syntax::ast::Stmt::When(chartscript_syntax::ast::WhenStmt<'a>)
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::Stmt<'a>
+pub fn chartscript_syntax::ast::Stmt<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::Stmt<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::Stmt<'a>
+pub fn chartscript_syntax::ast::Stmt<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::Stmt<'a>
+pub fn chartscript_syntax::ast::Stmt<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::Stmt<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::Stmt<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::Stmt<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::Stmt<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::Stmt<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::Stmt<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::Stmt<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::Stmt<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::Stmt<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::Stmt<'a>
+#[non_exhaustive] pub enum chartscript_syntax::ast::Suffix<'a>
+pub chartscript_syntax::ast::Suffix::Call(chartscript_syntax::ast::CallSuffix<'a>)
+pub chartscript_syntax::ast::Suffix::Field(chartscript_syntax::ast::FieldSuffix<'a>)
+pub chartscript_syntax::ast::Suffix::Index(chartscript_syntax::ast::IndexSuffix<'a>)
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::Suffix<'a>
+pub fn chartscript_syntax::ast::Suffix<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::Suffix<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::Suffix<'a>
+pub fn chartscript_syntax::ast::Suffix<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::Suffix<'a>
+pub fn chartscript_syntax::ast::Suffix<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::Suffix<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::Suffix<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::Suffix<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::Suffix<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::Suffix<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::Suffix<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::Suffix<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::Suffix<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::Suffix<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::Suffix<'a>
+#[non_exhaustive] pub enum chartscript_syntax::ast::TextPart<'a>
+pub chartscript_syntax::ast::TextPart::Chunk(chartscript_syntax::SyntaxToken<'a>)
+pub chartscript_syntax::ast::TextPart::Interpolation(chartscript_syntax::ast::Interpolation<'a>)
+impl<'a> core::clone::Clone for chartscript_syntax::ast::TextPart<'a>
+pub fn chartscript_syntax::ast::TextPart<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::TextPart<'a>
+pub fn chartscript_syntax::ast::TextPart<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::TextPart<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::TextPart<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::TextPart<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::TextPart<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::TextPart<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::TextPart<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::TextPart<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::TextPart<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::TextPart<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::TextPart<'a>
+#[non_exhaustive] pub enum chartscript_syntax::ast::Timing
+pub chartscript_syntax::ast::Timing::Close
+pub chartscript_syntax::ast::Timing::EveryBar
+pub chartscript_syntax::ast::Timing::EveryTick
+pub chartscript_syntax::ast::Timing::Tick
+impl core::clone::Clone for chartscript_syntax::ast::Timing
+pub fn chartscript_syntax::ast::Timing::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_syntax::ast::Timing
+impl core::cmp::PartialEq for chartscript_syntax::ast::Timing
+pub fn chartscript_syntax::ast::Timing::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_syntax::ast::Timing
+pub fn chartscript_syntax::ast::Timing::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for chartscript_syntax::ast::Timing
+pub fn chartscript_syntax::ast::Timing::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for chartscript_syntax::ast::Timing
+impl core::marker::StructuralPartialEq for chartscript_syntax::ast::Timing
+impl core::marker::Forget for chartscript_syntax::ast::Timing
+impl core::marker::Freeze for chartscript_syntax::ast::Timing
+impl core::marker::Move for chartscript_syntax::ast::Timing
+impl core::marker::Send for chartscript_syntax::ast::Timing
+impl core::marker::Sync for chartscript_syntax::ast::Timing
+impl core::marker::Unpin for chartscript_syntax::ast::Timing
+impl core::marker::UnsafeUnpin for chartscript_syntax::ast::Timing
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::Timing
+impl core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::Timing
+#[non_exhaustive] pub enum chartscript_syntax::ast::UnaryOp
+pub chartscript_syntax::ast::UnaryOp::Negate
+pub chartscript_syntax::ast::UnaryOp::Not
+impl core::clone::Clone for chartscript_syntax::ast::UnaryOp
+pub fn chartscript_syntax::ast::UnaryOp::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_syntax::ast::UnaryOp
+impl core::cmp::PartialEq for chartscript_syntax::ast::UnaryOp
+pub fn chartscript_syntax::ast::UnaryOp::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_syntax::ast::UnaryOp
+pub fn chartscript_syntax::ast::UnaryOp::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for chartscript_syntax::ast::UnaryOp
+pub fn chartscript_syntax::ast::UnaryOp::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for chartscript_syntax::ast::UnaryOp
+impl core::marker::StructuralPartialEq for chartscript_syntax::ast::UnaryOp
+impl core::marker::Forget for chartscript_syntax::ast::UnaryOp
+impl core::marker::Freeze for chartscript_syntax::ast::UnaryOp
+impl core::marker::Move for chartscript_syntax::ast::UnaryOp
+impl core::marker::Send for chartscript_syntax::ast::UnaryOp
+impl core::marker::Sync for chartscript_syntax::ast::UnaryOp
+impl core::marker::Unpin for chartscript_syntax::ast::UnaryOp
+impl core::marker::UnsafeUnpin for chartscript_syntax::ast::UnaryOp
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::UnaryOp
+impl core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::UnaryOp
+pub struct chartscript_syntax::ast::Arg<'a>(_)
+impl<'a> chartscript_syntax::ast::Arg<'a>
+pub fn chartscript_syntax::ast::Arg<'a>::name(self) -> core::option::Option<chartscript_syntax::SyntaxToken<'a>>
+pub fn chartscript_syntax::ast::Arg<'a>::value(self) -> core::option::Option<chartscript_syntax::ast::Expr<'a>>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::Arg<'a>
+pub fn chartscript_syntax::ast::Arg<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::Arg<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::Arg<'a>
+pub fn chartscript_syntax::ast::Arg<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::Arg<'a>
+pub fn chartscript_syntax::ast::Arg<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::Arg<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::Arg<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::Arg<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::Arg<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::Arg<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::Arg<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::Arg<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::Arg<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::Arg<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::Arg<'a>
+pub struct chartscript_syntax::ast::AssignStmt<'a>(_)
+impl<'a> chartscript_syntax::ast::AssignStmt<'a>
+pub fn chartscript_syntax::ast::AssignStmt<'a>::op(self) -> core::option::Option<chartscript_syntax::ast::AssignOp>
+pub fn chartscript_syntax::ast::AssignStmt<'a>::operator(self) -> core::option::Option<chartscript_syntax::SyntaxToken<'a>>
+pub fn chartscript_syntax::ast::AssignStmt<'a>::target(self) -> core::option::Option<chartscript_syntax::ast::Expr<'a>>
+pub fn chartscript_syntax::ast::AssignStmt<'a>::value(self) -> core::option::Option<chartscript_syntax::ast::Expr<'a>>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::AssignStmt<'a>
+pub fn chartscript_syntax::ast::AssignStmt<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::AssignStmt<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::AssignStmt<'a>
+pub fn chartscript_syntax::ast::AssignStmt<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::AssignStmt<'a>
+pub fn chartscript_syntax::ast::AssignStmt<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::AssignStmt<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::AssignStmt<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::AssignStmt<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::AssignStmt<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::AssignStmt<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::AssignStmt<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::AssignStmt<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::AssignStmt<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::AssignStmt<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::AssignStmt<'a>
+pub struct chartscript_syntax::ast::BinaryExpr<'a>(_)
+impl<'a> chartscript_syntax::ast::BinaryExpr<'a>
+pub fn chartscript_syntax::ast::BinaryExpr<'a>::first(self) -> core::option::Option<chartscript_syntax::ast::Expr<'a>>
+pub fn chartscript_syntax::ast::BinaryExpr<'a>::steps(self) -> impl core::iter::traits::iterator::Iterator<Item = chartscript_syntax::ast::BinaryStep<'a>> + 'a
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::BinaryExpr<'a>
+pub fn chartscript_syntax::ast::BinaryExpr<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::BinaryExpr<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::BinaryExpr<'a>
+pub fn chartscript_syntax::ast::BinaryExpr<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::BinaryExpr<'a>
+pub fn chartscript_syntax::ast::BinaryExpr<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::BinaryExpr<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::BinaryExpr<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::BinaryExpr<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::BinaryExpr<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::BinaryExpr<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::BinaryExpr<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::BinaryExpr<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::BinaryExpr<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::BinaryExpr<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::BinaryExpr<'a>
+#[non_exhaustive] pub struct chartscript_syntax::ast::BinaryStep<'a>
+pub chartscript_syntax::ast::BinaryStep::operand: core::option::Option<chartscript_syntax::ast::Expr<'a>>
+pub chartscript_syntax::ast::BinaryStep::operator: chartscript_syntax::SyntaxToken<'a>
+impl chartscript_syntax::ast::BinaryStep<'_>
+pub fn chartscript_syntax::ast::BinaryStep<'_>::op(&self) -> core::option::Option<chartscript_syntax::ast::BinaryOp>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::BinaryStep<'a>
+pub fn chartscript_syntax::ast::BinaryStep<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::BinaryStep<'a>
+pub fn chartscript_syntax::ast::BinaryStep<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::BinaryStep<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::BinaryStep<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::BinaryStep<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::BinaryStep<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::BinaryStep<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::BinaryStep<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::BinaryStep<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::BinaryStep<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::BinaryStep<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::BinaryStep<'a>
+pub struct chartscript_syntax::ast::Block<'a>(_)
+impl<'a> chartscript_syntax::ast::Block<'a>
+pub fn chartscript_syntax::ast::Block<'a>::statements(self) -> impl core::iter::traits::iterator::Iterator<Item = chartscript_syntax::ast::Stmt<'a>> + 'a
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::Block<'a>
+pub fn chartscript_syntax::ast::Block<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::Block<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::Block<'a>
+pub fn chartscript_syntax::ast::Block<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::Block<'a>
+pub fn chartscript_syntax::ast::Block<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::Block<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::Block<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::Block<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::Block<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::Block<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::Block<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::Block<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::Block<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::Block<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::Block<'a>
+pub struct chartscript_syntax::ast::CallSuffix<'a>(_)
+impl<'a> chartscript_syntax::ast::CallSuffix<'a>
+pub fn chartscript_syntax::ast::CallSuffix<'a>::args(self) -> impl core::iter::traits::iterator::Iterator<Item = chartscript_syntax::ast::Arg<'a>> + 'a
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::CallSuffix<'a>
+pub fn chartscript_syntax::ast::CallSuffix<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::CallSuffix<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::CallSuffix<'a>
+pub fn chartscript_syntax::ast::CallSuffix<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::CallSuffix<'a>
+pub fn chartscript_syntax::ast::CallSuffix<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::CallSuffix<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::CallSuffix<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::CallSuffix<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::CallSuffix<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::CallSuffix<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::CallSuffix<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::CallSuffix<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::CallSuffix<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::CallSuffix<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::CallSuffix<'a>
+pub struct chartscript_syntax::ast::ElseBranch<'a>(_)
+impl<'a> chartscript_syntax::ast::ElseBranch<'a>
+pub fn chartscript_syntax::ast::ElseBranch<'a>::block(self) -> core::option::Option<chartscript_syntax::ast::Block<'a>>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::ElseBranch<'a>
+pub fn chartscript_syntax::ast::ElseBranch<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::ElseBranch<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::ElseBranch<'a>
+pub fn chartscript_syntax::ast::ElseBranch<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::ElseBranch<'a>
+pub fn chartscript_syntax::ast::ElseBranch<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::ElseBranch<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::ElseBranch<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::ElseBranch<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::ElseBranch<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::ElseBranch<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::ElseBranch<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::ElseBranch<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::ElseBranch<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::ElseBranch<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::ElseBranch<'a>
+pub struct chartscript_syntax::ast::ElseExprBranch<'a>(_)
+impl<'a> chartscript_syntax::ast::ElseExprBranch<'a>
+pub fn chartscript_syntax::ast::ElseExprBranch<'a>::value(self) -> core::option::Option<chartscript_syntax::ast::Expr<'a>>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::ElseExprBranch<'a>
+pub fn chartscript_syntax::ast::ElseExprBranch<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::ElseExprBranch<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::ElseExprBranch<'a>
+pub fn chartscript_syntax::ast::ElseExprBranch<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::ElseExprBranch<'a>
+pub fn chartscript_syntax::ast::ElseExprBranch<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::ElseExprBranch<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::ElseExprBranch<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::ElseExprBranch<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::ElseExprBranch<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::ElseExprBranch<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::ElseExprBranch<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::ElseExprBranch<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::ElseExprBranch<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::ElseExprBranch<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::ElseExprBranch<'a>
+pub struct chartscript_syntax::ast::ExprStmt<'a>(_)
+impl<'a> chartscript_syntax::ast::ExprStmt<'a>
+pub fn chartscript_syntax::ast::ExprStmt<'a>::expr(self) -> core::option::Option<chartscript_syntax::ast::Expr<'a>>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::ExprStmt<'a>
+pub fn chartscript_syntax::ast::ExprStmt<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::ExprStmt<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::ExprStmt<'a>
+pub fn chartscript_syntax::ast::ExprStmt<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::ExprStmt<'a>
+pub fn chartscript_syntax::ast::ExprStmt<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::ExprStmt<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::ExprStmt<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::ExprStmt<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::ExprStmt<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::ExprStmt<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::ExprStmt<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::ExprStmt<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::ExprStmt<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::ExprStmt<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::ExprStmt<'a>
+pub struct chartscript_syntax::ast::FieldSuffix<'a>(_)
+impl<'a> chartscript_syntax::ast::FieldSuffix<'a>
+pub fn chartscript_syntax::ast::FieldSuffix<'a>::name(self) -> core::option::Option<chartscript_syntax::SyntaxToken<'a>>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::FieldSuffix<'a>
+pub fn chartscript_syntax::ast::FieldSuffix<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::FieldSuffix<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::FieldSuffix<'a>
+pub fn chartscript_syntax::ast::FieldSuffix<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::FieldSuffix<'a>
+pub fn chartscript_syntax::ast::FieldSuffix<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::FieldSuffix<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::FieldSuffix<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::FieldSuffix<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::FieldSuffix<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::FieldSuffix<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::FieldSuffix<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::FieldSuffix<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::FieldSuffix<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::FieldSuffix<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::FieldSuffix<'a>
+pub struct chartscript_syntax::ast::FnDecl<'a>(_)
+impl<'a> chartscript_syntax::ast::FnDecl<'a>
+pub fn chartscript_syntax::ast::FnDecl<'a>::body(self) -> core::option::Option<chartscript_syntax::ast::FnBody<'a>>
+pub fn chartscript_syntax::ast::FnDecl<'a>::is_exported(self) -> bool
+pub fn chartscript_syntax::ast::FnDecl<'a>::name(self) -> core::option::Option<chartscript_syntax::SyntaxToken<'a>>
+pub fn chartscript_syntax::ast::FnDecl<'a>::params(self) -> impl core::iter::traits::iterator::Iterator<Item = chartscript_syntax::ast::Param<'a>> + 'a
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::FnDecl<'a>
+pub fn chartscript_syntax::ast::FnDecl<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::FnDecl<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::FnDecl<'a>
+pub fn chartscript_syntax::ast::FnDecl<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::FnDecl<'a>
+pub fn chartscript_syntax::ast::FnDecl<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::FnDecl<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::FnDecl<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::FnDecl<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::FnDecl<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::FnDecl<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::FnDecl<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::FnDecl<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::FnDecl<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::FnDecl<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::FnDecl<'a>
+pub struct chartscript_syntax::ast::ForStmt<'a>(_)
+impl<'a> chartscript_syntax::ast::ForStmt<'a>
+pub fn chartscript_syntax::ast::ForStmt<'a>::block(self) -> core::option::Option<chartscript_syntax::ast::Block<'a>>
+pub fn chartscript_syntax::ast::ForStmt<'a>::iterable(self) -> core::option::Option<chartscript_syntax::ast::Expr<'a>>
+pub fn chartscript_syntax::ast::ForStmt<'a>::range_end(self) -> core::option::Option<chartscript_syntax::ast::Expr<'a>>
+pub fn chartscript_syntax::ast::ForStmt<'a>::range_operator(self) -> core::option::Option<chartscript_syntax::SyntaxToken<'a>>
+pub fn chartscript_syntax::ast::ForStmt<'a>::variable(self) -> core::option::Option<chartscript_syntax::SyntaxToken<'a>>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::ForStmt<'a>
+pub fn chartscript_syntax::ast::ForStmt<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::ForStmt<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::ForStmt<'a>
+pub fn chartscript_syntax::ast::ForStmt<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::ForStmt<'a>
+pub fn chartscript_syntax::ast::ForStmt<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::ForStmt<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::ForStmt<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::ForStmt<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::ForStmt<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::ForStmt<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::ForStmt<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::ForStmt<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::ForStmt<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::ForStmt<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::ForStmt<'a>
+pub struct chartscript_syntax::ast::GroupDecl<'a>(_)
+impl<'a> chartscript_syntax::ast::GroupDecl<'a>
+pub fn chartscript_syntax::ast::GroupDecl<'a>::inputs(self) -> impl core::iter::traits::iterator::Iterator<Item = chartscript_syntax::ast::InputDecl<'a>> + 'a
+pub fn chartscript_syntax::ast::GroupDecl<'a>::label(self) -> core::option::Option<chartscript_syntax::ast::Text<'a>>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::GroupDecl<'a>
+pub fn chartscript_syntax::ast::GroupDecl<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::GroupDecl<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::GroupDecl<'a>
+pub fn chartscript_syntax::ast::GroupDecl<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::GroupDecl<'a>
+pub fn chartscript_syntax::ast::GroupDecl<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::GroupDecl<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::GroupDecl<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::GroupDecl<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::GroupDecl<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::GroupDecl<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::GroupDecl<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::GroupDecl<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::GroupDecl<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::GroupDecl<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::GroupDecl<'a>
+pub struct chartscript_syntax::ast::IfBranch<'a>(_)
+impl<'a> chartscript_syntax::ast::IfBranch<'a>
+pub fn chartscript_syntax::ast::IfBranch<'a>::block(self) -> core::option::Option<chartscript_syntax::ast::Block<'a>>
+pub fn chartscript_syntax::ast::IfBranch<'a>::condition(self) -> core::option::Option<chartscript_syntax::ast::Expr<'a>>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::IfBranch<'a>
+pub fn chartscript_syntax::ast::IfBranch<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::IfBranch<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::IfBranch<'a>
+pub fn chartscript_syntax::ast::IfBranch<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::IfBranch<'a>
+pub fn chartscript_syntax::ast::IfBranch<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::IfBranch<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::IfBranch<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::IfBranch<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::IfBranch<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::IfBranch<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::IfBranch<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::IfBranch<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::IfBranch<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::IfBranch<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::IfBranch<'a>
+pub struct chartscript_syntax::ast::IfExpr<'a>(_)
+impl<'a> chartscript_syntax::ast::IfExpr<'a>
+pub fn chartscript_syntax::ast::IfExpr<'a>::branches(self) -> impl core::iter::traits::iterator::Iterator<Item = chartscript_syntax::ast::IfExprBranch<'a>> + 'a
+pub fn chartscript_syntax::ast::IfExpr<'a>::else_branch(self) -> core::option::Option<chartscript_syntax::ast::ElseExprBranch<'a>>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::IfExpr<'a>
+pub fn chartscript_syntax::ast::IfExpr<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::IfExpr<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::IfExpr<'a>
+pub fn chartscript_syntax::ast::IfExpr<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::IfExpr<'a>
+pub fn chartscript_syntax::ast::IfExpr<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::IfExpr<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::IfExpr<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::IfExpr<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::IfExpr<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::IfExpr<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::IfExpr<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::IfExpr<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::IfExpr<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::IfExpr<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::IfExpr<'a>
+pub struct chartscript_syntax::ast::IfExprBranch<'a>(_)
+impl<'a> chartscript_syntax::ast::IfExprBranch<'a>
+pub fn chartscript_syntax::ast::IfExprBranch<'a>::condition(self) -> core::option::Option<chartscript_syntax::ast::Expr<'a>>
+pub fn chartscript_syntax::ast::IfExprBranch<'a>::value(self) -> core::option::Option<chartscript_syntax::ast::Expr<'a>>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::IfExprBranch<'a>
+pub fn chartscript_syntax::ast::IfExprBranch<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::IfExprBranch<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::IfExprBranch<'a>
+pub fn chartscript_syntax::ast::IfExprBranch<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::IfExprBranch<'a>
+pub fn chartscript_syntax::ast::IfExprBranch<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::IfExprBranch<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::IfExprBranch<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::IfExprBranch<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::IfExprBranch<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::IfExprBranch<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::IfExprBranch<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::IfExprBranch<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::IfExprBranch<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::IfExprBranch<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::IfExprBranch<'a>
+pub struct chartscript_syntax::ast::IfStmt<'a>(_)
+impl<'a> chartscript_syntax::ast::IfStmt<'a>
+pub fn chartscript_syntax::ast::IfStmt<'a>::branches(self) -> impl core::iter::traits::iterator::Iterator<Item = chartscript_syntax::ast::IfBranch<'a>> + 'a
+pub fn chartscript_syntax::ast::IfStmt<'a>::else_branch(self) -> core::option::Option<chartscript_syntax::ast::ElseBranch<'a>>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::IfStmt<'a>
+pub fn chartscript_syntax::ast::IfStmt<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::IfStmt<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::IfStmt<'a>
+pub fn chartscript_syntax::ast::IfStmt<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::IfStmt<'a>
+pub fn chartscript_syntax::ast::IfStmt<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::IfStmt<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::IfStmt<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::IfStmt<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::IfStmt<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::IfStmt<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::IfStmt<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::IfStmt<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::IfStmt<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::IfStmt<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::IfStmt<'a>
+pub struct chartscript_syntax::ast::IndexSuffix<'a>(_)
+impl<'a> chartscript_syntax::ast::IndexSuffix<'a>
+pub fn chartscript_syntax::ast::IndexSuffix<'a>::index(self) -> core::option::Option<chartscript_syntax::ast::Expr<'a>>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::IndexSuffix<'a>
+pub fn chartscript_syntax::ast::IndexSuffix<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::IndexSuffix<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::IndexSuffix<'a>
+pub fn chartscript_syntax::ast::IndexSuffix<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::IndexSuffix<'a>
+pub fn chartscript_syntax::ast::IndexSuffix<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::IndexSuffix<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::IndexSuffix<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::IndexSuffix<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::IndexSuffix<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::IndexSuffix<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::IndexSuffix<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::IndexSuffix<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::IndexSuffix<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::IndexSuffix<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::IndexSuffix<'a>
+pub struct chartscript_syntax::ast::IndicatorHeader<'a>(_)
+impl<'a> chartscript_syntax::ast::IndicatorHeader<'a>
+pub fn chartscript_syntax::ast::IndicatorHeader<'a>::placement(self) -> core::option::Option<chartscript_syntax::ast::Placement<'a>>
+pub fn chartscript_syntax::ast::IndicatorHeader<'a>::title(self) -> core::option::Option<chartscript_syntax::ast::Text<'a>>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::IndicatorHeader<'a>
+pub fn chartscript_syntax::ast::IndicatorHeader<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::IndicatorHeader<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::IndicatorHeader<'a>
+pub fn chartscript_syntax::ast::IndicatorHeader<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::IndicatorHeader<'a>
+pub fn chartscript_syntax::ast::IndicatorHeader<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::IndicatorHeader<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::IndicatorHeader<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::IndicatorHeader<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::IndicatorHeader<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::IndicatorHeader<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::IndicatorHeader<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::IndicatorHeader<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::IndicatorHeader<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::IndicatorHeader<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::IndicatorHeader<'a>
+pub struct chartscript_syntax::ast::InputChoices<'a>(_)
+impl<'a> chartscript_syntax::ast::InputChoices<'a>
+pub fn chartscript_syntax::ast::InputChoices<'a>::values(self) -> impl core::iter::traits::iterator::Iterator<Item = chartscript_syntax::ast::Expr<'a>> + 'a
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::InputChoices<'a>
+pub fn chartscript_syntax::ast::InputChoices<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::InputChoices<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::InputChoices<'a>
+pub fn chartscript_syntax::ast::InputChoices<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::InputChoices<'a>
+pub fn chartscript_syntax::ast::InputChoices<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::InputChoices<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::InputChoices<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::InputChoices<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::InputChoices<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::InputChoices<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::InputChoices<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::InputChoices<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::InputChoices<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::InputChoices<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::InputChoices<'a>
+pub struct chartscript_syntax::ast::InputDecl<'a>(_)
+impl<'a> chartscript_syntax::ast::InputDecl<'a>
+pub fn chartscript_syntax::ast::InputDecl<'a>::choices(self) -> core::option::Option<chartscript_syntax::ast::InputChoices<'a>>
+pub fn chartscript_syntax::ast::InputDecl<'a>::default(self) -> core::option::Option<chartscript_syntax::ast::Expr<'a>>
+pub fn chartscript_syntax::ast::InputDecl<'a>::from(self) -> core::option::Option<chartscript_syntax::ast::InputFrom<'a>>
+pub fn chartscript_syntax::ast::InputDecl<'a>::label(self) -> core::option::Option<chartscript_syntax::ast::Text<'a>>
+pub fn chartscript_syntax::ast::InputDecl<'a>::name(self) -> core::option::Option<chartscript_syntax::SyntaxToken<'a>>
+pub fn chartscript_syntax::ast::InputDecl<'a>::step(self) -> core::option::Option<chartscript_syntax::ast::InputStep<'a>>
+pub fn chartscript_syntax::ast::InputDecl<'a>::to(self) -> core::option::Option<chartscript_syntax::ast::InputTo<'a>>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::InputDecl<'a>
+pub fn chartscript_syntax::ast::InputDecl<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::InputDecl<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::InputDecl<'a>
+pub fn chartscript_syntax::ast::InputDecl<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::InputDecl<'a>
+pub fn chartscript_syntax::ast::InputDecl<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::InputDecl<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::InputDecl<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::InputDecl<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::InputDecl<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::InputDecl<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::InputDecl<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::InputDecl<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::InputDecl<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::InputDecl<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::InputDecl<'a>
+pub struct chartscript_syntax::ast::InputFrom<'a>(_)
+impl<'a> chartscript_syntax::ast::InputFrom<'a>
+pub fn chartscript_syntax::ast::InputFrom<'a>::value(self) -> core::option::Option<chartscript_syntax::ast::Expr<'a>>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::InputFrom<'a>
+pub fn chartscript_syntax::ast::InputFrom<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::InputFrom<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::InputFrom<'a>
+pub fn chartscript_syntax::ast::InputFrom<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::InputFrom<'a>
+pub fn chartscript_syntax::ast::InputFrom<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::InputFrom<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::InputFrom<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::InputFrom<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::InputFrom<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::InputFrom<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::InputFrom<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::InputFrom<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::InputFrom<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::InputFrom<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::InputFrom<'a>
+pub struct chartscript_syntax::ast::InputStep<'a>(_)
+impl<'a> chartscript_syntax::ast::InputStep<'a>
+pub fn chartscript_syntax::ast::InputStep<'a>::value(self) -> core::option::Option<chartscript_syntax::ast::Expr<'a>>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::InputStep<'a>
+pub fn chartscript_syntax::ast::InputStep<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::InputStep<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::InputStep<'a>
+pub fn chartscript_syntax::ast::InputStep<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::InputStep<'a>
+pub fn chartscript_syntax::ast::InputStep<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::InputStep<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::InputStep<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::InputStep<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::InputStep<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::InputStep<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::InputStep<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::InputStep<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::InputStep<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::InputStep<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::InputStep<'a>
+pub struct chartscript_syntax::ast::InputTo<'a>(_)
+impl<'a> chartscript_syntax::ast::InputTo<'a>
+pub fn chartscript_syntax::ast::InputTo<'a>::value(self) -> core::option::Option<chartscript_syntax::ast::Expr<'a>>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::InputTo<'a>
+pub fn chartscript_syntax::ast::InputTo<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::InputTo<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::InputTo<'a>
+pub fn chartscript_syntax::ast::InputTo<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::InputTo<'a>
+pub fn chartscript_syntax::ast::InputTo<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::InputTo<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::InputTo<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::InputTo<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::InputTo<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::InputTo<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::InputTo<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::InputTo<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::InputTo<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::InputTo<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::InputTo<'a>
+pub struct chartscript_syntax::ast::Interpolation<'a>(_)
+impl<'a> chartscript_syntax::ast::Interpolation<'a>
+pub fn chartscript_syntax::ast::Interpolation<'a>::decimals(self) -> core::option::Option<chartscript_syntax::SyntaxToken<'a>>
+pub fn chartscript_syntax::ast::Interpolation<'a>::expr(self) -> core::option::Option<chartscript_syntax::ast::Expr<'a>>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::Interpolation<'a>
+pub fn chartscript_syntax::ast::Interpolation<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::Interpolation<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::Interpolation<'a>
+pub fn chartscript_syntax::ast::Interpolation<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::Interpolation<'a>
+pub fn chartscript_syntax::ast::Interpolation<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::Interpolation<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::Interpolation<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::Interpolation<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::Interpolation<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::Interpolation<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::Interpolation<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::Interpolation<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::Interpolation<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::Interpolation<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::Interpolation<'a>
+pub struct chartscript_syntax::ast::IsNaExpr<'a>(_)
+impl<'a> chartscript_syntax::ast::IsNaExpr<'a>
+pub fn chartscript_syntax::ast::IsNaExpr<'a>::is_negated(self) -> bool
+pub fn chartscript_syntax::ast::IsNaExpr<'a>::operand(self) -> core::option::Option<chartscript_syntax::ast::Expr<'a>>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::IsNaExpr<'a>
+pub fn chartscript_syntax::ast::IsNaExpr<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::IsNaExpr<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::IsNaExpr<'a>
+pub fn chartscript_syntax::ast::IsNaExpr<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::IsNaExpr<'a>
+pub fn chartscript_syntax::ast::IsNaExpr<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::IsNaExpr<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::IsNaExpr<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::IsNaExpr<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::IsNaExpr<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::IsNaExpr<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::IsNaExpr<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::IsNaExpr<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::IsNaExpr<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::IsNaExpr<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::IsNaExpr<'a>
+pub struct chartscript_syntax::ast::LetDecl<'a>(_)
+impl<'a> chartscript_syntax::ast::LetDecl<'a>
+pub fn chartscript_syntax::ast::LetDecl<'a>::name(self) -> core::option::Option<chartscript_syntax::SyntaxToken<'a>>
+pub fn chartscript_syntax::ast::LetDecl<'a>::value(self) -> core::option::Option<chartscript_syntax::ast::Expr<'a>>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::LetDecl<'a>
+pub fn chartscript_syntax::ast::LetDecl<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::LetDecl<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::LetDecl<'a>
+pub fn chartscript_syntax::ast::LetDecl<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::LetDecl<'a>
+pub fn chartscript_syntax::ast::LetDecl<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::LetDecl<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::LetDecl<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::LetDecl<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::LetDecl<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::LetDecl<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::LetDecl<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::LetDecl<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::LetDecl<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::LetDecl<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::LetDecl<'a>
+pub struct chartscript_syntax::ast::LibraryHeader<'a>(_)
+impl<'a> chartscript_syntax::ast::LibraryHeader<'a>
+pub fn chartscript_syntax::ast::LibraryHeader<'a>::name(self) -> core::option::Option<chartscript_syntax::ast::Text<'a>>
+pub fn chartscript_syntax::ast::LibraryHeader<'a>::version(self) -> core::option::Option<chartscript_syntax::SyntaxToken<'a>>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::LibraryHeader<'a>
+pub fn chartscript_syntax::ast::LibraryHeader<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::LibraryHeader<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::LibraryHeader<'a>
+pub fn chartscript_syntax::ast::LibraryHeader<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::LibraryHeader<'a>
+pub fn chartscript_syntax::ast::LibraryHeader<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::LibraryHeader<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::LibraryHeader<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::LibraryHeader<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::LibraryHeader<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::LibraryHeader<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::LibraryHeader<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::LibraryHeader<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::LibraryHeader<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::LibraryHeader<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::LibraryHeader<'a>
+pub struct chartscript_syntax::ast::Literal<'a>(_)
+impl<'a> chartscript_syntax::ast::Literal<'a>
+pub fn chartscript_syntax::ast::Literal<'a>::token(self) -> core::option::Option<chartscript_syntax::SyntaxToken<'a>>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::Literal<'a>
+pub fn chartscript_syntax::ast::Literal<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::Literal<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::Literal<'a>
+pub fn chartscript_syntax::ast::Literal<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::Literal<'a>
+pub fn chartscript_syntax::ast::Literal<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::Literal<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::Literal<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::Literal<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::Literal<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::Literal<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::Literal<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::Literal<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::Literal<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::Literal<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::Literal<'a>
+pub struct chartscript_syntax::ast::NameExpr<'a>(_)
+impl<'a> chartscript_syntax::ast::NameExpr<'a>
+pub fn chartscript_syntax::ast::NameExpr<'a>::name(self) -> core::option::Option<chartscript_syntax::SyntaxToken<'a>>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::NameExpr<'a>
+pub fn chartscript_syntax::ast::NameExpr<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::NameExpr<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::NameExpr<'a>
+pub fn chartscript_syntax::ast::NameExpr<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::NameExpr<'a>
+pub fn chartscript_syntax::ast::NameExpr<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::NameExpr<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::NameExpr<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::NameExpr<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::NameExpr<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::NameExpr<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::NameExpr<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::NameExpr<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::NameExpr<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::NameExpr<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::NameExpr<'a>
+pub struct chartscript_syntax::ast::Param<'a>(_)
+impl<'a> chartscript_syntax::ast::Param<'a>
+pub fn chartscript_syntax::ast::Param<'a>::name(self) -> core::option::Option<chartscript_syntax::SyntaxToken<'a>>
+pub fn chartscript_syntax::ast::Param<'a>::type_name(self) -> core::option::Option<chartscript_syntax::SyntaxToken<'a>>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::Param<'a>
+pub fn chartscript_syntax::ast::Param<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::Param<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::Param<'a>
+pub fn chartscript_syntax::ast::Param<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::Param<'a>
+pub fn chartscript_syntax::ast::Param<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::Param<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::Param<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::Param<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::Param<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::Param<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::Param<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::Param<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::Param<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::Param<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::Param<'a>
+pub struct chartscript_syntax::ast::ParamList<'a>(_)
+impl<'a> chartscript_syntax::ast::ParamList<'a>
+pub fn chartscript_syntax::ast::ParamList<'a>::params(self) -> impl core::iter::traits::iterator::Iterator<Item = chartscript_syntax::ast::Param<'a>> + 'a
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::ParamList<'a>
+pub fn chartscript_syntax::ast::ParamList<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::ParamList<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::ParamList<'a>
+pub fn chartscript_syntax::ast::ParamList<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::ParamList<'a>
+pub fn chartscript_syntax::ast::ParamList<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::ParamList<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::ParamList<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::ParamList<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::ParamList<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::ParamList<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::ParamList<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::ParamList<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::ParamList<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::ParamList<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::ParamList<'a>
+pub struct chartscript_syntax::ast::ParenExpr<'a>(_)
+impl<'a> chartscript_syntax::ast::ParenExpr<'a>
+pub fn chartscript_syntax::ast::ParenExpr<'a>::expr(self) -> core::option::Option<chartscript_syntax::ast::Expr<'a>>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::ParenExpr<'a>
+pub fn chartscript_syntax::ast::ParenExpr<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::ParenExpr<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::ParenExpr<'a>
+pub fn chartscript_syntax::ast::ParenExpr<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::ParenExpr<'a>
+pub fn chartscript_syntax::ast::ParenExpr<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::ParenExpr<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::ParenExpr<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::ParenExpr<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::ParenExpr<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::ParenExpr<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::ParenExpr<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::ParenExpr<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::ParenExpr<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::ParenExpr<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::ParenExpr<'a>
+pub struct chartscript_syntax::ast::Placement<'a>(_)
+impl<'a> chartscript_syntax::ast::Placement<'a>
+pub fn chartscript_syntax::ast::Placement<'a>::target(self) -> core::option::Option<chartscript_syntax::SyntaxToken<'a>>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::Placement<'a>
+pub fn chartscript_syntax::ast::Placement<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::Placement<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::Placement<'a>
+pub fn chartscript_syntax::ast::Placement<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::Placement<'a>
+pub fn chartscript_syntax::ast::Placement<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::Placement<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::Placement<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::Placement<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::Placement<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::Placement<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::Placement<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::Placement<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::Placement<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::Placement<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::Placement<'a>
+pub struct chartscript_syntax::ast::PostfixExpr<'a>(_)
+impl<'a> chartscript_syntax::ast::PostfixExpr<'a>
+pub fn chartscript_syntax::ast::PostfixExpr<'a>::base(self) -> core::option::Option<chartscript_syntax::ast::Expr<'a>>
+pub fn chartscript_syntax::ast::PostfixExpr<'a>::suffixes(self) -> impl core::iter::traits::iterator::Iterator<Item = chartscript_syntax::ast::Suffix<'a>> + 'a
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::PostfixExpr<'a>
+pub fn chartscript_syntax::ast::PostfixExpr<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::PostfixExpr<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::PostfixExpr<'a>
+pub fn chartscript_syntax::ast::PostfixExpr<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::PostfixExpr<'a>
+pub fn chartscript_syntax::ast::PostfixExpr<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::PostfixExpr<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::PostfixExpr<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::PostfixExpr<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::PostfixExpr<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::PostfixExpr<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::PostfixExpr<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::PostfixExpr<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::PostfixExpr<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::PostfixExpr<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::PostfixExpr<'a>
+pub struct chartscript_syntax::ast::ReturnStmt<'a>(_)
+impl<'a> chartscript_syntax::ast::ReturnStmt<'a>
+pub fn chartscript_syntax::ast::ReturnStmt<'a>::value(self) -> core::option::Option<chartscript_syntax::ast::Expr<'a>>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::ReturnStmt<'a>
+pub fn chartscript_syntax::ast::ReturnStmt<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::ReturnStmt<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::ReturnStmt<'a>
+pub fn chartscript_syntax::ast::ReturnStmt<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::ReturnStmt<'a>
+pub fn chartscript_syntax::ast::ReturnStmt<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::ReturnStmt<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::ReturnStmt<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::ReturnStmt<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::ReturnStmt<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::ReturnStmt<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::ReturnStmt<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::ReturnStmt<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::ReturnStmt<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::ReturnStmt<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::ReturnStmt<'a>
+pub struct chartscript_syntax::ast::Script<'a>(_)
+impl<'a> chartscript_syntax::ast::Script<'a>
+pub fn chartscript_syntax::ast::Script<'a>::header(self) -> core::option::Option<chartscript_syntax::ast::Header<'a>>
+pub fn chartscript_syntax::ast::Script<'a>::items(self) -> impl core::iter::traits::iterator::Iterator<Item = chartscript_syntax::ast::Item<'a>> + 'a
+pub fn chartscript_syntax::ast::Script<'a>::uses(self) -> impl core::iter::traits::iterator::Iterator<Item = chartscript_syntax::ast::UseDecl<'a>> + 'a
+pub fn chartscript_syntax::ast::Script<'a>::version_line(self) -> core::option::Option<chartscript_syntax::ast::VersionLine<'a>>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::Script<'a>
+pub fn chartscript_syntax::ast::Script<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::Script<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::Script<'a>
+pub fn chartscript_syntax::ast::Script<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::Script<'a>
+pub fn chartscript_syntax::ast::Script<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::Script<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::Script<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::Script<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::Script<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::Script<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::Script<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::Script<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::Script<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::Script<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::Script<'a>
+pub struct chartscript_syntax::ast::StateDecl<'a>(_)
+impl<'a> chartscript_syntax::ast::StateDecl<'a>
+pub fn chartscript_syntax::ast::StateDecl<'a>::name(self) -> core::option::Option<chartscript_syntax::SyntaxToken<'a>>
+pub fn chartscript_syntax::ast::StateDecl<'a>::value(self) -> core::option::Option<chartscript_syntax::ast::Expr<'a>>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::StateDecl<'a>
+pub fn chartscript_syntax::ast::StateDecl<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::StateDecl<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::StateDecl<'a>
+pub fn chartscript_syntax::ast::StateDecl<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::StateDecl<'a>
+pub fn chartscript_syntax::ast::StateDecl<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::StateDecl<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::StateDecl<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::StateDecl<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::StateDecl<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::StateDecl<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::StateDecl<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::StateDecl<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::StateDecl<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::StateDecl<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::StateDecl<'a>
+pub struct chartscript_syntax::ast::StrategyHeader<'a>(_)
+impl<'a> chartscript_syntax::ast::StrategyHeader<'a>
+pub fn chartscript_syntax::ast::StrategyHeader<'a>::options(self) -> impl core::iter::traits::iterator::Iterator<Item = chartscript_syntax::ast::Arg<'a>> + 'a
+pub fn chartscript_syntax::ast::StrategyHeader<'a>::placement(self) -> core::option::Option<chartscript_syntax::ast::Placement<'a>>
+pub fn chartscript_syntax::ast::StrategyHeader<'a>::title(self) -> core::option::Option<chartscript_syntax::ast::Text<'a>>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::StrategyHeader<'a>
+pub fn chartscript_syntax::ast::StrategyHeader<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::StrategyHeader<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::StrategyHeader<'a>
+pub fn chartscript_syntax::ast::StrategyHeader<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::StrategyHeader<'a>
+pub fn chartscript_syntax::ast::StrategyHeader<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::StrategyHeader<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::StrategyHeader<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::StrategyHeader<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::StrategyHeader<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::StrategyHeader<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::StrategyHeader<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::StrategyHeader<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::StrategyHeader<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::StrategyHeader<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::StrategyHeader<'a>
+pub struct chartscript_syntax::ast::Text<'a>(_)
+impl<'a> chartscript_syntax::ast::Text<'a>
+pub fn chartscript_syntax::ast::Text<'a>::parts(self) -> impl core::iter::traits::iterator::Iterator<Item = chartscript_syntax::ast::TextPart<'a>> + 'a
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::Text<'a>
+pub fn chartscript_syntax::ast::Text<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::Text<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::Text<'a>
+pub fn chartscript_syntax::ast::Text<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::Text<'a>
+pub fn chartscript_syntax::ast::Text<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::Text<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::Text<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::Text<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::Text<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::Text<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::Text<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::Text<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::Text<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::Text<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::Text<'a>
+pub struct chartscript_syntax::ast::UnaryExpr<'a>(_)
+impl<'a> chartscript_syntax::ast::UnaryExpr<'a>
+pub fn chartscript_syntax::ast::UnaryExpr<'a>::op(self) -> core::option::Option<chartscript_syntax::ast::UnaryOp>
+pub fn chartscript_syntax::ast::UnaryExpr<'a>::operand(self) -> core::option::Option<chartscript_syntax::ast::Expr<'a>>
+pub fn chartscript_syntax::ast::UnaryExpr<'a>::operator(self) -> core::option::Option<chartscript_syntax::SyntaxToken<'a>>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::UnaryExpr<'a>
+pub fn chartscript_syntax::ast::UnaryExpr<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::UnaryExpr<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::UnaryExpr<'a>
+pub fn chartscript_syntax::ast::UnaryExpr<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::UnaryExpr<'a>
+pub fn chartscript_syntax::ast::UnaryExpr<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::UnaryExpr<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::UnaryExpr<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::UnaryExpr<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::UnaryExpr<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::UnaryExpr<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::UnaryExpr<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::UnaryExpr<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::UnaryExpr<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::UnaryExpr<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::UnaryExpr<'a>
+pub struct chartscript_syntax::ast::UseDecl<'a>(_)
+impl<'a> chartscript_syntax::ast::UseDecl<'a>
+pub fn chartscript_syntax::ast::UseDecl<'a>::alias(self) -> core::option::Option<chartscript_syntax::SyntaxToken<'a>>
+pub fn chartscript_syntax::ast::UseDecl<'a>::library(self) -> core::option::Option<chartscript_syntax::ast::Text<'a>>
+pub fn chartscript_syntax::ast::UseDecl<'a>::versions(self) -> core::option::Option<chartscript_syntax::SyntaxToken<'a>>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::UseDecl<'a>
+pub fn chartscript_syntax::ast::UseDecl<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::UseDecl<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::UseDecl<'a>
+pub fn chartscript_syntax::ast::UseDecl<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::UseDecl<'a>
+pub fn chartscript_syntax::ast::UseDecl<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::UseDecl<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::UseDecl<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::UseDecl<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::UseDecl<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::UseDecl<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::UseDecl<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::UseDecl<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::UseDecl<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::UseDecl<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::UseDecl<'a>
+pub struct chartscript_syntax::ast::VersionLine<'a>(_)
+impl<'a> chartscript_syntax::ast::VersionLine<'a>
+pub fn chartscript_syntax::ast::VersionLine<'a>::version(self) -> core::option::Option<chartscript_syntax::SyntaxToken<'a>>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::VersionLine<'a>
+pub fn chartscript_syntax::ast::VersionLine<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::VersionLine<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::VersionLine<'a>
+pub fn chartscript_syntax::ast::VersionLine<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::VersionLine<'a>
+pub fn chartscript_syntax::ast::VersionLine<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::VersionLine<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::VersionLine<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::VersionLine<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::VersionLine<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::VersionLine<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::VersionLine<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::VersionLine<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::VersionLine<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::VersionLine<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::VersionLine<'a>
+pub struct chartscript_syntax::ast::WhenStmt<'a>(_)
+impl<'a> chartscript_syntax::ast::WhenStmt<'a>
+pub fn chartscript_syntax::ast::WhenStmt<'a>::block(self) -> core::option::Option<chartscript_syntax::ast::Block<'a>>
+pub fn chartscript_syntax::ast::WhenStmt<'a>::condition(self) -> core::option::Option<chartscript_syntax::ast::Expr<'a>>
+pub fn chartscript_syntax::ast::WhenStmt<'a>::timing(self) -> core::option::Option<chartscript_syntax::ast::WhenTiming<'a>>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::WhenStmt<'a>
+pub fn chartscript_syntax::ast::WhenStmt<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::WhenStmt<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::WhenStmt<'a>
+pub fn chartscript_syntax::ast::WhenStmt<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::WhenStmt<'a>
+pub fn chartscript_syntax::ast::WhenStmt<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::WhenStmt<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::WhenStmt<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::WhenStmt<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::WhenStmt<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::WhenStmt<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::WhenStmt<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::WhenStmt<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::WhenStmt<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::WhenStmt<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::WhenStmt<'a>
+pub struct chartscript_syntax::ast::WhenTiming<'a>(_)
+impl chartscript_syntax::ast::WhenTiming<'_>
+pub fn chartscript_syntax::ast::WhenTiming<'_>::timing(self) -> core::option::Option<chartscript_syntax::ast::Timing>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::WhenTiming<'a>
+pub fn chartscript_syntax::ast::WhenTiming<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::WhenTiming<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::ast::WhenTiming<'a>
+pub fn chartscript_syntax::ast::WhenTiming<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::ast::WhenTiming<'a>
+pub fn chartscript_syntax::ast::WhenTiming<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::ast::WhenTiming<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::ast::WhenTiming<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::ast::WhenTiming<'a>
+impl<'a> core::marker::Move for chartscript_syntax::ast::WhenTiming<'a>
+impl<'a> core::marker::Send for chartscript_syntax::ast::WhenTiming<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::ast::WhenTiming<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::ast::WhenTiming<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::ast::WhenTiming<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::WhenTiming<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::WhenTiming<'a>
+pub trait chartscript_syntax::ast::AstNode<'a>: core::marker::Sized + core::marker::Copy + 'a
+pub fn chartscript_syntax::ast::AstNode::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::AstNode::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::Arg<'a>
+pub fn chartscript_syntax::ast::Arg<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::Arg<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::AssignStmt<'a>
+pub fn chartscript_syntax::ast::AssignStmt<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::AssignStmt<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::BinaryExpr<'a>
+pub fn chartscript_syntax::ast::BinaryExpr<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::BinaryExpr<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::Block<'a>
+pub fn chartscript_syntax::ast::Block<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::Block<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::CallSuffix<'a>
+pub fn chartscript_syntax::ast::CallSuffix<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::CallSuffix<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::ElseBranch<'a>
+pub fn chartscript_syntax::ast::ElseBranch<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::ElseBranch<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::ElseExprBranch<'a>
+pub fn chartscript_syntax::ast::ElseExprBranch<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::ElseExprBranch<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::Expr<'a>
+pub fn chartscript_syntax::ast::Expr<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::Expr<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::ExprStmt<'a>
+pub fn chartscript_syntax::ast::ExprStmt<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::ExprStmt<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::FieldSuffix<'a>
+pub fn chartscript_syntax::ast::FieldSuffix<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::FieldSuffix<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::FnBody<'a>
+pub fn chartscript_syntax::ast::FnBody<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::FnBody<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::FnDecl<'a>
+pub fn chartscript_syntax::ast::FnDecl<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::FnDecl<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::ForStmt<'a>
+pub fn chartscript_syntax::ast::ForStmt<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::ForStmt<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::GroupDecl<'a>
+pub fn chartscript_syntax::ast::GroupDecl<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::GroupDecl<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::Header<'a>
+pub fn chartscript_syntax::ast::Header<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::Header<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::IfBranch<'a>
+pub fn chartscript_syntax::ast::IfBranch<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::IfBranch<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::IfExpr<'a>
+pub fn chartscript_syntax::ast::IfExpr<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::IfExpr<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::IfExprBranch<'a>
+pub fn chartscript_syntax::ast::IfExprBranch<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::IfExprBranch<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::IfStmt<'a>
+pub fn chartscript_syntax::ast::IfStmt<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::IfStmt<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::IndexSuffix<'a>
+pub fn chartscript_syntax::ast::IndexSuffix<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::IndexSuffix<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::IndicatorHeader<'a>
+pub fn chartscript_syntax::ast::IndicatorHeader<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::IndicatorHeader<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::InputChoices<'a>
+pub fn chartscript_syntax::ast::InputChoices<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::InputChoices<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::InputDecl<'a>
+pub fn chartscript_syntax::ast::InputDecl<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::InputDecl<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::InputFrom<'a>
+pub fn chartscript_syntax::ast::InputFrom<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::InputFrom<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::InputStep<'a>
+pub fn chartscript_syntax::ast::InputStep<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::InputStep<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::InputTo<'a>
+pub fn chartscript_syntax::ast::InputTo<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::InputTo<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::Interpolation<'a>
+pub fn chartscript_syntax::ast::Interpolation<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::Interpolation<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::IsNaExpr<'a>
+pub fn chartscript_syntax::ast::IsNaExpr<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::IsNaExpr<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::Item<'a>
+pub fn chartscript_syntax::ast::Item<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::Item<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::LetDecl<'a>
+pub fn chartscript_syntax::ast::LetDecl<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::LetDecl<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::LibraryHeader<'a>
+pub fn chartscript_syntax::ast::LibraryHeader<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::LibraryHeader<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::Literal<'a>
+pub fn chartscript_syntax::ast::Literal<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::Literal<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::NameExpr<'a>
+pub fn chartscript_syntax::ast::NameExpr<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::NameExpr<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::Param<'a>
+pub fn chartscript_syntax::ast::Param<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::Param<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::ParamList<'a>
+pub fn chartscript_syntax::ast::ParamList<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::ParamList<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::ParenExpr<'a>
+pub fn chartscript_syntax::ast::ParenExpr<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::ParenExpr<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::Placement<'a>
+pub fn chartscript_syntax::ast::Placement<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::Placement<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::PostfixExpr<'a>
+pub fn chartscript_syntax::ast::PostfixExpr<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::PostfixExpr<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::ReturnStmt<'a>
+pub fn chartscript_syntax::ast::ReturnStmt<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::ReturnStmt<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::Script<'a>
+pub fn chartscript_syntax::ast::Script<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::Script<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::StateDecl<'a>
+pub fn chartscript_syntax::ast::StateDecl<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::StateDecl<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::Stmt<'a>
+pub fn chartscript_syntax::ast::Stmt<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::Stmt<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::StrategyHeader<'a>
+pub fn chartscript_syntax::ast::StrategyHeader<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::StrategyHeader<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::Suffix<'a>
+pub fn chartscript_syntax::ast::Suffix<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::Suffix<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::Text<'a>
+pub fn chartscript_syntax::ast::Text<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::Text<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::UnaryExpr<'a>
+pub fn chartscript_syntax::ast::UnaryExpr<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::UnaryExpr<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::UseDecl<'a>
+pub fn chartscript_syntax::ast::UseDecl<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::UseDecl<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::VersionLine<'a>
+pub fn chartscript_syntax::ast::VersionLine<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::VersionLine<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::WhenStmt<'a>
+pub fn chartscript_syntax::ast::WhenStmt<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::WhenStmt<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::WhenTiming<'a>
+pub fn chartscript_syntax::ast::WhenTiming<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
+pub fn chartscript_syntax::ast::WhenTiming<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>
 #[non_exhaustive] pub enum chartscript_syntax::Bracket
 pub chartscript_syntax::Bracket::Brace
 pub chartscript_syntax::Bracket::Paren
@@ -26,6 +1384,46 @@ impl core::marker::Unpin for chartscript_syntax::Bracket
 impl core::marker::UnsafeUnpin for chartscript_syntax::Bracket
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::Bracket
 impl core::panic::unwind_safe::UnwindSafe for chartscript_syntax::Bracket
+#[non_exhaustive] pub enum chartscript_syntax::Element<'a>
+pub chartscript_syntax::Element::Node(chartscript_syntax::SyntaxNode<'a>)
+pub chartscript_syntax::Element::Token(chartscript_syntax::SyntaxToken<'a>)
+impl<'a> core::clone::Clone for chartscript_syntax::Element<'a>
+pub fn chartscript_syntax::Element<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::Element<'a>
+pub fn chartscript_syntax::Element<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_syntax::Element<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::Element<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::Element<'a>
+impl<'a> core::marker::Move for chartscript_syntax::Element<'a>
+impl<'a> core::marker::Send for chartscript_syntax::Element<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::Element<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::Element<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::Element<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::Element<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::Element<'a>
+#[non_exhaustive] pub enum chartscript_syntax::Nesting
+pub chartscript_syntax::Nesting::Block
+pub chartscript_syntax::Nesting::Expression
+impl core::clone::Clone for chartscript_syntax::Nesting
+pub fn chartscript_syntax::Nesting::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_syntax::Nesting
+impl core::cmp::PartialEq for chartscript_syntax::Nesting
+pub fn chartscript_syntax::Nesting::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_syntax::Nesting
+pub fn chartscript_syntax::Nesting::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for chartscript_syntax::Nesting
+pub fn chartscript_syntax::Nesting::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for chartscript_syntax::Nesting
+impl core::marker::StructuralPartialEq for chartscript_syntax::Nesting
+impl core::marker::Forget for chartscript_syntax::Nesting
+impl core::marker::Freeze for chartscript_syntax::Nesting
+impl core::marker::Move for chartscript_syntax::Nesting
+impl core::marker::Send for chartscript_syntax::Nesting
+impl core::marker::Sync for chartscript_syntax::Nesting
+impl core::marker::Unpin for chartscript_syntax::Nesting
+impl core::marker::UnsafeUnpin for chartscript_syntax::Nesting
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::Nesting
+impl core::panic::unwind_safe::UnwindSafe for chartscript_syntax::Nesting
 #[non_exhaustive] pub enum chartscript_syntax::SyntaxErrorKind
 pub chartscript_syntax::SyntaxErrorKind::BadColor
 pub chartscript_syntax::SyntaxErrorKind::BadLibraryVersion
@@ -44,6 +1442,8 @@ pub chartscript_syntax::SyntaxErrorKind::LoneBraceInText
 pub chartscript_syntax::SyntaxErrorKind::LoneCarriageReturn
 pub chartscript_syntax::SyntaxErrorKind::MisplacedUnderscore
 pub chartscript_syntax::SyntaxErrorKind::NameStartsWithUnderscore
+pub chartscript_syntax::SyntaxErrorKind::NestedTooDeep
+pub chartscript_syntax::SyntaxErrorKind::NestedTooDeep::nesting: chartscript_syntax::Nesting
 pub chartscript_syntax::SyntaxErrorKind::NumberTooLarge
 pub chartscript_syntax::SyntaxErrorKind::PercentWithoutNumber
 pub chartscript_syntax::SyntaxErrorKind::ScriptTooLarge
@@ -82,9 +1482,14 @@ impl core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::SyntaxError
 impl core::panic::unwind_safe::UnwindSafe for chartscript_syntax::SyntaxErrorKind
 #[non_exhaustive] pub enum chartscript_syntax::SyntaxKind
 pub chartscript_syntax::SyntaxKind::AndKw
+pub chartscript_syntax::SyntaxKind::Arg
 pub chartscript_syntax::SyntaxKind::AsKw
+pub chartscript_syntax::SyntaxKind::AssignStmt
 pub chartscript_syntax::SyntaxKind::BangEquals
+pub chartscript_syntax::SyntaxKind::BinaryExpr
+pub chartscript_syntax::SyntaxKind::Block
 pub chartscript_syntax::SyntaxKind::Bom
+pub chartscript_syntax::SyntaxKind::CallSuffix
 pub chartscript_syntax::SyntaxKind::ChartscriptKw
 pub chartscript_syntax::SyntaxKind::CloseBrace
 pub chartscript_syntax::SyntaxKind::CloseBracket
@@ -96,36 +1501,60 @@ pub chartscript_syntax::SyntaxKind::Comment
 pub chartscript_syntax::SyntaxKind::Dot
 pub chartscript_syntax::SyntaxKind::DotDot
 pub chartscript_syntax::SyntaxKind::DotDotEquals
+pub chartscript_syntax::SyntaxKind::ElseBranch
+pub chartscript_syntax::SyntaxKind::ElseExprBranch
 pub chartscript_syntax::SyntaxKind::ElseKw
 pub chartscript_syntax::SyntaxKind::Equals
 pub chartscript_syntax::SyntaxKind::EqualsEquals
 pub chartscript_syntax::SyntaxKind::Error
 pub chartscript_syntax::SyntaxKind::ExportKw
+pub chartscript_syntax::SyntaxKind::ExprStmt
 pub chartscript_syntax::SyntaxKind::FalseKw
+pub chartscript_syntax::SyntaxKind::FieldSuffix
+pub chartscript_syntax::SyntaxKind::FnDecl
 pub chartscript_syntax::SyntaxKind::FnKw
 pub chartscript_syntax::SyntaxKind::ForKw
+pub chartscript_syntax::SyntaxKind::ForStmt
 pub chartscript_syntax::SyntaxKind::Greater
 pub chartscript_syntax::SyntaxKind::GreaterEquals
+pub chartscript_syntax::SyntaxKind::GroupDecl
 pub chartscript_syntax::SyntaxKind::GroupKw
 pub chartscript_syntax::SyntaxKind::Ident
+pub chartscript_syntax::SyntaxKind::IfBranch
+pub chartscript_syntax::SyntaxKind::IfExpr
+pub chartscript_syntax::SyntaxKind::IfExprBranch
 pub chartscript_syntax::SyntaxKind::IfKw
+pub chartscript_syntax::SyntaxKind::IfStmt
 pub chartscript_syntax::SyntaxKind::InKw
+pub chartscript_syntax::SyntaxKind::IndexSuffix
+pub chartscript_syntax::SyntaxKind::IndicatorHeader
 pub chartscript_syntax::SyntaxKind::IndicatorKw
+pub chartscript_syntax::SyntaxKind::InputChoices
+pub chartscript_syntax::SyntaxKind::InputDecl
+pub chartscript_syntax::SyntaxKind::InputFrom
 pub chartscript_syntax::SyntaxKind::InputKw
+pub chartscript_syntax::SyntaxKind::InputStep
+pub chartscript_syntax::SyntaxKind::InputTo
+pub chartscript_syntax::SyntaxKind::Interpolation
 pub chartscript_syntax::SyntaxKind::InterpolationClose
 pub chartscript_syntax::SyntaxKind::InterpolationFormat
 pub chartscript_syntax::SyntaxKind::InterpolationOpen
 pub chartscript_syntax::SyntaxKind::IsKw
+pub chartscript_syntax::SyntaxKind::IsNaExpr
 pub chartscript_syntax::SyntaxKind::LanguageVersion
 pub chartscript_syntax::SyntaxKind::Less
 pub chartscript_syntax::SyntaxKind::LessEquals
+pub chartscript_syntax::SyntaxKind::LetDecl
 pub chartscript_syntax::SyntaxKind::LetKw
+pub chartscript_syntax::SyntaxKind::LibraryHeader
 pub chartscript_syntax::SyntaxKind::LibraryKw
 pub chartscript_syntax::SyntaxKind::LineEnd
+pub chartscript_syntax::SyntaxKind::Literal
 pub chartscript_syntax::SyntaxKind::Minus
 pub chartscript_syntax::SyntaxKind::MinusEquals
 pub chartscript_syntax::SyntaxKind::ModKw
 pub chartscript_syntax::SyntaxKind::NaKw
+pub chartscript_syntax::SyntaxKind::NameExpr
 pub chartscript_syntax::SyntaxKind::Newline
 pub chartscript_syntax::SyntaxKind::NotKw
 pub chartscript_syntax::SyntaxKind::Number
@@ -134,32 +1563,49 @@ pub chartscript_syntax::SyntaxKind::OpenBrace
 pub chartscript_syntax::SyntaxKind::OpenBracket
 pub chartscript_syntax::SyntaxKind::OpenParen
 pub chartscript_syntax::SyntaxKind::OrKw
+pub chartscript_syntax::SyntaxKind::Param
+pub chartscript_syntax::SyntaxKind::ParamList
+pub chartscript_syntax::SyntaxKind::ParenExpr
 pub chartscript_syntax::SyntaxKind::Percent
+pub chartscript_syntax::SyntaxKind::Placement
 pub chartscript_syntax::SyntaxKind::Plus
 pub chartscript_syntax::SyntaxKind::PlusEquals
+pub chartscript_syntax::SyntaxKind::PostfixExpr
 pub chartscript_syntax::SyntaxKind::QuestionQuestion
 pub chartscript_syntax::SyntaxKind::ReturnKw
+pub chartscript_syntax::SyntaxKind::ReturnStmt
 pub chartscript_syntax::SyntaxKind::Risk
+pub chartscript_syntax::SyntaxKind::Script
 pub chartscript_syntax::SyntaxKind::Slash
 pub chartscript_syntax::SyntaxKind::SlashEquals
 pub chartscript_syntax::SyntaxKind::Star
 pub chartscript_syntax::SyntaxKind::StarEquals
+pub chartscript_syntax::SyntaxKind::StateDecl
 pub chartscript_syntax::SyntaxKind::StateKw
+pub chartscript_syntax::SyntaxKind::StrategyHeader
 pub chartscript_syntax::SyntaxKind::StrategyKw
+pub chartscript_syntax::SyntaxKind::Text
 pub chartscript_syntax::SyntaxKind::TextChunk
 pub chartscript_syntax::SyntaxKind::TextEnd
 pub chartscript_syntax::SyntaxKind::TextStart
 pub chartscript_syntax::SyntaxKind::ThenKw
 pub chartscript_syntax::SyntaxKind::Timeframe
 pub chartscript_syntax::SyntaxKind::TrueKw
+pub chartscript_syntax::SyntaxKind::UnaryExpr
+pub chartscript_syntax::SyntaxKind::UseDecl
 pub chartscript_syntax::SyntaxKind::UseKw
 pub chartscript_syntax::SyntaxKind::Version
 pub chartscript_syntax::SyntaxKind::VersionKw
+pub chartscript_syntax::SyntaxKind::VersionLine
 pub chartscript_syntax::SyntaxKind::VersionRange
 pub chartscript_syntax::SyntaxKind::WhenKw
+pub chartscript_syntax::SyntaxKind::WhenStmt
+pub chartscript_syntax::SyntaxKind::WhenTiming
 pub chartscript_syntax::SyntaxKind::Whitespace
 impl chartscript_syntax::SyntaxKind
 pub fn chartscript_syntax::SyntaxKind::closing_bracket(self) -> core::option::Option<Self>
+pub fn chartscript_syntax::SyntaxKind::is_node(self) -> bool
+pub fn chartscript_syntax::SyntaxKind::is_statement(self) -> bool
 pub const fn chartscript_syntax::SyntaxKind::is_trivia(self) -> bool
 pub fn chartscript_syntax::SyntaxKind::opening_bracket(self) -> core::option::Option<Self>
 pub fn chartscript_syntax::SyntaxKind::text(self) -> core::option::Option<&'static str>
@@ -216,6 +1662,40 @@ impl core::marker::Unpin for chartscript_syntax::VersionErrorKind
 impl core::marker::UnsafeUnpin for chartscript_syntax::VersionErrorKind
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::VersionErrorKind
 impl core::panic::unwind_safe::UnwindSafe for chartscript_syntax::VersionErrorKind
+pub struct chartscript_syntax::Children<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::Children<'a>
+pub fn chartscript_syntax::Children<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::Children<'a>
+pub fn chartscript_syntax::Children<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::iter::traits::iterator::Iterator for chartscript_syntax::Children<'a>
+pub type chartscript_syntax::Children<'a>::Item = chartscript_syntax::SyntaxNode<'a>
+pub fn chartscript_syntax::Children<'a>::next(&mut self) -> core::option::Option<Self::Item>
+impl<'a> core::marker::Forget for chartscript_syntax::Children<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::Children<'a>
+impl<'a> core::marker::Move for chartscript_syntax::Children<'a>
+impl<'a> core::marker::Send for chartscript_syntax::Children<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::Children<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::Children<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::Children<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::Children<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::Children<'a>
+pub struct chartscript_syntax::Elements<'a>
+impl<'a> core::clone::Clone for chartscript_syntax::Elements<'a>
+pub fn chartscript_syntax::Elements<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for chartscript_syntax::Elements<'a>
+pub fn chartscript_syntax::Elements<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::iter::traits::iterator::Iterator for chartscript_syntax::Elements<'a>
+pub type chartscript_syntax::Elements<'a>::Item = chartscript_syntax::Element<'a>
+pub fn chartscript_syntax::Elements<'a>::next(&mut self) -> core::option::Option<Self::Item>
+impl<'a> core::marker::Forget for chartscript_syntax::Elements<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::Elements<'a>
+impl<'a> core::marker::Move for chartscript_syntax::Elements<'a>
+impl<'a> core::marker::Send for chartscript_syntax::Elements<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::Elements<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::Elements<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::Elements<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::Elements<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::Elements<'a>
 pub struct chartscript_syntax::Fix
 pub chartscript_syntax::Fix::replacement: alloc::string::String
 pub chartscript_syntax::Fix::span: chartscript_syntax::Span
@@ -334,6 +1814,58 @@ impl core::marker::Unpin for chartscript_syntax::LineIndex
 impl core::marker::UnsafeUnpin for chartscript_syntax::LineIndex
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::LineIndex
 impl core::panic::unwind_safe::UnwindSafe for chartscript_syntax::LineIndex
+#[non_exhaustive] pub struct chartscript_syntax::Node
+pub chartscript_syntax::Node::end_token: u32
+pub chartscript_syntax::Node::first_token: u32
+pub chartscript_syntax::Node::kind: chartscript_syntax::SyntaxKind
+pub chartscript_syntax::Node::subtree_end: u32
+impl core::clone::Clone for chartscript_syntax::Node
+pub fn chartscript_syntax::Node::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_syntax::Node
+impl core::cmp::PartialEq for chartscript_syntax::Node
+pub fn chartscript_syntax::Node::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_syntax::Node
+pub fn chartscript_syntax::Node::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for chartscript_syntax::Node
+pub fn chartscript_syntax::Node::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for chartscript_syntax::Node
+impl core::marker::StructuralPartialEq for chartscript_syntax::Node
+impl core::marker::Forget for chartscript_syntax::Node
+impl core::marker::Freeze for chartscript_syntax::Node
+impl core::marker::Move for chartscript_syntax::Node
+impl core::marker::Send for chartscript_syntax::Node
+impl core::marker::Sync for chartscript_syntax::Node
+impl core::marker::Unpin for chartscript_syntax::Node
+impl core::marker::UnsafeUnpin for chartscript_syntax::Node
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::Node
+impl core::panic::unwind_safe::UnwindSafe for chartscript_syntax::Node
+pub struct chartscript_syntax::NodeId(_)
+impl chartscript_syntax::NodeId
+pub const fn chartscript_syntax::NodeId::get(self) -> u32
+impl core::clone::Clone for chartscript_syntax::NodeId
+pub fn chartscript_syntax::NodeId::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_syntax::NodeId
+impl core::cmp::Ord for chartscript_syntax::NodeId
+pub fn chartscript_syntax::NodeId::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for chartscript_syntax::NodeId
+pub fn chartscript_syntax::NodeId::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for chartscript_syntax::NodeId
+pub fn chartscript_syntax::NodeId::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for chartscript_syntax::NodeId
+pub fn chartscript_syntax::NodeId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for chartscript_syntax::NodeId
+pub fn chartscript_syntax::NodeId::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for chartscript_syntax::NodeId
+impl core::marker::StructuralPartialEq for chartscript_syntax::NodeId
+impl core::marker::Forget for chartscript_syntax::NodeId
+impl core::marker::Freeze for chartscript_syntax::NodeId
+impl core::marker::Move for chartscript_syntax::NodeId
+impl core::marker::Send for chartscript_syntax::NodeId
+impl core::marker::Sync for chartscript_syntax::NodeId
+impl core::marker::Unpin for chartscript_syntax::NodeId
+impl core::marker::UnsafeUnpin for chartscript_syntax::NodeId
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::NodeId
+impl core::panic::unwind_safe::UnwindSafe for chartscript_syntax::NodeId
 pub struct chartscript_syntax::Span
 pub chartscript_syntax::Span::end: u32
 pub chartscript_syntax::Span::start: u32
@@ -387,6 +1919,80 @@ impl core::marker::Unpin for chartscript_syntax::SyntaxError
 impl core::marker::UnsafeUnpin for chartscript_syntax::SyntaxError
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::SyntaxError
 impl core::panic::unwind_safe::UnwindSafe for chartscript_syntax::SyntaxError
+pub struct chartscript_syntax::SyntaxNode<'a>
+impl<'a> chartscript_syntax::SyntaxNode<'a>
+pub fn chartscript_syntax::SyntaxNode<'a>::children(self) -> chartscript_syntax::Children<'a>
+pub fn chartscript_syntax::SyntaxNode<'a>::elements(self) -> chartscript_syntax::Elements<'a>
+pub const fn chartscript_syntax::SyntaxNode<'a>::id(self) -> chartscript_syntax::NodeId
+pub const fn chartscript_syntax::SyntaxNode<'a>::kind(self) -> chartscript_syntax::SyntaxKind
+pub fn chartscript_syntax::SyntaxNode<'a>::span(self) -> chartscript_syntax::Span
+pub fn chartscript_syntax::SyntaxNode<'a>::text(self) -> &'a str
+pub fn chartscript_syntax::SyntaxNode<'a>::tokens(self) -> impl core::iter::traits::iterator::Iterator<Item = chartscript_syntax::SyntaxToken<'a>> + 'a
+pub const fn chartscript_syntax::SyntaxNode<'a>::tree(self) -> &'a chartscript_syntax::SyntaxTree
+impl core::fmt::Debug for chartscript_syntax::SyntaxNode<'_>
+pub fn chartscript_syntax::SyntaxNode<'_>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::clone::Clone for chartscript_syntax::SyntaxNode<'a>
+pub fn chartscript_syntax::SyntaxNode<'a>::clone(&self) -> Self
+impl<'a> core::marker::Copy for chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::marker::Move for chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::marker::Send for chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::SyntaxNode<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::SyntaxNode<'a>
+pub struct chartscript_syntax::SyntaxToken<'a>
+impl<'a> chartscript_syntax::SyntaxToken<'a>
+pub const fn chartscript_syntax::SyntaxToken<'a>::index(self) -> u32
+pub const fn chartscript_syntax::SyntaxToken<'a>::kind(self) -> chartscript_syntax::SyntaxKind
+pub const fn chartscript_syntax::SyntaxToken<'a>::span(self) -> chartscript_syntax::Span
+pub fn chartscript_syntax::SyntaxToken<'a>::text(self) -> &'a str
+impl core::fmt::Debug for chartscript_syntax::SyntaxToken<'_>
+pub fn chartscript_syntax::SyntaxToken<'_>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::clone::Clone for chartscript_syntax::SyntaxToken<'a>
+pub fn chartscript_syntax::SyntaxToken<'a>::clone(&self) -> Self
+impl<'a> core::marker::Copy for chartscript_syntax::SyntaxToken<'a>
+impl<'a> core::marker::Forget for chartscript_syntax::SyntaxToken<'a>
+impl<'a> core::marker::Freeze for chartscript_syntax::SyntaxToken<'a>
+impl<'a> core::marker::Move for chartscript_syntax::SyntaxToken<'a>
+impl<'a> core::marker::Send for chartscript_syntax::SyntaxToken<'a>
+impl<'a> core::marker::Sync for chartscript_syntax::SyntaxToken<'a>
+impl<'a> core::marker::Unpin for chartscript_syntax::SyntaxToken<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_syntax::SyntaxToken<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::SyntaxToken<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::SyntaxToken<'a>
+pub struct chartscript_syntax::SyntaxTree
+impl chartscript_syntax::SyntaxTree
+pub fn chartscript_syntax::SyntaxTree::dump(&self) -> impl core::fmt::Display + '_
+pub fn chartscript_syntax::SyntaxTree::errors(&self) -> &[chartscript_syntax::SyntaxError]
+pub fn chartscript_syntax::SyntaxTree::node(&self, chartscript_syntax::NodeId) -> core::option::Option<chartscript_syntax::SyntaxNode<'_>>
+pub const fn chartscript_syntax::SyntaxTree::node_limit(usize) -> usize
+pub fn chartscript_syntax::SyntaxTree::nodes(&self) -> &[chartscript_syntax::Node]
+pub fn chartscript_syntax::SyntaxTree::root(&self) -> chartscript_syntax::SyntaxNode<'_>
+pub fn chartscript_syntax::SyntaxTree::source(&self) -> &str
+pub fn chartscript_syntax::SyntaxTree::tokens(&self) -> &[chartscript_syntax::Token]
+pub const fn chartscript_syntax::SyntaxTree::version(&self) -> core::option::Option<chartscript_syntax::LanguageVersion>
+impl core::clone::Clone for chartscript_syntax::SyntaxTree
+pub fn chartscript_syntax::SyntaxTree::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_syntax::SyntaxTree
+impl core::cmp::PartialEq for chartscript_syntax::SyntaxTree
+pub fn chartscript_syntax::SyntaxTree::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_syntax::SyntaxTree
+pub fn chartscript_syntax::SyntaxTree::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for chartscript_syntax::SyntaxTree
+pub fn chartscript_syntax::SyntaxTree::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for chartscript_syntax::SyntaxTree
+impl core::marker::Forget for chartscript_syntax::SyntaxTree
+impl core::marker::Freeze for chartscript_syntax::SyntaxTree
+impl core::marker::Move for chartscript_syntax::SyntaxTree
+impl core::marker::Send for chartscript_syntax::SyntaxTree
+impl core::marker::Sync for chartscript_syntax::SyntaxTree
+impl core::marker::Unpin for chartscript_syntax::SyntaxTree
+impl core::marker::UnsafeUnpin for chartscript_syntax::SyntaxTree
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::SyntaxTree
+impl core::panic::unwind_safe::UnwindSafe for chartscript_syntax::SyntaxTree
 pub struct chartscript_syntax::Token
 pub chartscript_syntax::Token::kind: chartscript_syntax::SyntaxKind
 pub chartscript_syntax::Token::span: chartscript_syntax::Span
@@ -437,6 +2043,7 @@ impl core::marker::Unpin for chartscript_syntax::VersionError
 impl core::marker::UnsafeUnpin for chartscript_syntax::VersionError
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::VersionError
 impl core::panic::unwind_safe::UnwindSafe for chartscript_syntax::VersionError
+pub const chartscript_syntax::MAX_NESTING: usize
 pub const chartscript_syntax::MAX_SCRIPT_BYTES: usize
 pub fn chartscript_syntax::lex(&str) -> core::result::Result<chartscript_syntax::Lexed, chartscript_syntax::SyntaxError>
 pub fn chartscript_syntax::read_version(&str) -> core::result::Result<(chartscript_syntax::LanguageVersion, chartscript_syntax::Span), chartscript_syntax::VersionError>

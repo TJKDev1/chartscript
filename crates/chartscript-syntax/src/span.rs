@@ -131,11 +131,13 @@ impl LineIndex {
     }
 }
 
-fn to_usize(offset: u32) -> usize {
+/// `offset` as a `usize`, which every target the crate builds for can hold.
+pub(crate) fn to_usize(offset: u32) -> usize {
     usize::try_from(offset).unwrap_or(usize::MAX)
 }
 
-fn to_u32(offset: usize) -> u32 {
+/// `offset` as a `u32`, saturating. Offsets and indices fit for a script within the size limit.
+pub(crate) fn to_u32(offset: usize) -> u32 {
     u32::try_from(offset).unwrap_or(u32::MAX)
 }
 
