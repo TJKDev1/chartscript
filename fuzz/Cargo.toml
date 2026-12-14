@@ -28,3 +28,28 @@ path = "fuzz_targets/check.rs"
 test = false
 doc = false
 bench = false
+
+# The workspace's lints, which this crate can't inherit from outside the workspace, minus the
+# ones against panics: a fuzz target reports a bug by panicking.
+[lints.rust]
+unsafe_code = "forbid"
+unused_qualifications = "warn"
+elided_lifetimes_in_paths = "warn"
+non_ascii_idents = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+missing_assert_message = "deny"
+indexing_slicing = "deny"
+string_slice = "deny"
+wildcard_enum_match_arm = "deny"
+arithmetic_side_effects = "deny"
+as_conversions = "deny"
+integer_division = "deny"
+shadow_unrelated = "deny"
+shadow_same = "deny"
+shadow_reuse = "deny"
+excessive_nesting = "deny"

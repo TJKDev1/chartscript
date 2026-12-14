@@ -144,15 +144,16 @@ Code that does something the docs don't describe is a bug, even when the behavio
 
 ### Fuzzing
 
-The targets live in [`fuzz/`](../fuzz/README.md). CI builds them and runs each for 60 seconds on
-a change to the parser, the checker or the targets. To run them for longer:
+The targets live in [`fuzz/`](../fuzz/README.md). CI builds them and runs each for a fixed number
+of inputs, about a minute's worth, on a change to the parser, the checker, the targets or the docs
+the seeds come from. To run them for longer:
 
 ```sh
 cargo install --locked cargo-fuzz@0.13.2   # the version CI uses
 bash scripts/fuzz-seeds.sh                 # seeds fuzz/corpus/<target>/ from the docs
 cd fuzz
 cargo +nightly-2026-11-25 fuzz list
-cargo +nightly-2026-11-25 fuzz run parse -- -dict=chartscript.dict -max_total_time=600 -max_len=4096 -timeout=10
+cargo +nightly-2026-11-25 fuzz run parse -- -dict=chartscript.dict -max_total_time=600 -max_len=8192 -timeout=10
 ```
 
 On macOS, add `-print_funcs=0`: printing new functions calls `atos`, which can stall the run.

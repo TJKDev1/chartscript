@@ -1,8 +1,8 @@
-//! Every `chartscript` block in the docs and the corpus lexes and parses without an error,
-//! printing its tree gives it back, and parsing that again gives the same tree
-//! (CONTRIBUTING.md, "Tests"). A block that starts with the
-//! version line is a whole script, and any other block is a fragment of one: it's read after a
-//! version line and a header, an indicator's or, for a block of exported functions, a library's.
+//! Every `chartscript` block in the docs and the corpus lexes and parses without an error, printing
+//! its tree gives it back, and parsing is deterministic (CONTRIBUTING.md, "Tests"). A block that
+//! starts with the version line is a whole script, and any other block is a fragment of one: it's
+//! read after a version line and a header, an indicator's or, for a block of exported functions, a
+//! library's.
 
 // Clippy's `tests_outside_test_module` wants tests in a `#[cfg(test)]` module, even here.
 #[cfg(test)]
@@ -132,7 +132,7 @@ mod tests {
     }
 
     // GRAMMAR.md §3 and §4: every example in the docs follows the grammar, printing its tree
-    // gives it back, and parsing that again gives the same tree (ADR 0015, #13).
+    // gives it back, and parsing it twice gives the same tree (ADR 0015, #13).
     #[test]
     fn every_example_parses() {
         for (file, number, script) in scripts() {
@@ -149,9 +149,9 @@ mod tests {
             let printed = tree.to_string();
             assert_eq!(printed, script, "{file}, block {number} prints back");
             assert_eq!(
-                parse(&printed).expect("the same size"),
+                parse(&script).expect("examples are small"),
                 tree,
-                "{file}, block {number} parses back to the same tree"
+                "{file}, block {number} parses deterministically"
             );
         }
     }

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Writes the fuzz targets' seed corpus: every `chartscript` block in docs/ and docs/corpus/, made a
-# whole script the way the doc-example tests make it (a version line and a header before a
-# fragment). The seeds go in fuzz/corpus/<target>/, which git ignores, so the repo stays small and
-# the seeds follow the docs. `cargo fuzz run` adds what it finds to the same folder.
+# Writes the fuzz targets' seed corpus: every `chartscript` block in docs/ and docs/corpus/ except
+# docs/corpus/README.md, which the doc-example tests skip too. Each is made a whole script the way
+# those tests make it (a version line and a header before a fragment). The seeds go in
+# fuzz/corpus/<target>/, which git ignores, so the repo stays small and the seeds follow the docs. `cargo fuzz run` adds what it finds to the same folder.
 #
 # Usage: bash scripts/fuzz-seeds.sh
 set -euo pipefail
@@ -12,6 +12,7 @@ seeds=$(mktemp -d)
 trap 'rm -rf "$seeds"' EXIT
 
 for markdown in "$root"/docs/*.md "$root"/docs/corpus/*.md; do
+  [ "$markdown" = "$root/docs/corpus/README.md" ] && continue
   name=$(basename "$markdown" .md)
   awk -v out="$seeds/$name" '
     function finish(  first, header) {

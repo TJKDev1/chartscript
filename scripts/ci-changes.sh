@@ -7,8 +7,10 @@
 #   everything.
 # - `base`: the commit to diff against, or empty when there is none (a new branch, or a manual
 #   run without one). The mutants job tests the whole workspace when it is empty.
-# - `fuzz`: `true` when the change touches what the fuzz targets run: the parser, the checker,
-#   the targets themselves or their seeds. Like `code`, a run with nothing to compare runs it.
+# - `fuzz`: `true` when the change touches what the fuzz job builds or reads: the parser and
+#   checker crates, the targets, the docs the seeds come from, the two scripts it runs, the root
+#   Cargo.toml, the toolchain or this workflow. A run with nothing to compare against runs it, as
+#   it does `code`. An empty diff differs: it leaves `code` true but makes `fuzz` false.
 #
 # Everything in docs/ except the decision records counts as code: the tests compile every
 # `chartscript` block in the language docs, so a change to one can fail a test.
@@ -17,7 +19,7 @@
 set -euo pipefail
 
 docs_only='^(docs/adr/|[^/]+\.md$|LICENSE-[A-Z]+$)'
-fuzzed='^(crates/chartscript-(syntax|check)/src/|fuzz/|scripts/fuzz-seeds\.sh$|rust-toolchain\.toml$)'
+fuzzed='^(crates/chartscript-(syntax|check)/|fuzz/|docs/([^/]+\.md|corpus/)|scripts/(fuzz-seeds|ci-changes)\.sh$|Cargo\.toml$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)'
 base=
 if [ -n "$BASE" ] && [ "$BASE" != 0000000000000000000000000000000000000000 ] \
   && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
