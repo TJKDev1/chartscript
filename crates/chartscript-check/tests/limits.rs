@@ -12,7 +12,7 @@
 mod tests {
     use core::fmt::Write as _;
 
-    use chartscript_check::{CheckErrorKind, Names, check_types, resolve_names};
+    use chartscript_check::{CheckErrorKind, Names, check_history, check_types, resolve_names};
     use chartscript_syntax::{MAX_NESTING, MAX_SCRIPT_BYTES, PLUGIN_STACK_SIZE, parse};
 
     /// Runs `work` in a stack of `PLUGIN_STACK_SIZE` bytes.
@@ -263,6 +263,24 @@ mod tests {
             names.errors()[0].kind,
             CheckErrorKind::UnknownName { suggestion: None },
             "too long to suggest"
+        );
+    }
+
+    // ADR 0001, "Hostile input": an unknown name above 100 errors the walk finds first keeps its
+    // suggestion, because its error starts before theirs.
+    #[test]
+    fn an_unknown_name_above_100_errors() {
+        let code = "let same = 1\n".repeat(200);
+        let source = format!("chartscript 1\nindicator \"x\"\nlet a = closx\n{code}");
+        let names = resolve_names(&parse(&source).unwrap());
+        assert_eq!(names.errors().len(), 100, "100 kept");
+        assert_eq!(names.more_errors(), 100, "the rest counted");
+        assert_eq!(
+            names.errors()[0].kind,
+            CheckErrorKind::UnknownName {
+                suggestion: Some(String::from("close"))
+            },
+            "the unknown name first, with its suggestion"
         );
     }
 
@@ -564,5 +582,164 @@ mod tests {
             errors[1].1, "`f` has no `a1x:`; did you mean `a1:`?",
             "a kept error has its suggestion"
         );
+    }
+
+    /// The errors of every pass in `code` after a version line and a header, as the text each
+    /// points at and its message, how many history errors were left out, and how many reads of
+    /// history the script has, checked in `PLUGIN_STACK_SIZE` bytes of stack. Panics on a syntax
+    /// error.
+    fn history_in_plugin_stack(code: String) -> (Vec<(String, String)>, usize, usize) {
+        in_plugin_stack(move || {
+            let source = format!("chartscript 1\nindicator \"deep\"\n{code}\n");
+            assert!(source.len() <= MAX_SCRIPT_BYTES, "within the limit");
+            let tree = parse(&source).unwrap();
+            assert_eq!(tree.errors(), [], "parses");
+            let names = resolve_names(&tree);
+            let types = check_types(&tree, &names);
+            let history = check_history(&tree, &names, &types);
+            let errors = names
+                .errors()
+                .iter()
+                .chain(types.errors())
+                .chain(history.errors())
+                .map(|error| {
+                    let text = error.span.text(&source).to_owned();
+                    (text, error.message(&source).to_string())
+                })
+                .collect();
+            (errors, history.more_errors(), history.reads().len())
+        })
+    }
+
+    /// The one error for a negative index, at `at`, which a message too long to quote shows as
+    /// `x`.
+    fn negative_index(at: &str) -> Vec<(String, String)> {
+        let shown = if at.len() > 40 { "x" } else { at };
+        vec![(
+            String::from(at),
+            format!(
+                "`[…]` counts bars back from 0, so `{shown}` would be a bar that hasn't happened \
+                 yet; write `1` for the bar before"
+            ),
+        )]
+    }
+
+    // GRAMMAR.md §7, "Limits": indexes nested to the limit, with the error at the bottom.
+    #[test]
+    fn history_of_indexes_at_the_limit() {
+        let half = MAX_NESTING.checked_div(2).unwrap();
+        let code = format!(
+            "let y = {}close[-1]{}",
+            "close[".repeat(half - 1),
+            "]".repeat(half - 1)
+        );
+        let (errors, _, reads) = history_in_plugin_stack(code);
+        assert_eq!(errors, negative_index("-1"), "found at the bottom");
+        assert_eq!(reads, half - 1, "every read above it");
+    }
+
+    // GRAMMAR.md §7, "Limits": a literal index in brackets to the limit.
+    #[test]
+    fn a_literal_index_in_brackets_at_the_limit() {
+        let deep = MAX_NESTING - 1;
+        let index = format!("{}-1{}", "(".repeat(deep - 3), ")".repeat(deep - 3));
+        let (errors, _, _) = history_in_plugin_stack(format!("let y = close[{index}]"));
+        assert_eq!(errors, negative_index(&index), "through every bracket");
+    }
+
+    // GRAMMAR.md §7, "Limits": a literal index under `-` to the limit. An odd number of `-` is
+    // negative, an even number isn't, and the message quotes a long index as `x`.
+    #[test]
+    fn a_literal_index_under_minus_at_the_limit() {
+        let odd = (MAX_NESTING - 5) | 1;
+        let negative = format!("{}1", "-".repeat(odd));
+        let (errors, _, _) = history_in_plugin_stack(format!("let y = close[{negative}]"));
+        assert_eq!(errors, negative_index(&negative), "through every `-`");
+        let positive = format!("let y = close[{}1]", "-".repeat(odd - 1));
+        let (none, _, reads) = history_in_plugin_stack(positive);
+        assert_eq!(none, [], "an even number of `-` is positive");
+        assert_eq!(reads, 1, "one read");
+    }
+
+    // GRAMMAR.md §7, "Limits": blocks nested to the limit, with history on a name declared in the
+    // innermost and a `state` read before its first assignment, which is in the innermost too.
+    #[test]
+    fn history_of_blocks_at_the_limit() {
+        let ifs = MAX_NESTING.checked_div(2).unwrap() - 1;
+        let code = format!(
+            "state s = 0\n{}let y = s\ns = 1\nlet z = y[1]\n{}",
+            "if true {\n".repeat(ifs),
+            "}\n".repeat(ifs),
+        );
+        let (errors, _, _) = history_in_plugin_stack(code);
+        let texts: Vec<&str> = errors.iter().map(|(text, _)| text.as_str()).collect();
+        assert_eq!(
+            texts,
+            ["s", "y"],
+            "the read of `s` and the history of `y`: {errors:?}"
+        );
+    }
+
+    // ADR 0001, "Hostile input": 1 MiB of reads of history, each recorded, with no error.
+    #[test]
+    fn a_mebibyte_of_history_reads() {
+        let mut code = String::from("let a = close\n");
+        let mut count = 0_usize;
+        while code.len() < MAX_SCRIPT_BYTES - 1_000 {
+            writeln!(code, "let b{count} = a[{count}] + close[1]").unwrap();
+            count += 1;
+        }
+        let (errors, more, reads) = within(core::time::Duration::from_secs(30), || {
+            history_in_plugin_stack(code)
+        });
+        assert_eq!(errors, Vec::<(String, String)>::new(), "no errors");
+        assert_eq!(more, 0, "none left out");
+        assert_eq!(reads, 2 * count, "every read");
+    }
+
+    // ADR 0001, "Hostile input": 1 MiB of history errors keeps the first 100 in source order,
+    // even the reads of a `state` before its first assignment, which the pass finds at the end,
+    // after the errors below them.
+    #[test]
+    fn a_mebibyte_of_history_errors() {
+        let mut code = String::from("state s = 0\nlet a = s\n");
+        let mut count = 0_usize;
+        while code.len() < MAX_SCRIPT_BYTES - 1_000 {
+            writeln!(code, "let b{count} = close[-1]").unwrap();
+            count += 1;
+        }
+        code.push_str("s = 1\n");
+        let (errors, more, _) = history_in_plugin_stack(code);
+        assert_eq!(errors.len(), 100, "100 kept");
+        assert_eq!(more, count + 1 - 100, "the rest counted");
+        assert_eq!(errors[0].0, "s", "the read of `s` first");
+        assert_eq!(errors[1].0, "-1", "then the indexes, in order");
+    }
+
+    // ADR 0001, "Hostile input": a record of 63 fields, nested ones included, read with history
+    // on every line of 1 MiB. The history pass checks its fields once, not on every read.
+    #[test]
+    fn a_mebibyte_of_reads_of_a_large_record() {
+        let inner: Vec<String> = (0..31).map(|n| format!("b{n}: close")).collect();
+        let mut outer: Vec<String> = (0..31).map(|n| format!("a{n}: close")).collect();
+        outer.push(format!("inner: record({})", inner.join(", ")));
+        let mut code = format!("let p = record({})\n", outer.join(", "));
+        let mut count = 0_usize;
+        while code.len() < MAX_SCRIPT_BYTES - 1_000 {
+            writeln!(code, "let q{count} = p[1]").unwrap();
+            count += 1;
+        }
+        let source = format!("chartscript 1\nindicator \"deep\"\n{code}\n");
+        let tree = parse(&source).unwrap();
+        assert_eq!(tree.errors(), [], "parses");
+        let names = resolve_names(&tree);
+        let types = check_types(&tree, &names);
+        assert_eq!(types.errors(), [], "no type errors");
+        // About 1 s in a debug build, where checking the fields on every read took 8 s.
+        let history = within(core::time::Duration::from_secs(5), || {
+            check_history(&tree, &names, &types)
+        });
+        assert_eq!(history.errors(), [], "no history errors");
+        assert_eq!(history.reads().len(), count, "every read");
     }
 }

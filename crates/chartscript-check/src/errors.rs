@@ -1,17 +1,21 @@
-//! The checker's errors and their messages: those for names (LANGUAGE.md §6), and for types and
-//! calls ([`TypeError`]), and how an error names a type ([`TypeName`]).
+//! The checker's errors and their messages: those for names (LANGUAGE.md §6), for types and calls
+//! ([`TypeError`]), and for history and `na` ([`HistoryError`]), and how an error names a type
+//! ([`TypeName`]).
 
+mod history;
 mod type_names;
 mod types;
 
 use alloc::string::String;
+use alloc::vec::Vec;
 use core::fmt;
 
-use chartscript_syntax::{LineColumn, Span};
+use chartscript_syntax::{LineColumn, MAX_ERRORS, Span};
 
 use crate::builtins::{Builtin, BuiltinKind};
 use crate::names::DeclarationKind;
 
+pub use history::{Brackets, HistoryError};
 pub use type_names::TypeName;
 pub use types::{Arity, InputPart, Keyword, Operator, TypeError, WrittenAs};
 
@@ -37,6 +41,73 @@ impl CheckError {
             error: self,
             source,
         }
+    }
+}
+
+/// The first [`MAX_ERRORS`] errors a pass finds, in source order, and how many more it found.
+///
+/// A script can have an error on every line, so the errors past those are counted, never stored.
+/// The passes find errors mostly in source order, so an error rarely starts before every one
+/// kept.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct KeptErrors {
+    /// At most `MAX_ERRORS`, in the order found.
+    kept: Vec<CheckError>,
+    more: usize,
+}
+
+impl KeptErrors {
+    /// Keeps `error` if it's among the first `MAX_ERRORS` in source order so far, in place of the
+    /// kept one that starts last, and counts it or the one it replaces.
+    pub(crate) fn push(&mut self, error: CheckError) {
+        if self.kept.len() < MAX_ERRORS {
+            self.kept.push(error);
+            return;
+        }
+        self.more = self.more.saturating_add(1);
+        if let Some(latest) = self.latest()
+            && let Some(kept) = self.kept.get_mut(latest)
+            && error.span.start < kept.span.start
+        {
+            *kept = error;
+        }
+    }
+
+    /// Whether an error at `span` would be kept, for an error whose message takes work to make.
+    pub(crate) fn keeps(&self, span: Span) -> bool {
+        self.kept.len() < MAX_ERRORS
+            || self
+                .latest()
+                .and_then(|latest| self.kept.get(latest))
+                .is_some_and(|kept| span.start < kept.span.start)
+    }
+
+    /// The errors kept, in source order, and how many more were found.
+    pub(crate) fn into_sorted(mut self) -> (Vec<CheckError>, usize) {
+        self.kept.sort_by_key(|error| error.span.start);
+        (self.kept, self.more)
+    }
+
+    /// The place of the kept error that starts last, the later one of two that start together.
+    fn latest(&self) -> Option<usize> {
+        self.kept
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, error)| error.span.start)
+            .map(|(index, _)| index)
+    }
+}
+
+/// The longest source a message quotes in a fix. Longer source, or source over more than one
+/// line, is written `x`.
+const QUOTED_BYTES: usize = 40;
+
+/// `text` as a fix quotes it: itself when it's short and on one line, and `x` otherwise.
+fn quoted(text: &str) -> &str {
+    if text.len() <= QUOTED_BYTES && !text.contains('\n') {
+        text
+    } else {
+        "x"
     }
 }
 
@@ -97,6 +168,8 @@ pub enum CheckErrorKind {
     NameInHeader,
     /// An error in the types of a script or in a call's arguments (LANGUAGE.md §5 to §7).
     Type(TypeError),
+    /// An error in a read of history, of a `state` or of `na` (LANGUAGE.md §5 and §6).
+    History(HistoryError),
 }
 
 /// How the script declared a value outside its functions.
@@ -183,6 +256,7 @@ impl fmt::Display for Message<'_> {
                  the value itself, as in `capital: 10_000`"
             ),
             CheckErrorKind::Type(error) => error.write(f, name, self.source),
+            CheckErrorKind::History(error) => error.write(f, name, self.source),
         }
     }
 }

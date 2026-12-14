@@ -6,17 +6,18 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use chartscript_syntax::ast::{
-    AssignStmt, AstNode, FnDecl, ForStmt, InputDecl, LetDecl, NameExpr, Param, StateDecl, UseDecl,
+    AssignStmt, AstNode, FnDecl, ForStmt, InputDecl, LetDecl, NameExpr, Param, PostfixExpr,
+    StateDecl, UseDecl,
 };
 use chartscript_syntax::{
-    Children, LanguageVersion, MAX_ERRORS, NodeId, Span, SyntaxKind, SyntaxNode, SyntaxToken,
-    SyntaxTree,
+    Children, LanguageVersion, NodeId, Span, SyntaxKind, SyntaxNode, SyntaxToken, SyntaxTree,
 };
 
 use super::suggest::closest;
 use super::{Declaration, DeclarationId, DeclarationKind, Names, Resolution};
 use crate::builtins::{BUILTINS, builtin};
-use crate::errors::{CheckError, CheckErrorKind, NameKind, ScriptValue};
+use crate::errors::{CheckError, CheckErrorKind, KeptErrors, NameKind, ScriptValue};
+use crate::written::pine_nz_callee;
 
 /// The script's own scope, the first opened.
 const SCRIPT: ScopeId = 0;
@@ -68,7 +69,7 @@ pub(super) struct Resolver<'a> {
     declarations: Vec<Declaration>,
     declared_by: Vec<(NodeId, DeclarationId)>,
     uses: Vec<(NodeId, Resolution)>,
-    errors: Vec<CheckError>,
+    errors: KeptErrors,
 }
 
 #[derive(Clone, Debug)]
@@ -113,23 +114,16 @@ struct Unresolved<'a> {
     in_function: bool,
     /// Whether it's the name of the declaration it's in, as in `let x = x + 1`.
     in_own_declaration: bool,
-    assigned: bool,
+    used: NameUse,
 }
 
-/// An error found by the walk, or a name that resolved to nothing, whose error the walk works out
-/// once it knows the error is kept.
-enum Pending<'a> {
-    Found(CheckError),
-    Unresolved(Unresolved<'a>),
-}
-
-impl Pending<'_> {
-    const fn start(&self) -> u32 {
-        match self {
-            Self::Found(error) => error.span.start,
-            Self::Unresolved(name) => name.span.start,
-        }
-    }
+/// How a name that resolved to nothing is used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NameUse {
+    Read,
+    Assigned,
+    /// Called as Pine's `nz(…)`, whose error the type checker gives.
+    PineNzCall,
 }
 
 impl<'a> Resolver<'a> {
@@ -150,7 +144,7 @@ impl<'a> Resolver<'a> {
             declarations: Vec::new(),
             declared_by: Vec::new(),
             uses: Vec::new(),
-            errors: Vec::new(),
+            errors: KeptErrors::default(),
         }
     }
 
@@ -203,7 +197,7 @@ impl<'a> Resolver<'a> {
             self.check_return(node);
             true
         } else if kind == SyntaxKind::NameExpr {
-            self.resolve(node, is_assigned(node, parent));
+            self.resolve(node, parent);
             false
         } else {
             // A let, state, input or use: its value is walked before `leave` declares its name.
@@ -378,15 +372,19 @@ impl<'a> Resolver<'a> {
         })
     }
 
-    /// Resolves the `NameExpr` `node`, which an assignment changes when `assigned`.
+    /// Resolves the `NameExpr` `node`, inside `parent`.
     ///
     /// In a function the script's `let` and `state` are invisible (LANGUAGE.md §9), so their
     /// names mean a built-in there if one has the name, such as the constant `up` (ADR 0004).
     /// Otherwise the name resolves to nothing, and [`finish`](Self::finish) explains why.
-    fn resolve(&mut self, node: SyntaxNode<'a>, assigned: bool) {
-        let Some(name) = NameExpr::cast(node).and_then(NameExpr::name) else {
+    fn resolve(&mut self, node: SyntaxNode<'a>, parent: SyntaxNode<'a>) {
+        let Some(expr) = NameExpr::cast(node) else {
             return;
         };
+        let Some(name) = expr.name() else {
+            return;
+        };
+        let assigned = is_assigned(node, parent);
         let text = name.text();
         let declared = self
             .visible_declaration(text)
@@ -405,7 +403,17 @@ impl<'a> Resolver<'a> {
             self.error(name.span(), CheckErrorKind::NameInHeader);
             Resolution::Unresolved
         } else {
-            self.unresolved(text, name.span(), assigned);
+            let pine_nz = PostfixExpr::cast(parent)
+                .and_then(pine_nz_callee)
+                .is_some_and(|callee| callee.syntax().id() == node.id());
+            let used = if assigned {
+                NameUse::Assigned
+            } else if pine_nz {
+                NameUse::PineNzCall
+            } else {
+                NameUse::Read
+            };
+            self.unresolved(text, name.span(), used);
             Resolution::Unresolved
         };
         self.uses.push((node.id(), resolution));
@@ -424,43 +432,34 @@ impl<'a> Resolver<'a> {
     }
 
     /// Records a name that resolved to nothing, for [`finish`](Self::finish).
-    fn unresolved(&mut self, name: &'a str, span: Span, assigned: bool) {
+    fn unresolved(&mut self, name: &'a str, span: Span, used: NameUse) {
         self.unresolved.push(Unresolved {
             name,
             span,
             scope: self.current_scope(),
             in_function: self.in_function,
             in_own_declaration: self.declaring == Some(name),
-            assigned,
+            used,
         });
     }
 
-    /// Keeps the first [`MAX_ERRORS`] errors in source order, and works out the error for each
-    /// name kept among them that resolved to nothing, now that every declaration is known. The
-    /// names past them cost nothing more, so a script of unknown names stays linear.
+    /// Works out the error for each name that resolved to nothing, now that every declaration
+    /// is known, and keeps the first [`MAX_ERRORS`](chartscript_syntax::MAX_ERRORS) errors in
+    /// source order. A suggestion is worked out only for a name whose error is kept, so a script
+    /// of unknown names stays linear.
     fn finish(mut self) -> Names {
-        let found = core::mem::take(&mut self.errors)
-            .into_iter()
-            .map(Pending::Found);
-        let unresolved = core::mem::take(&mut self.unresolved)
-            .into_iter()
-            .map(Pending::Unresolved);
-        let mut pending: Vec<Pending<'a>> = found.chain(unresolved).collect();
-        pending.sort_by_key(Pending::start);
+        for name in core::mem::take(&mut self.unresolved) {
+            let suggests = self.errors.keeps(name.span);
+            if let Some(kind) = self.unresolved_error(&name, suggests) {
+                self.errors.push(CheckError {
+                    span: name.span,
+                    kind,
+                });
+            }
+        }
         // This caps the name errors alone. GRAMMAR.md §7 caps syntax and check errors together,
         // which the checker's driver does when it merges the lists (#102).
-        let more_errors = pending.len().saturating_sub(MAX_ERRORS);
-        pending.truncate(MAX_ERRORS);
-        let errors = pending
-            .into_iter()
-            .map(|error| match error {
-                Pending::Found(kept) => kept,
-                Pending::Unresolved(name) => CheckError {
-                    span: name.span,
-                    kind: self.unresolved_error(&name),
-                },
-            })
-            .collect();
+        let (errors, more_errors) = self.errors.into_sorted();
         Names {
             declarations: self.declarations,
             declared_by: self.declared_by,
@@ -472,19 +471,22 @@ impl<'a> Resolver<'a> {
 
     /// The error for a name that resolved to nothing: it's declared later in a scope around it,
     /// or in its own declaration, or it's the script's `let` or `state` read in a function, or
-    /// it's unknown. The innermost scope that declares it decides, so a function's own local
-    /// declared below the use wins over the script's `let`.
-    fn unresolved_error(&self, name: &Unresolved<'a>) -> CheckErrorKind {
+    /// it's unknown, with a suggestion when `suggests`. The innermost scope that declares it
+    /// decides, so a function's own local declared below the use wins over the script's `let`.
+    /// `None` for Pine's `nz(…)`, which the type checker reports.
+    fn unresolved_error(&self, name: &Unresolved<'a>, suggests: bool) -> Option<CheckErrorKind> {
         let mut scope = Some(name.scope);
         while let Some(id) = scope {
             if let Some(found) = self.first_in_scope.get(&(id, name.name)) {
-                return self.declared_elsewhere(name, *found);
+                return Some(self.declared_elsewhere(name, *found));
             }
             scope = self.scopes.get(id).and_then(|open| open.parent);
         }
-        CheckErrorKind::UnknownName {
-            suggestion: self.suggest(name),
+        if name.used == NameUse::PineNzCall {
+            return None;
         }
+        let suggestion = if suggests { self.suggest(name) } else { None };
+        Some(CheckErrorKind::UnknownName { suggestion })
     }
 
     /// The name visible where `name` is, or the built-in, closest to it. The names are the
@@ -520,7 +522,7 @@ impl<'a> Resolver<'a> {
         if name.in_function
             && let Some(keyword) = self.script_value(found)
         {
-            return if name.assigned {
+            return if name.used == NameUse::Assigned {
                 CheckErrorKind::FunctionAssignsScriptValue { keyword }
             } else {
                 CheckErrorKind::FunctionReadsScriptValue { keyword }

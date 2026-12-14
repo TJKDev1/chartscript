@@ -11,10 +11,16 @@ exclude_re = [
   # Merging two variables links the one with fewer merged into it to the other. With as many on
   # each side, either way round keeps the chains as short, so no test can tell `>` from `>=`.
   'replace > with >= in TypeTable::merge',
-  # `keeps_error` only saves the work of a message for an error that won't be kept: answering
-  # true more often does the same work for nothing, and answering false for a kept error needs
-  # an argument error that starts before one of 100 errors kept already. The walk finds argument
-  # errors in source order, and every error found later starts after them, so no script reaches
-  # it. The limits tests bound the time a script takes, not this shortcut.
-  "Checker<.a>::keeps_error",
+  # `KeptErrors::keeps` only saves the work of a message for an error that won't be kept.
+  # Answering true for an error that starts with the latest kept one does that work for nothing,
+  # because `push` keeps such an error only if it starts earlier, so `<` and `<=` keep the same
+  # errors.
+  'replace < with <= in KeptErrors::keeps',
+  # Answering true always works out every message, kept or not, and `push` still keeps the same
+  # errors. Only the time differs, which the limits tests bound far above one run's.
+  'replace KeptErrors::keeps -> bool with true',
+  # The history pass skips statements with a syntax error and `Error` nodes. Walking into them
+  # finds nothing, because the earlier passes give nothing in them a name or a type, so skipping
+  # one or both only saves the work.
+  'replace \|\| with && in Walker<.a>::enter',
 ]

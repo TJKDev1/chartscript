@@ -1,9 +1,9 @@
 //! The checker never panics on any tree the parser gives, broken or not, and gives the same result
-//! every time (ADR 0011). It covers what `chartscript-check` does today: names and scopes, then
-//! types and calls.
+//! every time (ADR 0011). It covers what `chartscript-check` does today: names and scopes, types
+//! and calls, then history and `na`.
 #![no_main]
 
-use chartscript_check::{CheckError, check_types, resolve_names};
+use chartscript_check::{CheckError, check_history, check_types, resolve_names};
 use chartscript_syntax::{MAX_ERRORS, parse};
 use libfuzzer_sys::fuzz_target;
 
@@ -22,6 +22,13 @@ fuzz_target!(|source: &str| {
         again.more_errors(),
         types.more_errors(),
         "the same count twice"
+    );
+    let history = check_history(&tree, &names, &types);
+    check_errors(source, history.errors(), history.more_errors());
+    assert_eq!(
+        check_history(&tree, &names, &types),
+        history,
+        "the same history twice"
     );
 });
 

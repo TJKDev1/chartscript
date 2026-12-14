@@ -7,8 +7,10 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
 
-use chartscript_syntax::ast::{Arg, AstNode, CallSuffix, Expr, FieldSuffix, PostfixExpr, Suffix};
-use chartscript_syntax::{Span, SyntaxKind, SyntaxToken};
+use chartscript_syntax::ast::{
+    Arg, AstNode, CallSuffix, Expr, FieldSuffix, IndexSuffix, PostfixExpr, Suffix,
+};
+use chartscript_syntax::{Span, SyntaxToken};
 
 use super::checker::{Checker, Expect, Place, Typed, span_of};
 use super::expressions::Operand;
@@ -18,7 +20,9 @@ use crate::builtins::{
     BUILTINS, Builtin, BuiltinKind, ParamType, Passing, Returns, Signature, ValueType, builtin,
 };
 use crate::errors::{TypeError, TypeName};
+use crate::names::Resolution;
 use crate::names::suggest::closest;
+use crate::written::{BareNa, bare_na, pine_nz_callee};
 
 /// The function a call is to, as the checker matches arguments to it. A function the script
 /// declares has one, which all its calls share.
@@ -194,14 +198,26 @@ impl<'a> Checker<'a> {
             other => Operand::Value(self.expr(other, Expect::default())),
         };
         let start = span_of(base).start;
+        // The value the next suffix applies to ends here.
+        let mut operand_end = span_of(base).end;
         let suffixes: Vec<Suffix<'a>> = postfix.suffixes().collect();
         let mut callee = None;
         for (at, suffix) in suffixes.iter().enumerate() {
             let next_is_call = matches!(suffixes.get(at.saturating_add(1)), Some(Suffix::Call(_)));
             let span = Span::new(start, suffix.syntax().span().end);
+            let operand_span = Span::new(start, operand_end);
+            operand_end = span.end;
             operand = match *suffix {
-                Suffix::Field(field) => self.field(operand, field, next_is_call),
-                Suffix::Index(history) => self.index(operand, history.index(), span),
+                Suffix::Field(field) => self.field(operand, field, next_is_call, operand_span),
+                Suffix::Index(history) => self.index(operand, history, operand_span),
+                Suffix::Call(call) if at == 0 && is_plain_na(base) => {
+                    self.na_called(call, span);
+                    Operand::unknown()
+                }
+                Suffix::Call(call) if at == 0 && self.calls_pine_nz(postfix) => {
+                    self.nz_called(call, span);
+                    Operand::unknown()
+                }
                 Suffix::Call(call) => {
                     let before = at.checked_sub(1).and_then(|index| suffixes.get(index));
                     callee = callee_name(operand, base, before);
@@ -221,15 +237,22 @@ impl<'a> Checker<'a> {
         typed
     }
 
-    /// `.name` after `operand`: a record's field, a list's method, or a library's function.
-    fn field(&mut self, operand: Operand, field: FieldSuffix<'a>, next_is_call: bool) -> Operand {
+    /// `.name` after `operand`, which spans `operand_span`: a record's field, a list's method, or
+    /// a library's function.
+    fn field(
+        &mut self,
+        operand: Operand,
+        field: FieldSuffix<'a>,
+        next_is_call: bool,
+        operand_span: Span,
+    ) -> Operand {
         let Some(name) = field.name() else {
             return Operand::unknown();
         };
         if let Operand::Library | Operand::LibraryFunction = operand {
             return Operand::LibraryFunction;
         }
-        let value = self.value_of(operand, field.syntax().span());
+        let value = self.value_of(operand, operand_span);
         let ty = value.ty;
         let list_method =
             builtin(name.text(), self.version).filter(|found| found.kind == BuiltinKind::Method);
@@ -293,15 +316,59 @@ impl<'a> Checker<'a> {
         Operand::unknown()
     }
 
-    /// `operand[index]`: history, of the same type (LANGUAGE.md §5).
-    fn index(&mut self, operand: Operand, index: Option<Expr<'a>>, span: Span) -> Operand {
-        let value = self.value_of(operand, span);
+    /// `operand[index]`, where `operand` spans `operand_span`: history, of the same type
+    /// (LANGUAGE.md §5). The `[…]` suffix gets the type too, which the history pass reads.
+    fn index(&mut self, operand: Operand, history: IndexSuffix<'a>, operand_span: Span) -> Operand {
+        let value = self.value_of(operand, operand_span);
+        self.note_expression_type(history.syntax().id(), value.ty);
+        let index = history.index();
         let typed = self.expr(index, Expect::default());
         if !self.accepts(typed.ty, ValueType::Number) {
             let found = self.table.describe(typed.ty);
             self.type_error(span_of(index), TypeError::IndexNotNumber { found });
         }
         Operand::Value(Typed::of(value.ty))
+    }
+
+    /// Pine's `na(x)`, which ChartScript writes `x is na`. Its arguments are checked as values.
+    fn na_called(&mut self, call: CallSuffix<'a>, span: Span) {
+        let args: Vec<Arg<'a>> = call.args().collect();
+        let tested = match args.as_slice() {
+            [only] if only.name().is_none() => only.value().map(|value| value.syntax().span()),
+            _ => None,
+        };
+        self.unchecked_arguments(&args);
+        self.type_error(span, TypeError::NaCalled { tested });
+    }
+
+    /// Whether `postfix` calls Pine's `nz`, and the script declares no `nz`.
+    fn calls_pine_nz(&self, postfix: PostfixExpr<'a>) -> bool {
+        pine_nz_callee(postfix).is_some_and(|callee| {
+            self.names.resolution(callee.syntax().id()) == Some(Resolution::Unresolved)
+        })
+    }
+
+    /// Pine's `nz(x)` or `nz(x, y)`, which ChartScript writes `x ?? 0` or `x ?? y`. Its
+    /// arguments are checked as values.
+    fn nz_called(&mut self, call: CallSuffix<'a>, span: Span) {
+        let args: Vec<Arg<'a>> = call.args().collect();
+        let in_order = |arg: &Arg<'a>| {
+            arg.name()
+                .is_none()
+                .then(|| arg.value().map(|value| value.syntax().span()))
+                .flatten()
+        };
+        let (tested, replacement) = match args.as_slice() {
+            [only] => (in_order(only), None),
+            [value, instead] => (in_order(value), in_order(instead)),
+            _ => (None, None),
+        };
+        self.unchecked_arguments(&args);
+        let error = TypeError::NzCalled {
+            tested,
+            replacement,
+        };
+        self.type_error(span, error);
     }
 
     /// A call of `operand` with the arguments of `call`, which spans `span` with its callee.
@@ -515,7 +582,7 @@ impl<'a> Checker<'a> {
     /// `callee`'s parameters as an error at `span` writes them, or nothing for an error that
     /// won't be kept: a call is checked in time that doesn't grow with the function's parameters.
     fn signature_if_kept(&self, callee: &Callee<'_>, span: Span) -> String {
-        if self.keeps_error(span) {
+        if self.errors.keeps(span) {
             callee.signature()
         } else {
             String::new()
@@ -527,7 +594,7 @@ impl<'a> Checker<'a> {
     /// for an error that's kept.
     fn unknown_argument(&mut self, callee: &Callee<'_>, name: SyntaxToken<'a>) {
         let span = name.span();
-        let suggestion = if self.keeps_error(span) {
+        let suggestion = if self.errors.keeps(span) {
             let names = callee.params.iter().map(|param| param.name);
             pine_argument(name.text())
                 .iter()
@@ -599,7 +666,7 @@ impl<'a> Checker<'a> {
         let span = span_of(value);
         if let Takes::Type(ty) = param.takes
             && self.table.is_var(ty)
-            && is_bare_na(value)
+            && is_plain_na(value)
         {
             self.expr(value, Expect::default());
             self.report_bare_na(callee, param, span);
@@ -814,15 +881,9 @@ fn expects(takes: Takes, item: Option<Type>) -> Expect {
     Expect { ty, risk }
 }
 
-/// Whether `value` is `na` and nothing else, in brackets or not.
-fn is_bare_na(value: Option<Expr<'_>>) -> bool {
-    match value {
-        Some(Expr::Literal(literal)) => literal
-            .token()
-            .is_some_and(|token| token.kind() == SyntaxKind::NaKw),
-        Some(Expr::Paren(paren)) => is_bare_na(paren.expr()),
-        Some(_) | None => false,
-    }
+/// Whether `value` is `na`, in brackets or not, with no `-` to make it a number.
+fn is_plain_na(value: Option<Expr<'_>>) -> bool {
+    value.and_then(bare_na) == Some(BareNa::Plain)
 }
 
 /// Whether `value` is the name of one of `constants`, written as itself.

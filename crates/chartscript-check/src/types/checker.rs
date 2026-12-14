@@ -10,9 +10,7 @@ use chartscript_syntax::ast::{
     InputDecl, InputDefault, InputFrom, InputStep, InputTo, Item, Placement, PostfixExpr, Script,
     Stmt, Suffix, UnaryOp,
 };
-use chartscript_syntax::{
-    LanguageVersion, MAX_ERRORS, NodeId, Span, SyntaxKind, SyntaxToken, SyntaxTree,
-};
+use chartscript_syntax::{LanguageVersion, NodeId, Span, SyntaxKind, SyntaxToken, SyntaxTree};
 
 use super::calls::Callee;
 use super::expressions::{BinaryOperator, Spanned};
@@ -21,7 +19,9 @@ use super::{Type, Types};
 use crate::builtins::{
     BUILTINS, Builtin, BuiltinKind, STRATEGY_OPTIONS, TYPE_KEYWORDS, ValueType, builtin,
 };
-use crate::errors::{CheckError, CheckErrorKind, InputPart, Keyword, TypeError, WrittenAs};
+use crate::errors::{
+    CheckError, CheckErrorKind, InputPart, KeptErrors, Keyword, TypeError, WrittenAs,
+};
 use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
 
 /// A value's type, and whether it's a constant: a literal, an input with one as its default, or
@@ -95,9 +95,7 @@ pub(super) struct Checker<'a> {
     /// The argument that fixed the type of each parameter with no written type, by the
     /// parameter's type.
     pub(super) fixed_by: BTreeMap<Type, Span>,
-    /// The first `MAX_ERRORS` errors in source order. The rest are counted.
-    errors: Vec<CheckError>,
-    more_errors: usize,
+    pub(super) errors: KeptErrors,
     body: Option<Body>,
     /// Whether the script starts `in pane`, where a `label` needs `at:`.
     pub(super) in_pane: bool,
@@ -117,8 +115,7 @@ impl<'a> Checker<'a> {
             records: Vec::new(),
             no_lists: Vec::new(),
             fixed_by: BTreeMap::new(),
-            errors: Vec::new(),
-            more_errors: 0,
+            errors: KeptErrors::default(),
             body: None,
             in_pane: false,
         }
@@ -595,16 +592,14 @@ impl<'a> Checker<'a> {
         let Some(id) = self.names.declared_by(node) else {
             return;
         };
-        let index = usize::try_from(id.get()).unwrap_or(usize::MAX);
-        if let Some(slot) = self.declarations.get_mut(index) {
+        if let Some(slot) = self.declarations.get_mut(id.index()) {
             *slot = Some(typed);
         }
     }
 
     /// The type of the declaration `id`, if the walk has reached it.
     pub(super) fn declared(&self, id: DeclarationId) -> Option<Typed> {
-        let index = usize::try_from(id.get()).ok()?;
-        self.declarations.get(index).copied().flatten()
+        self.declarations.get(id.index()).copied().flatten()
     }
 
     pub(super) fn note_expression_type(&mut self, node: NodeId, ty: Type) {
@@ -612,43 +607,12 @@ impl<'a> Checker<'a> {
     }
 
     /// Keeps `error` at `span` if it's among the first `MAX_ERRORS` in source order so far, and
-    /// counts it otherwise. A script can have an error on every line, so the errors past those
-    /// are never stored.
+    /// counts it otherwise.
     pub(super) fn type_error(&mut self, span: Span, kind: TypeError) {
-        let error = CheckError {
+        self.errors.push(CheckError {
             span,
             kind: CheckErrorKind::Type(kind),
-        };
-        if self.errors.len() < MAX_ERRORS {
-            self.errors.push(error);
-            return;
-        }
-        self.more_errors = self.more_errors.saturating_add(1);
-        // The walk mostly goes in source order, so this is rarely earlier than every kept one.
-        if let Some(latest) = self.latest_kept()
-            && let Some(kept) = self.errors.get_mut(latest)
-            && span.start < kept.span.start
-        {
-            *kept = error;
-        }
-    }
-
-    /// Whether an error at `span` would be kept, for an error whose message takes work to make.
-    pub(super) fn keeps_error(&self, span: Span) -> bool {
-        self.errors.len() < MAX_ERRORS
-            || self
-                .latest_kept()
-                .and_then(|latest| self.errors.get(latest))
-                .is_some_and(|kept| span.start < kept.span.start)
-    }
-
-    /// The place of the kept error that starts last, the later one of two that start together.
-    fn latest_kept(&self) -> Option<usize> {
-        self.errors
-            .iter()
-            .enumerate()
-            .max_by_key(|(_, error)| error.span.start)
-            .map(|(index, _)| index)
+        });
     }
 
     /// Reports a mismatch from unifying two types where a record grew too large.
@@ -686,7 +650,7 @@ impl<'a> Checker<'a> {
             self.type_error(span, error);
         }
         self.table.settle();
-        self.errors.sort_by_key(|error| error.span.start);
+        let (errors, more_errors) = self.errors.into_sorted();
         self.expressions.sort_by_key(|(node, _)| *node);
         self.expressions.dedup_by_key(|(node, _)| *node);
         self.constants.sort_by_key(|(node, _)| *node);
@@ -699,8 +663,8 @@ impl<'a> Checker<'a> {
                 .map(|declared| declared.map(|typed| typed.ty))
                 .collect(),
             constants: self.constants,
-            errors: self.errors,
-            more_errors: self.more_errors,
+            errors,
+            more_errors,
         }
     }
 

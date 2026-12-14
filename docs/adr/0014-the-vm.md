@@ -213,6 +213,14 @@ Memory is laid out when the node is built. It has four areas:
 - **History rings,** one for each series whose history the script reads. A series read at most `D`
   bars back gets a ring of `D` values, and the 5,000-bar fallback of ADR 0006 gives 5,000.
 
+The checker lists every read of history for the compiler: what it reads (a declared name or a
+field of one, a built-in value such as `close`, or a computed value) and how far back. It also
+gives each name's furthest read, which sizes its ring. A literal index past `u32::MAX` counts as
+`u32::MAX`, more memory than any script has. A depth counts bars of the value's own clock
+(ADR 0019), so `daily[1].close` sizes a ring of daily bars, not chart bars. A `state` that nothing
+assigns may be read bare (ADR 0003), and the VM keeps it in a plain slot, with no ring unless a
+read of its history needs one.
+
 The few stateful built-ins that ChartScript keeps, `value_when` among them (ADR 0012), compile to
 `state` slots and rings, as a library function would.
 
