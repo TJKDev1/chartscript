@@ -65,6 +65,27 @@ impl Lexer<'_> {
     }
 }
 
+/// The value of a `Number`, `Percent` or `Risk` token's text, as the lexer reads it: the 64-bit
+/// float nearest the number, rounded once, and for a percent the one nearest a hundredth of it
+/// (GRAMMAR.md §2). `None` for any other text.
+pub(crate) fn number_value(text: &str) -> Option<f64> {
+    if !text.starts_with(|first: char| first.is_ascii_digit()) {
+        return None;
+    }
+    let number = NumberLiteral::read(text);
+    if number.text.len() != text.len() {
+        return None;
+    }
+    let kind = number.kind().ok()?;
+    let shift = if kind == SyntaxKind::Percent { 2 } else { 0 };
+    matches!(
+        kind,
+        SyntaxKind::Number | SyntaxKind::Percent | SyntaxKind::Risk
+    )
+    .then(|| number.value(shift))
+    .flatten()
+}
+
 /// A number and what follows it directly, as GRAMMAR.md §2 reads them: the number, then a `%`
 /// or every letter, digit and `_` after it.
 #[derive(Clone, Copy, Debug)]
