@@ -60,7 +60,9 @@ let features = record(
 // describes the bar `horizon` back, so only bars at least that old can be learnt from.
 let outcome = if close > close[horizon] then 1 else if close < close[horizon] then -1 else 0
 
-let candidates = list(capacity: window)
+// The nearest past bars found so far. Bars are checked newest first, and a bar replaces the
+// farthest one kept only when it's nearer, so of two at the same distance the newer one stays.
+let nearest = list(capacity: neighbors)
 for i in horizon..window {
     let past = features[i]
     let distance = log(1 + abs(features.rsi14 - past.rsi14)) +
@@ -68,27 +70,28 @@ for i in horizon..window {
         log(1 + abs(features.cci - past.cci)) +
         log(1 + abs(features.adx - past.adx)) +
         log(1 + abs(features.rsi9 - past.rsi9))
-    candidates.push(record(distance: distance, bars_back: i, outcome: outcome[i - horizon]))
-}
+    let candidate = record(distance: distance, bars_back: i, outcome: outcome[i - horizon])
 
-// Each pass takes the nearest candidate not taken yet. Equal distances go to the newer bar.
-let vote = 0
-let taken_distance = -1
-let taken_back = 0
-for n in 0..neighbors {
-    let best = record(distance: na, bars_back: 0, outcome: 0)
-    for c in candidates {
-        let untaken = c.distance > taken_distance
-            or (c.distance == taken_distance and c.bars_back > taken_back)
-        let nearer = best.distance is na or c.distance < best.distance
-            or (c.distance == best.distance and c.bars_back < best.bars_back)
-        if untaken and nearer {
-            best = c
+    // The farthest bar kept, and of two at the same distance, the older one.
+    let farthest = 0
+    for j in 1..neighbors {
+        let kept = nearest.at(j)
+        let worst = nearest.at(farthest)
+        if kept.distance > worst.distance
+            or (kept.distance == worst.distance and kept.bars_back > worst.bars_back) {
+            farthest = j
         }
     }
-    vote += best.outcome
-    taken_distance = best.distance
-    taken_back = best.bars_back
+    if nearest.size() < neighbors and distance is not na {
+        nearest.push(candidate)
+    } else if distance < nearest.at(farthest).distance {
+        nearest.set(farthest, candidate)
+    }
+}
+
+let vote = 0
+for c in nearest {
+    vote += c.outcome
 }
 
 let kernel = kernels.rational_quadratic(close, lookback, weight, span)
@@ -122,20 +125,21 @@ when bias == short {
   ([ADR 0006](../adr/0006-state-and-loops-in-functions.md)).
 - A record of five series, read back as `features[i]`: history on a record is per field
   ([ADR 0007](../adr/0007-record-values.md)).
-- A `let` list of records, filled by one loop and searched by two nested ones, with a capacity from
-  an input.
-- A `let` holding a record, reassigned inside a loop.
+- A `let` list of records with a capacity from an input, kept to the nearest bars with `push` and
+  `set` ([ADR 0017](../adr/0017-removing-and-replacing-list-items.md)).
+- A loop nested in another, whose `let` is reassigned inside an `if`, and an `if` condition that
+  continues on the next line after `or`.
 - History read with a computed index, `outcome[i - horizon]`, which the loop's bounds keep to
   `window` bars.
 
 ## Notes
 
-- **The search costs `neighbors × window` steps on every bar**, about 4,500 at the defaults, and it
+- **The search costs `neighbors × window` steps on every bar**, about 4,000 at the defaults, and it
   runs over the whole history on load. Whether that fits depends on the fuel budget, which isn't set
   yet (#23).
 - **The original's search is approximate.** It walks the history once and keeps a short list of
-  the nearest bars so far, dropping or replacing one as it goes. A list can only be pushed to and
-  cleared (#76), so this version finds the exact nearest bars with one pass per neighbour.
+  the nearest bars so far, dropping or replacing one as it goes. This version also walks it once,
+  but always replaces the farthest bar kept, so it finds the exact nearest bars.
 - **The features are fixed.** The original lets the user pick each feature's oscillator and lengths.
   A version with choices would need a text input per feature, and every candidate oscillator
   computed on every bar with an `if` expression picking one, because a stateful call can't sit in a

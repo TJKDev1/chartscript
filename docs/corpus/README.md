@@ -59,14 +59,14 @@ record:
 ## What the second batch found
 
 The second batch was checked against the spec as it stood after the first. Each gap it found is an
-issue waiting for a decision:
+issue, settled by the decision record next to it where there is one:
 
 | Finding | Issue | Scripts |
 |---|---|---|
-| Whether an `else if` condition may hold a stateful call | #75 | QQE MOD |
-| Lists can't drop or replace one item | #76 | Smart Money Concepts, Lorentzian classification |
-| Each drawing statement fires once per bar, in loops and on ticks too | #77 | ZigZag, Smart Money Concepts |
+| Whether an `else if` condition may hold a stateful call | #75, [0021](../adr/0021-stateful-calls-in-else-if.md): it may not | QQE MOD |
+| Lists can't drop or replace one item | #76, [0017](../adr/0017-removing-and-replacing-list-items.md): `remove` and `set` | Smart Money Concepts, Lorentzian classification |
+| Each drawing statement fires once per bar, in loops and on ticks too | #77, [0018](../adr/0018-drawings-fire-each-time-they-run.md): drawings fire each time they run | ZigZag, Smart Money Concepts |
 | A label can't go on a bar a varying number of bars back | #78 | ZigZag, Smart Money Concepts |
-| What window built-ins do with a `bars(tf)` field | #79 | Higher-timeframe average |
+| What window built-ins do with a `bars(tf)` field | #79, [0019](../adr/0019-built-ins-on-another-timeframe.md): they step on its bars | Higher-timeframe average |
 | No session times, time of day, chart timeframe or date input | #80 | Opening range, MA cross |
-| `3R` can't come from an input | #81 | MA cross |
+| `3R` can't come from an input | #81, [0020](../adr/0020-risk-inputs.md): risk inputs | MA cross |

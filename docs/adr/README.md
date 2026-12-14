@@ -22,3 +22,8 @@ below.
 - [0012: Indicator maths in an engine crate both sides call](0012-indicator-maths-in-the-engine.md)
 - [0015: A hand-written parser and a lossless syntax tree](0015-hand-written-parser.md)
 - [0016: The first line names the language version](0016-language-version-line.md)
+- [0017: Removing and replacing list items](0017-removing-and-replacing-list-items.md)
+- [0018: Drawings fire each time they run](0018-drawings-fire-each-time-they-run.md)
+- [0019: Built-ins on a `bars(tf)` field step on its bars](0019-built-ins-on-another-timeframe.md)
+- [0020: Risk multiples from an input](0020-risk-inputs.md)
+- [0021: No stateful calls in an `else if` condition](0021-stateful-calls-in-else-if.md)

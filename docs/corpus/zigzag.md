@@ -62,10 +62,13 @@ let name = if leg == short then (if turn > before then "HH" else "LH")
     else (if turn < before then "LL" else "HL")
 
 when turned on every bar {
-    segment(turn_bar[1], turn[1], turn_bar, turn, color: accent, width: 2)
     alert("ZigZag {name} at {turn:2}")
 }
-when extreme is not na on every bar {
+// On the open bar, the confirmed leg and the unconfirmed one both follow price.
+when turned on every tick {
+    segment(turn_bar[1], turn[1], turn_bar, turn, color: accent, width: 2)
+}
+when extreme is not na on every tick {
     segment(turn_bar, turn, extreme_bar, extreme, color: accent, width: 2, dash: dashed, key: "leg")
 }
 ```
@@ -87,10 +90,13 @@ when turned {
   error, because a fraction can't be added to a plain number.
 - A list of records in `state`, filled inside an `if` and read with `at`, which gives an `na` price
   before there are three turns (LANGUAGE.md §5).
-- A `segment` between two turns placed by bar index, and a keyed `segment` for the unconfirmed leg,
-  redrawn on every bar ([ADR 0009](../adr/0009-lines-and-boxes.md)).
-- `when … on every bar`, because two turns can come on consecutive bars, and a plain `when` would
-  only fire on the first ([ADR 0002](../adr/0002-when-fires-on-the-change.md)).
+- A `segment` between two turns placed by bar index, and a keyed `segment` for the unconfirmed leg
+  ([ADR 0009](../adr/0009-lines-and-boxes.md)). Both are drawn `on every tick`, so on the open bar
+  a turn found on one tick shows its confirmed leg at once, joined to the new unconfirmed one, and
+  a later tick that undoes the turn takes the confirmed leg back. What the final pass draws is what stays
+  ([ADR 0018](../adr/0018-drawings-fire-each-time-they-run.md)).
+- `when … on every bar` for the alert, because two turns can come on consecutive bars, and a plain
+  `when` would only fire on the first ([ADR 0002](../adr/0002-when-fires-on-the-change.md)).
 
 ## Notes
 
@@ -103,8 +109,6 @@ when turned {
   turn is that bar's own high, joined to its low by a vertical segment.
 - The first turn's name compares against an `na` price, so it's "LH" or "HL" until there are three
   turns.
-- **The last leg moves once per bar.** Each effect fires at most once per bar, so even
-  `on every tick` can't make the keyed leg follow price on the open bar, as Pine's does (#77).
 - **Labels can't go on the turn.** A turn is confirmed a varying number of bars after it happened,
   and a label's `offset:` is a constant (#78). The script alerts with the turn's name instead.
 - **Source.** The percentage filter is Arthur A. Merrill's, from *Filtered Waves: Basic Theory*

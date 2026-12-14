@@ -290,7 +290,10 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
   their names, but not as a value of the constant's own type. Where a place expects that type, the
   constant wins. Elsewhere the script's own name wins if it declares one, and the constant otherwise
   ([ADR 0004](adr/0004-constants-by-expected-type.md)).
-- Only names declared with `let` or `state` can be assigned, and a `state` holding a list can't be.
+- Only names declared with `let` or `state` can be assigned, and a name holding a list can't be.
+- `push`, `set`, `remove` and `clear` only change a list declared with `let` or `state`, and not
+  inside a `for` over that same list, at any depth. A constant place in `at`, `set` or `remove`
+  must be a whole number, 0 or more ([ADR 0017](adr/0017-removing-and-replacing-list-items.md)).
 - A bare read of a `state` that comes before the first statement assigning it, in source order, is an
   error that suggests `x[1]` ([ADR 0003](adr/0003-state-reads-before-assignment.md)).
 - A function reads its parameters, inputs and built-ins only, and can't call itself, directly or
@@ -314,15 +317,20 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
   as one can't have a `from … to` outside that range ([BUILTINS.md](BUILTINS.md) §2 lists the
   lengths and their ranges). Inside a function, a parameter is a constant when every call passes
   one ([ADR 0006](adr/0006-state-and-loops-in-functions.md)).
-- The first argument of `bars` and `intrabars`, and the `symbol:` argument, must be a literal or an
-  input.
+- The first argument of `bars`, `new_bar` and `intrabars`, and the `symbol:` argument, must be a
+  literal or an input.
+- History on a value counts the bars of its clock, the chart's or a `bars(…)` call's, and a stateful
+  call steps once per bar of it ([BUILTINS.md](BUILTINS.md) §11).
 - A script reads at most 8 symbols.
 
 **Effects and state (§8, §9)**
 - `alert`, `label`, `segment`, `box`, `enter`, `exit` and `cancel` are only allowed inside `when`.
 - A stateful call isn't allowed inside an `if` or `when` block, the branches of an `if` expression, or
-  the right side of `and` or `or`. Their conditions are fine. Inside `for`, it's allowed only when the
-  loop's bounds are constants. Reading the history of a computed expression, such as
+  the right side of `and` or `or`. The condition of a `when` is fine. So is the condition of the
+  first `if` in a chain, wherever the `if` statement itself may hold one. An `else if` is inside the
+  `else` branch of the `if` before it, so its condition isn't
+  ([ADR 0021](adr/0021-stateful-calls-in-else-if.md)). Inside `for`, a stateful call is allowed
+  only when the loop's bounds are constants. Reading the history of a computed expression, such as
   `(a + b)[1]`, counts as a stateful call. History on a name doesn't: a bar field, an input, a `let`
   or `state` declared outside `if`, `when` and `for` blocks, or a field of `bars(…)`. The script keeps
   that history anyway. History on a function's parameter isn't a stateful call either, but it makes
@@ -331,7 +339,10 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
   computed expression, or reads the history of a parameter.
 
 **Units (§4)**
-- `RISK` is only allowed as the value of `take:` or `trail:`.
+- `RISK` is only allowed as the value of `take:` or `trail:`, and as the default, bounds, step and
+  choices of an input. Such an input has type `risk`, and its name is only allowed as the value of
+  `take:` or `trail:`, so text can't hold it either, as in `"{reward}"`
+  ([ADR 0020](adr/0020-risk-inputs.md)).
 
 ## 6. Examples
 

@@ -17,7 +17,7 @@ group "Risk" {
     input stake      = 25% from 1% to 100% step 1% "Position size"
     input atr_length = 14 from 1 to 100 "ATR length"
     input stop_atrs  = 2.0 from 0.5 to 10 step 0.5 "Stop, in ATRs"
-    input reward     = 3.0 from 0.5 to 10 step 0.5 "Target, in stops"
+    input reward     = 3R from 0.5R to 10R step 0.5R "Target"
 }
 
 // Both kinds run on every bar, because a stateful call can't sit in a branch.
@@ -30,11 +30,11 @@ let slow_line = if average == "SMA" then slow_sma else slow_ema
 let stop_distance = atr(atr_length) * stop_atrs
 
 when crossover(fast_line, slow_line) {
-    enter(long, size: stake, stop: stop_distance, take: stop_distance * reward)
+    enter(long, size: stake, stop: stop_distance, take: reward)
 }
 when crossunder(fast_line, slow_line) {
     if shorts {
-        enter(short, size: stake, stop: stop_distance, take: stop_distance * reward)
+        enter(short, size: stake, stop: stop_distance, take: reward)
     } else {
         exit(long)
     }
@@ -52,8 +52,8 @@ show("Strategy", "Equity", equity)
 ## What it tests
 
 - The `strategy` header with capital, fees and slippage (LANGUAGE.md §2).
-- `enter` with a fraction of equity from an input, and stop and target distances from the ATR, and
-  `exit` (BUILTINS.md §14).
+- `enter` with a fraction of equity from an input, a stop distance from the ATR, a target in R
+  from a risk input ([ADR 0020](../adr/0020-risk-inputs.md)), and `exit` (BUILTINS.md §14).
 - `enter(short)` while long, which closes the long first, behind an `if` inside a `when`.
 - `position` and `equity` in readouts (BUILTINS.md §15), with the side turned into text, since
   `show` takes numbers, text and bools.
@@ -61,9 +61,6 @@ show("Strategy", "Equity", equity)
 
 ## Notes
 
-- **The target can't be written `3R` from an input.** `R` is only allowed in `take:` and `trail:`,
-  and an input takes its type from its default, so `input reward = 3R` is an error (#81). Here
-  `stop_distance * reward` gives the same order, because the stop is a distance.
 - **No date window.** Pine strategies often limit a backtest to a range of dates. There's no date
   input yet (#80).
 - `when` waits for the bar to close, so a cross fills at the next bar's open, plus slippage

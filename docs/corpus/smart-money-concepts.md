@@ -14,7 +14,7 @@ Traders define these terms in different ways, so this file fixes one version of 
   swing high and the break, searched at most `search` bars back. After a break down, it's the
   up-close bar with the highest high.
 - A block is used up when a bar closes beyond its far side. Until then, a bar that trades into it
-  is a retest.
+  is a retest, and its box reaches the current bar.
 
 ```chartscript
 chartscript 1
@@ -25,7 +25,6 @@ input length = 10 from 2 to 50 "Swing length"
 group "Order blocks" {
     input search = 100 from 10 to 500 "Bars searched"
     input keep   = 5 from 1 to 20 "Blocks kept per side"
-    input extend = 50 from 1 to 500 "Bars drawn ahead"
 }
 
 // The last swing high and low, and whether a close has broken them yet.
@@ -78,33 +77,46 @@ if breaks_up or breaks_down {
     }
 }
 
-// Lists can't drop one item (#76), so the blocks still in use are copied out and pushed back.
-// Copying twice keeps the newest first.
+// The blocks price hasn't closed through yet, newest first.
 state bull_blocks = list(capacity: keep)
 state bear_blocks = list(capacity: keep)
-let bull_left = list(capacity: keep)
-let bear_left = list(capacity: keep)
+
+// Each live block is redrawn up to this bar under a key of its own. This comes before the used
+// blocks are dropped, so a used block's box ends on the bar that closed through it.
+when bull_blocks.size() > 0 on every bar {
+    for b in bull_blocks {
+        box(b.bar, b.top, bar_index, b.bottom, color: up, key: "bull {b.bar}")
+    }
+}
+when bear_blocks.size() > 0 on every bar {
+    for b in bear_blocks {
+        box(b.bar, b.top, bar_index, b.bottom, color: down, key: "bear {b.bar}")
+    }
+}
+
+// Drop the used blocks. Each loop starts from the oldest block, so removing one doesn't move the
+// blocks it hasn't checked yet.
 let in_bull_block = false
-let in_bear_block = false
-for b in bull_blocks {
-    if close >= b.bottom {
-        bull_left.push(b)
+let bull_count = bull_blocks.size()
+for n in 0..bull_count {
+    let i = bull_count - 1 - n
+    let b = bull_blocks.at(i)
+    if close < b.bottom {
+        bull_blocks.remove(i)
+    } else {
         in_bull_block = in_bull_block or low <= b.top
     }
 }
-for b in bear_blocks {
-    if close <= b.top {
-        bear_left.push(b)
+let in_bear_block = false
+let bear_count = bear_blocks.size()
+for n in 0..bear_count {
+    let i = bear_count - 1 - n
+    let b = bear_blocks.at(i)
+    if close > b.top {
+        bear_blocks.remove(i)
+    } else {
         in_bear_block = in_bear_block or high >= b.bottom
     }
-}
-bull_blocks.clear()
-bear_blocks.clear()
-for b in bull_left {
-    bull_blocks.push(b)
-}
-for b in bear_left {
-    bear_blocks.push(b)
 }
 
 let block = record(bar: block_bar, top: block_top, bottom: block_bottom)
@@ -119,7 +131,7 @@ when breaks_up {
     segment(top_bar, top, bar_index, top, color: up, dash: if changes then dashed else solid)
     label(if changes then "CHoCH" else "BOS", at: top, color: up)
     if block_bar is not na {
-        box(block_bar, block_top, bar_index + extend, block_bottom, color: up)
+        box(block_bar, block_top, bar_index, block_bottom, color: up, key: "bull {block_bar}")
     }
     alert("Structure broke up at {close:2}")
 }
@@ -128,7 +140,7 @@ when breaks_down {
         dash: if changes then dashed else solid)
     label(if changes then "CHoCH" else "BOS", at: bottom, color: down)
     if block_bar is not na {
-        box(block_bar, block_top, bar_index + extend, block_bottom, color: down)
+        box(block_bar, block_top, bar_index, block_bottom, color: down, key: "bear {block_bar}")
     }
     alert("Structure broke down at {close:2}")
 }
@@ -140,28 +152,20 @@ when in_bear_block {
 }
 ```
 
-Each box is drawn once, `extend` bars ahead, and keeps that length after price uses it up. To end
-each block at the current bar instead, the script would redraw every live block on every bar, which
-the once-per-bar rule for effects stops (#77):
-
-```chartscript
-when bull_blocks.size() > 0 on every bar {
-    for b in bull_blocks {
-        box(b.bar, b.top, bar_index, b.bottom, color: up, key: "bull {b.bar}")
-    }
-}
-```
-
 ## What it tests
 
 - Stateful calls in `if` conditions (`pivot_high`), which run on every bar (LANGUAGE.md §9).
 - A loop inside an `if`, reading `open[i]`, `close[i]`, `high[i]` and `low[i]` with `i` bounded by
   an input, so the script keeps `search` bars of history
   ([ADR 0006](../adr/0006-state-and-loops-in-functions.md)).
-- Lists of records with a capacity from an input, emptied with `clear` and filled again from a `let`
-  list on every bar ([ADR 0007](../adr/0007-record-values.md)).
+- Lists of records with a capacity from an input ([ADR 0007](../adr/0007-record-values.md)), with
+  used items removed in a loop over places from the oldest
+  ([ADR 0017](../adr/0017-removing-and-replacing-list-items.md)).
 - `segment`, `label` and `box` in one `when`, the box behind an `if`
   ([ADR 0009](../adr/0009-lines-and-boxes.md)).
+- A keyed `box` in a `for`, which redraws every live block on every bar
+  ([ADR 0018](../adr/0018-drawings-fire-each-time-they-run.md)), in a `when` placed above the code
+  that drops used blocks, so it draws the list the last bar left.
 - A `dash` chosen by an `if` expression, which is allowed although `dash` has no history
   ([ADR 0005](../adr/0005-values-of-every-type.md)).
 

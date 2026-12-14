@@ -88,8 +88,9 @@ when strong_down {
 ## Notes
 
 - **The crosses sit in `let`s above the `if`.** Written as `else if crossunder(…)`, the second
-  cross would only run on bars where the first was false, and the spec doesn't say whether an
-  `else if` condition may hold a stateful call (#75).
+  cross would only run on bars where the first was false, so its own bar before would go stale. A
+  stateful call in an `else if` condition is an error for that reason
+  ([ADR 0021](../adr/0021-stateful-calls-in-else-if.md)).
 - Both bands start as `na`, so the first `index - reach` and `index + reach` fall through the
   comparisons without a special case, as in [supertrend.md](supertrend.md).
 - The trend starts `long`, so the first trail is the lower band until the index first crosses below
