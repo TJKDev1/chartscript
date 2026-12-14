@@ -132,11 +132,35 @@ when bias == short {
 - History read with a computed index, `outcome[i - horizon]`, which the loop's bounds keep to
   `window` bars.
 
+## Fuel
+
+Each run of a bar gets 1,000,000 units ([ADR 0014](../adr/0014-the-vm.md)). The search runs on
+every bar, ticks included, and at the defaults the whole script needs at most about 84,000.
+
+The search costs 82,339: 3 to make `nearest` and start the loop, then 496 passes, from `horizon`
+to `window`, of at most 166 units each:
+
+| Part of a pass | Units |
+|---|---|
+| The pass | 1 |
+| `let past = features[i]`: a history read and the assignment | 2 |
+| `let distance = …`: five terms of a `log`, a `+`, an `abs` and a `-`, the four `+` between them, and the assignment | 25 |
+| `let candidate = record(…)`: the call, `i - horizon`, a history read and the assignment | 4 |
+| `let farthest = 0` | 1 |
+| The inner loop's start and its seven passes | 8 |
+| Seven inner bodies of 16: two `at` on a three-field record at 5 each, five operators in the condition, and the assignment | 112 |
+| The `if` that keeps the candidate, at most: 4 for its condition, 5 for the `else if`'s, and 4 for `set` on a three-field record | 13 |
+
+The rest of the script is about 1,700, most of it the six `lowest` and `highest` windows of 200
+bars in `rescale`, at 201 each.
+
+In general the search costs about `(window − horizon) × (30 + 17 × neighbors)`. At the largest
+settings, 50 neighbours over 2,000 bars, that's about 1.76 million, so the script runs out of fuel
+on its first bar and stops. Fifty neighbours fit about 1,100 bars, and 2,000 bars fit 27
+neighbours.
+
 ## Notes
 
-- **The search costs `neighbors × window` steps on every bar**, about 4,000 at the defaults, and it
-  runs over the whole history on load. Whether that fits depends on the fuel budget, which isn't set
-  yet (#23).
 - **The original's search is approximate.** It walks the history once and keeps a short list of
   the nearest bars so far, dropping or replacing one as it goes. This version also walks it once,
   but always replaces the farthest bar kept, so it finds the exact nearest bars.

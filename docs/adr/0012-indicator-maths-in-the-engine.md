@@ -91,14 +91,14 @@ pub trait Indicator {
 
 - **Ticks without rollback.** `push(x)` returns what `peek(x)` would have returned. The VM calls
   `peek` on each tick of the open bar and `push` in its final pass, so a tick never needs a
-  rollback. On a revised closed bar, the VM reruns from the first bar, or from a checkpoint that
-  clones its kernels with the rest of its state, so kernels are `Clone`. A final pass that stops,
-  out of fuel or on a runtime error, has pushed some kernels and not others, so the script stays
-  stopped until it reruns from the first bar.
+  rollback. On a revised closed bar, the VM reruns from the first bar. A tick that passes over a
+  complete bar of a `bars(…)` clock works on a copy of that clock's kernels (ADR 0014, "Clocks"),
+  so kernels are `Clone`. A final pass that stops, out of fuel or on a runtime error, has pushed
+  some kernels and not others, so the script stays stopped until it reruns from the first bar.
 - **Numbers.** A number is `Option<f64>`, where `None` is ChartScript's `na` and the engine's
-  missing value. How ChartScript stores `na` is decided in #4, outside this interface. A kernel
-  never returns NaN or infinity: a result that isn't finite is `None`, as BUILTINS.md §2 already
-  says for results too large for a number.
+  missing value. How ChartScript stores `na` is outside this interface (ADR 0013). A kernel never
+  returns NaN or infinity: a result that isn't finite is `None`, as BUILTINS.md §2 already says for
+  results too large for a number.
 - **A NaN input counts as missing.** So does an infinite one. This is a new rule, not engine
   ADR 0015's, which gave datasets a validity bitmap so that a gap and a NaN a calculation produced
   stay apart. A kernel can't use that difference: a NaN in a sum or an average makes every later
@@ -115,8 +115,8 @@ pub trait Indicator {
   `Result<Self, LengthError>`. `LengthError` carries `{ min, max, got }`.
 - **Bounded memory.** A kernel reserves all its memory in `new`, so nothing it is fed makes it
   allocate more, and its docs state the most it holds.
-- **Stated cost.** Each kernel's docs state the most work a `peek` or `push` does, so the VM can
-  charge fuel for it (below).
+- **Stated cost.** Each kernel's docs state the most work a `peek` or `push` does, so the VM's
+  tests can check that it stays within the fuel a script pays for the call (below).
 - **Pinned bits.** The crate's tests pin a hash of each kernel's output over fixed bars, so a
   change of a single bit fails the engine's CI. A commit that changes a hash cites a ChartScript
   issue, because it changes what scripts compute. Such a change is a breaking change of
@@ -146,11 +146,13 @@ keeps a kernel's memory bounded.
 **Fuel.** A kernel call can cost far more than one instruction: a `peek` on `sma(close, 10_000)`,
 which sums its window afresh to keep its bits (engine #450), is 10,000 additions on every tick.
 Browsers don't meter a plugin's fuel (engine ADR 0068), so on a web page the VM's own fuel is all
-that bounds it. The VM charges each `peek` or `push` the work the kernel's docs state, which for a
-window kernel grows with its length. The units of fuel are the VM design's to decide (#7).
+that bounds it. So a call's fuel has to cover the kernel's work, which for a window kernel grows
+with its length. ADR 0014 sets the units: a window call costs 1 plus its lengths, a price fixed with
+the language version, and a test checks that each kernel's stated work stays within it.
 
 A script can also hold many kernels, and a stateful call inside a `for` with constant bounds is a
-kernel per pass (LANGUAGE.md §9). The budget for a whole script's memory is #93.
+kernel per pass (LANGUAGE.md §9). ADR 0014 counts each kernel's stated memory towards the 32 MiB a
+script's storage may use.
 
 **What's in the crate.** `heikin_ashi`, and every built-in in BUILTINS.md §6 to §10 except
 `value_when`, which works on values of any type. ChartScript keeps `value_when`, the bar fields,

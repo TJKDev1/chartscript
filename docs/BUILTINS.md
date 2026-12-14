@@ -310,9 +310,10 @@ chart bars. It also includes these built-ins, which read the chart bar themselve
 `bars` clock.
 
 The code on a `bars` clock runs once for every `tf` bar that arrived since the last closed chart
-bar, oldest first, before the rest of the chart bar's run, and its fuel counts towards that run.
-With `forming: true`, it runs once more on each chart bar for the forming `tf` bar, starting again
-from what the last complete one left, as a tick starts again from the last closed bar. When the
+bar, oldest first, before the rest of the chart bar's run. Its fuel counts towards that run: with
+`k` arrived `tf` bars it costs `k` times what one pass costs. With `forming: true`, it runs once
+more on each chart bar for the forming `tf` bar, starting again from what the last complete one
+left, as a tick starts again from the last closed bar, and pays for that pass too. When the
 compiler can't bound a history read and keeps 5,000 bars (LANGUAGE.md §9), a value on a `bars`
 clock keeps 5,000 of its `tf` bars.
 
@@ -351,7 +352,8 @@ change a list declared with `let` or `state`, and not inside a `for` over that s
 can't be assigned after its declaration. `let copy = xs` copies the items into a new list with the
 same capacity. Each call costs 1 unit of fuel. On a list of records, `push`, `at`, `set` and each
 pass of a `for` cost 1 more for each field, and on any list `remove` and a copy cost 1 more for each
-value they move, items times fields ([ADR 0014](adr/0014-the-vm.md)). To remove several items,
+value they move, items times fields. A `state` list that a tick changed is copied back at the start
+of the next run, for 1 unit per value ([ADR 0014](adr/0014-the-vm.md)). To remove several items,
 loop over the places from the oldest, so a removal doesn't move the items still to check
 ([ADR 0017](adr/0017-removing-and-replacing-list-items.md)):
 

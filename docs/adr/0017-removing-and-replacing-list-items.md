@@ -1,6 +1,7 @@
 # 0017: Removing and replacing list items
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0014](0014-the-vm.md) (what a list operation costs is
+  counted in values, items times fields)
 - Date: 2026-12-14
 - Issue: #76
 
@@ -50,7 +51,7 @@ xs.remove(i)       Removes the item i places back from the newest. Older items m
   0 or past the oldest item gives the type's empty value in `at` and does nothing in `set` and
   `remove`. That matches `at` past the end, and the compiler can't check a computed place. A
   constant place that is negative or not a whole number, such as `xs.at(-1)` or `xs.remove(1.5)`, is
-  a compile error, as `x[-1]` is.
+  a compile error, as `x[-1]` and `x[1.5]` are.
 - **`set`** takes an item of the list's type, as `push` does. `push`, `set`, `remove` and `clear`
   give no value, so each is a statement of its own.
 - **Which lists can change.** `push`, `set`, `remove` and `clear` work on a list declared with
@@ -87,11 +88,14 @@ xs.remove(i)       Removes the item i places back from the newest. Older items m
   }
   ```
 
-- **Cost and rollback.** Each call costs 1 unit of fuel (LANGUAGE.md §8), and `remove` and a copy
-  cost 1 more for each item they move: `remove(i)` moves the items older than place `i`, and
-  `let copy = pivots` moves every item. Both are bounded by the capacity the script declared, at
-  most 10,000. A `state` list changed on the open bar rolls back with the rest of `state`
-  (LANGUAGE.md §3), and restoring it costs 1 for each item copied back (ADR 0014).
+- **Cost and rollback.** Each call costs 1 unit of fuel (LANGUAGE.md §8). A list stores a record
+  as one value per field, so the extras count values (ADR 0014). `remove(i)` costs 1 more for each
+  value it moves, the items older than place `i` times the fields, and `let copy = pivots` 1 more
+  for each value it copies. Both are bounded by the capacity the script declared, at most 10,000
+  items. On a list of records, `push`, `at`, `set` and each pass of `for item in xs` copy every
+  field, so they cost 1 more for each. `push`, `set`, `remove` and `clear` mark a `state` list as
+  changed, and a changed one rolls back with the rest of `state` on the open bar (LANGUAGE.md §3):
+  the next run copies the saved items back and pays 1 for each value it copies.
 
 There's no `insert`, `pop` or `shift`. `remove(0)` drops the newest item and
 `remove(xs.size() - 1)` the oldest. A script that keeps the best `k` items replaces the worst with

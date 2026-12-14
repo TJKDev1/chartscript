@@ -1,6 +1,7 @@
 # 0019: Built-ins on a `bars(tf)` field step on its bars
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0014](0014-the-vm.md) (how the passes on a `bars` clock roll
+  back on a tick and pay for fuel)
 - Date: 2026-12-14
 - Issue: #79
 
@@ -93,23 +94,43 @@ Two warnings cover the mistakes the clocks make easy:
 
 ### How it runs
 
-The code on each `bars` clock compiles into a pass of its own. On each chart bar, before the
-chart's code runs, the pass of each clock runs once for every `tf` bar that arrived since the last
-closed chart bar, oldest first, and writes that clock's history. Its fuel counts towards the chart
-bar's run (ADR 0014). On the first chart bar a pass runs once, for the `tf` bar `bars` gives then,
-and on a chart bar where no `tf` bar arrived it doesn't run, so its values hold. When several `tf`
-bars arrive at once, as with another market that trades while this one is closed, the values then
-match what history on the field shows.
+The code on each `bars` clock compiles into a segment of its own, ahead of the chart's code
+([ADR 0014, "Clocks"](0014-the-vm.md#clocks)). On each chart bar, before the chart's code runs, each
+clock's segment runs once for every `tf` bar that arrived since the last closed chart bar, oldest
+first. Clocks run in the order of their first `bars` call in the source. On the first chart bar a
+segment runs once, for the `tf` bar `bars` gives then, and on a chart bar where no `tf` bar arrived
+it doesn't run, so its values hold. When several `tf` bars arrive at once, as with another market
+that trades while this one is closed, the values then match what history on the field shows.
 
-The passes are part of the run. On the open chart bar they run on each tick and roll back with the
-rest of the run, the clock's history included (LANGUAGE.md §3), and what they did carries over
-when the chart bar closes.
+Each clock has a block of its own: its carried state, its kernels, a count of the `tf` bars it has
+run on, and the values the chart's code reads from it. A pass over a complete `tf` bar is a final
+pass of the clock: its kernels `push`, the block keeps what the pass left, and the count goes up by
+one. A field of `bars(…)` is read from the rows of that call's own input, as `close` is from the
+chart's, so `htf.close[2]` needs nothing kept. Any other value on the clock that's read with
+history gets a ring of its own, which the pass writes and which is indexed by the clock's count, as
+the chart's rings are by the bar number.
 
-**`forming: true`.** The forming `tf` bar plays the part of the open bar. The clock keeps a saved
-copy of its state, as the last complete `tf` bar left it. On every chart bar, the pass runs once
-more on the forming `tf` bar, starting from that copy. When the next `tf` bar starts, the pass runs
-on the one that just completed with its final values, and that result becomes the saved copy.
-History `[1]` is the last complete `tf` bar.
+**Fuel.** The passes' fuel counts towards the chart bar's run. A run with `k` arrived `tf` bars pays
+`k` times the segment's cost, and a built-in in the segment pays its price on every pass, so `k`
+daily bars make `sma(htf.close, 20)` cost `k × 21`.
+
+**On the open chart bar** the passes run on every tick, and a tick mustn't keep what they did. When
+a tick has a complete `tf` bar to pass over, the clock works on a second copy of its block, kernels
+included, and logs each ring entry its passes overwrite. The next run throws the copy away and puts
+the logged entries back, as it copies back the carried state (LANGUAGE.md §3). For the chart's own
+market that's rare, because a `tf` bar mostly arrives with the close of a chart bar. It happens when
+`tf` isn't a whole multiple of the chart's timeframe, and with another market whose bars arrive
+while this one is closed. In the chart bar's final pass the clock keeps what its passes did, and
+that carries over to the next chart bar. Each clock's block counts twice towards the 32 MiB a
+script's storage may use, once for the second copy.
+
+**`forming: true`.** The forming `tf` bar plays the part of the open bar. After the passes over
+complete `tf` bars, the segment runs once more on the forming `tf` bar, as a tick of the clock: it
+starts from a copy of the block as the passes over complete `tf` bars left it, calls `peek` instead
+of `push`, and writes no ring, so `[1]` is still the last complete `tf` bar. The chart's code reads
+the values this pass gives, and the next run throws away what else it did. This pass pays the
+segment's cost once more. When the next `tf` bar starts, the segment runs a final pass on the one
+that just completed, with its final values.
 
 **A new `tf` bar.** `new_bar(tf, symbol: s, forming: false)` is `true` on a chart bar where
 `bars(…)` with the same arguments gives a different `tf` bar than on the chart bar before, and on
@@ -136,7 +157,8 @@ timeframe the user didn't pick.
   `sma` and `ema` directly.
 - The checker infers a clock for each value, and the compiler splits the program into one pass per
   clock. A stateful call on a `bars` clock only does work on the chart bars where a new `tf` bar
-  arrived. ADR 0014's run, history and fuel need to make room for the passes.
+  arrived. [ADR 0014, "Clocks"](0014-the-vm.md#clocks) says how the passes run, keep history,
+  roll back on a tick and pay for fuel.
 - Daily `atr`, `stoch` and the others that read the chart bar still have to be written from the
   fields, such as `rma` of a true range built from `htf.high`, `htf.low` and `htf.close[1]`. Giving
   them a `bars` record to read is #86.
