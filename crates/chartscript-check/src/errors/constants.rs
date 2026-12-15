@@ -8,7 +8,7 @@ use chartscript_syntax::Span;
 
 use super::types::InputPart;
 use super::{line_of, quoted};
-use crate::builtins::{Builtin, Constancy, Param};
+use crate::builtins::{Builtin, Constancy, MAX_LENGTH, Param};
 use crate::constants::InputLimits;
 use crate::constants::fold::is_whole;
 
@@ -87,7 +87,7 @@ pub enum ConstantError {
         needs: NeedsConstant,
     },
     /// An input whose `from`, or whose default when it has no `from`, is below what a length, an
-    /// index or a place it's passed as takes (BUILTINS.md §2).
+    /// index, a place or a share it's passed as takes (BUILTINS.md §2).
     InputTooLow {
         /// Where the input is passed.
         used: ConstantUse,
@@ -96,10 +96,10 @@ pub enum ConstantError {
         /// The part's value, as the message writes it.
         value: String,
         /// The least `used` takes.
-        least: u32,
+        least: Bound,
     },
-    /// An input whose `to`, or whose default when it has no `to`, is past what a length it's
-    /// passed as takes (BUILTINS.md §2).
+    /// An input whose `to`, or whose default when it has no `to`, is past what a length or a
+    /// share it's passed as takes (BUILTINS.md §2).
     InputTooHigh {
         /// Where the input is passed.
         used: ConstantUse,
@@ -108,7 +108,7 @@ pub enum ConstantError {
         /// The part's value, as the message writes it.
         value: String,
         /// The most `used` takes.
-        most: u32,
+        most: Bound,
     },
     /// An input passed as a length, an offset, an index or a place, whose default, `from`, `to`
     /// or `step` isn't a whole number (BUILTINS.md §2).
@@ -120,6 +120,47 @@ pub enum ConstantError {
         /// The part's value, as the message writes it.
         value: String,
     },
+}
+
+/// The least or the most a constant argument takes, for an input passed as it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Bound {
+    /// A whole number of bars or items, or an index or a place: `10,000`.
+    Count(u32),
+    /// A share in percent: `100%`.
+    Percent(u32),
+}
+
+impl Bound {
+    /// The least and the most a parameter with `constancy` takes, if it has both.
+    pub(crate) const fn range(constancy: Constancy) -> Option<(Self, Self)> {
+        match constancy {
+            Constancy::Length { from } => Some((Self::Count(from), Self::Count(MAX_LENGTH))),
+            Constancy::Share => Some((Self::Percent(0), Self::Percent(100))),
+            Constancy::Varies
+            | Constancy::Offset
+            | Constancy::Constant
+            | Constancy::LiteralOrInput
+            | Constancy::Place => None,
+        }
+    }
+
+    /// The bound as a message writes it in words: `10,000` or `100%`.
+    fn shown(self) -> String {
+        match self {
+            Self::Count(count) => shown_count(count),
+            Self::Percent(percent) => alloc::format!("{percent}%"),
+        }
+    }
+
+    /// The bound as a script writes it: `10_000` or `100%`.
+    fn written(self) -> String {
+        match self {
+            Self::Count(count) => written_count(count),
+            Self::Percent(percent) => alloc::format!("{percent}%"),
+        }
+    }
 }
 
 /// Where a constant that counts something is used.
@@ -153,6 +194,11 @@ impl ConstantUse {
                 to: None,
             }),
         }
+    }
+
+    /// Whether it's a share, which takes a fraction from 0% to 100% instead of whole numbers.
+    pub(crate) fn is_share(self) -> bool {
+        matches!(self, Self::Argument { param, .. } if param.constancy == Constancy::Share)
     }
 
     /// Where it's used: the built-in's name, or the read's `[…]`.
@@ -247,17 +293,8 @@ impl ConstantError {
                 match through {
                     Some(passed) => {
                         write_passed(f, *passed, builtin, param, source)?;
-                        if let Some(InputLimits {
-                            from: Some(least),
-                            to: Some(most),
-                        }) = param.constancy.limits()
-                        {
-                            write!(
-                                f,
-                                ", which goes from {} to {}",
-                                shown_count(least),
-                                shown_count(most)
-                            )?;
+                        if let Some((least, most)) = Bound::range(param.constancy) {
+                            write!(f, ", which goes from {} to {}", least.shown(), most.shown())?;
                         }
                     }
                     None => write_range(f, builtin, param)?,
@@ -332,7 +369,7 @@ impl ConstantError {
                 write_input_part(f, text, *part, value)?;
                 f.write_str(", but ")?;
                 write_user(f, *used, source)?;
-                write!(f, " needs at least {}; write ", shown_count(*least))?;
+                write!(f, " needs at least {}; write ", least.shown())?;
                 write_fix(f, *part, *least)
             }
             Self::InputTooHigh {
@@ -344,7 +381,7 @@ impl ConstantError {
                 write_input_part(f, text, *part, value)?;
                 f.write_str(", but ")?;
                 write_user(f, *used, source)?;
-                write!(f, " takes at most {}; write ", shown_count(*most))?;
+                write!(f, " takes at most {}; write ", most.shown())?;
                 write_fix(f, *part, *most)
             }
             Self::InputNotWholeNumber { used, part, value } => {
@@ -386,23 +423,20 @@ fn write_not_constant(
     }
 }
 
-/// "`sma` needs `length` from 1 to 10,000", or for a place "`at` counts places from the newest
-/// item, at 0, so `i` can't be below 0".
+/// "`sma` needs `length` from 1 to 10,000", "`mix` needs `share` from 0% to 100%", or for a
+/// place "`at` counts places from the newest item, at 0, so `i` can't be below 0".
 fn write_range(f: &mut fmt::Formatter<'_>, builtin: &Builtin, param: &Param) -> fmt::Result {
-    match param.constancy.limits() {
-        Some(InputLimits {
-            from: Some(least),
-            to: Some(most),
-        }) => write!(
+    match Bound::range(param.constancy) {
+        Some((least, most)) => write!(
             f,
             "`{}` needs `{}` from {} to {}",
             builtin.name,
             param.name,
-            shown_count(least),
-            shown_count(most)
+            least.shown(),
+            most.shown()
         ),
-        // Only lengths and places have a range, and a place has no most.
-        Some(_) | None => write!(
+        // Only lengths, shares and places have a range, and a place has no most.
+        None => write!(
             f,
             "`{}` counts places from the newest item, at 0, so `{}` can't be below 0",
             builtin.name, param.name
@@ -489,14 +523,14 @@ fn write_input_part(
     write!(f, "`{text}` {verb} {value}")
 }
 
-/// "`from 2`", "`to 10_000`" or "`= 1`": the part written with `bound`.
-fn write_fix(f: &mut fmt::Formatter<'_>, part: InputPart, bound: u32) -> fmt::Result {
+/// "`from 2`", "`to 10_000`", "`to 100%`" or "`= 1`": the part written with `bound`.
+fn write_fix(f: &mut fmt::Formatter<'_>, part: InputPart, bound: Bound) -> fmt::Result {
     let keyword = match part {
         InputPart::From => "from",
         InputPart::To => "to",
         InputPart::Default | InputPart::Step | InputPart::Choice => "=",
     };
-    write!(f, "`{keyword} {}`", written_count(bound))
+    write!(f, "`{keyword} {}`", bound.written())
 }
 
 /// What an input passed to `used` is: "a length for", "an index for".
@@ -505,6 +539,7 @@ const fn noun(used: ConstantUse) -> &'static str {
         ConstantUse::Argument { param, .. } => match param.constancy {
             Constancy::Offset => "an offset for",
             Constancy::Place => "a place for",
+            Constancy::Share => "a share for",
             Constancy::Length { .. }
             | Constancy::Varies
             | Constancy::Constant
@@ -554,4 +589,69 @@ pub(crate) fn shown(value: f64) -> String {
         return alloc::format!("{sign}{}", grouped(count, ','));
     }
     alloc::format!("{value:?}")
+}
+
+/// The most decimal places a percent written out in full has: `0.00001%`. Past them, or from
+/// [`WITH_EXPONENT`] up, it's written with an exponent, as in `1e-8%`.
+const PERCENT_DECIMALS: i32 = 5;
+
+/// A share as a message writes it, in percent: `na`, `150%`, `-10%`, `12.5%` or `1e32%`.
+///
+/// It moves the decimal point of the shortest digits that read back as the same number, so `7%`,
+/// which is `0.07` and not quite `0.07 * 100`, is written `7%`.
+pub(crate) fn shown_percent(value: f64) -> String {
+    if value.is_nan() {
+        return String::from("na");
+    }
+    let sign = if value < 0.0 { "-" } else { "" };
+    let scientific = alloc::format!("{:e}", value.abs());
+    let (mantissa, power) = scientific.split_once('e').unwrap_or((&scientific, "0"));
+    // A hundred times the value, so two more places before the point.
+    let exponent = power.parse::<i32>().unwrap_or(0).saturating_add(2);
+    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    let count = i32::try_from(digits.len()).unwrap_or(i32::MAX);
+    // How many of the digits go before the point, which may be more than there are, or none.
+    let before = exponent.saturating_add(1);
+    if value.abs() * 100.0 >= WITH_EXPONENT || count.saturating_sub(before) > PERCENT_DECIMALS {
+        return alloc::format!("{sign}{mantissa}e{exponent}%");
+    }
+    let zeros = |how_many: i32| "0".repeat(usize::try_from(how_many).unwrap_or(0));
+    let split = usize::try_from(before.clamp(0, count)).unwrap_or(0);
+    let (whole_digits, fraction_digits) = digits.split_at_checked(split).unwrap_or((&digits, ""));
+    let whole = alloc::format!("{whole_digits}{}", zeros(before.saturating_sub(count)));
+    let grouped_whole = grouped(whole.parse::<u64>().unwrap_or(0), ',');
+    let fraction = alloc::format!("{}{fraction_digits}", zeros(before.saturating_neg()));
+    if fraction.is_empty() {
+        alloc::format!("{sign}{grouped_whole}%")
+    } else {
+        alloc::format!("{sign}{grouped_whole}.{fraction}%")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shown_percent;
+
+    #[test]
+    fn percents_are_shown_from_the_shortest_digits() {
+        let cases = [
+            (1.5, "150%"),
+            (0.07, "7%"),
+            (1.07, "107%"),
+            (0.125, "12.5%"),
+            (0.0001, "0.01%"),
+            (1e-7, "0.00001%"),
+            (1e-8, "1e-6%"),
+            (0.0, "0%"),
+            (-0.1, "-10%"),
+            (200.0, "20,000%"),
+            (1.5e13, "1,500,000,000,000,000%"),
+            (1e14, "1e16%"),
+            (1.5e30, "1.5e32%"),
+            (f64::NAN, "na"),
+        ];
+        for (value, shown) in cases {
+            assert_eq!(shown_percent(value), shown, "{value}");
+        }
+    }
 }

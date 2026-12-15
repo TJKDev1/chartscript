@@ -33,6 +33,7 @@ pub chartscript_check::builtins::Constancy::Length::from: u32
 pub chartscript_check::builtins::Constancy::LiteralOrInput
 pub chartscript_check::builtins::Constancy::Offset
 pub chartscript_check::builtins::Constancy::Place
+pub chartscript_check::builtins::Constancy::Share
 pub chartscript_check::builtins::Constancy::Varies
 impl core::clone::Clone for chartscript_check::builtins::Constancy
 pub fn chartscript_check::builtins::Constancy::clone(&self) -> Self
@@ -422,6 +423,29 @@ impl core::marker::Unpin for chartscript_check::Arity
 impl core::marker::UnsafeUnpin for chartscript_check::Arity
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::Arity
 impl core::panic::unwind_safe::UnwindSafe for chartscript_check::Arity
+#[non_exhaustive] pub enum chartscript_check::Bound
+pub chartscript_check::Bound::Count(u32)
+pub chartscript_check::Bound::Percent(u32)
+impl core::clone::Clone for chartscript_check::Bound
+pub fn chartscript_check::Bound::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_check::Bound
+impl core::cmp::PartialEq for chartscript_check::Bound
+pub fn chartscript_check::Bound::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_check::Bound
+pub fn chartscript_check::Bound::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for chartscript_check::Bound
+pub fn chartscript_check::Bound::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for chartscript_check::Bound
+impl core::marker::StructuralPartialEq for chartscript_check::Bound
+impl core::marker::Forget for chartscript_check::Bound
+impl core::marker::Freeze for chartscript_check::Bound
+impl core::marker::Move for chartscript_check::Bound
+impl core::marker::Send for chartscript_check::Bound
+impl core::marker::Sync for chartscript_check::Bound
+impl core::marker::Unpin for chartscript_check::Bound
+impl core::marker::UnsafeUnpin for chartscript_check::Bound
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::Bound
+impl core::panic::unwind_safe::UnwindSafe for chartscript_check::Bound
 #[non_exhaustive] pub enum chartscript_check::Brackets
 pub chartscript_check::Brackets::Needed
 pub chartscript_check::Brackets::NotNeeded
@@ -493,12 +517,12 @@ pub chartscript_check::ConstantError::InputNotWholeNumber::part: chartscript_che
 pub chartscript_check::ConstantError::InputNotWholeNumber::used: chartscript_check::ConstantUse
 pub chartscript_check::ConstantError::InputNotWholeNumber::value: alloc::string::String
 pub chartscript_check::ConstantError::InputTooHigh
-pub chartscript_check::ConstantError::InputTooHigh::most: u32
+pub chartscript_check::ConstantError::InputTooHigh::most: chartscript_check::Bound
 pub chartscript_check::ConstantError::InputTooHigh::part: chartscript_check::InputPart
 pub chartscript_check::ConstantError::InputTooHigh::used: chartscript_check::ConstantUse
 pub chartscript_check::ConstantError::InputTooHigh::value: alloc::string::String
 pub chartscript_check::ConstantError::InputTooLow
-pub chartscript_check::ConstantError::InputTooLow::least: u32
+pub chartscript_check::ConstantError::InputTooLow::least: chartscript_check::Bound
 pub chartscript_check::ConstantError::InputTooLow::part: chartscript_check::InputPart
 pub chartscript_check::ConstantError::InputTooLow::used: chartscript_check::ConstantUse
 pub chartscript_check::ConstantError::InputTooLow::value: alloc::string::String

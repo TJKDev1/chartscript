@@ -18,8 +18,10 @@ use chartscript_syntax::{LineColumn, MAX_ERRORS, Span};
 use crate::builtins::{Builtin, BuiltinKind};
 use crate::names::DeclarationKind;
 
-pub(crate) use constants::shown;
-pub use constants::{Assigned, ConstantError, ConstantUse, NeedsConstant, Passed, ValueFrom};
+pub use constants::{
+    Assigned, Bound, ConstantError, ConstantUse, NeedsConstant, Passed, ValueFrom,
+};
+pub(crate) use constants::{shown, shown_percent};
 pub use history::{Brackets, HistoryError};
 pub use placement::{Enclosing, PlacementError, Skipped};
 pub use type_names::TypeName;

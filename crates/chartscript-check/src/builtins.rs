@@ -375,8 +375,10 @@ pub enum Constancy {
     },
     /// A constant whole number of bars, either way: `offset:`.
     Offset,
-    /// A constant that isn't `na`: `hline`'s price, `fade`'s opacity and `mix`'s share.
+    /// A constant that isn't `na`: `hline`'s price and `fade`'s opacity.
     Constant,
+    /// A constant share from 0% to 100%, which isn't `na`: `mix`'s share.
+    Share,
     /// A literal or an input, with nothing worked out from it, because the chart loads it before
     /// the first bar: `tf` and `symbol:` (BUILTINS.md §11).
     LiteralOrInput,
@@ -401,7 +403,7 @@ impl Constancy {
                 from: Some(0),
                 to: None,
             }),
-            Self::Varies | Self::Constant | Self::LiteralOrInput => None,
+            Self::Varies | Self::Constant | Self::Share | Self::LiteralOrInput => None,
         }
     }
 }
@@ -758,7 +760,7 @@ pub const BUILTINS: &[Builtin] = &[
         &[
             arg("a", COLOR),
             arg("b", COLOR),
-            arg("share", FRACTION).taking(Constancy::Constant),
+            arg("share", FRACTION).taking(Constancy::Share),
         ],
         GIVES_COLOR,
     ),

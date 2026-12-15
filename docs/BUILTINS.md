@@ -78,7 +78,8 @@ the same constants (LANGUAGE.md §9).
 | `occurrence` and `linreg`'s `offset` | A whole number from 0 to 10,000 |
 | `hma`'s `length` | A whole number from 2 to 10,000 |
 | `offset` of `plot`, `marker` and `label` | A whole number |
-| `hline`'s `price`, `fade`'s `opacity` and `mix`'s `share` | A constant, not `na` |
+| `hline`'s `price` and `fade`'s `opacity` | A constant, not `na` |
+| `mix`'s `share` | A constant from 0% to 100% |
 | `tf` and `symbol` | A literal or an input, nothing worked out from it (§11) |
 | `i` of `at`, `set` and `remove` | Any number; a constant one is a whole number, 0 or more (§12) |
 
@@ -115,6 +116,14 @@ Settings that make it too small, too large or not a whole number are refused:
 ```
 Line 3, column 19: `sma` needs `length` from 1 to 10,000; these settings make it 20,000
 Line 3, column 19: `sma` needs a whole number for `length`; these settings make it 7.5
+```
+
+`mix`'s `share` goes from 0% to 100%, and so must the default, the `from` and the `to` of an
+input passed as one, as an input passed as a length keeps to the length's range:
+
+```
+Line 3, column 23: `mix` needs `share` from 0% to 100%; this one is 150%
+Line 1, column 7: `share` defaults to 150%, but `mix` on line 3 takes at most 100%; write `= 100%`
 ```
 
 **`na` handling** comes in three kinds, named in the tables below:
