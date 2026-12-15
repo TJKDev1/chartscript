@@ -620,6 +620,109 @@ mod tests {
         }
     }
 
+    /// Every error of the whole script `source`, which must parse, as the text each points at and
+    /// its message.
+    fn script_errors(source: &str) -> Vec<(String, String)> {
+        let tree = parse(source).unwrap();
+        assert_eq!(tree.errors(), [], "{source} parses");
+        let names = resolve_names(&tree);
+        let types = check_types(&tree, &names);
+        let history = check_history(&tree, &names, &types);
+        let placement = check_placement(&tree, &names, &history);
+        names
+            .errors()
+            .iter()
+            .chain(types.errors())
+            .chain(history.errors())
+            .chain(placement.errors())
+            .map(|error| {
+                let text = error.span.text(source).to_owned();
+                (text, error.message(source).to_string())
+            })
+            .collect()
+    }
+
+    /// The message for the strategy-only built-in `name` in an indicator.
+    fn strategy_only(name: &str) -> String {
+        format!(
+            "`{name}` is for strategies only; start the script with `strategy \"…\"` in place of \
+             `indicator \"…\"`"
+        )
+    }
+
+    // BUILTINS.md §14 and §15: `enter`, `exit`, `cancel`, `position` and `equity` are for
+    // strategies only.
+    #[test]
+    fn orders_and_the_position_are_for_strategies_only() {
+        let code = "when close > open {\n    enter(long, size: 25%)\n    exit(all)\n    cancel()\n}\n\
+                    let p = position.size + equity\n";
+        let strategy = format!("chartscript 1\nstrategy \"s\"\n{code}");
+        assert_eq!(script_errors(&strategy), [], "a strategy may use them");
+        let indicator = format!("chartscript 1\nindicator \"i\"\n{code}");
+        let expected: Vec<(String, String)> = ["enter", "exit", "cancel", "position", "equity"]
+            .into_iter()
+            .map(|name| (name.to_owned(), strategy_only(name)))
+            .collect();
+        assert_eq!(script_errors(&indicator), expected, "one error for each");
+    }
+
+    // An order outside `when` in an indicator gets the error for strategies only, not that one
+    // too: moving it into `when` wouldn't help.
+    #[test]
+    fn an_order_outside_when_in_an_indicator_gets_one_error() {
+        let source = "chartscript 1\nindicator \"i\"\nif close > open {\n    exit(long)\n}\n";
+        assert_eq!(
+            script_errors(source),
+            [(String::from("exit"), strategy_only("exit"))]
+        );
+    }
+
+    // BUILTINS.md §14 and §15: a library's functions serve indicators too, so they can't use what's
+    // for strategies only either.
+    #[test]
+    fn a_library_cant_use_orders_or_the_position() {
+        let source = "chartscript 1\nlibrary \"l\" version 1.0\nexport fn f(x) = x + position.size\n\
+                      export fn g(x) {\n    cancel()\n    return x\n}\n";
+        assert_eq!(
+            script_errors(source),
+            [
+                (
+                    String::from("position"),
+                    String::from(
+                        "`position` is for strategies only, so a library can't read it; pass \
+                         what the function needs from it as a parameter"
+                    )
+                ),
+                (
+                    String::from("cancel"),
+                    String::from(
+                        "`cancel` is for strategies only, so a library can't call it; return a \
+                         signal from the function, and call `cancel` in the strategy"
+                    )
+                ),
+            ]
+        );
+    }
+
+    // LANGUAGE.md §11: the messages for strategies only are in its table.
+    #[test]
+    fn strategy_only_messages_are_in_the_docs() {
+        let cases = [
+            "chartscript 1\nindicator \"i\"\nwhen close > open {\n    enter(long, size: 25%)\n}\n",
+            "chartscript 1\nlibrary \"l\" version 1.0\nexport fn f(x) = x + position.size\n",
+            "chartscript 1\nlibrary \"l\" version 1.0\nexport fn g(x) {\n    cancel()\n    return x\n}\n",
+        ];
+        for source in cases {
+            let found = script_errors(source);
+            assert_eq!(found.len(), 1, "{source}: {found:?}");
+            let message = &found[0].1;
+            assert!(
+                LANGUAGE_MD.contains(&format!("| {message} |")),
+                "LANGUAGE.md has `{message}`"
+            );
+        }
+    }
+
     // ADR 0015: a statement with a syntax error is skipped, so it gives one error, the parser's.
     #[test]
     fn statements_with_syntax_errors_are_skipped() {

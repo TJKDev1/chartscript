@@ -7,7 +7,7 @@
 mod tests {
     use chartscript_check::builtins::{
         BUILTINS, Builtin, BuiltinKind, Constancy, DocFile, Gap, MAX_LENGTH, ParamType, Returns,
-        Role, STRATEGY_OPTIONS, TYPE_KEYWORDS, ValueType, builtin,
+        Role, STRATEGY_OPTIONS, Scripts, TYPE_KEYWORDS, ValueType, builtin,
     };
     use chartscript_syntax::LanguageVersion;
 
@@ -239,6 +239,39 @@ mod tests {
             .map(|(first, _)| first)
             .collect();
         assert_eq!(plain, [" `tr()` "], "the one plain row of §6 to §10");
+    }
+
+    // BUILTINS.md §14 and §15: the built-ins for strategies only are those of §14's rows that end
+    // "Strategies only" and all of §15's, whose section says "Only in strategies.", and no other.
+    #[test]
+    fn strategy_only_builtins_match_builtins_md() {
+        let mut expected: Vec<String> = lines_by_section()
+            .filter(|(section, line)| *section == 14 && line.ends_with(". Strategies only |"))
+            .filter_map(|(_, line)| {
+                let first_column = line.strip_prefix('|')?.split('|').next()?;
+                let (name, _, _) = name_in(code_spans(first_column).first()?)?;
+                Some(name.to_owned())
+            })
+            .collect();
+        assert_eq!(expected, ["enter", "exit", "cancel"], "BUILTINS.md §14");
+        let section_15: Vec<&str> = lines_by_section()
+            .filter(|(section, line)| *section == 15 && !line.is_empty())
+            .map(|(_, line)| line)
+            .collect();
+        assert_eq!(
+            section_15.first(),
+            Some(&"Only in strategies."),
+            "§15 says so"
+        );
+        expected.extend(documented_in(15..=15));
+        expected.sort_unstable();
+        let mut marked: Vec<&str> = BUILTINS
+            .iter()
+            .filter(|entry| entry.scripts == Scripts::StrategiesOnly)
+            .map(|entry| entry.name)
+            .collect();
+        marked.sort_unstable();
+        assert_eq!(marked, expected, "the built-ins for strategies only");
     }
 
     // BUILTINS.md §13 and §14, LANGUAGE.md §10: the outputs and the effects.

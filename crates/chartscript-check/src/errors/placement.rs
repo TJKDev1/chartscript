@@ -5,7 +5,7 @@ use core::fmt;
 
 use super::quoted;
 use super::types::Keyword;
-use crate::builtins::Gap;
+use crate::builtins::{Builtin, BuiltinKind, Gap};
 use crate::placement::StatefulKind;
 
 /// An error in where a statement or a call goes.
@@ -54,6 +54,15 @@ pub enum PlacementError {
     AllOutsideExit,
     /// `live`, the host's colour, used in a script (BUILTINS.md §3).
     HostColorUsed,
+    /// A built-in for strategies only, such as `enter` or `position`, in an indicator
+    /// (BUILTINS.md §14 and §15).
+    StrategyOnlyInIndicator,
+    /// A built-in for strategies only in a library, whose functions serve indicators too
+    /// (BUILTINS.md §14 and §15).
+    StrategyOnlyInLibrary {
+        /// The built-in, a function to call or a value to read.
+        builtin: &'static Builtin,
+    },
 }
 
 /// Where a stateful call doesn't run on every bar.
@@ -174,6 +183,27 @@ impl PlacementError {
                 "`live` is the host's colour for live values, which a script can't use; pick \
                  another colour, such as `accent`",
             ),
+            Self::StrategyOnlyInIndicator => write!(
+                f,
+                "`{text}` is for strategies only; start the script with `strategy \"…\"` in \
+                 place of `indicator \"…\"`"
+            ),
+            Self::StrategyOnlyInLibrary { builtin } => match builtin.kind {
+                BuiltinKind::Function => write!(
+                    f,
+                    "`{text}` is for strategies only, so a library can't call it; return a \
+                     signal from the function, and call `{text}` in the strategy"
+                ),
+                // `position` and `equity`, the strategy's values.
+                BuiltinKind::Value
+                | BuiltinKind::Constant(_)
+                | BuiltinKind::Method
+                | BuiltinKind::Reserved => write!(
+                    f,
+                    "`{text}` is for strategies only, so a library can't read it; pass what the \
+                     function needs from it as a parameter"
+                ),
+            },
         }
     }
 }
