@@ -1,17 +1,15 @@
-//! Every `chartscript` block in the docs and the corpus passes every check: names, types, history,
-//! placement and constants (CONTRIBUTING.md, "Tests"). A block that starts with the version line is
-//! a whole script, and has no error. Any other block is a fragment of one: it's read after a
-//! version line and a header, an indicator's or, for a block of exported functions, a library's. A
-//! fragment may use names the rest of its script declares, so it has no error but unknown names,
-//! whose types are unknown too. The few blocks that show code the language doesn't have yet list
-//! their errors in `EXPECTED`.
+//! Every `chartscript` block in the docs and the corpus parses and passes every check `check` runs:
+//! names, types, history, placement and constants (CONTRIBUTING.md, "Tests"). A block that starts
+//! with the version line is a whole script, and has no error. Any other block is a fragment of
+//! one: it's read after a version line and a header, an indicator's or, for a block of exported
+//! functions, a library's. A fragment may use names the rest of its script declares, so it has no
+//! error but unknown names, whose types are unknown too. The few blocks that show code the
+//! language doesn't have yet list their errors in `EXPECTED`.
 
 // Clippy's `tests_outside_test_module` wants tests in a `#[cfg(test)]` module, even here.
 #[cfg(test)]
 mod tests {
-    use chartscript_check::{
-        CheckErrorKind, check_constants, check_history, check_placement, check_types, resolve_names,
-    };
+    use chartscript_check::{CheckError, CheckErrorKind, ScriptError, check};
     use chartscript_syntax::parse;
 
     const DOCS: &[(&str, &str)] = &[
@@ -128,25 +126,27 @@ mod tests {
         }
     }
 
-    /// The errors of a block, as its text and message, leaving out unknown names in a fragment.
+    /// The errors of a block, syntax errors and those of every check, as its text and message,
+    /// leaving out unknown names in a fragment.
     fn errors(script: &str, whole: bool) -> Vec<String> {
         let tree = parse(script).expect("examples are small");
-        assert!(tree.errors().is_empty(), "examples parse");
-        let names = resolve_names(&tree);
-        let types = check_types(&tree, &names);
-        let history = check_history(&tree, &names, &types);
-        let placement = check_placement(&tree, &names, &history);
-        let constants = check_constants(&tree, &names, &types, &history, &placement);
-        names
+        let checked = check(&tree);
+        assert_eq!(checked.more_errors(), 0, "examples have few errors");
+        checked
             .errors()
             .iter()
-            .chain(types.errors())
-            .chain(history.errors())
-            .chain(placement.errors())
-            .chain(constants.errors())
-            .filter(|error| whole || !matches!(error.kind, CheckErrorKind::UnknownName { .. }))
+            .filter(|error| {
+                whole
+                    || !matches!(
+                        error,
+                        ScriptError::Check(CheckError {
+                            kind: CheckErrorKind::UnknownName { .. },
+                            ..
+                        })
+                    )
+            })
             .map(|error| {
-                let text = error.span.text(script);
+                let text = error.span().text(script);
                 format!("{text:?}: {}", error.message(script))
             })
             .collect()
