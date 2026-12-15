@@ -1110,4 +1110,28 @@ mod tests {
             "one error, at the input"
         );
     }
+
+    // ADR 0001, "Hostile input": a mebibyte of reads of `equity` in an indicator. Each is an
+    // error; the first 100 are kept and the rest counted, without the work growing with them.
+    #[test]
+    fn a_mebibyte_of_strategy_values_in_an_indicator() {
+        let mut code = String::new();
+        let mut count = 0_usize;
+        while code.len() < MAX_SCRIPT_BYTES - 1_000 {
+            writeln!(code, "let e{count} = equity").unwrap();
+            count += 1;
+        }
+        let placement = within(core::time::Duration::from_secs(30), || {
+            in_plugin_stack(move || {
+                let source = format!("chartscript 1\nindicator \"x\"\n{code}\n");
+                let tree = parse(&source).unwrap();
+                let names = resolve_names(&tree);
+                let types = check_types(&tree, &names);
+                let history = check_history(&tree, &names, &types);
+                check_placement(&tree, &names, &history)
+            })
+        });
+        assert_eq!(placement.errors().len(), 100, "the first 100");
+        assert_eq!(placement.more_errors(), count - 100, "the rest counted");
+    }
 }

@@ -5,12 +5,12 @@ use alloc::vec::Vec;
 
 use chartscript_syntax::ast::{
     AstNode, BinaryExpr, BinaryOp, CallSuffix, ElseBranch, ElseExprBranch, Expr, FnDecl, ForStmt,
-    IfExpr, IfStmt, IndexSuffix, NameExpr, PostfixExpr, Suffix, WhenStmt,
+    Header, IfExpr, IfStmt, IndexSuffix, NameExpr, PostfixExpr, Script, Suffix, WhenStmt,
 };
 use chartscript_syntax::{Children, NodeId, Span, SyntaxKind, SyntaxNode, SyntaxToken, SyntaxTree};
 
 use super::{Placement, StatefulCall, StatefulKind};
-use crate::builtins::{Builtin, Gap, ParamType, ReservedUse, Role};
+use crate::builtins::{Builtin, Gap, ParamType, ReservedUse, Role, Scripts};
 use crate::constants::fold::{Constness, Folder, Rule};
 use crate::errors::{
     CheckError, CheckErrorKind, Enclosing, KeptErrors, Keyword, PlacementError, Skipped,
@@ -20,6 +20,8 @@ use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
 
 pub(super) struct Walker<'a> {
     tree: &'a SyntaxTree,
+    /// What the script's header makes it.
+    script: ScriptKind,
     names: &'a Names,
     history: &'a History,
     folder: Folder<'a>,
@@ -40,6 +42,16 @@ pub(super) struct Walker<'a> {
     /// the call around it already covers it, as moving that call moves its arguments too.
     quiet_until: u32,
     errors: KeptErrors,
+}
+
+/// What a script's header makes it, for the built-ins for strategies only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ScriptKind {
+    Indicator,
+    Strategy,
+    Library,
+    /// No header, which is a syntax error, so nothing more is said.
+    Unknown,
 }
 
 /// A place open in the walk, from the node that opens it.
@@ -94,8 +106,15 @@ struct Function {
 
 impl<'a> Walker<'a> {
     pub(super) fn new(tree: &'a SyntaxTree, names: &'a Names, history: &'a History) -> Self {
+        let script = match Script::cast(tree.root()).and_then(Script::header) {
+            Some(Header::Indicator(_)) => ScriptKind::Indicator,
+            Some(Header::Strategy(_)) => ScriptKind::Strategy,
+            Some(Header::Library(_)) => ScriptKind::Library,
+            Some(_) | None => ScriptKind::Unknown,
+        };
         Self {
             tree,
+            script,
             names,
             history,
             folder: Folder::new(tree, names),
@@ -165,6 +184,7 @@ impl<'a> Walker<'a> {
             self.check_postfix(postfix);
         } else if let Some(name) = NameExpr::cast(node) {
             self.check_reserved(name);
+            self.check_strategy_only(name);
         }
         true
     }
@@ -344,7 +364,12 @@ impl<'a> Walker<'a> {
                         self.check_stateful_call(span, call.syntax().id(), kind, postfix);
                     }
                     Role::Output(gap) => self.check_output(span, gap),
-                    Role::Effect => self.check_effect(span),
+                    Role::Effect => {
+                        // A strategy's effect in another script gets that error alone.
+                        if self.allows(builtin) {
+                            self.check_effect(span);
+                        }
+                    }
                 }
             }
             Some(Resolution::Declared(id)) => self.check_function_call(postfix, span, id, call),
@@ -557,6 +582,36 @@ impl<'a> Walker<'a> {
             ReservedUse::HostOnly => PlacementError::HostColorUsed,
         };
         self.push_error(name.syntax().span(), error);
+    }
+
+    /// Checks a name that means a built-in for strategies only, such as `enter` or `position`, is
+    /// in a strategy (BUILTINS.md §14 and §15).
+    fn check_strategy_only(&mut self, name: NameExpr<'a>) {
+        let Some(Resolution::Builtin(builtin)) = self.names.resolution(name.syntax().id()) else {
+            return;
+        };
+        if self.allows(builtin) {
+            return;
+        }
+        let error = match self.script {
+            ScriptKind::Library => PlacementError::StrategyOnlyInLibrary { builtin },
+            // `allows` keeps a strategy and a script with no header from getting here.
+            ScriptKind::Indicator | ScriptKind::Strategy | ScriptKind::Unknown => {
+                PlacementError::StrategyOnlyInIndicator
+            }
+        };
+        self.push_error(name.syntax().span(), error);
+    }
+
+    /// Whether this script may use `builtin`: a built-in for strategies only goes in a strategy,
+    /// or in a script with no header, which has a syntax error already.
+    fn allows(&self, builtin: &Builtin) -> bool {
+        match builtin.scripts {
+            Scripts::StrategiesOnly => {
+                matches!(self.script, ScriptKind::Strategy | ScriptKind::Unknown)
+            }
+            Scripts::All => true,
+        }
     }
 
     /// The outermost block or function open, for a statement that only goes at the top level.

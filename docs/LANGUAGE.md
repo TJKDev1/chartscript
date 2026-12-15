@@ -899,6 +899,17 @@ when crossunder(f, s) {
 
 [BUILTINS.md](BUILTINS.md) §14 has the details.
 
+`enter`, `exit`, `cancel`, `position` and `equity` are for strategies only (BUILTINS.md §14 and
+§15). In an indicator, each use is an error that asks for a `strategy` header, as for Pine's
+`strategy.entry` in an `indicator()` script. A library can't use them either, because its
+functions serve indicators too:
+
+| Script | Message |
+|---|---|
+| `enter(long, size: 25%)` in an indicator, and so for the others | `enter` is for strategies only; start the script with `strategy "…"` in place of `indicator "…"` |
+| `cancel()` in a library's function, and so for `enter` and `exit` | `cancel` is for strategies only, so a library can't call it; return a signal from the function, and call `cancel` in the strategy |
+| `position.size` in a library's function, and so for `equity` | `position` is for strategies only, so a library can't read it; pass what the function needs from it as a parameter |
+
 `atr(14)` sits in a `let` above the `when`, because a stateful call can't run inside one (§9).
 
 A strategy runs against the backtest broker or a paper account by default. Live trading needs the

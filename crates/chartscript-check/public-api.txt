@@ -254,6 +254,29 @@ impl core::marker::Unpin for chartscript_check::builtins::Role
 impl core::marker::UnsafeUnpin for chartscript_check::builtins::Role
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::builtins::Role
 impl core::panic::unwind_safe::UnwindSafe for chartscript_check::builtins::Role
+#[non_exhaustive] pub enum chartscript_check::builtins::Scripts
+pub chartscript_check::builtins::Scripts::All
+pub chartscript_check::builtins::Scripts::StrategiesOnly
+impl core::clone::Clone for chartscript_check::builtins::Scripts
+pub fn chartscript_check::builtins::Scripts::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_check::builtins::Scripts
+impl core::cmp::PartialEq for chartscript_check::builtins::Scripts
+pub fn chartscript_check::builtins::Scripts::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_check::builtins::Scripts
+pub fn chartscript_check::builtins::Scripts::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for chartscript_check::builtins::Scripts
+pub fn chartscript_check::builtins::Scripts::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for chartscript_check::builtins::Scripts
+impl core::marker::StructuralPartialEq for chartscript_check::builtins::Scripts
+impl core::marker::Forget for chartscript_check::builtins::Scripts
+impl core::marker::Freeze for chartscript_check::builtins::Scripts
+impl core::marker::Move for chartscript_check::builtins::Scripts
+impl core::marker::Send for chartscript_check::builtins::Scripts
+impl core::marker::Sync for chartscript_check::builtins::Scripts
+impl core::marker::Unpin for chartscript_check::builtins::Scripts
+impl core::marker::UnsafeUnpin for chartscript_check::builtins::Scripts
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::builtins::Scripts
+impl core::panic::unwind_safe::UnwindSafe for chartscript_check::builtins::Scripts
 #[non_exhaustive] pub enum chartscript_check::builtins::ValueType
 pub chartscript_check::builtins::ValueType::Bool
 pub chartscript_check::builtins::ValueType::Color
@@ -297,6 +320,7 @@ pub chartscript_check::builtins::Builtin::doc: chartscript_check::builtins::DocS
 pub chartscript_check::builtins::Builtin::kind: chartscript_check::builtins::BuiltinKind
 pub chartscript_check::builtins::Builtin::name: &'static str
 pub chartscript_check::builtins::Builtin::role: chartscript_check::builtins::Role
+pub chartscript_check::builtins::Builtin::scripts: chartscript_check::builtins::Scripts
 pub chartscript_check::builtins::Builtin::signature: core::option::Option<chartscript_check::builtins::Signature>
 pub chartscript_check::builtins::Builtin::since: chartscript_syntax::version_line::LanguageVersion
 pub chartscript_check::builtins::Builtin::until: core::option::Option<chartscript_syntax::version_line::LanguageVersion>
@@ -890,6 +914,9 @@ pub chartscript_check::PlacementError::StateInBlock::block: chartscript_check::K
 pub chartscript_check::PlacementError::StatefulCallNotEveryBar
 pub chartscript_check::PlacementError::StatefulCallNotEveryBar::kind: chartscript_check::StatefulKind
 pub chartscript_check::PlacementError::StatefulCallNotEveryBar::place: chartscript_check::Skipped
+pub chartscript_check::PlacementError::StrategyOnlyInIndicator
+pub chartscript_check::PlacementError::StrategyOnlyInLibrary
+pub chartscript_check::PlacementError::StrategyOnlyInLibrary::builtin: &'static chartscript_check::builtins::Builtin
 pub chartscript_check::PlacementError::WhenNotAtTopLevel
 pub chartscript_check::PlacementError::WhenNotAtTopLevel::inside: chartscript_check::Enclosing
 impl core::clone::Clone for chartscript_check::PlacementError
