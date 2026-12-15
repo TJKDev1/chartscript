@@ -12,38 +12,47 @@
 //! must be constants, such as lengths, works out their values and checks the inputs passed as
 //! them (BUILTINS.md §2).
 //!
+//! [`check`] runs them all in order and gives one list of errors, the syntax errors and those of
+//! every pass, in source order and limited to the first 100 (GRAMMAR.md §7).
+//!
 //! ```
-//! use chartscript_check::{
-//!     Folded, TypeKind, builtins::ValueType, check_constants, check_history, check_placement,
-//!     check_types, resolve_names,
-//! };
+//! use chartscript_check::{Folded, TypeKind, builtins::ValueType, check};
 //! use chartscript_syntax::parse;
 //!
 //! let source = "chartscript 1\nindicator \"x\"\nlet fast = ema(close, 12)\nplot(fast, \"Fast\")\n";
 //! let tree = parse(source).expect("the script is under 1 MiB");
-//! let names = resolve_names(&tree);
-//! assert!(names.errors().is_empty());
+//! let checked = check(&tree);
+//! assert!(checked.errors().is_empty());
+//! let names = checked.names();
 //! assert_eq!(names.uses().len(), 4, "`ema`, `close`, `plot` and `fast`");
-//! let types = check_types(&tree, &names);
-//! assert!(types.errors().is_empty());
 //! let fast = names.declared_by(names.declarations()[0].node).unwrap();
-//! let ty = types.of_declaration(fast).unwrap();
-//! assert_eq!(types.kind(ty), TypeKind::Value(ValueType::Number));
-//! let history = check_history(&tree, &names, &types);
-//! assert!(history.errors().is_empty());
-//! assert_eq!(history.depth_of(fast), None, "nothing reads `fast[n]`");
-//! let placement = check_placement(&tree, &names, &history);
-//! assert!(placement.errors().is_empty());
-//! assert_eq!(placement.stateful_calls().len(), 1, "`ema` keeps state");
-//! let constants = check_constants(&tree, &names, &types, &history, &placement);
-//! assert!(constants.errors().is_empty());
-//! assert_eq!(constants.values()[0].value, Folded::Number(12.0), "`ema`'s length");
+//! let ty = checked.types().of_declaration(fast).unwrap();
+//! assert_eq!(checked.types().kind(ty), TypeKind::Value(ValueType::Number));
+//! assert_eq!(checked.history().depth_of(fast), None, "nothing reads `fast[n]`");
+//! assert_eq!(checked.placement().stateful_calls().len(), 1, "`ema` keeps state");
+//! let length = checked.constants().values()[0].value;
+//! assert_eq!(length, Folded::Number(12.0), "`ema`'s length");
+//!
+//! let broken = parse("chartscript 1\nindicator \"x\"\nlet fast = 1_\nplot(fats, \"Fast\")\n").unwrap();
+//! let messages: Vec<String> = check(&broken)
+//!     .errors()
+//!     .iter()
+//!     .map(|error| error.message(broken.source()).to_string())
+//!     .collect();
+//! assert_eq!(
+//!     messages,
+//!     [
+//!         "a `_` in a number goes between two digits, as in `10_000`",
+//!         "`fats` isn't declared; did you mean `fast`?",
+//!     ]
+//! );
 //! ```
 #![no_std]
 
 extern crate alloc;
 
 pub mod builtins;
+mod checked;
 mod constants;
 mod errors;
 mod history;
@@ -52,6 +61,7 @@ mod placement;
 mod types;
 mod written;
 
+pub use checked::{Checked, ScriptError, check};
 pub use constants::{Constants, Folded, FoldedConstant, InputLimits, check_constants};
 pub use errors::{
     Arity, Assigned, Brackets, CheckError, CheckErrorKind, ConstantError, ConstantUse, Enclosing,
