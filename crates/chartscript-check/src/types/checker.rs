@@ -15,7 +15,7 @@ use chartscript_syntax::{LanguageVersion, NodeId, Span, SyntaxKind, SyntaxToken,
 use super::calls::Callee;
 use super::expressions::{BinaryOperator, Spanned};
 use super::table::{Mismatch, Slot, TypeTable};
-use super::{Type, Types};
+use super::{BuiltinParam, Type, Types};
 use crate::builtins::{
     BUILTINS, Builtin, BuiltinKind, STRATEGY_OPTIONS, TYPE_KEYWORDS, ValueType, builtin,
 };
@@ -86,6 +86,8 @@ pub(super) struct Checker<'a> {
     pub(super) functions: BTreeMap<DeclarationId, Function<'a>>,
     expressions: Vec<(NodeId, Type)>,
     pub(super) constants: Vec<(NodeId, &'static Builtin)>,
+    /// Each argument matched to a built-in's parameter, by its `Arg` node.
+    pub(super) parameters: Vec<(NodeId, BuiltinParam)>,
     /// Each record the script builds, and the call that builds it. A variable in one, bound
     /// later, can make it larger, so `finish` checks each again.
     pub(super) records: Vec<(Type, Span)>,
@@ -112,6 +114,7 @@ impl<'a> Checker<'a> {
             functions: BTreeMap::new(),
             expressions: Vec::new(),
             constants: Vec::new(),
+            parameters: Vec::new(),
             records: Vec::new(),
             no_lists: Vec::new(),
             fixed_by: BTreeMap::new(),
@@ -533,6 +536,8 @@ impl<'a> Checker<'a> {
         }
         let input_type = self.value_type(input);
         let allowed = match part {
+            // Every input has a default, which gives its type.
+            InputPart::Default => true,
             InputPart::Choice => matches!(
                 input_type,
                 Some(ValueType::Number | ValueType::Text | ValueType::Risk)
@@ -583,7 +588,7 @@ impl<'a> Checker<'a> {
     }
 
     fn arguments_of_header(&mut self, options: Vec<Arg<'a>>) {
-        let callee = Callee::builtin("strategy", &STRATEGY_OPTIONS);
+        let callee = Callee::options("strategy", &STRATEGY_OPTIONS);
         self.arguments(&callee, options, None, None);
     }
 
@@ -654,6 +659,7 @@ impl<'a> Checker<'a> {
         self.expressions.sort_by_key(|(node, _)| *node);
         self.expressions.dedup_by_key(|(node, _)| *node);
         self.constants.sort_by_key(|(node, _)| *node);
+        self.parameters.sort_by_key(|(node, _)| *node);
         Types {
             table: self.table,
             expressions: self.expressions,
@@ -663,6 +669,7 @@ impl<'a> Checker<'a> {
                 .map(|declared| declared.map(|typed| typed.ty))
                 .collect(),
             constants: self.constants,
+            parameters: self.parameters,
             errors,
             more_errors,
         }

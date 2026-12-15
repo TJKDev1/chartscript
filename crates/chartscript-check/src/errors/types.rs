@@ -4,10 +4,10 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
 
-use chartscript_syntax::{LineColumn, Span};
+use chartscript_syntax::Span;
 
-use super::quoted;
 use super::type_names::{Articled, Names, Plural, Shown, TypeName, value_name};
+use super::{line_of, quoted};
 use crate::builtins::{BUILTINS, Builtin, BuiltinKind, TYPE_KEYWORDS, ValueType};
 
 /// An error in the types of a script, or in a call's arguments.
@@ -410,10 +410,12 @@ pub enum Operator {
     IsNotNa,
 }
 
-/// A part of an input after its default.
+/// A part of an input: its default, or a part after it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum InputPart {
+    /// The default, after `=`.
+    Default,
     /// `from 1`
     From,
     /// `to 100`
@@ -422,6 +424,20 @@ pub enum InputPart {
     Step,
     /// A choice in `from [...]`.
     Choice,
+}
+
+impl InputPart {
+    /// How a message names the part, as the script writes it: "default", "`from`", "`to`",
+    /// "`step`" or "choice".
+    pub(super) const fn name(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::From => "`from`",
+            Self::To => "`to`",
+            Self::Step => "`step`",
+            Self::Choice => "choice",
+        }
+    }
 }
 
 impl TypeError {
@@ -458,7 +474,7 @@ impl TypeError {
                 call,
             } => {
                 let (expected_shown, found_shown) = pair(expected, found);
-                let line = LineColumn::of(source, call.start).line;
+                let line = line_of(source, *call);
                 write!(
                     f,
                     "`{function}`'s `{parameter}` takes {expected_shown} (fixed as {expected_shown} \
@@ -699,20 +715,25 @@ impl TypeError {
                 found,
                 written,
             } => {
-                let part_text = input_part_text(*part);
+                let part_text = part.name();
+                let article = if *part == InputPart::Choice {
+                    "each"
+                } else {
+                    "the"
+                };
                 match (input, written) {
                     (ValueType::Risk, WrittenAs::Number) => write!(
                         f,
-                        "{part_text} of a risk input is a multiple of R; write `{text}R`"
+                        "{article} {part_text} of a risk input is a multiple of R; write `{text}R`"
                     ),
                     (ValueType::Fraction, WrittenAs::Number) => write!(
                         f,
-                        "{part_text} of a fraction input is a fraction; write it with `%`, as in \
-                         `{text}%`"
+                        "{article} {part_text} of a fraction input is a fraction; write it with \
+                         `%`, as in `{text}%`"
                     ),
                     _ => write!(
                         f,
-                        "{part_text} of a {} input is {}; this is {found}",
+                        "{article} {part_text} of a {} input is {}; this is {found}",
                         input_name(*input),
                         TypeName::Value(*input),
                     ),
@@ -936,16 +957,6 @@ fn write_no_field(
     match suggestion {
         Some(meant) => write!(f, "did you mean `{meant}`?"),
         None => write!(f, "its fields are {}", Names(fields, false)),
-    }
-}
-
-/// How a message names a part of an input.
-const fn input_part_text(part: InputPart) -> &'static str {
-    match part {
-        InputPart::From => "the lower bound",
-        InputPart::To => "the upper bound",
-        InputPart::Step => "the step",
-        InputPart::Choice => "each choice",
     }
 }
 

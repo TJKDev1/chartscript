@@ -1,9 +1,11 @@
 //! The checker never panics on any tree the parser gives, broken or not, and gives the same result
 //! every time (ADR 0011). It covers what `chartscript-check` does today: names and scopes, types
-//! and calls, history and `na`, then where statements and calls go.
+//! and calls, history and `na`, where statements and calls go, then constants.
 #![no_main]
 
-use chartscript_check::{CheckError, check_history, check_placement, check_types, resolve_names};
+use chartscript_check::{
+    CheckError, check_constants, check_history, check_placement, check_types, resolve_names,
+};
 use chartscript_syntax::{MAX_ERRORS, parse};
 use libfuzzer_sys::fuzz_target;
 
@@ -42,6 +44,17 @@ fuzz_target!(|source: &str| {
         check_placement(&tree, &names, &history),
         placement,
         "the same placement twice"
+    );
+    let constants = check_constants(&tree, &names, &types, &history, &placement);
+    check_errors(source, constants.errors(), constants.more_errors());
+    assert!(
+        constants.values().is_sorted_by_key(|value| value.node),
+        "constants in node order"
+    );
+    assert_eq!(
+        check_constants(&tree, &names, &types, &history, &placement),
+        constants,
+        "the same constants twice"
     );
 });
 

@@ -3,8 +3,6 @@
 
 use core::fmt;
 
-use chartscript_syntax::Span;
-
 use super::quoted;
 use super::types::Keyword;
 use crate::builtins::Gap;
@@ -41,14 +39,6 @@ pub enum PlacementError {
         /// What keeps state. The error points at the name of a call, or at the whole read of a
         /// computed value's history (ADR 0003).
         kind: StatefulKind,
-    },
-    /// A value passed to a parameter that bounds a `for` holding a stateful call, which isn't a
-    /// constant (ADR 0006).
-    LoopBoundNotConstant {
-        /// The function's name.
-        function: Span,
-        /// The parameter's name.
-        parameter: Span,
     },
     /// A `when` inside a block or a function (GRAMMAR.md §5).
     WhenNotAtTopLevel {
@@ -102,12 +92,7 @@ impl PlacementError {
         clippy::too_many_lines,
         reason = "one arm per error, each its message, so the messages read as a table"
     )]
-    pub(super) fn write(
-        &self,
-        f: &mut fmt::Formatter<'_>,
-        text: &str,
-        source: &str,
-    ) -> fmt::Result {
+    pub(super) fn write(&self, f: &mut fmt::Formatter<'_>, text: &str) -> fmt::Result {
         match self {
             Self::EffectOutsideWhen { block } => {
                 write!(f, "`{text}` can only be used inside `when`")?;
@@ -157,17 +142,6 @@ impl PlacementError {
                 "`{text}` can't call itself; loop with `for`, or keep a running value in a `state`"
             ),
             Self::StatefulCallNotEveryBar { place, kind } => write_skipped(f, text, *place, *kind),
-            Self::LoopBoundNotConstant {
-                function,
-                parameter,
-            } => write!(
-                f,
-                "`{}`'s `{}` sets the bounds of a `for` that keeps state, so every call passes a \
-                 constant for it; `{}` isn't one",
-                function.text(source),
-                parameter.text(source),
-                quoted(text)
-            ),
             Self::WhenNotAtTopLevel { inside } => {
                 f.write_str(
                     "`when` only goes at the top level of a script, because each one remembers \

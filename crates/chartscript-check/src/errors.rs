@@ -1,7 +1,9 @@
 //! The checker's errors and their messages: those for names (LANGUAGE.md §6), for types and calls
 //! ([`TypeError`]), for history and `na` ([`HistoryError`]), and for where a statement or a call
-//! may go ([`PlacementError`]), and how an error names a type ([`TypeName`]).
+//! may go ([`PlacementError`]), for constants ([`ConstantError`]), and how an error names a type
+//! ([`TypeName`]).
 
+mod constants;
 mod history;
 mod placement;
 mod type_names;
@@ -16,6 +18,8 @@ use chartscript_syntax::{LineColumn, MAX_ERRORS, Span};
 use crate::builtins::{Builtin, BuiltinKind};
 use crate::names::DeclarationKind;
 
+pub(crate) use constants::shown;
+pub use constants::{Assigned, ConstantError, ConstantUse, NeedsConstant, Passed, ValueFrom};
 pub use history::{Brackets, HistoryError};
 pub use placement::{Enclosing, PlacementError, Skipped};
 pub use type_names::TypeName;
@@ -104,6 +108,11 @@ impl KeptErrors {
 /// line, is written `x`.
 const QUOTED_BYTES: usize = 40;
 
+/// The line `span` starts on in `source`.
+fn line_of(source: &str, span: Span) -> u32 {
+    LineColumn::of(source, span.start).line
+}
+
 /// `text` as a fix quotes it: itself when it's short and on one line, and `x` otherwise.
 fn quoted(text: &str) -> &str {
     if text.len() <= QUOTED_BYTES && !text.contains('\n') {
@@ -174,6 +183,8 @@ pub enum CheckErrorKind {
     History(HistoryError),
     /// An error in where a statement or a call goes (LANGUAGE.md §8 and §9).
     Placement(PlacementError),
+    /// An error in a value that must be a constant, or in the constant (BUILTINS.md §2).
+    Constant(ConstantError),
 }
 
 /// How the script declared a value outside its functions.
@@ -261,7 +272,8 @@ impl fmt::Display for Message<'_> {
             ),
             CheckErrorKind::Type(error) => error.write(f, name, self.source),
             CheckErrorKind::History(error) => error.write(f, name, self.source),
-            CheckErrorKind::Placement(error) => error.write(f, name, self.source),
+            CheckErrorKind::Placement(error) => error.write(f, name),
+            CheckErrorKind::Constant(error) => error.write(f, name, self.source),
         }
     }
 }
@@ -285,7 +297,7 @@ impl Message<'_> {
 
     /// The line `span` starts on.
     fn line(&self, span: Span) -> u32 {
-        LineColumn::of(self.source, span.start).line
+        line_of(self.source, span)
     }
 }
 

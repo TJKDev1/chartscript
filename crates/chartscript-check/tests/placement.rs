@@ -461,18 +461,20 @@ mod tests {
         }
     }
 
-    // LANGUAGE.md §9: inside `for`, a stateful call needs constant bounds: literals, inputs whose
-    // default isn't a series, and arithmetic on them.
+    // LANGUAGE.md §9: inside `for`, a stateful call needs constant bounds, the constants of
+    // BUILTINS.md §2.
     #[test]
     fn stateful_calls_in_loops_need_constant_bounds() {
         checks(
             "input n = 5 \"N\"\nlet total = 0\nfor i in 0..n * 2 + 1 {\n    total += ema(close, \
              3)\n}\nfor i in -1..=(3 mod 2) {\n    total += sma(close, 2)\n}",
         );
+        // A `let` that holds a constant and that nothing assigns is one.
+        checks("let n = 3\nlet total = 0\nfor i in 0..n {\n    total += ema(close, 3)\n}");
         // Without a stateful call, any bounds do.
         checks("let total = 0\nfor i in 0..bar_index {\n    total += close[i]\n}");
         fails(
-            "let n = 3\nlet total = 0\nfor i in 0..n {\n    total += ema(close, 3)\n}",
+            "let n = bar_index\nlet total = 0\nfor i in 0..n {\n    total += ema(close, 3)\n}",
             "ema",
             "`ema` keeps state, so it can't be called inside a `for` whose bounds aren't \
              constants, which can't be unrolled; put it in a `let` above the `for`, or make the \
@@ -494,38 +496,6 @@ mod tests {
             "`ema` keeps state, so it can't be called inside a `for` over a list, whose number of \
              items changes from bar to bar; put it in a `let` above the `for`, or loop over a \
              range with constant bounds",
-        );
-    }
-
-    // ADR 0006: a parameter is a constant when every call passes one.
-    #[test]
-    fn a_parameter_bound_needs_constants_from_every_call() {
-        let rate = "fn rate(src, length) {\n    let total = 0\n    for i in 0..length {\n        \
-                    total += ema(src, 3)\n    }\n    return total\n}\n";
-        checks(&format!(
-            "{rate}input n = 9 \"N\"\nlet a = rate(close, 10)\nlet b = rate(close, n + 1)"
-        ));
-        fails(
-            &format!("{rate}let a = rate(close, bar_index)"),
-            "bar_index",
-            "`rate`'s `length` sets the bounds of a `for` that keeps state, so every call passes \
-             a constant for it; `bar_index` isn't one",
-        );
-        // Through another function, the error is at the call that passes the value in.
-        let outer = format!("{rate}fn outer(m) = rate(close, m * 2)\n");
-        checks(&format!("{outer}let a = outer(5)"));
-        fails(
-            &format!("{outer}let a = outer(close)"),
-            "close",
-            "`outer`'s `m` sets the bounds of a `for` that keeps state, so every call passes a \
-             constant for it; `close` isn't one",
-        );
-        // A loop's variable isn't a constant, even in a loop that's unrolled.
-        fails(
-            &format!("{rate}let t = 0\nfor i in 1..4 {{\n    t += rate(close, i)\n}}"),
-            "i",
-            "`rate`'s `length` sets the bounds of a `for` that keeps state, so every call passes \
-             a constant for it; `i` isn't one",
         );
     }
 
@@ -633,11 +603,9 @@ mod tests {
             "let a = if close > open then ema(close, 5) else 0",
             "let a = close > open and crossover(close, open)",
             "let a = close > open or crossover(close, open)",
-            "let n = 3\nfor i in 0..n {\n    let a = ema(close, 3)\n}",
+            "let n = bar_index\nfor i in 0..n {\n    let a = ema(close, 3)\n}",
             "state xs = list(capacity: 5)\nfor x in xs {\n    let a = ema(x, 3)\n}",
             "if close > open {\n    let a = (close + open)[1]\n}",
-            "fn rate(src, length) {\n    let total = 0\n    for i in 0..length {\n        total \
-             += ema(src, 3)\n    }\n    return total\n}\nlet a = rate(close, bar_index)",
             "let a = all",
             "plot(close, \"Close\", color: live)",
         ];

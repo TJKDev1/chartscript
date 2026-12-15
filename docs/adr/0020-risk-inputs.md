@@ -35,7 +35,7 @@ Option 2.
   number in their place is an error that suggests the `R` form:
 
   ```
-  Line 14, column 45: the step of a risk input is a multiple of R; write 0.5R
+  Line 14, column 45: the `step` of a risk input is a multiple of R; write 0.5R
   ```
 
   It can offer choices instead, `input reward = 2R from [1R, 2R, 3R] "Target"`, as a number input

@@ -3,6 +3,7 @@
 use super::{
     AstNode, child, children, op_of, own_tokens, sides, token, token_of, view_enum, views,
 };
+use crate::lexer::number_value;
 use crate::token::SyntaxKind;
 use crate::tree::{Element, SyntaxNode, SyntaxToken};
 
@@ -361,6 +362,14 @@ impl<'a> Literal<'a> {
     pub fn token(self) -> Option<SyntaxToken<'a>> {
         own_tokens(self.0).next()
     }
+
+    /// The value of a `Number`, `Percent` or `Risk` literal: the 64-bit float nearest it, rounded
+    /// once, so `0.1` is the float nearest 0.1, `25%` is 0.25 and `3R` is 3 (GRAMMAR.md §2).
+    /// `None` for any other literal.
+    #[must_use]
+    pub fn number(self) -> Option<f64> {
+        number_value(self.token()?.text())
+    }
 }
 
 /// A part of a [`Text`].
@@ -416,6 +425,27 @@ mod tests {
             &alloc::format!("let v = {code}"),
             &alloc::format!("(LetDecl let v = {shape})"),
         )
+    }
+
+    // GRAMMAR.md §2: a literal's value is the float nearest it, a percent a hundredth of it.
+    #[test]
+    fn literal_numbers() {
+        let cases: [(&str, Option<f64>); 9] = [
+            ("14", Some(14.0)),
+            ("10_000", Some(10_000.0)),
+            ("2.5e1", Some(25.0)),
+            ("25%", Some(0.25)),
+            ("0.1%", Some(0.001)),
+            ("3R", Some(3.0)),
+            ("4h", None),
+            ("na", None),
+            ("true", None),
+        ];
+        for (code, value) in cases {
+            let built = let_tree(code, &alloc::format!("(Literal {code})"));
+            let literal: Literal<'_> = value_as(&built);
+            assert_eq!(literal.number(), value, "{code}");
+        }
     }
 
     // GRAMMAR.md §4: a chain is flat, and its steps fold from the left (ADR 0015).

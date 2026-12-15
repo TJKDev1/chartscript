@@ -63,12 +63,27 @@ to bar, so the placement rules for stateful calls apply (LANGUAGE.md §9). The o
 reads `close[1]` from the bar's own history and keeps nothing of its own, so it is plain
 ([ADR 0012](adr/0012-indicator-maths-in-the-engine.md)).
 
-**Lengths are constants.** Every parameter that counts bars must be a literal, an input, or
-arithmetic on them, because the script reserves memory for the window before the first bar. These
-are `length`, `fast`, `slow`, `signal`, `k`, `d`, `smoothing`, `atr_length`, `conversion`, `base`,
-`span_b`, `shift`, `left`, `right`, `capacity`, `occurrence` and `linreg`'s `offset`. Each is a
-whole number from 1 to 10,000, with three exceptions: `occurrence` and `linreg`'s `offset` start
-at 0, and `hma`'s `length` starts at 2 because `hma` takes a `wma` over half of it
+**Constants.** Some arguments must be constants, because the script sets up its windows, its
+settings and its data before the first bar. A constant is a literal, an input whose default isn't
+a series, a `let` that holds a constant and that no statement assigns, or `+`, `-`, `*`, `/`,
+`mod`, a leading `-` and brackets on them. So a Pine port's `let length = 14` then
+`ema(close, length)` needs no input. A call such as `floor(n / 2)` isn't a constant yet. Inside a
+function, a parameter is a constant when every call passes one
+([ADR 0006](adr/0006-state-and-loops-in-functions.md)). The bounds of a loop that keeps state take
+the same constants (LANGUAGE.md §9).
+
+| Parameter | Takes |
+|---|---|
+| `length` `fast` `slow` `signal` `k` `d` `smoothing` `atr_length` `conversion` `base` `span_b` `shift` `left` `right` `capacity` | A whole number from 1 to 10,000 |
+| `occurrence` and `linreg`'s `offset` | A whole number from 0 to 10,000 |
+| `hma`'s `length` | A whole number from 2 to 10,000 |
+| `offset` of `plot`, `marker` and `label` | A whole number |
+| `hline`'s `price`, `fade`'s `opacity` and `mix`'s `share` | A constant, not `na` |
+| `tf` and `symbol` | A literal or an input, nothing worked out from it (§11) |
+| `i` of `at`, `set` and `remove` | Any number; a constant one is a whole number, 0 or more (§12) |
+
+The first three rows are the **lengths**: each counts bars, or a list's items for `capacity`.
+`hma`'s starts at 2 because `hma` takes a `wma` over half of it
 ([ADR 0012](adr/0012-indicator-maths-in-the-engine.md)):
 
 ```
@@ -76,21 +91,26 @@ Line 3, column 19: `sma` needs `length` from 1 to 10,000; this one is 0
 Line 3, column 19: `sma` needs a whole number for `length`; this one is 2.5
 ```
 
-An input passed as one of these gets that range in the settings window. An input passed as several
+An input passed as a length gets that range in the settings window. An input passed as several
 gets the range they all accept: one passed to `sma` and `hma` goes from 2 to 10,000. An input with
-its own `from … to` keeps that range, as long as it fits inside the length's. Its default and its
-`step` must be whole numbers too. Each of these is an error at the input:
+its own `from … to` keeps that range, as long as it fits inside the length's, and one without
+keeps its default inside it. Its default, its `from`, its `to` and its `step` must be whole
+numbers too, and so must those of an input passed as an offset, an index `x[n]` or a list's
+place. An index or a place starts at 0, so such an input can't start below it. An input passed
+through a `let` that holds it, as in `let l = length`, counts as passed itself. Each of these is
+an error at the input:
 
 ```
 Line 1, column 7: `length` goes to 20,000, but `sma` on line 3 takes at most 10,000; write `to 10_000`
 Line 1, column 7: `length` starts at 1, but `hma` on line 4 needs at least 2; write `from 2`
+Line 1, column 7: `length` defaults to 0, but `sma` on line 3 needs at least 1; write `= 1`
 Line 1, column 7: `length` is a length for `sma` on line 3, so its default must be a whole number; this one is 14.5
 Line 1, column 7: `length` is a length for `sma` on line 3, so its `step` must be a whole number; this one is 0.5
 ```
 
 Arithmetic on inputs, such as `length * 2` or `length / 2`, is checked when the settings change,
-before the script reserves anything. Settings that make it too small, too large or not a whole
-number are refused:
+before the script reserves anything, and when the script compiles, with the inputs' defaults.
+Settings that make it too small, too large or not a whole number are refused:
 
 ```
 Line 3, column 19: `sma` needs `length` from 1 to 10,000; these settings make it 20,000

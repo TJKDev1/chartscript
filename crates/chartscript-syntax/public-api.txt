@@ -873,6 +873,7 @@ impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::ast::Li
 impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::LibraryHeader<'a>
 pub struct chartscript_syntax::ast::Literal<'a>(_)
 impl<'a> chartscript_syntax::ast::Literal<'a>
+pub fn chartscript_syntax::ast::Literal<'a>::number(self) -> core::option::Option<f64>
 pub fn chartscript_syntax::ast::Literal<'a>::token(self) -> core::option::Option<chartscript_syntax::SyntaxToken<'a>>
 impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::Literal<'a>
 pub fn chartscript_syntax::ast::Literal<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>

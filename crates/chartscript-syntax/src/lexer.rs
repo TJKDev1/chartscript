@@ -18,6 +18,8 @@ use crate::span::Span;
 use crate::token::{SyntaxKind, Token, keyword};
 use crate::version_line::{self, LanguageVersion, VersionLine};
 
+pub(crate) use literals::number_value;
+
 /// A script's tokens, ready for the parser, and the errors found while reading them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]

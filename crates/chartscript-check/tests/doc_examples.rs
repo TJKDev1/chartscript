@@ -1,16 +1,16 @@
-//! Every `chartscript` block in the docs and the corpus resolves its names and checks its types
-//! (CONTRIBUTING.md, "Tests"). A block that starts with the version line is a whole script, and
-//! has no error. Any other block is a fragment of one: it's read after a version line and a
-//! header, an indicator's or, for a block of exported functions, a library's. A fragment may use
-//! names the rest of its script declares, so it has no error but unknown names, whose types are
-//! unknown too. The few blocks that show code the language doesn't have yet list their errors in
-//! `EXPECTED`.
+//! Every `chartscript` block in the docs and the corpus passes every check: names, types, history,
+//! placement and constants (CONTRIBUTING.md, "Tests"). A block that starts with the version line is
+//! a whole script, and has no error. Any other block is a fragment of one: it's read after a
+//! version line and a header, an indicator's or, for a block of exported functions, a library's. A
+//! fragment may use names the rest of its script declares, so it has no error but unknown names,
+//! whose types are unknown too. The few blocks that show code the language doesn't have yet list
+//! their errors in `EXPECTED`.
 
 // Clippy's `tests_outside_test_module` wants tests in a `#[cfg(test)]` module, even here.
 #[cfg(test)]
 mod tests {
     use chartscript_check::{
-        CheckErrorKind, check_history, check_placement, check_types, resolve_names,
+        CheckErrorKind, check_constants, check_history, check_placement, check_types, resolve_names,
     };
     use chartscript_syntax::parse;
 
@@ -136,12 +136,14 @@ mod tests {
         let types = check_types(&tree, &names);
         let history = check_history(&tree, &names, &types);
         let placement = check_placement(&tree, &names, &history);
+        let constants = check_constants(&tree, &names, &types, &history, &placement);
         names
             .errors()
             .iter()
             .chain(types.errors())
             .chain(history.errors())
             .chain(placement.errors())
+            .chain(constants.errors())
             .filter(|error| whole || !matches!(error.kind, CheckErrorKind::UnknownName { .. }))
             .map(|error| {
                 let text = error.span.text(script);
