@@ -535,6 +535,106 @@ mod tests {
         );
     }
 
+    const MIX_RANGE: &str = "`mix` needs `share` from 0% to 100%";
+
+    // BUILTINS.md §2 and §5: `mix`'s share is a constant from 0% to 100%.
+    #[test]
+    fn mix_takes_a_share_from_0_to_100_percent() {
+        checks("let a = mix(down, up, 0%)\nlet b = mix(down, up, 100%)");
+        checks("let a = mix(down, up, 12.5%)\nlet b = mix(down, up, 7%)");
+        fails(
+            "let c = mix(down, up, 150%)",
+            "150%",
+            &format!("{MIX_RANGE}; this one is 150%"),
+        );
+        fails(
+            "let c = mix(down, up, -10%)",
+            "-10%",
+            &format!("{MIX_RANGE}; this one is -10%"),
+        );
+        // Just past either end, so `>` and `>=` differ.
+        fails(
+            "let c = mix(down, up, 100.5%)",
+            "100.5%",
+            &format!("{MIX_RANGE}; this one is 100.5%"),
+        );
+        fails(
+            "let c = mix(down, up, -0.5%)",
+            "-0.5%",
+            &format!("{MIX_RANGE}; this one is -0.5%"),
+        );
+        fails(
+            "let c = mix(down, up, 107%)",
+            "107%",
+            &format!("{MIX_RANGE}; this one is 107%"),
+        );
+        fails(
+            "input s = 60% \"S\"\nlet c = mix(down, up, s * 2)",
+            "s * 2",
+            &format!("{MIX_RANGE}; these settings make it 120%"),
+        );
+        fails(
+            "let c = mix(down, up, 0% / 0)",
+            "0% / 0",
+            "`mix`'s `share` can't be `na`; this one is na",
+        );
+        // Through a function's parameter, as a length's range goes (ADR 0006).
+        fails(
+            "fn blend(p) = mix(down, up, p)\nlet c = blend(150%)",
+            "150%",
+            "`blend`'s `p` sets `mix`'s `share` on line 3, which goes from 0% to 100%; this one is \
+             150%",
+        );
+        checks("fn blend(p) = mix(down, up, p)\nlet c = blend(50%)");
+        // A parameter that's both `fade`'s opacity and a share takes what both accept.
+        fails(
+            "fn both(p) = mix(fade(down, p), up, p)\nlet c = both(200%)",
+            "200%",
+            "`both`'s `p` sets `mix`'s `share` on line 3, which goes from 0% to 100%; this one is \
+             200%",
+        );
+    }
+
+    // BUILTINS.md §2: an input passed as a share has its default, `from` and `to` from 0% to
+    // 100%, with the error at the input.
+    #[test]
+    fn inputs_passed_as_shares() {
+        checks("input s = 50% from 0% to 100% \"S\"\nlet c = mix(down, up, s)");
+        checks("input s = 50% \"S\"\nlet c = mix(down, up, s)");
+        fails(
+            "input s = 150% \"S\"\nlet c = mix(down, up, s)",
+            "s",
+            "`s` defaults to 150%, but `mix` on line 4 takes at most 100%; write `= 100%`",
+        );
+        fails(
+            "input s = -10% \"S\"\nlet c = mix(down, up, s)",
+            "s",
+            "`s` defaults to -10%, but `mix` on line 4 needs at least 0%; write `= 0%`",
+        );
+        fails(
+            "input s = 50% from 0% to 150% \"S\"\nlet c = mix(down, up, s)",
+            "s",
+            "`s` goes to 150%, but `mix` on line 4 takes at most 100%; write `to 100%`",
+        );
+        fails(
+            "input s = 50% from -10% to 100% \"S\"\nlet c = mix(down, up, s)",
+            "s",
+            "`s` starts at -10%, but `mix` on line 4 needs at least 0%; write `from 0%`",
+        );
+        // A `let` that holds the input counts as the input.
+        fails(
+            "input s = 150% \"S\"\nlet t = s\nlet c = mix(down, up, t)",
+            "s",
+            "`s` defaults to 150%, but `mix` on line 5 takes at most 100%; write `= 100%`",
+        );
+        // One error for the input, however often it's passed.
+        assert_eq!(
+            errors("input s = 150% \"S\"\nlet c = mix(down, up, s)\nlet d = mix(up, down, s)")
+                .len(),
+            1
+        );
+    }
+
     // BUILTINS.md §11: `tf` and `symbol:` are literals or inputs.
     #[test]
     fn timeframes_and_symbols_are_literals_or_inputs() {
@@ -973,6 +1073,12 @@ mod tests {
             "let length = 14\nlength = 20\nlet a = ema(close, length)",
             "let a = sma(close, 0.1 * 3 * 10)",
             "hline(1e300 * 1e300, \"H\")",
+            "let c = mix(down, up, 150%)",
+            "input s = 60% \"S\"\nlet c = mix(down, up, s * 2)",
+            "input s = 150% \"S\"\nlet c = mix(down, up, s)",
+            "input s = 50% from 0% to 150% \"S\"\nlet c = mix(down, up, s)",
+            "input s = 50% from -10% to 100% \"S\"\nlet c = mix(down, up, s)",
+            "fn blend(p) = mix(down, up, p)\nlet c = blend(150%)",
             "fn f(n) = ema(close, n)\nlet a = f(bar_index)",
             "fn f(n) = ema(close, n)\nlet a = f(2.5)",
             "fn f(n) = ema(close, n)\nlet a = f(0)",

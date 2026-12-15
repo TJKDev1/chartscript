@@ -13,8 +13,8 @@ use super::fold::{Constness, FoldedValue, Folder, Rule, Value, is_nearly_whole, 
 use super::{Constants, FoldedConstant, InputLimits};
 use crate::builtins::{Builtin, Constancy, Param, ParamType, ValueType};
 use crate::errors::{
-    CheckError, CheckErrorKind, ConstantError, ConstantUse, HistoryError, InputPart, KeptErrors,
-    NeedsConstant, Passed, shown,
+    Bound, CheckError, CheckErrorKind, ConstantError, ConstantUse, HistoryError, InputPart,
+    KeptErrors, NeedsConstant, Passed, shown, shown_percent,
 };
 use crate::history::{Depth, History};
 use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
@@ -35,6 +35,8 @@ pub(super) struct Walker<'a> {
     values: Vec<FoldedConstant>,
     /// Each input passed as something that counts, and what the walk found about it.
     inputs: BTreeMap<DeclarationId, CountedInput>,
+    /// Each input passed as a share, and whether it has an error, so each input gets one at most.
+    shares: BTreeMap<DeclarationId, Reported>,
     errors: KeptErrors,
 }
 
@@ -67,11 +69,8 @@ struct Need {
 impl Need {
     /// Adds `used` to the uses, unless one with the same range is there already.
     fn add(&mut self, used: ConstantUse) {
-        if !self
-            .uses
-            .iter()
-            .any(|found| found.limits() == used.limits())
-        {
+        let range = |found: ConstantUse| (found.limits(), found.is_share());
+        if !self.uses.iter().any(|found| range(*found) == range(used)) {
             self.uses.push(used);
         }
     }
@@ -112,6 +111,7 @@ impl<'a> Walker<'a> {
             current: None,
             values: Vec::new(),
             inputs: BTreeMap::new(),
+            shares: BTreeMap::new(),
             errors: KeptErrors::default(),
         }
     }
@@ -256,6 +256,7 @@ impl<'a> Walker<'a> {
             Constancy::Length { .. }
             | Constancy::Offset
             | Constancy::Constant
+            | Constancy::Share
             | Constancy::Place => Rule::Constant,
         };
         let folded = match self.folder.fold(value, rule) {
@@ -431,11 +432,15 @@ impl<'a> Walker<'a> {
         used: ConstantUse,
         through: Option<Passed>,
     ) -> Reported {
-        if used.limits().is_some()
-            && let Some(input) = self.plain_input(value)
-            && self.check_input(input, used) == Reported::Yes
-        {
-            return Reported::Yes;
+        if let Some(input) = self.plain_input(value) {
+            let reported = if used.is_share() {
+                self.check_share_input(input, used)
+            } else {
+                self.check_input(input, used)
+            };
+            if reported == Reported::Yes {
+                return Reported::Yes;
+            }
         }
         let Value::Number(number) = folded.value else {
             return Reported::No;
@@ -503,6 +508,74 @@ impl<'a> Walker<'a> {
         Reported::Yes
     }
 
+    /// Checks the input `id`, passed as `used`, a share: its default, or its `from` and its `to`,
+    /// are from 0% to 100% (BUILTINS.md §2). Each input is checked once, and gets one error at
+    /// most.
+    fn check_share_input(&mut self, id: DeclarationId, used: ConstantUse) -> Reported {
+        if let Some(reported) = self.shares.get(&id) {
+            return *reported;
+        }
+        let found = self.names.declaration(id).and_then(|declaration| {
+            let input = self.tree.node(declaration.node).and_then(InputDecl::cast)?;
+            Some((declaration.name, self.share_input_error(input, used)?))
+        });
+        let reported = match found {
+            Some((name, error)) => {
+                self.push_error(name, error);
+                Reported::Yes
+            }
+            None => Reported::No,
+        };
+        self.shares.insert(id, reported);
+        reported
+    }
+
+    /// The error in the input `input`, passed as `used`, a share, if it has one.
+    fn share_input_error(&self, input: InputDecl<'a>, used: ConstantUse) -> Option<ConstantError> {
+        let default = self.number_in(input.default().and_then(InputDefault::value));
+        let least = match self.number_in(input.from().and_then(InputFrom::value)) {
+            Some(from) => (InputPart::From, Some(from)),
+            None => (InputPart::Default, default),
+        };
+        let most = match self.number_in(input.to().and_then(InputTo::value)) {
+            Some(to) => (InputPart::To, Some(to)),
+            None => (InputPart::Default, default),
+        };
+        if let (part, Some(written)) = least
+            && written < 0.0
+        {
+            return Some(ConstantError::InputTooLow {
+                used,
+                part,
+                value: shown_percent(written),
+                least: Bound::Percent(0),
+            });
+        }
+        if let (part, Some(written)) = most
+            && written > 1.0
+        {
+            return Some(ConstantError::InputTooHigh {
+                used,
+                part,
+                value: shown_percent(written),
+                most: Bound::Percent(100),
+            });
+        }
+        None
+    }
+
+    /// The number `part` of an input is, if it's one. A default, a bound and a step are written
+    /// out, so none is `na` (LANGUAGE.md §6).
+    fn number_in(&self, part: Option<Expr<'a>>) -> Option<f64> {
+        match self.folder.fold(part?, Rule::Constant) {
+            Constness::Constant(FoldedValue {
+                value: Value::Number(number),
+                ..
+            }) => Some(number),
+            Constness::Constant(_) | Constness::NotConstant { .. } => None,
+        }
+    }
+
     /// The error in the input `input`, passed as `used`, which takes `limits`, if it has one.
     fn input_error(
         &self,
@@ -510,14 +583,7 @@ impl<'a> Walker<'a> {
         limits: InputLimits,
         used: ConstantUse,
     ) -> Option<ConstantError> {
-        // A default, a bound and a step are written out, so none is `na` (LANGUAGE.md §6).
-        let number_in = |part: Option<Expr<'a>>| match self.folder.fold(part?, Rule::Constant) {
-            Constness::Constant(FoldedValue {
-                value: Value::Number(number),
-                ..
-            }) => Some(number),
-            Constness::Constant(_) | Constness::NotConstant { .. } => None,
-        };
+        let number_in = |part| self.number_in(part);
         let default = number_in(input.default().and_then(InputDefault::value));
         let from = number_in(input.from().and_then(InputFrom::value));
         let to = number_in(input.to().and_then(InputTo::value));
@@ -551,7 +617,7 @@ impl<'a> Walker<'a> {
                 used,
                 part,
                 value: shown(written),
-                least: bound,
+                least: Bound::Count(bound),
             });
         }
         if let (Some(bound), (part, Some(written))) = (limits.to, most)
@@ -561,7 +627,7 @@ impl<'a> Walker<'a> {
                 used,
                 part,
                 value: shown(written),
-                most: bound,
+                most: Bound::Count(bound),
             });
         }
         not_whole
@@ -640,6 +706,15 @@ fn argument_error(
     through: Option<Passed>,
 ) -> Option<ConstantError> {
     let from = folded.from;
+    if param.constancy == Constancy::Share && !value.is_nan() {
+        return (!(0.0..=1.0).contains(&value)).then(|| ConstantError::OutOfRange {
+            builtin,
+            param,
+            value: shown_percent(value),
+            from,
+            through,
+        });
+    }
     let Some(limits) = param.constancy.limits() else {
         return value.is_nan().then_some(ConstantError::IsNa {
             builtin,

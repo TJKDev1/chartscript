@@ -1110,4 +1110,27 @@ mod tests {
             "one error, at the input"
         );
     }
+
+    // ADR 0001, "Hostile input": one input passed as a share on every line, out of range. It gets
+    // one error, checked once.
+    #[test]
+    fn one_input_passed_as_many_shares() {
+        let mut code = String::from("input s = 150% \"S\"\n");
+        while code.len() < MAX_SCRIPT_BYTES - 1_000 {
+            code.push_str("plot(1, \"P\", color: mix(down, up, s))\n");
+        }
+        let (errors, _) = within(core::time::Duration::from_secs(30), || {
+            check_in_plugin_stack(code)
+        });
+        assert_eq!(
+            errors,
+            [(
+                String::from("s"),
+                String::from(
+                    "`s` defaults to 150%, but `mix` on line 4 takes at most 100%; write `= 100%`"
+                )
+            )],
+            "one error, at the input"
+        );
+    }
 }
