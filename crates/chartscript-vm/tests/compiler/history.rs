@@ -353,6 +353,80 @@ hw1: 3 bars of sw1           # as many as `b`
     check_listing(code, expected);
 }
 
+// LANGUAGE.md §5 and §9: a constant is the same on every bar and empty before the first, so nothing is
+// kept for it, and it can be read after an early `return`.
+#[test]
+fn history_of_a_constant_keeps_nothing() {
+    let code = "\
+fn f(c) {
+    if c { return flat }
+    return long[1]
+}
+let a = f(is_closed)";
+    let expected = "\
+n0 = 1
+w0 = is_closed
+w1 = 0
+w2 = 1
+0: charge 3
+1: jump_if_false w0, 5
+2: charge 1
+3: copy w3, w1
+4: jump 13
+5: charge 1
+6: bar_field n1, bar_index, n0
+7: is_na w5, n1
+8: copy w4, w2
+9: jump_if_false w5, 11
+10: copy w4, w1
+11: charge 1
+12: copy w3, w4
+13: charge 1
+";
+    check_listing(code, expected);
+    assert_eq!(compile_code(code).units_for_keeping(), 1, "nothing to keep");
+    for constant in ["long", "short", "flat"] {
+        let each = code.replace("long", constant);
+        assert_eq!(bars_kept(&each), Vec::<u32>::new(), "{constant}");
+    }
+}
+
+// LANGUAGE.md §9: a `return` in no block is where its function ends. What's after it is never compiled,
+// so it keeps nothing, counts nothing (ADR 0023) and may use what the compiler doesn't have yet.
+#[test]
+fn nothing_after_a_plain_return_is_compiled() {
+    let ends = "fn other(x) = x[1]\nfn f(x, c) {\nlet y = x + 1\nreturn y\nREST\n}\nlet a = f(close, true)";
+    let without = compile_code(&ends.replace("REST", ""));
+    for rest in [
+        "state s = 0",
+        "let a = other(x)",
+        "let a = (x + 1)[1]",
+        "let a = x + 1\nlet b = a[1]",
+        "let a = x[1] + y[2]",
+        "if c { return 0 }\nstate s = 0\ns = 1",
+        "return exp(x)",
+    ] {
+        let program = compile_code(&ends.replace("REST", rest));
+        assert_eq!(
+            program.listing().to_string(),
+            without.listing().to_string(),
+            "{rest}"
+        );
+        assert_eq!(program.operations(), without.operations(), "{rest}");
+    }
+    let in_a_block = "\
+fn f(x, c) {
+    if c {
+        return x
+        return exp(x)
+    }
+    return x + 1
+}
+let a = f(close, close > open)";
+    // The `>`, the call and its two arguments, the `if`, two `return`s, the `+` and the `let`.
+    assert_eq!(compile_code(in_a_block).operations(), 9, "in a block too");
+}
+
 // Until the checker refuses it (#124): what comes after an early `return` misses the bars that take
 // it, so it can't keep what the script says it does. The compiler stops instead of keeping something
 // else.

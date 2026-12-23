@@ -19,11 +19,15 @@ use crate::prices;
 use crate::registers::{Num, Registers, Size};
 
 impl<'a> Lowerer<'a> {
-    /// The statements of `block`. The registers of its names are free after it.
+    /// The statements of `block`, up to a `return`: nothing after one ever runs, so it isn't compiled
+    /// and counts nothing (ADR 0023). The registers of its names are free after it.
     pub(super) fn block(&mut self, block: Block<'a>) -> Lowered<()> {
         let mark = self.mark();
         for statement in block.statements() {
             self.statement(statement)?;
+            if matches!(statement, Stmt::Return(_)) {
+                break;
+            }
         }
         self.release(mark);
         Ok(())

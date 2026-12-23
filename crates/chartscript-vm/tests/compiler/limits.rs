@@ -224,6 +224,7 @@ fn what_is_kept_takes_at_most_192_bytes_an_operation() {
     check_bytes("", "let x# = a[1]");
     check_bytes("", "let x# = (a + 1)[1]");
     check_bytes("", "let x# = (m)[2]");
+    check_bytes("", "let x# = long[1]");
     check_bytes("", "let x# = m[1][1][1][1][1][1][1][1]");
     check_bytes("", "let x# = m[1].a[1][1][1][1][1][1][1]");
     check_bytes("", "state x# = m");

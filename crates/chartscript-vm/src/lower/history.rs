@@ -1,15 +1,17 @@
 //! Reads of history, `x[n]` (LANGUAGE.md §5, ADR 0006).
 
+use chartscript_check::builtins::BuiltinKind;
 use chartscript_check::{DeclarationId, DeclarationKind, Folded, Resolution};
 use chartscript_syntax::Span;
 use chartscript_syntax::ast::{AstNode, Expr, IndexSuffix};
 
 use super::inputs::without_brackets;
 use super::{Lowered, Lowerer, Stop};
-use crate::ir::{Address, History, HistoryRead, InputKind, Lasting, Op, ReadOf};
+use crate::instruction::Instruction;
+use crate::ir::{Address, History, HistoryRead, InputKind, Lasting, Op, ReadOf, Target};
 use crate::prices;
 use crate::program::BarField;
-use crate::registers::{Registers, Size};
+use crate::registers::{Num, Registers, Size};
 
 /// What a read of history reads.
 #[derive(Clone, Copy, Debug)]
@@ -18,6 +20,8 @@ pub(super) enum HistoryOf {
     Name(DeclarationId),
     Input(DeclarationId),
     Bar(BarField),
+    /// A built-in constant, such as `long`.
+    Constant,
     /// A value that's worked out for the read, such as `(a + b)[1]`.
     Computed,
 }
@@ -47,6 +51,9 @@ impl<'a> Lowerer<'a> {
                     HistoryOf::Name(id)
                 })
             }
+            Resolution::Builtin(builtin) if matches!(builtin.kind, BuiltinKind::Constant(_)) => {
+                Some(HistoryOf::Constant)
+            }
             Resolution::Builtin(builtin) => BarField::named(builtin.name).map(HistoryOf::Bar),
             Resolution::Unresolved | _ => None,
         }
@@ -74,6 +81,10 @@ impl<'a> Lowerer<'a> {
             HistoryOf::Name(id) => ReadOf::Name(self.history_of(id, at)?),
             HistoryOf::Input(id) => self.input_read(id, at)?,
             HistoryOf::Bar(field) => ReadOf::Bar(field),
+            HistoryOf::Constant => {
+                self.constant_read(read, to, back, at);
+                return Ok(to);
+            }
             HistoryOf::Computed => {
                 self.note_keeper(at)?;
                 ReadOf::Computed(read.now)
@@ -88,6 +99,39 @@ impl<'a> Lowerer<'a> {
         }));
         self.step(prices::giving(read.size.values()), at, step);
         Ok(to)
+    }
+
+    /// Reads the constant `read` as it was `back` bars ago, into `to`. It's the same on every bar and
+    /// empty before the first, so nothing is kept: whether there was such a bar is in its number.
+    fn constant_read(&mut self, read: &Read, to: Registers<Address>, back: Num<Address>, at: Span) {
+        let mark = self.mark();
+        let number = self.fresh(Size::NUM);
+        let step = Op::Lasting(Lasting::Read(HistoryRead {
+            of: ReadOf::Bar(BarField::BarIndex),
+            offset: Size::default(),
+            size: Size::NUM,
+            back,
+            to: number,
+        }));
+        self.step(prices::giving(read.size.values()), at, step);
+        let is_before = self.fresh(Size::WORD).word;
+        let test = Instruction::IsNa {
+            to: is_before,
+            x: number.num,
+        };
+        self.emit(0, at, test);
+        self.copy(to, read.now, read.size, at);
+        let done = self.new_label();
+        let skip = Instruction::JumpIf {
+            condition: is_before,
+            is: false,
+            target: Target::Label(done),
+        };
+        self.emit(0, at, skip);
+        let empty = self.constant_word(0);
+        self.copy(to, empty, read.size, at);
+        self.step(0, at, Op::Label(done));
+        self.release(mark);
     }
 
     /// Where the history of the name `id` is among the body's.
