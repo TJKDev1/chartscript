@@ -1103,8 +1103,9 @@ mod tests {
     }
 
     // GRAMMAR.md §7, "How many errors", and ADR 0001, "Hostile input": a mebibyte of errors of
-    // every kind, a syntax error and an error of each pass on every few lines. The driver keeps
-    // the first 100 of them all and counts the rest, without the work growing with their number.
+    // one six-line block, repeated, that gives a syntax error and one error from each pass. The
+    // driver keeps the first 100 of them all and counts the rest, without the work growing with
+    // their number.
     #[test]
     fn a_mebibyte_of_every_kind_of_error() {
         let mut code = String::new();

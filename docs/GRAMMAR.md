@@ -481,14 +481,15 @@ statement instead of swallowing the rest of the file:
   they usually follow from the first. A statement inside a block is a statement of its own, so each
   statement in a block can report one. The header, the version line and each `use` count as
   statements.
-- **100 per script.** A script reports at most 100 errors, syntax and type errors together, in the
-  order they appear in the script. If there are more, a last line says how many: `and 37 more
-  errors`. Two errors that start at the same place keep the order the compiler finds them in: a
-  syntax error first, then the checker's. The message for a bug in ChartScript is always
-  reported, past the 100 too.
-- **No knock-on errors.** The type checker skips the smallest statement that holds a syntax error
-  and checks the rest. A name such a statement declares is still declared, and its uses give no
-  errors of their own.
+- **100 per script.** A script reports at most 100 errors, syntax errors and the checker's together,
+  in the order they appear in the script. Where several start at the same place, a syntax error
+  comes first, then the checker's in the order it finds them. If there are more than 100, a last
+  line says how many: `and 37 more errors`. The message for a bug in ChartScript is always reported,
+  past the 100 too.
+- **No knock-on errors.** The checker skips the smallest statement that holds a syntax error and
+  checks the rest. A name such a statement declares is still declared, and its uses give no errors
+  of their own. A skipped statement may also be the `return` a function needs, or the first to
+  assign a `state`, so nothing is reported for the lack of one.
 
 ### Messages
 

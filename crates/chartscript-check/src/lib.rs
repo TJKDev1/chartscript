@@ -13,7 +13,8 @@
 //! them (BUILTINS.md §2).
 //!
 //! [`check`] runs them all in order and gives one list of errors, the syntax errors and those of
-//! every pass, in source order and limited to the first 100 (GRAMMAR.md §7).
+//! every pass, in source order and limited to the first 100 (GRAMMAR.md §7). Its result, a
+//! [`Checked`], is what a script is compiled from, once it [has no errors](Checked::has_errors).
 //!
 //! ```
 //! use chartscript_check::{Folded, TypeKind, builtins::ValueType, check};
@@ -22,7 +23,7 @@
 //! let source = "chartscript 1\nindicator \"x\"\nlet fast = ema(close, 12)\nplot(fast, \"Fast\")\n";
 //! let tree = parse(source).expect("the script is under 1 MiB");
 //! let checked = check(&tree);
-//! assert!(checked.errors().is_empty());
+//! assert!(!checked.has_errors());
 //! let names = checked.names();
 //! assert_eq!(names.uses().len(), 4, "`ema`, `close`, `plot` and `fast`");
 //! let fast = names.declared_by(names.declarations()[0].node).unwrap();
@@ -71,4 +72,4 @@ pub use errors::{
 pub use history::{Depth, History, HistoryOf, HistoryRead, check_history};
 pub use names::{Declaration, DeclarationId, DeclarationKind, Names, Resolution, resolve_names};
 pub use placement::{Placement, StatefulCall, StatefulKind, check_placement};
-pub use types::{Field, Type, TypeKind, Types, check_types};
+pub use types::{BuiltinParam, Field, Type, TypeKind, Types, check_types};
