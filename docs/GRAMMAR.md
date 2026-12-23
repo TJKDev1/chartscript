@@ -329,7 +329,8 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
   `x[na]` are errors. A computed `n` is rounded down when the script runs, and one that is `na` or
   below 0 gives the type's empty value.
 - `x[n]` isn't allowed on a list, on a name declared inside an `if`, `when` or `for` block or after
-  an early `return` (below), on a loop's variable, or on a type with no history: `dash`, `kind`, `shape`, `place`, `timeframe`,
+  an early `return` (below), on a loop's variable, or on a type with no history: `dash`, `kind`,
+  `shape`, `place`, `timeframe`,
   `fraction`, `risk`, `symbol` ([ADR 0005](adr/0005-values-of-every-type.md)), or on a record with
   such a field (§5).
 - `==`, `!=`, `<`, `<=`, `>` and `>=` don't take a bare `na`, in brackets or after `-`, beside a

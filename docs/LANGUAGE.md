@@ -217,7 +217,8 @@ that only come from literals and inputs have no history
 ([ADR 0005](adr/0005-values-of-every-type.md)). A record has history field by field, so one with a
 field of those types is read a field at a time, as in `p[1].price`. A name declared inside an `if`,
 `when` or `for` block has no history, because it has no value on bars where the block doesn't run.
-Nor does a `let` declared after an early `return` (§9). A loop's variable has none either. A name in brackets is the name: `(x)[1]` is `x[1]`.
+Nor does a `let` declared after an early `return` (§9). A loop's variable has none either. A name in
+brackets is the name: `(x)[1]` is `x[1]`.
 
 An index written as a number, with or without `-` and brackets, is checked when the script
 compiles: `x[-1]`, `x[1.5]` and `x[na]` are errors.
