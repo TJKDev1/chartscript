@@ -183,9 +183,9 @@ Nothing a script can see, its limits included, depends on it.
 
 ### Instructions
 
-Each instruction reads and writes registers by index. Operands are `u32`, jumps go to an
-instruction's index, and a separate table keeps each instruction's span and, for expanded code, the
-calls it was expanded from, so a run-time error reads
+Each instruction reads and writes registers by index. Operands are `u32`, and jumps go to an
+instruction's index. Separate tables keep where each operation a charge pays for is written, and
+each instruction that can fail, with the calls it was expanded from, so a run-time error reads
 `Line 5, column 9 (in rate, called on line 12): …`. Constants live in registers that the VM fills
 when the node is built and nothing writes.
 

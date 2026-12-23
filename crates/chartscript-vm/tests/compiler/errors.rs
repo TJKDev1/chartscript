@@ -1,0 +1,433 @@
+//! Every error of the compiler, with its place and its full text.
+
+use core::fmt::Write as _;
+
+use chartscript_check::check;
+use chartscript_syntax::parse;
+use chartscript_vm::{BarField, CompileErrorKind, InputValue, Missing, Settings, Side, compile};
+
+use crate::scripts::{compile_source, error_of, error_with, script};
+
+// BUILTINS.md §2: a constant that depends on the inputs is checked with their settings.
+#[test]
+fn settings_that_give_a_wrong_constant_are_refused() {
+    let doubled = "input length = 14 from 1 to 10_000 \"L\"\nlet s = sma(close, length * 2)";
+    let set = |value| [("length", InputValue::Number(value))];
+    assert_eq!(
+        error_with(doubled, &set(10_000.0)),
+        "Line 4, column 20: `sma` needs `length` from 1 to 10,000; these settings make it 20,000",
+        "past the most"
+    );
+    let halved = "input length = 14 \"L\"\nlet half = length / 2\nlet s = sma(close, half)";
+    assert_eq!(
+        error_with(halved, &set(15.0)),
+        "Line 5, column 20: `sma` needs a whole number for `length`; these settings make it 7.5",
+        "not whole, through a `let`"
+    );
+    // 5,000 doubled is the most, so what's left to say is that `sma` isn't there yet.
+    let most = error_with(doubled, &set(5_000.0));
+    assert_eq!(
+        most, "Line 4, column 9: ChartScript can't run `sma` yet",
+        "at the most"
+    );
+}
+
+// ADR 0014, "Compiling": a value from a function's parameter is worked out in each copy.
+#[test]
+fn an_argument_that_gives_a_wrong_constant_is_refused() {
+    let one_deep = "fn f(n) = ema(close, n * 2)\nlet a = f(6_000)";
+    assert_eq!(
+        error_of(one_deep),
+        "Line 3, column 22 (in f, called on line 4): `ema` needs `length` from 1 to 10,000; this \
+         one is 12,000",
+        "in the copy of `f`"
+    );
+    let two_deep = "\
+input n = 3 \"N\"
+fn inner(a, b) = hma(close, a - b)
+fn outer(k) {
+    let less = k mod 5
+    return inner(less, 1)
+}
+let a = outer(n)";
+    assert_eq!(
+        error_with(two_deep, &[("n", InputValue::Number(12.0))]),
+        "Line 4, column 29 (in inner, called on line 7, in outer, called on line 9): `hma` needs \
+         `length` from 2 to 10,000; these settings make it 1",
+        "through two functions and a `let`"
+    );
+    let negated = "fn f(n) = ema(close, -n)\nlet a = f(5)";
+    assert_eq!(
+        error_of(negated),
+        "Line 3, column 22 (in f, called on line 4): `ema` needs `length` from 1 to 10,000; this \
+         one is -5",
+        "with a leading `-`"
+    );
+    let divided = "fn f(n) = ema(close, n / 0)\nlet a = f(5)";
+    assert_eq!(
+        error_of(divided),
+        "Line 3, column 22 (in f, called on line 4): `ema` needs `length` from 1 to 10,000; this \
+         one is na",
+        "`na`"
+    );
+}
+
+// BUILTINS.md §2: a setting suits its input.
+#[test]
+fn settings_that_do_not_suit_their_input_are_refused() {
+    let code = "\
+input length = 14 from 2 to 200 \"L\"
+input pick = 5 from [5, 10] \"P\"
+input enabled = true \"O\"
+input source = close \"S\"
+let x = 1";
+    for (name, value, expected) in [
+        (
+            "length",
+            InputValue::Number(201.0),
+            "Line 3, column 7: the setting for `length` is 201, and it goes from 2 to 200",
+        ),
+        (
+            "length",
+            InputValue::Number(1.5),
+            "Line 3, column 7: the setting for `length` is 1.5, and it goes from 2 to 200",
+        ),
+        (
+            "length",
+            InputValue::Number(f64::NAN),
+            "Line 3, column 7: the setting for `length` is `na`, and an input always has a value",
+        ),
+        (
+            "length",
+            InputValue::Bool(true),
+            "Line 3, column 7: the setting for `length` is a bool, and it takes a number",
+        ),
+        (
+            "pick",
+            InputValue::Number(7.0),
+            "Line 4, column 7: the setting for `pick` is 7, which isn't one of its choices",
+        ),
+        (
+            "enabled",
+            InputValue::Number(1.0),
+            "Line 5, column 7: the setting for `enabled` is a number, and it takes `true` or `false`",
+        ),
+        (
+            "source",
+            InputValue::Number(1.0),
+            "Line 6, column 7: the setting for `source` is a number, and it takes a bar value such as \
+             `close`",
+        ),
+    ] {
+        assert_eq!(error_with(code, &[(name, value)]), expected, "{name}");
+    }
+    for (name, value) in [
+        ("length", InputValue::Number(2.0)),
+        ("length", InputValue::Number(200.0)),
+        ("pick", InputValue::Number(10.0)),
+        ("enabled", InputValue::Bool(false)),
+        ("source", InputValue::Column(BarField::Hl2)),
+    ] {
+        let compiled = compile_source(&script(code), &[(name, value)]);
+        assert!(compiled.is_ok(), "{name} takes {value:?}");
+    }
+}
+
+// BUILTINS.md §2: a setting reads as the script writes it, a fraction with `%`, a multiple of the
+// stop with `R`, and a comma between thousands.
+#[test]
+fn a_refused_setting_reads_as_the_script_writes_it() {
+    let code = "\
+input share = 1% from 0.5% to 2% \"S\"
+input reward = 3R from 1R to 10R \"R\"
+input length = 14 from 1 to 10_000 \"L\"
+input way = long \"W\"
+input source = close \"C\"
+let x = 1";
+    for (name, value, expected) in [
+        (
+            "share",
+            InputValue::Number(0.03),
+            "Line 3, column 7: the setting for `share` is 3%, and it goes from 0.5% to 2%",
+        ),
+        (
+            "share",
+            InputValue::Bool(true),
+            "Line 3, column 7: the setting for `share` is a bool, and it takes a fraction such as \
+             `50%`",
+        ),
+        (
+            "reward",
+            InputValue::Number(0.5),
+            "Line 4, column 7: the setting for `reward` is 0.5R, and it goes from 1R to 10R",
+        ),
+        (
+            "reward",
+            InputValue::Side(Side::Long),
+            "Line 4, column 7: the setting for `reward` is a side, and it takes a multiple of the \
+             stop such as `3R`",
+        ),
+        (
+            "length",
+            InputValue::Number(20_000.0),
+            "Line 5, column 7: the setting for `length` is 20,000, and it goes from 1 to 10,000",
+        ),
+        (
+            "way",
+            InputValue::Column(BarField::Close),
+            "Line 6, column 7: the setting for `way` is the bar's `close`, and it takes `long`, \
+             `short` or `flat`",
+        ),
+        (
+            "source",
+            InputValue::Column(BarField::IsClosed),
+            "Line 7, column 7: the setting for `source` is the bar's `is_closed`, and it takes a \
+             bar value such as `close`",
+        ),
+    ] {
+        assert_eq!(error_with(code, &[(name, value)]), expected, "{name}");
+    }
+}
+
+// LANGUAGE.md §6: an input whose default is a series takes a price of the bar or its volume.
+#[test]
+fn a_column_is_a_price_or_the_volume() {
+    let source = script("input src = close \"S\"\nlet x = src * 2");
+    for (field, suits) in [
+        (BarField::Open, true),
+        (BarField::High, true),
+        (BarField::Low, true),
+        (BarField::Close, true),
+        (BarField::Volume, true),
+        (BarField::Hl2, true),
+        (BarField::Hlc3, true),
+        (BarField::Ohlc4, true),
+        (BarField::Time, false),
+        (BarField::BarIndex, false),
+        (BarField::IsClosed, false),
+    ] {
+        let compiled = compile_source(&source, &[("src", InputValue::Column(field))]);
+        assert_eq!(compiled.is_ok(), suits, "{field:?}");
+    }
+}
+
+// An app keeps settings by name, so one for an input that an edit removed changes nothing.
+#[test]
+fn a_setting_for_no_input_is_ignored() {
+    let source = script("input n = 5 \"N\"\nlet x = n");
+    let with = compile_source(&source, &[("gone", InputValue::Bool(true))]).unwrap();
+    let without = compile_source(&source, &[]).unwrap();
+    assert_eq!(with.listing().to_string(), without.listing().to_string());
+}
+
+// BUILTINS.md §2 and §5: `mix`'s share is worked out from the settings too, and so is an offset, a
+// price that can't be `na`, and a list's place.
+#[test]
+fn every_kind_of_constant_is_checked_with_the_settings() {
+    for (code, value, expected) in [
+        (
+            "input s = 40% \"S\"\nlet c = mix(down, up, s * 2)",
+            0.6,
+            "Line 4, column 23: `mix` needs `share` from 0% to 100%; these settings make it 120%",
+        ),
+        (
+            "input s = 4 \"S\"\nplot(close, \"C\", offset: s / 2)",
+            5.0,
+            "Line 4, column 26: `plot` needs a whole number for `offset`; these settings make it 2.5",
+        ),
+        (
+            "input s = 4 \"S\"\nhline(1 / s, \"H\")",
+            0.0,
+            "Line 4, column 7: `hline`'s `price` can't be `na`; these settings make it na",
+        ),
+    ] {
+        let set = [("s", InputValue::Number(value))];
+        assert_eq!(error_with(code, &set), expected, "{code}");
+    }
+}
+
+// ADR 0014: what the compiler can't translate yet has one error, and the list is in one place.
+#[test]
+fn what_is_missing_says_so() {
+    for (code, expected) in [
+        (
+            "let x = ema(close, 5)",
+            "Line 3, column 9: ChartScript can't run `ema` yet",
+        ),
+        (
+            "plot(close, \"C\")",
+            "Line 3, column 1: ChartScript can't run `plot` yet",
+        ),
+        (
+            "let x = pow(close, 2)",
+            "Line 3, column 9: ChartScript can't run `pow` yet",
+        ),
+        (
+            "let x = up",
+            "Line 3, column 9: ChartScript can't run colours yet",
+        ),
+        (
+            "let x = #7c5cff",
+            "Line 3, column 9: ChartScript can't run colours yet",
+        ),
+        (
+            "let x = close[1]",
+            "Line 3, column 14: ChartScript can't run history yet",
+        ),
+        (
+            "let x = list(capacity: 5)\nx.push(1)",
+            "Line 3, column 9: ChartScript can't run lists yet",
+        ),
+        (
+            "state x = 0",
+            "Line 3, column 1: ChartScript can't run `state` yet",
+        ),
+        (
+            "let x = \"a\"",
+            "Line 3, column 9: ChartScript can't run text yet",
+        ),
+        (
+            "let x = 1d",
+            "Line 3, column 9: ChartScript can't run timeframes yet",
+        ),
+        (
+            "when close > open { }",
+            "Line 3, column 1: ChartScript can't run `when` yet",
+        ),
+    ] {
+        assert_eq!(error_of(code), expected, "{code}");
+    }
+}
+
+// The error is where a script reads what's missing, in a function too.
+#[test]
+fn what_is_missing_is_found_where_it_is_read() {
+    for (code, expected) in [
+        (
+            "input tf = 1h \"T\"\nlet x = tf",
+            "Line 4, column 9: ChartScript can't run timeframes yet",
+        ),
+        (
+            "input name = \"a\" \"N\"\nlet x = name",
+            "Line 4, column 9: ChartScript can't run text yet",
+        ),
+        (
+            "input tint = up \"T\"\nlet x = tint",
+            "Line 4, column 9: ChartScript can't run colours yet",
+        ),
+        (
+            "fn f(a) = a[1]\nlet x = f(close)",
+            "Line 3, column 12 (in f, called on line 4): ChartScript can't run history yet",
+        ),
+    ] {
+        assert_eq!(error_of(code), expected, "{code}");
+    }
+}
+
+// LANGUAGE.md §5: each type that's missing has its name.
+#[test]
+fn a_missing_type_says_which() {
+    for (value, what) in [
+        ("dashed", "line styles"),
+        ("histogram", "plot kinds"),
+        ("circle", "marker shapes"),
+        ("above", "marker places"),
+        ("up", "colours"),
+    ] {
+        let code = format!("let x = {value}");
+        let expected = format!("Line 3, column 9: ChartScript can't run {what} yet");
+        assert_eq!(error_of(&code), expected, "{code}");
+        let input = format!("input i = {value} \"I\"\nlet x = i");
+        let read = format!("Line 4, column 9: ChartScript can't run {what} yet");
+        assert_eq!(error_of(&input), read, "{input}");
+    }
+}
+
+// LANGUAGE.md §9 and §10: a library's function, and another market.
+#[test]
+fn libraries_and_markets_are_missing() {
+    let source = "chartscript 1\nindicator \"t\"\nuse \"levels\" 1.x as lv\nlet x = lv.mid(1, 2)\n";
+    let error = compile_source(source, &[]).unwrap_err();
+    assert_eq!(
+        error.located(source).to_string(),
+        "Line 4, column 9: ChartScript can't run libraries yet",
+        "at the library's name"
+    );
+    assert_eq!(
+        error_of("input m = symbol(\"ETH/USD\") \"M\"\nlet x = m"),
+        "Line 4, column 9: ChartScript can't run other markets yet",
+        "where the script reads it"
+    );
+}
+
+// ADR 0014: the same for a whole kind of script.
+#[test]
+fn a_missing_kind_of_script_says_so() {
+    for (header, what) in [
+        ("strategy \"s\"", "strategies"),
+        ("library \"l\" version 1.0", "libraries"),
+    ] {
+        let source = format!("chartscript 1\n{header}\n");
+        let error = compile_source(&source, &[]).unwrap_err();
+        assert_eq!(
+            error.located(&source).to_string(),
+            format!("Line 2, column 1: ChartScript can't run {what} yet"),
+            "{header}"
+        );
+    }
+}
+
+// What isn't called or read doesn't need to compile, so it isn't missing.
+#[test]
+fn a_function_that_nothing_calls_is_left_out() {
+    let source = script("fn f(a) = ema(a, 5)\ninput tf = 1h \"T\"\nlet x = 1");
+    assert!(compile_source(&source, &[]).is_ok(), "`f` isn't called");
+}
+
+#[test]
+fn a_missing_part_is_typed() {
+    let source = script("state x = 0");
+    let error = compile_source(&source, &[]).unwrap_err();
+    assert_eq!(
+        error.kind,
+        CompileErrorKind::Missing(Missing::State),
+        "a host can tell what's missing"
+    );
+    assert_eq!(error.span.text(&source), "state x = 0", "and where");
+}
+
+#[test]
+fn a_script_with_errors_does_not_compile() {
+    let source = script("let x = unknown");
+    let tree = parse(&source).unwrap();
+    let error = compile(&check(&tree), &Settings::new()).unwrap_err();
+    assert_eq!(
+        error.located(&source).to_string(),
+        "Line 3, column 9: this script has errors; fix them before running it",
+        "at the first error"
+    );
+}
+
+/// A script of `count` functions, each calling the one before, whose last is called at the top.
+fn chain(count: usize) -> String {
+    let mut code = String::from("fn f1() = 1\n");
+    for index in 2..=count {
+        writeln!(code, "fn f{index}() = f{}()", index.strict_sub(1)).unwrap();
+    }
+    write!(code, "let x = f{count}()").unwrap();
+    code
+}
+
+// ADR 0014, "Compiling": functions call each other at most 32 deep.
+#[test]
+fn calls_go_32_deep() {
+    assert!(
+        compile_source(&script(&chain(32)), &[]).is_ok(),
+        "32 deep is allowed"
+    );
+    assert_eq!(
+        error_of(&chain(33)),
+        "Line 4, column 11: functions call each other 33 deep here; the limit is 32",
+        "at the call that goes 33 deep"
+    );
+}
