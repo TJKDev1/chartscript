@@ -190,6 +190,7 @@ impl core::marker::UnsafeUnpin for chartscript_vm::Pass
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_vm::Pass
 impl core::panic::unwind_safe::UnwindSafe for chartscript_vm::Pass
 #[non_exhaustive] pub enum chartscript_vm::RunErrorKind
+pub chartscript_vm::RunErrorKind::NoBar
 pub chartscript_vm::RunErrorKind::OutOfFuel
 impl core::clone::Clone for chartscript_vm::RunErrorKind
 pub fn chartscript_vm::RunErrorKind::clone(&self) -> Self
@@ -379,6 +380,7 @@ pub struct chartscript_vm::Machine
 impl chartscript_vm::Machine
 pub const fn chartscript_vm::Machine::closed_bars(&self) -> usize
 pub fn chartscript_vm::Machine::new(chartscript_vm::Program) -> Self
+pub fn chartscript_vm::Machine::restart(&mut self)
 pub fn chartscript_vm::Machine::run(&mut self, &chartscript_vm::Bars<'_>, chartscript_vm::Pass) -> core::result::Result<(), chartscript_vm::RunError>
 pub const fn chartscript_vm::Machine::units_spent(&self) -> u32
 pub fn chartscript_vm::Machine::values<'a>(&'a self, &'a str) -> impl core::iter::traits::iterator::Iterator<Item = (&'a str, chartscript_vm::Value)> + 'a
