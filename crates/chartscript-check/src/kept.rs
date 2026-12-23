@@ -124,3 +124,57 @@ impl<T: Reported> KeptFirst<T> {
             .max_by_key(|(_, start)| *start)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use alloc::vec::Vec;
+
+    use chartscript_syntax::Span;
+
+    use super::{KeptFirst, Reported};
+
+    /// A thing found at a place, with a number to tell it from others there.
+    #[derive(Debug, PartialEq, Eq)]
+    struct Found(u32, u32);
+
+    impl Reported for Found {
+        const MOST: usize = 2;
+
+        fn span(&self) -> Span {
+            Span::new(self.0, self.0)
+        }
+    }
+
+    // GRAMMAR.md §7, "How many errors": the first in source order are kept and the rest counted,
+    // and one that's only counted is never made.
+    #[test]
+    fn only_the_ones_kept_are_made() {
+        let mut errors = KeptFirst::<Found>::default();
+        let mut made = Vec::new();
+        for (start, number) in [(5, 1), (3, 2), (5, 3), (4, 4), (3, 5), (4, 6), (1, 7)] {
+            errors.push_with(Span::new(start, start), |_| {
+                made.push(number);
+                Found(start, number)
+            });
+        }
+        assert_eq!(made, [1, 2, 4, 5, 7], "each that was among the first two");
+        assert_eq!(
+            errors.into_sorted(),
+            (Vec::from([Found(1, 7), Found(3, 2)]), 5)
+        );
+    }
+
+    // Of two that start together, the one found first comes first, and stays when there's room for
+    // one.
+    #[test]
+    fn ties_keep_the_order_found() {
+        let mut errors = KeptFirst::<Found>::default();
+        for found in [Found(9, 1), Found(3, 2), Found(3, 3), Found(3, 4)] {
+            errors.push(found);
+        }
+        assert_eq!(
+            errors.into_sorted(),
+            (Vec::from([Found(3, 2), Found(3, 3)]), 2)
+        );
+    }
+}

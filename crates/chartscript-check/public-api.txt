@@ -514,7 +514,7 @@ pub chartscript_check::CheckErrorKind::Placement(chartscript_check::PlacementErr
 pub chartscript_check::CheckErrorKind::ReturnOutsideFunction
 pub chartscript_check::CheckErrorKind::Type(chartscript_check::TypeError)
 pub chartscript_check::CheckErrorKind::UnknownName
-pub chartscript_check::CheckErrorKind::UnknownName::suggestion: core::option::Option<alloc::string::String>
+pub chartscript_check::CheckErrorKind::UnknownName::suggestion: core::option::Option<chartscript_check::ScriptText>
 pub chartscript_check::CheckErrorKind::UsedBeforeDeclaration
 pub chartscript_check::CheckErrorKind::UsedBeforeDeclaration::declaration: chartscript_syntax::span::Span
 pub chartscript_check::CheckErrorKind::UsedInOwnDeclaration
@@ -758,8 +758,8 @@ pub chartscript_check::HistoryError::HistoryOfList::index: chartscript_syntax::s
 pub chartscript_check::HistoryError::HistoryOfList::list: chartscript_syntax::span::Span
 pub chartscript_check::HistoryError::HistoryOfLoopVariable
 pub chartscript_check::HistoryError::HistoryOfRecordWithSetting
-pub chartscript_check::HistoryError::HistoryOfRecordWithSetting::field: alloc::string::String
-pub chartscript_check::HistoryError::HistoryOfRecordWithSetting::field_with_history: core::option::Option<alloc::string::String>
+pub chartscript_check::HistoryError::HistoryOfRecordWithSetting::field: chartscript_check::ScriptText
+pub chartscript_check::HistoryError::HistoryOfRecordWithSetting::field_with_history: core::option::Option<chartscript_check::ScriptText>
 pub chartscript_check::HistoryError::HistoryOfRecordWithSetting::found: chartscript_check::builtins::ValueType
 pub chartscript_check::HistoryError::HistoryOfRecordWithSetting::index: chartscript_syntax::span::Span
 pub chartscript_check::HistoryError::HistoryOfSetting
@@ -1103,12 +1103,12 @@ impl core::panic::unwind_safe::UnwindSafe for chartscript_check::StatefulKind
 pub chartscript_check::TypeError::ArgumentType
 pub chartscript_check::TypeError::ArgumentType::expected: chartscript_check::TypeName
 pub chartscript_check::TypeError::ArgumentType::found: chartscript_check::TypeName
-pub chartscript_check::TypeError::ArgumentType::function: alloc::string::String
-pub chartscript_check::TypeError::ArgumentType::parameter: alloc::string::String
+pub chartscript_check::TypeError::ArgumentType::function: chartscript_check::ScriptText
+pub chartscript_check::TypeError::ArgumentType::parameter: chartscript_check::ScriptText
 pub chartscript_check::TypeError::AssignedType
 pub chartscript_check::TypeError::AssignedType::found: chartscript_check::TypeName
 pub chartscript_check::TypeError::AssignedType::holds: chartscript_check::TypeName
-pub chartscript_check::TypeError::AssignedType::name: alloc::string::String
+pub chartscript_check::TypeError::AssignedType::name: chartscript_check::ScriptText
 pub chartscript_check::TypeError::BranchesDiffer
 pub chartscript_check::TypeError::BranchesDiffer::first: chartscript_check::TypeName
 pub chartscript_check::TypeError::BranchesDiffer::found: chartscript_check::TypeName
@@ -1124,8 +1124,8 @@ pub chartscript_check::TypeError::DistanceAndPrice::distance: &'static str
 pub chartscript_check::TypeError::DistanceAndPrice::price: &'static str
 pub chartscript_check::TypeError::DivideByFraction
 pub chartscript_check::TypeError::ExtraArgument
-pub chartscript_check::TypeError::ExtraArgument::function: alloc::string::String
-pub chartscript_check::TypeError::ExtraArgument::signature: alloc::string::String
+pub chartscript_check::TypeError::ExtraArgument::function: chartscript_check::ScriptText
+pub chartscript_check::TypeError::ExtraArgument::signature: chartscript_check::ScriptText
 pub chartscript_check::TypeError::ForOverNonList
 pub chartscript_check::TypeError::ForOverNonList::found: chartscript_check::TypeName
 pub chartscript_check::TypeError::FractionAndNumber
@@ -1133,7 +1133,7 @@ pub chartscript_check::TypeError::FractionProduct
 pub chartscript_check::TypeError::FunctionAsValue
 pub chartscript_check::TypeError::FunctionAsValue::arguments: chartscript_check::Arity
 pub chartscript_check::TypeError::InOrderAfterNamed
-pub chartscript_check::TypeError::InOrderAfterNamed::named: alloc::string::String
+pub chartscript_check::TypeError::InOrderAfterNamed::named: chartscript_check::ScriptText
 pub chartscript_check::TypeError::IndexNotNumber
 pub chartscript_check::TypeError::IndexNotNumber::found: chartscript_check::TypeName
 pub chartscript_check::TypeError::InputDefaultNotWrittenOut
@@ -1149,8 +1149,8 @@ pub chartscript_check::TypeError::InputLimitType::written: chartscript_check::Wr
 pub chartscript_check::TypeError::LabelNeedsAt
 pub chartscript_check::TypeError::LibraryAsValue
 pub chartscript_check::TypeError::ListAsSeries
-pub chartscript_check::TypeError::ListAsSeries::function: alloc::string::String
-pub chartscript_check::TypeError::ListAsSeries::parameter: alloc::string::String
+pub chartscript_check::TypeError::ListAsSeries::function: chartscript_check::ScriptText
+pub chartscript_check::TypeError::ListAsSeries::parameter: chartscript_check::ScriptText
 pub chartscript_check::TypeError::ListAssigned
 pub chartscript_check::TypeError::ListInList
 pub chartscript_check::TypeError::ListInRecord
@@ -1159,36 +1159,36 @@ pub chartscript_check::TypeError::ListItemType::found: chartscript_check::TypeNa
 pub chartscript_check::TypeError::ListItemType::holds: chartscript_check::TypeName
 pub chartscript_check::TypeError::MethodNotCalled
 pub chartscript_check::TypeError::MissingArgument
-pub chartscript_check::TypeError::MissingArgument::function: alloc::string::String
-pub chartscript_check::TypeError::MissingArgument::parameter: alloc::string::String
-pub chartscript_check::TypeError::MissingArgument::signature: alloc::string::String
+pub chartscript_check::TypeError::MissingArgument::function: chartscript_check::ScriptText
+pub chartscript_check::TypeError::MissingArgument::parameter: chartscript_check::ScriptText
+pub chartscript_check::TypeError::MissingArgument::signature: chartscript_check::ScriptText
 pub chartscript_check::TypeError::NaCalled
 pub chartscript_check::TypeError::NaCalled::tested: core::option::Option<chartscript_syntax::span::Span>
 pub chartscript_check::TypeError::NaForUntypedParameter
-pub chartscript_check::TypeError::NaForUntypedParameter::function: alloc::string::String
-pub chartscript_check::TypeError::NaForUntypedParameter::parameter: alloc::string::String
+pub chartscript_check::TypeError::NaForUntypedParameter::function: chartscript_check::ScriptText
+pub chartscript_check::TypeError::NaForUntypedParameter::parameter: chartscript_check::ScriptText
 pub chartscript_check::TypeError::NameNotTaken
-pub chartscript_check::TypeError::NameNotTaken::function: alloc::string::String
-pub chartscript_check::TypeError::NameNotTaken::parameter: alloc::string::String
+pub chartscript_check::TypeError::NameNotTaken::function: chartscript_check::ScriptText
+pub chartscript_check::TypeError::NameNotTaken::parameter: chartscript_check::ScriptText
 pub chartscript_check::TypeError::NameNotTaken::value: chartscript_syntax::span::Span
 pub chartscript_check::TypeError::NamedTwice
 pub chartscript_check::TypeError::NeedsName
-pub chartscript_check::TypeError::NeedsName::function: alloc::string::String
-pub chartscript_check::TypeError::NeedsName::parameter: alloc::string::String
+pub chartscript_check::TypeError::NeedsName::function: chartscript_check::ScriptText
+pub chartscript_check::TypeError::NeedsName::parameter: chartscript_check::ScriptText
 pub chartscript_check::TypeError::NeedsNameAmongOptional
-pub chartscript_check::TypeError::NeedsNameAmongOptional::function: alloc::string::String
-pub chartscript_check::TypeError::NeedsNameAmongOptional::parameter: alloc::string::String
+pub chartscript_check::TypeError::NeedsNameAmongOptional::function: chartscript_check::ScriptText
+pub chartscript_check::TypeError::NeedsNameAmongOptional::parameter: chartscript_check::ScriptText
 pub chartscript_check::TypeError::NeverNa
 pub chartscript_check::TypeError::NeverNa::found: chartscript_check::TypeName
 pub chartscript_check::TypeError::NeverNa::operator: chartscript_check::Operator
 pub chartscript_check::TypeError::NoField
-pub chartscript_check::TypeError::NoField::field: alloc::string::String
+pub chartscript_check::TypeError::NoField::field: chartscript_check::ScriptText
 pub chartscript_check::TypeError::NoField::found: chartscript_check::TypeName
-pub chartscript_check::TypeError::NoField::suggestion: core::option::Option<alloc::string::String>
+pub chartscript_check::TypeError::NoField::suggestion: core::option::Option<chartscript_check::ScriptText>
 pub chartscript_check::TypeError::NoMethod
 pub chartscript_check::TypeError::NoMethod::suggestion: core::option::Option<&'static str>
 pub chartscript_check::TypeError::NoValue
-pub chartscript_check::TypeError::NoValue::function: alloc::string::String
+pub chartscript_check::TypeError::NoValue::function: chartscript_check::ScriptText
 pub chartscript_check::TypeError::NotAList
 pub chartscript_check::TypeError::NotAList::found: chartscript_check::TypeName
 pub chartscript_check::TypeError::NotCallable
@@ -1199,8 +1199,8 @@ pub chartscript_check::TypeError::NotComparable::operator: chartscript_check::Op
 pub chartscript_check::TypeError::NotEveryPathReturns
 pub chartscript_check::TypeError::NotOneOfConstants
 pub chartscript_check::TypeError::NotOneOfConstants::constants: &'static [&'static str]
-pub chartscript_check::TypeError::NotOneOfConstants::function: alloc::string::String
-pub chartscript_check::TypeError::NotOneOfConstants::parameter: alloc::string::String
+pub chartscript_check::TypeError::NotOneOfConstants::function: chartscript_check::ScriptText
+pub chartscript_check::TypeError::NotOneOfConstants::parameter: chartscript_check::ScriptText
 pub chartscript_check::TypeError::NotPrintable
 pub chartscript_check::TypeError::NotPrintable::found: chartscript_check::TypeName
 pub chartscript_check::TypeError::NzCalled
@@ -1213,8 +1213,8 @@ pub chartscript_check::TypeError::ParameterTypeFixed
 pub chartscript_check::TypeError::ParameterTypeFixed::call: chartscript_syntax::span::Span
 pub chartscript_check::TypeError::ParameterTypeFixed::expected: chartscript_check::TypeName
 pub chartscript_check::TypeError::ParameterTypeFixed::found: chartscript_check::TypeName
-pub chartscript_check::TypeError::ParameterTypeFixed::function: alloc::string::String
-pub chartscript_check::TypeError::ParameterTypeFixed::parameter: alloc::string::String
+pub chartscript_check::TypeError::ParameterTypeFixed::function: chartscript_check::ScriptText
+pub chartscript_check::TypeError::ParameterTypeFixed::parameter: chartscript_check::ScriptText
 pub chartscript_check::TypeError::RangeEndNotNumber
 pub chartscript_check::TypeError::RangeEndNotNumber::found: chartscript_check::TypeName
 pub chartscript_check::TypeError::RecordFieldsUnnamed
@@ -1230,9 +1230,9 @@ pub chartscript_check::TypeError::SidesDiffer::operator: chartscript_check::Oper
 pub chartscript_check::TypeError::SidesDiffer::right: chartscript_check::TypeName
 pub chartscript_check::TypeError::TextJoin
 pub chartscript_check::TypeError::UnknownArgument
-pub chartscript_check::TypeError::UnknownArgument::function: alloc::string::String
-pub chartscript_check::TypeError::UnknownArgument::signature: alloc::string::String
-pub chartscript_check::TypeError::UnknownArgument::suggestion: core::option::Option<alloc::string::String>
+pub chartscript_check::TypeError::UnknownArgument::function: chartscript_check::ScriptText
+pub chartscript_check::TypeError::UnknownArgument::signature: chartscript_check::ScriptText
+pub chartscript_check::TypeError::UnknownArgument::suggestion: core::option::Option<chartscript_check::ScriptText>
 pub chartscript_check::TypeError::UnknownType
 pub chartscript_check::TypeError::UnknownType::suggestion: core::option::Option<&'static str>
 pub chartscript_check::TypeError::UnusedValue
@@ -1725,6 +1725,28 @@ impl core::marker::Unpin for chartscript_check::Placement
 impl core::marker::UnsafeUnpin for chartscript_check::Placement
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::Placement
 impl core::panic::unwind_safe::UnwindSafe for chartscript_check::Placement
+pub struct chartscript_check::ScriptText(_)
+impl chartscript_check::ScriptText
+pub fn chartscript_check::ScriptText::as_str(&self) -> &str
+impl core::clone::Clone for chartscript_check::ScriptText
+pub fn chartscript_check::ScriptText::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_check::ScriptText
+impl core::cmp::PartialEq for chartscript_check::ScriptText
+pub fn chartscript_check::ScriptText::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_check::ScriptText
+pub fn chartscript_check::ScriptText::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for chartscript_check::ScriptText
+pub fn chartscript_check::ScriptText::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for chartscript_check::ScriptText
+impl core::marker::Forget for chartscript_check::ScriptText
+impl core::marker::Freeze for chartscript_check::ScriptText
+impl core::marker::Move for chartscript_check::ScriptText
+impl core::marker::Send for chartscript_check::ScriptText
+impl core::marker::Sync for chartscript_check::ScriptText
+impl core::marker::Unpin for chartscript_check::ScriptText
+impl core::marker::UnsafeUnpin for chartscript_check::ScriptText
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::ScriptText
+impl core::panic::unwind_safe::UnwindSafe for chartscript_check::ScriptText
 #[non_exhaustive] pub struct chartscript_check::StatefulCall
 pub chartscript_check::StatefulCall::kind: chartscript_check::StatefulKind
 pub chartscript_check::StatefulCall::node: chartscript_syntax::tree::NodeId

@@ -618,13 +618,16 @@ fn pending(fields: &[PendingField], name: &Arc<str>) -> Option<Type> {
 
 #[cfg(test)]
 mod tests {
+    use alloc::boxed::Box;
     use alloc::string::{String, ToString};
+    use alloc::sync::Arc;
     use alloc::vec::Vec;
 
     use chartscript_syntax::Span;
 
     use super::{MAX_DEPTH, MAX_FIELDS, Mismatch, Slot, TypeTable};
     use crate::builtins::ValueType;
+    use crate::errors::TypeName;
     use crate::kept::Kept;
     use crate::types::{Field, Type};
 
@@ -801,6 +804,59 @@ mod tests {
             Err(Mismatch::TooLarge),
             "a list of itself"
         );
+    }
+
+    // Nor can it through a field read before its type was known, or through two variables bound at
+    // once.
+    #[test]
+    fn types_that_hold_each_other() {
+        let mut table = TypeTable::new();
+        let value = table.var(false);
+        let next = table.expect_field(value, "next", Span::new(1, 5));
+        let around = table.list(value);
+        let node = record(&mut table, &[("next", around)]);
+        assert_eq!(
+            table.unify(value, node),
+            Err(Mismatch::TooLarge),
+            "`value.next` is a list of `value`"
+        );
+        assert!(table.is_var(value) && table.is_var(next), "both as before");
+
+        let (a, b) = (table.var(false), table.var(false));
+        let list_of_a = table.list(a);
+        let list_of_b = table.list(b);
+        let crossed = record(&mut table, &[("x", a), ("y", b)]);
+        let holders = record(&mut table, &[("x", list_of_b), ("y", list_of_a)]);
+        assert_eq!(
+            table.unify(crossed, holders),
+            Err(Mismatch::TooLarge),
+            "each holds the other"
+        );
+        let shared = table.list(number());
+        let both = record(&mut table, &[("x", shared), ("y", shared)]);
+        assert_eq!(table.unify(crossed, both), Ok(()), "one type in two fields");
+    }
+
+    // ADR 0014: two variables with more fields in common than a record has aren't the same record,
+    // and finding that out stops there.
+    #[test]
+    fn merging_stops_past_64_common_fields() {
+        let read = |table: &mut TypeTable, count: usize| {
+            let var = table.var(false);
+            let inner = table.expect_field(var, "in", Span::new(0, 1));
+            for n in 1..count {
+                table.expect_field(inner, &alloc::format!("f{n}"), Span::new(0, 1));
+            }
+            var
+        };
+        let mut table = TypeTable::new();
+        let (a, b) = (read(&mut table, MAX_FIELDS), read(&mut table, MAX_FIELDS));
+        assert_eq!(table.unify(a, b), Ok(()), "64, nested ones included");
+        let (c, d) = (
+            read(&mut table, MAX_FIELDS + 1),
+            read(&mut table, MAX_FIELDS + 1),
+        );
+        assert_eq!(table.unify(c, d), Err(Mismatch::TooLarge), "65");
     }
 
     // A walk over a type stops past `MAX_DEPTH` levels, so a crafted type can't make it deep.
@@ -1026,6 +1082,31 @@ mod tests {
                 "{ty:?}"
             );
         }
+    }
+
+    // A message shows a record's fields with their types, and the names in a record inside it, so a
+    // description goes no further, through a list's items too.
+    #[test]
+    fn descriptions_stop_two_records_in() {
+        let mut table = TypeTable::new();
+        let third = record(&mut table, &[("c", number())]);
+        let second = record(&mut table, &[("b", third)]);
+        let items = table.list(second);
+        let first = record(&mut table, &[("a", second), ("items", items)]);
+        let named = |fields: &[(&str, TypeName)]| {
+            let owned = fields
+                .iter()
+                .map(|(name, ty)| (Arc::from(*name), ty.clone()));
+            TypeName::Record(owned.collect())
+        };
+        let inner = named(&[("b", TypeName::Unknown)]);
+        assert_eq!(
+            table.describe(first, &Kept::in_a_test()),
+            named(&[
+                ("a", inner.clone()),
+                ("items", TypeName::List(Some(Box::new(inner))))
+            ])
+        );
     }
 
     // ADR 0005: a variable left from `na` is a number, and any other stays unknown.

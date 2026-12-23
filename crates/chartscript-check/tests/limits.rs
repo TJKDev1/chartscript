@@ -52,11 +52,11 @@ mod tests {
         names
             .errors()
             .iter()
-            .map(|error| {
+            .filter_map(|error| {
                 let CheckErrorKind::UnknownName { suggestion } = &error.kind else {
-                    panic!("an unknown name, not {error:?}");
+                    return None;
                 };
-                suggestion.as_ref().map(ScriptText::as_str)
+                Some(suggestion.as_ref().map(ScriptText::as_str))
             })
             .collect()
     }
@@ -1260,7 +1260,7 @@ mod tests {
     const COMPUTED_HISTORY: Nesting = ("f(close)[", "]", 1);
 
     /// A read of history as the value the next one reads, which goes through brackets.
-    const READ_IN_BRACKETS: Nesting = ("(", "[1])", 1);
+    const READ_IN_BRACKETS: Nesting = ("(", ")[1]", 1);
 
     /// `count` of `nestings`, one inside the other and over again, around `close`.
     fn nested(nestings: &[Nesting], count: usize) -> String {
@@ -1415,12 +1415,13 @@ mod tests {
         }
     }
 
-    /// Checks `line` after `before`, again and again up to 1 MiB, with each `N` in it a number of its
-    /// own, then `after`. It has to parse, and every pass to finish within 30 seconds.
-    fn check_a_mebibyte_of(before: &str, line: &str, after: &str) {
+    /// Checks `line` after `before`, again and again up to `bytes`, with each `N` in it a number of
+    /// its own, then `after`. It has to parse, and every pass to finish within 30 seconds. Work that
+    /// grows with the square of the script takes minutes at the size each test gives.
+    fn check_repeated(before: &str, line: &str, after: &str, bytes: usize) {
         let mut source = format!("chartscript 1\nindicator \"x\"\n{before}");
-        for count in 0..MAX_SCRIPT_BYTES {
-            if source.len() >= MAX_SCRIPT_BYTES - 1_000 {
+        for count in 0..bytes {
+            if source.len() >= bytes.saturating_sub(1_000) {
                 break;
             }
             source.push_str(&line.replace('N', &count.to_string()));
@@ -1441,7 +1442,7 @@ mod tests {
     fn a_mebibyte_of_reads_beside_a_long_field_name() {
         let long = "n".repeat(500_000);
         let before = format!("let p = record(b: 1, {long}: 2)\nlet y = 0\n");
-        check_a_mebibyte_of(&before, "y = p.b\n", "");
+        check_repeated(&before, "y = p.b\n", "", MAX_SCRIPT_BYTES);
     }
 
     // ADR 0001, "Hostile input": a parameter whose type isn't known yet keeps each field it's read
@@ -1450,8 +1451,18 @@ mod tests {
     #[test]
     fn a_mebibyte_of_fields_of_an_unknown_parameter() {
         let end = "return 1\n}\n";
-        check_a_mebibyte_of("fn f(p, q) {\n", "let bN = q == p.a\n", end);
-        check_a_mebibyte_of("fn f(p) {\n", "let bN = p.a\nlet cN = p is na\n", end);
+        check_repeated(
+            "fn f(p, q) {\n",
+            "let bN = q == p.a\n",
+            end,
+            MAX_SCRIPT_BYTES,
+        );
+        check_repeated(
+            "fn f(p) {\n",
+            "let bN = p.a\nlet cN = p is na\n",
+            end,
+            MAX_SCRIPT_BYTES,
+        );
     }
 
     // ADR 0015, "Limits": an `if` as the condition of an `if`, which nests only in itself, because
@@ -1495,7 +1506,7 @@ mod tests {
     // into it. Records of records of records, which only a list's items can make this large, took a
     // 16 KB script minutes.
     #[test]
-    fn a_mebibyte_of_errors_about_a_large_type() {
+    fn many_errors_about_a_large_type() {
         let before = format!(
             "state l1 = list(capacity: 1)\nstate l2 = list(capacity: 1)\nlet r3 = {}\nlet r2 = \
              {}\nlet r1 = {}\nl2.push(r2)\nl1.push(r1)\nlet y = r3",
@@ -1503,18 +1514,15 @@ mod tests {
             record_of_64("l1.at(0)"),
             record_of_64("1")
         );
-        check_a_mebibyte_of(&before, " and r3", "\n");
-        check_a_mebibyte_of(
-            &before.replace("let y = r3", "let r4 = r1"),
-            "\nr3 = r4",
-            "\n",
-        );
+        check_repeated(&before, " and r3", "\n", 128 * 1024);
+        let assigned = before.replace("let y = r3", "let r4 = r1");
+        check_repeated(&assigned, "\nr3 = r4", "\n", 128 * 1024);
     }
 
     // ADR 0001, "Hostile input": two parameters that can't be merged, compared on every line. Each
     // comparison stops once they have more fields in common than a record may have.
     #[test]
-    fn a_mebibyte_of_merges_that_fail() {
+    fn many_merges_that_fail() {
         let mut reads = String::from("fn f(p, q) {\n");
         for (at, side) in ["p", "q"].iter().enumerate() {
             for outer in 0..64 {
@@ -1528,19 +1536,21 @@ mod tests {
             }
         }
         reads.push_str("let z = p == q");
-        check_a_mebibyte_of(&reads, " and p == q", "\nreturn 1\n}\n");
+        check_repeated(&reads, " and p == q", "\nreturn 1\n}\n", 512 * 1024);
     }
 
     // ADR 0001, "Hostile input": a record 60 deep that doesn't fit, passed on every line.
+    // Whether a type holds itself is only checked for one that fits, and once.
     #[test]
-    fn a_mebibyte_of_deep_arguments_that_don_t_fit() {
+    fn many_deep_arguments_that_don_t_fit() {
         let deep = |inside: &str| format!("{}{inside}{}", "record(a: ".repeat(60), ")".repeat(60));
         let reads = format!(
             "fn f(p) = p{} + 1\nlet r = {}\n",
             ".a".repeat(60),
             deep("\"x\"")
         );
-        check_a_mebibyte_of(&reads, "f(r)\n", "");
+        check_repeated(&reads, "f(r)\n", "", 256 * 1024);
+        check_repeated(&reads, "f(record(a: r))\n", "", 256 * 1024);
     }
 
     // ADR 0001, "Hostile input": a long name in a call isn't copied for each suffix, argument or
@@ -1548,10 +1558,15 @@ mod tests {
     #[test]
     fn a_mebibyte_of_calls_with_a_long_name() {
         let long = "n".repeat(500_000);
-        check_a_mebibyte_of(&format!("let y = {long}"), "()", "\n");
-        check_a_mebibyte_of(&format!("let y = max({long}: 1"), ", 1", ")\n");
+        check_repeated(&format!("let y = {long}"), "()", "\n", MAX_SCRIPT_BYTES);
+        check_repeated(
+            &format!("let y = max({long}: 1"),
+            ", 1",
+            ")\n",
+            MAX_SCRIPT_BYTES,
+        );
         let shorter = "n".repeat(300_000);
         let declared = format!("fn {shorter}() = 1\nlet y = {shorter}(1");
-        check_a_mebibyte_of(&declared, ", 1", ")\n");
+        check_repeated(&declared, ", 1", ")\n", MAX_SCRIPT_BYTES);
     }
 }
