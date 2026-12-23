@@ -13,3 +13,7 @@ authors.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+# `floor`, `ceil`, `trunc`, `round` and `sqrt`, which `core` doesn't have without `std` (ADR 0013).
+libm = { version = "0.2.16", default-features = false }
