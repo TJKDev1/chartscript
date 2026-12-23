@@ -1,0 +1,450 @@
+//! The VM's instructions (ADR 0014, "Instructions").
+//!
+//! An instruction reads and writes registers, addressed by `P`, and jumps to a `T`. A function's
+//! own code addresses them its own way, and the program by index ([`Final`]), so
+//! [`relocated`](Instruction::relocated) is all a copy of the code needs.
+
+use core::fmt;
+
+use chartscript_maths::{RangeEnd, Shortest};
+
+use crate::registers::{Num, Word};
+
+/// An instruction of a [`Program`](crate::Program).
+pub(crate) type Final = Instruction<u32, u32>;
+
+/// One step of the VM.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Instruction<P, T> {
+    /// Takes `units` from the run's fuel, for the operations up to the next charge. The program's
+    /// costs from `costs` on say which operations they are.
+    Charge { units: u32, costs: u32 },
+    /// `to = op(x)`
+    Unary { op: UnaryOp, to: Num<P>, x: Num<P> },
+    /// `to = op(a, b)`
+    Binary {
+        op: BinaryOp,
+        to: Num<P>,
+        a: Num<P>,
+        b: Num<P>,
+    },
+    /// `to = op(a, b)`, a bool.
+    Compare {
+        op: Comparison,
+        to: Word<P>,
+        a: Num<P>,
+        b: Num<P>,
+    },
+    /// Whether two words are the same, or aren't.
+    CompareWords {
+        op: Equality,
+        to: Word<P>,
+        a: Word<P>,
+        b: Word<P>,
+    },
+    /// `x is na`
+    IsNa { to: Word<P>, x: Num<P> },
+    /// `not x`
+    Not { to: Word<P>, x: Word<P> },
+    /// Copies `count` numbers that sit side by side.
+    CopyNums {
+        to: Num<P>,
+        from: Num<P>,
+        count: u32,
+    },
+    /// Copies `count` words that sit side by side.
+    CopyWords {
+        to: Word<P>,
+        from: Word<P>,
+        count: u32,
+    },
+    /// Sets the variable of one pass of an unrolled loop.
+    SetNum { to: Num<P>, value: f64 },
+    /// Goes on at `to`.
+    Jump { to: T },
+    /// Goes on at `to` if `condition` is `is`.
+    JumpIf { condition: Word<P>, is: bool, to: T },
+    /// Works out how many passes a loop over a range makes, before its first. `state` is two
+    /// words: the passes made, set to 0, and that count.
+    RangeStart {
+        state: Word<P>,
+        from: Num<P>,
+        to: Num<P>,
+        end: RangeEnd,
+    },
+    /// Sets `variable` for the next pass of the loop, or goes on at `done` when there is none.
+    RangeNext {
+        state: Word<P>,
+        variable: Num<P>,
+        from: Num<P>,
+        done: T,
+    },
+}
+
+/// How many words a loop over a range keeps in its `state`.
+pub(crate) const RANGE_STATE_WORDS: u32 = 2;
+
+/// An operator or a built-in on one number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UnaryOp {
+    Negate,
+    Abs,
+    Floor,
+    Ceil,
+    Sqrt,
+}
+
+/// An operator or a built-in on two numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BinaryOp {
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+    Remainder,
+    Min,
+    Max,
+    /// `round(a, b)`
+    Round,
+    /// `a ?? b`
+    Coalesce,
+}
+
+/// A comparison of two numbers. `a > b` is `b < a`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Comparison {
+    Less,
+    LessOrEqual,
+    Equal,
+    NotEqual,
+}
+
+/// `==` or `!=`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Equality {
+    Equal,
+    NotEqual,
+}
+
+/// Registers an instruction uses, side by side from `first`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Use<P> {
+    pub(crate) file: File,
+    pub(crate) first: P,
+    pub(crate) count: u32,
+    pub(crate) access: Access,
+}
+
+/// A register file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum File {
+    Num,
+    Word,
+}
+
+/// Whether an instruction reads a register or writes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Access {
+    Read,
+    Write,
+}
+
+impl<P: Copy, T: Copy> Instruction<P, T> {
+    /// The same instruction with each register and jump target addressed anew.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per instruction, each with nothing but its own operands"
+    )]
+    pub(crate) fn relocated<Q, U>(
+        self,
+        num: impl Fn(P) -> Q,
+        word: impl Fn(P) -> Q,
+        target: impl Fn(T) -> U,
+    ) -> Instruction<Q, U> {
+        let num = |place: Num<P>| Num(num(place.0));
+        let word = |place: Word<P>| Word(word(place.0));
+        match self {
+            Self::Charge { units, costs } => Instruction::Charge { units, costs },
+            Self::Unary { op, to, x } => Instruction::Unary {
+                op,
+                to: num(to),
+                x: num(x),
+            },
+            Self::Binary { op, to, a, b } => Instruction::Binary {
+                op,
+                to: num(to),
+                a: num(a),
+                b: num(b),
+            },
+            Self::Compare { op, to, a, b } => Instruction::Compare {
+                op,
+                to: word(to),
+                a: num(a),
+                b: num(b),
+            },
+            Self::CompareWords { op, to, a, b } => Instruction::CompareWords {
+                op,
+                to: word(to),
+                a: word(a),
+                b: word(b),
+            },
+            Self::IsNa { to, x } => Instruction::IsNa {
+                to: word(to),
+                x: num(x),
+            },
+            Self::Not { to, x } => Instruction::Not {
+                to: word(to),
+                x: word(x),
+            },
+            Self::CopyNums { to, from, count } => Instruction::CopyNums {
+                to: num(to),
+                from: num(from),
+                count,
+            },
+            Self::CopyWords { to, from, count } => Instruction::CopyWords {
+                to: word(to),
+                from: word(from),
+                count,
+            },
+            Self::SetNum { to, value } => Instruction::SetNum { to: num(to), value },
+            Self::Jump { to } => Instruction::Jump { to: target(to) },
+            Self::JumpIf { condition, is, to } => Instruction::JumpIf {
+                condition: word(condition),
+                is,
+                to: target(to),
+            },
+            Self::RangeStart {
+                state,
+                from,
+                to,
+                end,
+            } => Instruction::RangeStart {
+                state: word(state),
+                from: num(from),
+                to: num(to),
+                end,
+            },
+            Self::RangeNext {
+                state,
+                variable,
+                from,
+                done,
+            } => Instruction::RangeNext {
+                state: word(state),
+                variable: num(variable),
+                from: num(from),
+                done: target(done),
+            },
+        }
+    }
+
+    /// Where the instruction may jump to.
+    pub(crate) const fn target(self) -> Option<T> {
+        match self {
+            Self::Jump { to } | Self::JumpIf { to, .. } => Some(to),
+            Self::RangeNext { done, .. } => Some(done),
+            Self::Charge { .. }
+            | Self::Unary { .. }
+            | Self::Binary { .. }
+            | Self::Compare { .. }
+            | Self::CompareWords { .. }
+            | Self::IsNa { .. }
+            | Self::Not { .. }
+            | Self::CopyNums { .. }
+            | Self::CopyWords { .. }
+            | Self::SetNum { .. }
+            | Self::RangeStart { .. } => None,
+        }
+    }
+
+    /// Calls `visit` with the registers the instruction reads and writes, the ones it writes last.
+    pub(crate) fn each_use(self, mut visit: impl FnMut(Use<P>)) {
+        let nums = |place: Num<P>, count, access| Use {
+            file: File::Num,
+            first: place.0,
+            count,
+            access,
+        };
+        let words = |place: Word<P>, count, access| Use {
+            file: File::Word,
+            first: place.0,
+            count,
+            access,
+        };
+        match self {
+            Self::Charge { .. } | Self::Jump { .. } => {}
+            Self::Unary { to, x, .. } => {
+                visit(nums(x, 1, Access::Read));
+                visit(nums(to, 1, Access::Write));
+            }
+            Self::Binary { to, a, b, .. } => {
+                visit(nums(a, 1, Access::Read));
+                visit(nums(b, 1, Access::Read));
+                visit(nums(to, 1, Access::Write));
+            }
+            Self::Compare { to, a, b, .. } => {
+                visit(nums(a, 1, Access::Read));
+                visit(nums(b, 1, Access::Read));
+                visit(words(to, 1, Access::Write));
+            }
+            Self::CompareWords { to, a, b, .. } => {
+                visit(words(a, 1, Access::Read));
+                visit(words(b, 1, Access::Read));
+                visit(words(to, 1, Access::Write));
+            }
+            Self::IsNa { to, x } => {
+                visit(nums(x, 1, Access::Read));
+                visit(words(to, 1, Access::Write));
+            }
+            Self::Not { to, x } => {
+                visit(words(x, 1, Access::Read));
+                visit(words(to, 1, Access::Write));
+            }
+            Self::CopyNums { to, from, count } => {
+                visit(nums(from, count, Access::Read));
+                visit(nums(to, count, Access::Write));
+            }
+            Self::CopyWords { to, from, count } => {
+                visit(words(from, count, Access::Read));
+                visit(words(to, count, Access::Write));
+            }
+            Self::SetNum { to, .. } => visit(nums(to, 1, Access::Write)),
+            Self::JumpIf { condition, .. } => visit(words(condition, 1, Access::Read)),
+            Self::RangeStart {
+                state, from, to, ..
+            } => {
+                visit(nums(from, 1, Access::Read));
+                visit(nums(to, 1, Access::Read));
+                visit(words(state, RANGE_STATE_WORDS, Access::Write));
+            }
+            Self::RangeNext {
+                state,
+                variable,
+                from,
+                ..
+            } => {
+                visit(nums(from, 1, Access::Read));
+                visit(words(state, RANGE_STATE_WORDS, Access::Read));
+                visit(words(state, RANGE_STATE_WORDS, Access::Write));
+                visit(nums(variable, 1, Access::Write));
+            }
+        }
+    }
+}
+
+/// Writes the instruction as a line of [`Program::listing`](crate::Program::listing): its name,
+/// the register it writes, and what it reads.
+impl fmt::Display for Final {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::Charge { units, .. } => write!(f, "charge {units}"),
+            Self::Unary { op, to, x } => write!(f, "{} {to}, {x}", op.name()),
+            Self::Binary { op, to, a, b } => write!(f, "{} {to}, {a}, {b}", op.name()),
+            Self::Compare { op, to, a, b } => write!(f, "{} {to}, {a}, {b}", op.name()),
+            Self::CompareWords { op, to, a, b } => write!(f, "{} {to}, {a}, {b}", op.name()),
+            Self::IsNa { to, x } => write!(f, "is_na {to}, {x}"),
+            Self::Not { to, x } => write!(f, "not {to}, {x}"),
+            Self::CopyNums { to, from, count } => write_copy(f, &to, &from, count),
+            Self::CopyWords { to, from, count } => write_copy(f, &to, &from, count),
+            Self::SetNum { to, value } => write!(f, "set {to}, {}", Shortest::new(value)),
+            Self::Jump { to } => write!(f, "jump {to}"),
+            Self::JumpIf { condition, is, to } => write!(f, "jump_if_{is} {condition}, {to}"),
+            Self::RangeStart {
+                state,
+                from,
+                to,
+                end,
+            } => {
+                let dots = if end == RangeEnd::Included {
+                    "..="
+                } else {
+                    ".."
+                };
+                write!(f, "range_start {state}, {from}{dots}{to}")
+            }
+            Self::RangeNext {
+                state,
+                variable,
+                from,
+                done,
+            } => write!(f, "range_next {variable}, {state}, {from}, {done}"),
+        }
+    }
+}
+
+/// "copy n4, n0", or "copy n4, n0, 3" for three registers.
+fn write_copy(
+    f: &mut fmt::Formatter<'_>,
+    to: &dyn fmt::Display,
+    from: &dyn fmt::Display,
+    count: u32,
+) -> fmt::Result {
+    write!(f, "copy {to}, {from}")?;
+    if count == 1 {
+        return Ok(());
+    }
+    write!(f, ", {count}")
+}
+
+impl UnaryOp {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Negate => "negate",
+            Self::Abs => "abs",
+            Self::Floor => "floor",
+            Self::Ceil => "ceil",
+            Self::Sqrt => "sqrt",
+        }
+    }
+}
+
+impl BinaryOp {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Add => "add",
+            Self::Subtract => "subtract",
+            Self::Multiply => "multiply",
+            Self::Divide => "divide",
+            Self::Remainder => "mod",
+            Self::Min => "min",
+            Self::Max => "max",
+            Self::Round => "round",
+            Self::Coalesce => "coalesce",
+        }
+    }
+}
+
+impl Comparison {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Less => "less",
+            Self::LessOrEqual => "less_or_equal",
+            Self::Equal => "equal",
+            Self::NotEqual => "not_equal",
+        }
+    }
+}
+
+impl Equality {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Equal => "equal",
+            Self::NotEqual => "not_equal",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Final;
+
+    // The lead's design for #19: an instruction is at most 32 bytes.
+    #[test]
+    fn an_instruction_is_at_most_32_bytes() {
+        assert!(
+            size_of::<Final>() <= 32,
+            "an instruction is {} bytes",
+            size_of::<Final>()
+        );
+    }
+}

@@ -1,0 +1,144 @@
+//! Inputs: their types, defaults and the values they take (LANGUAGE.md §6).
+
+use alloc::vec::Vec;
+
+use chartscript_check::builtins::ValueType;
+use chartscript_check::{DeclarationId, Resolution, TypeKind};
+use chartscript_maths::negate;
+use chartscript_syntax::Span;
+use chartscript_syntax::SyntaxKind;
+use chartscript_syntax::ast::{
+    AstNode, Expr, InputChoices, InputDecl, InputDefault, InputFrom, InputTo, UnaryOp,
+};
+
+use super::{Lowered, Lowerer, Stop, all_at};
+use crate::ir::{Global, Input, InputKind, Place};
+use crate::missing::Missing;
+use crate::program::BarField;
+use crate::registers::Registers;
+
+impl<'a> Lowerer<'a> {
+    /// Notes the input `input`.
+    pub(super) fn input(&mut self, input: InputDecl<'a>) -> Lowered<()> {
+        let span = input.syntax().span();
+        let names = self.checked.names();
+        let id = names.declared_by(input.syntax().id());
+        let (id, declaration) = id
+            .and_then(|found| Some((found, names.declaration(found)?)))
+            .ok_or(Stop::Unreadable(span))?;
+        let kind = self
+            .input_kind(input, id)
+            .ok_or(Stop::Unreadable(declaration.name))?;
+        self.input_at.insert(id, self.inputs.len());
+        self.inputs.push(Input {
+            id,
+            name: declaration.name,
+            kind,
+        });
+        Ok(())
+    }
+
+    fn input_kind(&self, input: InputDecl<'a>, id: DeclarationId) -> Option<InputKind> {
+        let default = input.default().and_then(InputDefault::value)?;
+        let types = self.checked.types();
+        let kind = match types.kind(types.of_declaration(id)?) {
+            TypeKind::Value(ValueType::Number | ValueType::Fraction | ValueType::Risk) => {
+                if let Some(field) = self.bar_field(default) {
+                    return Some(InputKind::Column { default: field });
+                }
+                let from = input
+                    .from()
+                    .and_then(InputFrom::value)
+                    .and_then(written_number);
+                let to = input.to().and_then(InputTo::value).and_then(written_number);
+                let choices = input.choices().map_or_else(Vec::new, |choices| {
+                    InputChoices::values(choices)
+                        .filter_map(written_number)
+                        .collect()
+                });
+                InputKind::Number {
+                    default: written_number(default)?,
+                    range: from.zip(to),
+                    choices,
+                }
+            }
+            TypeKind::Value(ValueType::Bool) => InputKind::Bool {
+                default: written_bool(default)?,
+            },
+            _ => InputKind::Missing,
+        };
+        Some(kind)
+    }
+
+    /// The bar field `expr` names, if it names one.
+    fn bar_field(&self, expr: Expr<'a>) -> Option<BarField> {
+        let Expr::Name(name) = without_brackets(expr)? else {
+            return None;
+        };
+        match self.checked.meaning(name.syntax().id())? {
+            Resolution::Builtin(builtin) => BarField::named(builtin.name),
+            Resolution::Declared(_) | Resolution::Unresolved | _ => None,
+        }
+    }
+
+    /// Where the value of the input `id`, read at `at`, is.
+    pub(super) fn input_value(&mut self, id: DeclarationId, at: Span) -> Lowered<Registers<Place>> {
+        let index = *self.input_at.get(&id).ok_or(Stop::Unreadable(at))?;
+        let input = self.inputs.get(index).ok_or(Stop::Unreadable(at))?;
+        match input.kind {
+            InputKind::Number { .. } | InputKind::Column { .. } => {
+                Ok(all_at(self.globals.num(Global::Input(index)).0))
+            }
+            InputKind::Bool { .. } => Ok(all_at(self.globals.word(Global::Input(index)).0)),
+            InputKind::Missing => {
+                let types = self.checked.types();
+                let kind = types.of_declaration(id).map(|ty| types.kind(ty));
+                let what = match kind {
+                    Some(TypeKind::Value(ValueType::Text)) => Missing::Text,
+                    Some(TypeKind::Value(ValueType::Color)) => Missing::Colors,
+                    _ => Missing::Timeframes,
+                };
+                self.missing(what, at)
+            }
+        }
+    }
+}
+
+/// What `expr` is inside its brackets.
+pub(super) fn without_brackets(expr: Expr<'_>) -> Option<Expr<'_>> {
+    let mut inner = expr;
+    while let Expr::Paren(paren) = inner {
+        inner = paren.expr()?;
+    }
+    Some(inner)
+}
+
+/// The value of a number written out, with or without `-` and brackets.
+fn written_number(expr: Expr<'_>) -> Option<f64> {
+    let mut inner = without_brackets(expr)?;
+    let mut negated = false;
+    while let Expr::Unary(unary) = inner {
+        if unary.op() != Some(UnaryOp::Negate) {
+            return None;
+        }
+        negated = !negated;
+        inner = without_brackets(unary.operand()?)?;
+    }
+    let Expr::Literal(literal) = inner else {
+        return None;
+    };
+    let number = literal.number()?;
+    Some(if negated { negate(number) } else { number })
+}
+
+/// The value of a bool written out.
+fn written_bool(expr: Expr<'_>) -> Option<bool> {
+    let Expr::Literal(literal) = without_brackets(expr)? else {
+        return None;
+    };
+    match literal.token()?.kind() {
+        SyntaxKind::TrueKw => Some(true),
+        SyntaxKind::FalseKw => Some(false),
+        _ => None,
+    }
+}

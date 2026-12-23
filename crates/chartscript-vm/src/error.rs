@@ -1,0 +1,208 @@
+//! Why a script doesn't compile, in the language's words (ADR 0014, "Compiling").
+
+use alloc::boxed::Box;
+use alloc::vec::Vec;
+use core::fmt::{self, Display as _};
+
+use chartscript_check::CheckError;
+use chartscript_maths::Shortest;
+use chartscript_syntax::{LineColumn, Span};
+
+use crate::MAX_CALL_DEPTH;
+use crate::missing::Missing;
+
+/// The longest function name a location writes. A longer one is written `x`, as the checker's
+/// messages do.
+const QUOTED_BYTES: usize = 40;
+
+/// Why a script doesn't compile, and where.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct CompileError {
+    /// The source the error points at.
+    pub span: Span,
+    /// What's wrong.
+    pub kind: CompileErrorKind,
+    /// The calls that led there, the innermost first, if it's inside a function.
+    pub calls: Vec<Caller>,
+}
+
+/// A call of a function the script declares.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Caller {
+    /// The function's name in its declaration.
+    pub function: Span,
+    /// The call.
+    pub at: Span,
+}
+
+/// What's wrong, for a [`CompileError`].
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum CompileErrorKind {
+    /// The checker found errors, which say what's wrong with the script.
+    ScriptHasErrors,
+    /// A setting doesn't suit its input.
+    Setting(SettingError),
+    /// A constant that depends on the settings or on a function's arguments doesn't suit where
+    /// it's used (BUILTINS.md §2).
+    Constant(Box<CheckError>),
+    /// The script has more than [`MAX_OPERATIONS`](crate::MAX_OPERATIONS) operations.
+    TooManyOperations(Passes),
+    /// Functions call each other more than [`MAX_CALL_DEPTH`](crate::MAX_CALL_DEPTH) deep.
+    CallsTooDeep,
+    /// The compiler can't translate this yet.
+    Missing(Missing),
+    /// A bug in the compiler.
+    Internal,
+}
+
+/// Where in the script's own code the 250,000 operations are passed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Passes {
+    /// In a call the compiler was expanding.
+    InCall,
+    /// In a loop the compiler was unrolling.
+    InLoop,
+    /// In the script's own operations.
+    Here,
+}
+
+/// Why an input doesn't take the setting it was given.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum SettingError {
+    /// It's of another type than the input's default.
+    WrongType,
+    /// It's `na` or infinite.
+    NotFinite,
+    /// It's outside the input's `from … to`.
+    OutOfRange {
+        /// The setting.
+        value: f64,
+        /// The input's `from`.
+        from: f64,
+        /// The input's `to`.
+        to: f64,
+    },
+    /// It isn't one of the input's choices.
+    NotAChoice {
+        /// The setting.
+        value: f64,
+    },
+}
+
+impl CompileError {
+    /// An error in the script's own code.
+    pub(crate) const fn new(span: Span, kind: CompileErrorKind) -> Self {
+        Self {
+            span,
+            kind,
+            calls: Vec::new(),
+        }
+    }
+
+    /// The error's message, in the language's words. It quotes `source`, the script compiled.
+    #[must_use]
+    pub fn message<'a>(&'a self, source: &'a str) -> impl fmt::Display + 'a {
+        fmt::from_fn(move |f| self.write_message(f, source))
+    }
+
+    /// The error as a user sees it, with its place before the message: `Line 5, column 9: …`, or
+    /// `Line 5, column 9 (in rate, called on line 12): …` in a function.
+    #[must_use]
+    pub fn located<'a>(&'a self, source: &'a str) -> impl fmt::Display + 'a {
+        fmt::from_fn(move |f| {
+            write_place(f, source, self.span, self.calls.iter().copied())?;
+            f.write_str(": ")?;
+            self.write_message(f, source)
+        })
+    }
+
+    fn write_message(&self, f: &mut fmt::Formatter<'_>, source: &str) -> fmt::Result {
+        match &self.kind {
+            CompileErrorKind::ScriptHasErrors => {
+                f.write_str("this script has errors; fix them before running it")
+            }
+            CompileErrorKind::Setting(error) => {
+                write!(f, "the setting for `{}` ", self.span.text(source))?;
+                error.fmt(f)
+            }
+            CompileErrorKind::Constant(error) => error.message(source).fmt(f),
+            CompileErrorKind::TooManyOperations(passes) => {
+                f.write_str(
+                    "once its functions and loops are expanded, this script has more than 250,000 \
+                     operations; it passes the limit ",
+                )?;
+                f.write_str(match passes {
+                    Passes::InCall => "in the call here",
+                    Passes::InLoop => "in the loop here",
+                    Passes::Here => "here",
+                })
+            }
+            CompileErrorKind::CallsTooDeep => write!(
+                f,
+                "functions call each other {} deep here; the limit is {MAX_CALL_DEPTH}",
+                MAX_CALL_DEPTH.saturating_add(1)
+            ),
+            CompileErrorKind::Missing(missing) => {
+                write!(f, "ChartScript can't run {missing} yet")
+            }
+            CompileErrorKind::Internal => f.write_str(
+                "ChartScript couldn't compile this, which is a bug in ChartScript and not in the \
+                 script; please report it",
+            ),
+        }
+    }
+}
+
+/// Writes where something is: `Line 5, column 9`, or `Line 5, column 9 (in rate, called on line 12)`
+/// in a function, with `calls` the calls that led there, the innermost first.
+pub(crate) fn write_place(
+    f: &mut fmt::Formatter<'_>,
+    source: &str,
+    span: Span,
+    calls: impl Iterator<Item = Caller>,
+) -> fmt::Result {
+    let at = LineColumn::of(source, span.start);
+    write!(f, "Line {}, column {}", at.line, at.column)?;
+    let mut opening = " (";
+    for call in calls {
+        let name = call.function.text(source);
+        let shown = if name.len() > QUOTED_BYTES { "x" } else { name };
+        let line = LineColumn::of(source, call.at.start).line;
+        write!(f, "{opening}in {shown}, called on line {line}")?;
+        opening = ", ";
+    }
+    if opening == ", " {
+        f.write_str(")")
+    } else {
+        Ok(())
+    }
+}
+
+/// Writes what follows "the setting for `length`".
+impl fmt::Display for SettingError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::WrongType => f.write_str("has another type than the input's default"),
+            Self::NotFinite => f.write_str("is `na`, and an input always has a value"),
+            Self::OutOfRange { value, from, to } => write!(
+                f,
+                "is {}, and it goes from {} to {}",
+                Shortest::new(value),
+                Shortest::new(from),
+                Shortest::new(to)
+            ),
+            Self::NotAChoice { value } => {
+                write!(
+                    f,
+                    "is {}, which isn't one of its choices",
+                    Shortest::new(value)
+                )
+            }
+        }
+    }
+}

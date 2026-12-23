@@ -1,0 +1,184 @@
+//! The compiled script: instructions, and what the VM needs to run them (ADR 0014).
+
+mod check;
+
+use alloc::vec::Vec;
+use core::{fmt, iter};
+
+use chartscript_maths::Shortest;
+use chartscript_syntax::Span;
+
+use crate::error::{Caller, write_place};
+use crate::instruction::Final;
+use crate::registers::Size;
+
+/// A script compiled for one set of settings. It doesn't change once it's made.
+#[derive(Clone, Debug)]
+pub struct Program {
+    pub(crate) instructions: Vec<Final>,
+    /// Where each instruction comes from, in the same order.
+    pub(crate) origins: Vec<Origin>,
+    /// The operations each charge pays for, in the order they run.
+    pub(crate) costs: Vec<Cost>,
+    /// Every call expanded, which the origins point into.
+    pub(crate) calls: Vec<CallSite>,
+    /// What fills the first registers of the `num` file. No instruction writes them.
+    pub(crate) nums: Vec<Fill<f64>>,
+    /// What fills the first registers of the `word` file. No instruction writes them.
+    pub(crate) words: Vec<Fill<u32>>,
+    /// The registers of each file, those filled included.
+    pub(crate) registers: Size,
+    pub(crate) operations: u32,
+}
+
+/// What fills a register before the first instruction of a run.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Fill<V> {
+    Constant(V),
+    Bar(BarField),
+}
+
+/// Where an instruction or a cost comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Origin {
+    pub(crate) span: Span,
+    /// The call it was expanded from, an index of [`Program::calls`], or `None` in the script's
+    /// own code.
+    pub(crate) call: Option<u32>,
+}
+
+/// What an operation costs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Cost {
+    pub(crate) units: u32,
+    pub(crate) origin: Origin,
+}
+
+/// A call that was expanded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CallSite {
+    /// The function's name in its declaration.
+    pub(crate) function: Span,
+    /// Where it's called.
+    pub(crate) origin: Origin,
+}
+
+/// The calls something was expanded from, the innermost first, for one expanded from `call`.
+pub(crate) fn callers(calls: &[CallSite], call: Option<u32>) -> impl Iterator<Item = Caller> + '_ {
+    let site = |index: Option<u32>| calls.get(usize::try_from(index?).ok()?).copied();
+    iter::successors(site(call), move |found| site(found.origin.call)).map(|found| Caller {
+        function: found.function,
+        at: found.origin.span,
+    })
+}
+
+/// A value of the bar (BUILTINS.md §4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum BarField {
+    /// `open`
+    Open,
+    /// `high`
+    High,
+    /// `low`
+    Low,
+    /// `close`
+    Close,
+    /// `volume`
+    Volume,
+    /// `hl2`
+    Hl2,
+    /// `hlc3`
+    Hlc3,
+    /// `ohlc4`
+    Ohlc4,
+    /// `time`
+    Time,
+    /// `bar_index`
+    BarIndex,
+    /// `is_closed`, the one that's a bool.
+    IsClosed,
+}
+
+/// Each field and its name.
+const BAR_FIELDS: [(BarField, &str); 11] = [
+    (BarField::Open, "open"),
+    (BarField::High, "high"),
+    (BarField::Low, "low"),
+    (BarField::Close, "close"),
+    (BarField::Volume, "volume"),
+    (BarField::Hl2, "hl2"),
+    (BarField::Hlc3, "hlc3"),
+    (BarField::Ohlc4, "ohlc4"),
+    (BarField::Time, "time"),
+    (BarField::BarIndex, "bar_index"),
+    (BarField::IsClosed, "is_closed"),
+];
+
+impl BarField {
+    /// The field a script calls `name`.
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
+        BAR_FIELDS
+            .iter()
+            .find(|(_, field_name)| *field_name == name)
+            .map(|(field, _)| *field)
+    }
+
+    /// The field's name.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        BAR_FIELDS
+            .iter()
+            .find(|(field, _)| *field == self)
+            .map_or("", |(_, name)| *name)
+    }
+}
+
+impl Program {
+    /// How many operations the script has with its calls expanded and its loops that keep state
+    /// unrolled, at most [`MAX_OPERATIONS`](crate::MAX_OPERATIONS).
+    #[must_use]
+    pub const fn operations(&self) -> u32 {
+        self.operations
+    }
+
+    /// The program as text, for tests and for reading: a line for each register that's filled
+    /// before a run, and then one for each instruction, with its index. `n0` is a register of the
+    /// `num` file and `w0` one of the `word` file.
+    #[must_use]
+    pub fn listing(&self) -> impl fmt::Display + '_ {
+        fmt::from_fn(move |f| {
+            for (index, fill) in self.nums.iter().enumerate() {
+                match fill {
+                    Fill::Constant(value) => writeln!(f, "n{index} = {}", Shortest::new(*value))?,
+                    Fill::Bar(field) => writeln!(f, "n{index} = {}", field.name())?,
+                }
+            }
+            for (index, fill) in self.words.iter().enumerate() {
+                match fill {
+                    Fill::Constant(value) => writeln!(f, "w{index} = {value}")?,
+                    Fill::Bar(field) => writeln!(f, "w{index} = {}", field.name())?,
+                }
+            }
+            for (index, instruction) in self.instructions.iter().enumerate() {
+                writeln!(f, "{index}: {instruction}")?;
+            }
+            Ok(())
+        })
+    }
+
+    /// What each operation costs, in the order they stand in the program: a line for each, with
+    /// its place in `source`, the script compiled, and its units (LANGUAGE.md §8).
+    #[must_use]
+    pub fn costs<'a>(&'a self, source: &'a str) -> impl fmt::Display + 'a {
+        fmt::from_fn(move |f| {
+            for cost in &self.costs {
+                let calls = callers(&self.calls, cost.origin.call);
+                write_place(f, source, cost.origin.span, calls)?;
+                writeln!(f, ": {}", cost.units)?;
+            }
+            Ok(())
+        })
+    }
+}

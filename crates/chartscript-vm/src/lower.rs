@@ -1,0 +1,288 @@
+//! From the checked tree to flat code (ADR 0014, "Compiling").
+//!
+//! [`lower`] walks the script's own code once, and then each function something calls, once
+//! however often it's called. It looks up every name, drops the brackets, spells out `total += x`
+//! and gives each value a register, so that [`expand`](crate::expand) repeats none of it. Nothing
+//! after this sees the tree.
+//!
+//! The walk follows the tree with recursion, as the type checker does. The tree is at most 773
+//! levels deep (ADR 0015), which fits in the plugin's stack.
+//!
+//! What the compiler can't translate yet becomes an [`Op::Missing`] step. The code after it in the
+//! same body can't run, so the walk leaves it out.
+
+mod calls;
+mod expressions;
+mod globals;
+mod inputs;
+mod statements;
+
+use alloc::collections::BTreeMap;
+use alloc::vec::Vec;
+use core::mem;
+
+use chartscript_check::builtins::ValueType;
+use chartscript_check::{Checked, DeclarationId, Type, TypeKind};
+use chartscript_syntax::ast::{AstNode, FnBody, FnDecl, Header, Item, Script as ScriptView};
+use chartscript_syntax::{NodeId, Span};
+
+use crate::error::{CompileError, CompileErrorKind};
+use crate::instruction::Instruction;
+use crate::ir::{Body, Op, Place, Script, Step, Target};
+use crate::missing::Missing;
+use crate::prices;
+use crate::registers::{Num, Registers, Size, Word};
+use globals::Globals;
+
+/// Writes `checked`, a script without errors, as flat code.
+pub(crate) fn lower(checked: &Checked<'_>) -> Result<Script, CompileError> {
+    lower_unrolling(checked, checked.placement().unrolled_loops())
+}
+
+/// Writes `checked` as flat code that unrolls the `for` statements `unrolled`, sorted.
+pub(crate) fn lower_unrolling(
+    checked: &Checked<'_>,
+    unrolled: &[NodeId],
+) -> Result<Script, CompileError> {
+    let mut lowerer = Lowerer {
+        checked,
+        unrolled,
+        bodies: Vec::new(),
+        functions: Vec::new(),
+        body_of: BTreeMap::new(),
+        inputs: Vec::new(),
+        input_at: BTreeMap::new(),
+        globals: Globals::default(),
+        body: BodyWriter::default(),
+    };
+    match lowerer.run() {
+        Ok(()) => Ok(Script {
+            bodies: lowerer.bodies,
+            inputs: lowerer.inputs,
+            nums: lowerer.globals.nums,
+            words: lowerer.globals.words,
+        }),
+        Err(Unreadable(span)) => Err(CompileError::new(span, CompileErrorKind::Internal)),
+    }
+}
+
+/// Why the walk stops before the end of what it's in.
+#[derive(Clone, Copy, Debug)]
+enum Stop {
+    /// It wrote an [`Op::Missing`], so nothing after that in the same body or unrolled loop runs.
+    Missing,
+    /// A checked script can't have what's at this span, so it's a bug.
+    Unreadable(Span),
+}
+
+/// A part of the script the walk can't make sense of, which is a bug in ChartScript.
+struct Unreadable(Span);
+
+/// What a part of the walk gives, unless it stops.
+type Lowered<T> = Result<T, Stop>;
+
+struct Lowerer<'a> {
+    checked: &'a Checked<'a>,
+    unrolled: &'a [NodeId],
+    /// The bodies written so far, the script's own first.
+    bodies: Vec<Body>,
+    /// The functions called so far. The body of the one at index `i` is body `i + 1`.
+    functions: Vec<DeclarationId>,
+    body_of: BTreeMap<DeclarationId, usize>,
+    inputs: Vec<crate::ir::Input>,
+    /// The place of each input in `inputs`.
+    input_at: BTreeMap<DeclarationId, usize>,
+    globals: Globals,
+    body: BodyWriter,
+}
+
+/// The body being written.
+#[derive(Debug, Default)]
+struct BodyWriter {
+    body: Body,
+    /// Where each `let`, parameter and loop variable is.
+    names: BTreeMap<DeclarationId, Registers<Place>>,
+    /// The registers in use. Later ones are free.
+    used: Size,
+    /// The labels made so far, in the body or in the unrolled loop the walk is in.
+    labels: u32,
+}
+
+impl Lowerer<'_> {
+    fn run(&mut self) -> Result<(), Unreadable> {
+        let written = self.script();
+        self.close_body(written)?;
+        // Writing a function can add the ones it calls to the list.
+        let mut next = 0_usize;
+        while let Some(function) = self.functions.get(next).copied() {
+            let function_written = self.function(function);
+            self.close_body(function_written)?;
+            next = next.saturating_add(1);
+        }
+        Ok(())
+    }
+
+    /// Writes the script's own code.
+    fn script(&mut self) -> Lowered<()> {
+        let root = self.checked.tree().root();
+        let script = ScriptView::cast(root).ok_or(Stop::Unreadable(root.span()))?;
+        match script.header() {
+            Some(Header::Library(header)) => {
+                return self.missing(Missing::Libraries, header.syntax().span());
+            }
+            Some(Header::Strategy(header)) => {
+                return self.missing(Missing::Strategies, header.syntax().span());
+            }
+            Some(Header::Indicator(_) | _) | None => {}
+        }
+        for item in script.items() {
+            match item {
+                Item::Input(input) => self.input(input)?,
+                Item::Group(group) => {
+                    for input in group.inputs() {
+                        self.input(input)?;
+                    }
+                }
+                Item::Stmt(statement) => self.statement(statement)?,
+                // A function is written when something calls it.
+                Item::Fn(_) | _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes the body of the function `id`.
+    fn function(&mut self, id: DeclarationId) -> Lowered<()> {
+        let checked = self.checked;
+        let unreadable = Stop::Unreadable(Span::new(0, 0));
+        let declaration = checked.names().declaration(id).ok_or(unreadable)?;
+        self.body.body.name = Some(declaration.name);
+        let function = checked
+            .tree()
+            .node(declaration.node)
+            .and_then(FnDecl::cast)
+            .ok_or(Stop::Unreadable(declaration.name))?;
+        for (index, param) in (0_u32..).zip(function.params()) {
+            if let Some(declared) = checked.names().declared_by(param.syntax().id()) {
+                let place = Place::Param { index, offset: 0 };
+                self.body.names.insert(declared, all_at(place));
+            }
+        }
+        match function.body() {
+            Some(FnBody::Expr(value)) => {
+                let values = self.give_result(value)?;
+                self.pay(prices::giving(values), value.syntax().span());
+                Ok(())
+            }
+            Some(FnBody::Block(block)) => self.block(block),
+            Some(_) | None => Err(Stop::Unreadable(declaration.name)),
+        }
+    }
+
+    /// Ends the body being written and adds it to the others.
+    fn close_body(&mut self, written: Lowered<()>) -> Result<(), Unreadable> {
+        if let Err(Stop::Unreadable(span)) = written {
+            return Err(Unreadable(span));
+        }
+        let BodyWriter {
+            mut body, labels, ..
+        } = mem::take(&mut self.body);
+        body.labels = labels;
+        // A `return` at the very end needn't jump there.
+        if let Some(Step {
+            op: Op::Run(Instruction::Jump { to: Target::Exit }),
+            ..
+        }) = body.steps.last()
+        {
+            body.steps.pop();
+        }
+        self.bodies.push(body);
+        Ok(())
+    }
+
+    /// Writes a step.
+    fn step(&mut self, units: u32, at: Span, op: Op) {
+        self.body.body.steps.push(Step { units, at, op });
+    }
+
+    /// Writes an instruction that costs `units`.
+    fn emit(&mut self, units: u32, at: Span, instruction: Instruction<Place, Target>) {
+        self.step(units, at, Op::Run(instruction));
+    }
+
+    /// Writes a cost with nothing to run.
+    fn pay(&mut self, units: u32, at: Span) {
+        self.step(units, at, Op::Pay);
+    }
+
+    /// Writes that `what`, at `at`, is missing, and stops.
+    fn missing<T>(&mut self, what: Missing, at: Span) -> Lowered<T> {
+        self.step(0, at, Op::Missing(what));
+        Err(Stop::Missing)
+    }
+
+    /// Makes a label, to place with [`Op::Label`].
+    fn new_label(&mut self) -> u32 {
+        let label = self.body.labels;
+        self.body.labels = label.saturating_add(1);
+        label
+    }
+
+    /// Takes the next free registers.
+    fn fresh(&mut self, size: Size) -> Registers<Place> {
+        let used = self.body.used;
+        self.body.used = used.plus(size);
+        self.body.body.size = self.body.body.size.max(self.body.used);
+        Registers {
+            num: Num(Place::Local(used.nums)),
+            word: Word(Place::Local(used.words)),
+        }
+    }
+
+    /// Copies a value of `size` from `from` to `to`, unless it's there already.
+    fn copy(&mut self, to: Registers<Place>, from: Registers<Place>, size: Size, at: Span) {
+        if size.nums > 0 && to.num != from.num {
+            let copy = Instruction::CopyNums {
+                to: to.num,
+                from: from.num,
+                count: size.nums,
+            };
+            self.emit(0, at, copy);
+        }
+        if size.words > 0 && to.word != from.word {
+            let copy = Instruction::CopyWords {
+                to: to.word,
+                from: from.word,
+                count: size.words,
+            };
+            self.emit(0, at, copy);
+        }
+    }
+
+    /// The registers a value of type `ty` takes, or a stop at `at` for a type that's missing.
+    fn size_of(&mut self, ty: Type, at: Span) -> Lowered<Size> {
+        let checked = self.checked;
+        match checked.types().kind(ty) {
+            TypeKind::Value(ValueType::Number | ValueType::Fraction | ValueType::Risk)
+            // Nothing fixes the type of a bare `na` that's never used as a colour, so it's a
+            // number (LANGUAGE.md §5).
+            | TypeKind::Unknown => Ok(Size::NUM),
+            TypeKind::Value(ValueType::Text) => self.missing(Missing::Text, at),
+            TypeKind::Value(_) => Ok(Size::WORD),
+            TypeKind::Record(fields) => fields.iter().try_fold(Size::default(), |size, field| {
+                Ok(size.plus(self.size_of(field.ty(), at)?))
+            }),
+            TypeKind::List(_) => self.missing(Missing::Lists, at),
+            TypeKind::Nothing => Ok(Size::default()),
+            _ => Err(Stop::Unreadable(at)),
+        }
+    }
+}
+
+/// The value that starts at `place` in both files.
+const fn all_at(place: Place) -> Registers<Place> {
+    Registers {
+        num: Num(place),
+        word: Word(place),
+    }
+}
