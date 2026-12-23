@@ -1,15 +1,18 @@
 //! Why a script doesn't compile, in the language's words (ADR 0014, "Compiling").
 
 use alloc::boxed::Box;
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::{self, Display as _};
 
 use chartscript_check::CheckError;
-use chartscript_maths::Shortest;
 use chartscript_syntax::{LineColumn, Span};
 
-use crate::MAX_CALL_DEPTH;
 use crate::missing::Missing;
+use crate::{MAX_CALL_DEPTH, MAX_STORAGE};
+
+/// The bytes in 1 MiB.
+const MEBIBYTE: u64 = 1_048_576;
 
 /// The longest function name a location writes. A longer one is written `x`, as the checker's
 /// messages do.
@@ -52,6 +55,13 @@ pub enum CompileErrorKind {
     TooManyOperations(Passes),
     /// Functions call each other more than [`MAX_CALL_DEPTH`](crate::MAX_CALL_DEPTH) deep.
     CallsTooDeep,
+    /// What the script keeps from bar to bar takes more than [`MAX_STORAGE`](crate::MAX_STORAGE).
+    TooMuchStorage {
+        /// The bytes it takes.
+        bytes: u64,
+        /// What the error points at, the largest part of it.
+        largest: Storage,
+    },
     /// The compiler can't translate this yet.
     Missing(Missing),
     /// A bug in the compiler.
@@ -70,8 +80,18 @@ pub enum Passes {
     Here,
 }
 
+/// What takes the storage a script keeps from bar to bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Storage {
+    /// A `state`.
+    State,
+    /// The history of a value.
+    History,
+}
+
 /// Why an input doesn't take the setting it was given.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SettingError {
     /// It's of another type than the input's default.
@@ -80,17 +100,17 @@ pub enum SettingError {
     NotFinite,
     /// It's outside the input's `from … to`.
     OutOfRange {
-        /// The setting.
-        value: f64,
-        /// The input's `from`.
-        from: f64,
+        /// The setting, as a script writes it: `300` or `50%`.
+        value: String,
+        /// The input's `from`, written the same way.
+        from: String,
         /// The input's `to`.
-        to: f64,
+        to: String,
     },
     /// It isn't one of the input's choices.
     NotAChoice {
-        /// The setting.
-        value: f64,
+        /// The setting, as a script writes it.
+        value: String,
     },
 }
 
@@ -147,6 +167,17 @@ impl CompileError {
                 "functions call each other {} deep here; the limit is {MAX_CALL_DEPTH}",
                 MAX_CALL_DEPTH.saturating_add(1)
             ),
+            CompileErrorKind::TooMuchStorage { bytes, largest } => write!(
+                f,
+                "this script needs {} MiB for its state, history, lists and indicators, and a \
+                 script may use {} MiB; this {} is the largest part",
+                bytes.div_ceil(MEBIBYTE),
+                MAX_STORAGE.div_ceil(MEBIBYTE),
+                match largest {
+                    Storage::State => "`state`",
+                    Storage::History => "history",
+                }
+            ),
             CompileErrorKind::Missing(missing) => {
                 write!(f, "ChartScript can't run {missing} yet")
             }
@@ -186,22 +217,14 @@ pub(crate) fn write_place(
 /// Writes what follows "the setting for `length`".
 impl fmt::Display for SettingError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match *self {
+        match self {
             Self::WrongType => f.write_str("has another type than the input's default"),
             Self::NotFinite => f.write_str("is `na`, and an input always has a value"),
-            Self::OutOfRange { value, from, to } => write!(
-                f,
-                "is {}, and it goes from {} to {}",
-                Shortest::new(value),
-                Shortest::new(from),
-                Shortest::new(to)
-            ),
+            Self::OutOfRange { value, from, to } => {
+                write!(f, "is {value}, and it goes from {from} to {to}")
+            }
             Self::NotAChoice { value } => {
-                write!(
-                    f,
-                    "is {}, which isn't one of its choices",
-                    Shortest::new(value)
-                )
+                write!(f, "is {value}, which isn't one of its choices")
             }
         }
     }

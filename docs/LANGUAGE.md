@@ -716,7 +716,9 @@ call keeps its own copy of that history. A loop's bounds and a length take the s
 ([BUILTINS.md](BUILTINS.md) §2), and a parameter counts as one when every call passes a constant
 for it. When every index into a series is bounded by constants, the script keeps just that much
 history. Otherwise it keeps 5,000 bars and warns
-([ADR 0006](adr/0006-state-and-loops-in-functions.md)).
+([ADR 0006](adr/0006-state-and-loops-in-functions.md)). An index is bounded when it's a constant, the
+variable of a loop whose bounds are bounded, or `+`, `-` and `*` on those
+([ADR 0024](adr/0024-how-far-back-an-index-reads.md)).
 
 ```chartscript
 fn rate(src, length) {

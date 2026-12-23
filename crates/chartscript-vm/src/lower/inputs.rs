@@ -12,7 +12,7 @@ use chartscript_syntax::ast::{
 };
 
 use super::{Lowered, Lowerer, Stop, all_at};
-use crate::ir::{Global, Input, InputKind, Place};
+use crate::ir::{Global, Input, InputKind, Place, Unit};
 use crate::missing::Missing;
 use crate::program::BarField;
 use crate::registers::Registers;
@@ -56,7 +56,18 @@ impl<'a> Lowerer<'a> {
                         .filter_map(written_number)
                         .collect()
                 });
+                let unit = match types.kind(types.of_declaration(id)?) {
+                    TypeKind::Value(ValueType::Fraction) => Unit::Percent,
+                    TypeKind::Value(ValueType::Risk) => Unit::Risk,
+                    TypeKind::Value(_)
+                    | TypeKind::Record(_)
+                    | TypeKind::List(_)
+                    | TypeKind::Nothing
+                    | TypeKind::Unknown
+                    | _ => Unit::Plain,
+                };
                 InputKind::Number {
+                    unit,
                     default: written_number(default)?,
                     range: from.zip(to),
                     choices,

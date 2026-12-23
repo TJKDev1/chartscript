@@ -2,19 +2,21 @@
 
 use core::mem;
 
+use chartscript_check::DeclarationId;
 use chartscript_maths::RangeEnd;
 use chartscript_syntax::ast::{
-    AssignOp, AssignStmt, AstNode, Block, Expr, ForStmt, IfStmt, LetDecl, ReturnStmt, Stmt,
+    AssignOp, AssignStmt, AstNode, Block, Expr, ForStmt, IfStmt, LetDecl, ReturnStmt, StateDecl,
+    Stmt,
 };
 use chartscript_syntax::{Span, SyntaxKind};
 
 use super::expressions::Goal;
 use super::{Lowered, Lowerer, Stop, all_at};
 use crate::instruction::{BinaryOp, Instruction, RANGE_STATE_WORDS};
-use crate::ir::{Op, Place, Target, UnrolledLoop};
+use crate::ir::{Lasting, Op, Place, State, Target, UnrolledLoop};
 use crate::missing::Missing;
 use crate::prices;
-use crate::registers::{Num, Size};
+use crate::registers::{Num, Registers, Size};
 
 impl<'a> Lowerer<'a> {
     /// The statements of `block`. The registers of its names are free after it.
@@ -41,7 +43,7 @@ impl<'a> Lowerer<'a> {
                 self.body.used = used;
                 Ok(())
             }
-            Stmt::State(_) => self.missing(Missing::State, span),
+            Stmt::State(declaration) => self.state_declaration(declaration),
             Stmt::When(_) => self.missing(Missing::When, span),
             _ => Err(Stop::Unreadable(span)),
         }
@@ -62,7 +64,50 @@ impl<'a> Lowerer<'a> {
         self.value_into(Some(value), node.span(), goal)?;
         self.body.used = used;
         self.body.names.insert(id, variable);
+        self.forget_if_assigned(id, variable, size, node.span());
         Ok(())
+    }
+
+    /// `state name = value`, whose value is worked out on every run, and used on the first bar.
+    fn state_declaration(&mut self, declaration: StateDecl<'a>) -> Lowered<()> {
+        let node = declaration.syntax();
+        let span = node.span();
+        let unreadable = Stop::Unreadable(span);
+        let checked = self.checked;
+        let id = checked.names().declared_by(node.id()).ok_or(unreadable)?;
+        let ty = checked.types().of_declaration(id).ok_or(unreadable)?;
+        let value = declaration.value().ok_or(unreadable)?;
+        let size = self.size_of(ty, value.syntax().span())?;
+        let variable = self.fresh(size);
+        let used = self.body.used;
+        let first = self.value(Some(value), span)?;
+        self.body.used = used;
+        let slot = self.body.body.state;
+        self.body.body.state = slot.plus(size);
+        let state = State {
+            slot,
+            size,
+            variable,
+        };
+        let units = prices::giving(size.values());
+        self.step(units, span, Op::Lasting(Lasting::Start(state, first)));
+        self.body.names.insert(id, variable);
+        self.body.states.push(state);
+        Ok(())
+    }
+
+    /// Forgets the numbers of a name that a statement assigns again, so nothing takes the value
+    /// it has here for the one it has later.
+    fn forget_if_assigned(
+        &mut self,
+        id: DeclarationId,
+        variable: Registers<Place>,
+        size: Size,
+        at: Span,
+    ) {
+        if self.assigned.contains(&id) {
+            self.step(0, at, Op::Forget(variable.num, size.nums));
+        }
     }
 
     fn assignment(&mut self, assignment: AssignStmt<'a>) -> Lowered<()> {
@@ -80,6 +125,7 @@ impl<'a> Lowerer<'a> {
             AssignOp::Assign => {
                 self.pay(prices::giving(size.values()), span);
                 self.copy(variable, value, size, span);
+                self.step(0, span, Op::Forget(variable.num, size.nums));
                 return Ok(());
             }
             AssignOp::Add => BinaryOp::Add,
@@ -95,6 +141,7 @@ impl<'a> Lowerer<'a> {
             b: value.num,
         };
         self.emit(prices::OPERATION, span, instruction);
+        self.step(0, span, Op::Forget(variable.num, 1));
         Ok(())
     }
 

@@ -14,21 +14,24 @@
 mod calls;
 mod expressions;
 mod globals;
+mod history;
 mod inputs;
 mod statements;
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 use core::mem;
 
 use chartscript_check::builtins::ValueType;
-use chartscript_check::{Checked, DeclarationId, Type, TypeKind};
-use chartscript_syntax::ast::{AstNode, FnBody, FnDecl, Header, Item, Script as ScriptView};
+use chartscript_check::{Checked, DeclarationId, Resolution, Type, TypeKind};
+use chartscript_syntax::ast::{
+    AssignStmt, AstNode, Expr, FnBody, FnDecl, Header, Item, Script as ScriptView,
+};
 use chartscript_syntax::{NodeId, Span};
 
 use crate::error::{CompileError, CompileErrorKind};
 use crate::instruction::Instruction;
-use crate::ir::{Body, Op, Place, Script, Step, Target};
+use crate::ir::{Body, Lasting, Op, Place, Script, Series, State, Step, Target};
 use crate::missing::Missing;
 use crate::registers::{Num, Registers, Size, Word};
 use globals::Globals;
@@ -52,6 +55,8 @@ pub(crate) fn lower_unrolling(
         inputs: Vec::new(),
         input_at: BTreeMap::new(),
         globals: Globals::default(),
+        assigned: assigned_names(checked),
+        series: Vec::new(),
         body: BodyWriter::default(),
     };
     match lowerer.run() {
@@ -60,6 +65,11 @@ pub(crate) fn lower_unrolling(
             inputs: lowerer.inputs,
             nums: lowerer.globals.nums,
             words: lowerer.globals.words,
+            series: lowerer
+                .series
+                .into_iter()
+                .map(|(_, series)| series)
+                .collect(),
         }),
         Err(Unreadable(span)) => Err(CompileError::new(span, CompileErrorKind::Internal)),
     }
@@ -92,6 +102,10 @@ struct Lowerer<'a> {
     /// The place of each input in `inputs`.
     input_at: BTreeMap<DeclarationId, usize>,
     globals: Globals,
+    /// Each name a statement assigns after its declaration.
+    assigned: BTreeSet<DeclarationId>,
+    /// The inputs whose history something reads.
+    series: Vec<(DeclarationId, Series)>,
     body: BodyWriter,
 }
 
@@ -101,6 +115,10 @@ struct BodyWriter {
     body: Body,
     /// Where each `let`, parameter and loop variable is.
     names: BTreeMap<DeclarationId, Registers<Place>>,
+    /// The `state`s declared so far.
+    states: Vec<State>,
+    /// The name each of the body's series is of, in the same order.
+    series_of: Vec<DeclarationId>,
     /// The registers in use. Later ones are free.
     used: Size,
     /// The labels made so far, in the body or in the unrolled loop the walk is in.
@@ -179,18 +197,26 @@ impl Lowerer<'_> {
         if let Err(Stop::Unreadable(span)) = written {
             return Err(Unreadable(span));
         }
-        let BodyWriter {
-            mut body, labels, ..
-        } = mem::take(&mut self.body);
-        body.labels = labels;
         // A `return` at the very end needn't jump there.
         if let Some(Step {
             op: Op::Run(Instruction::Jump { to: Target::Exit }),
             ..
-        }) = body.steps.last()
+        }) = self.body.body.steps.last()
         {
-            body.steps.pop();
+            self.body.body.steps.pop();
         }
+        let end = Span::new(0, 0);
+        self.step(0, end, Op::Exit);
+        for state in mem::take(&mut self.body.states) {
+            self.step(0, end, Op::Lasting(Lasting::Save(state)));
+        }
+        for index in 0..self.body.body.series.len() {
+            self.step(0, end, Op::Lasting(Lasting::Keep(index)));
+        }
+        let BodyWriter {
+            mut body, labels, ..
+        } = mem::take(&mut self.body);
+        body.labels = labels;
         self.bodies.push(body);
         Ok(())
     }
@@ -272,6 +298,21 @@ impl Lowerer<'_> {
             _ => Err(Stop::Unreadable(at)),
         }
     }
+}
+
+/// The names a statement of `checked` assigns after their declaration.
+fn assigned_names(checked: &Checked<'_>) -> BTreeSet<DeclarationId> {
+    let mut assigned = BTreeSet::new();
+    let mut open = Vec::from([checked.tree().root()]);
+    while let Some(node) = open.pop() {
+        if let Some(Expr::Name(name)) = AssignStmt::cast(node).and_then(AssignStmt::target)
+            && let Some(Resolution::Declared(id)) = checked.names().resolution(name.syntax().id())
+        {
+            assigned.insert(id);
+        }
+        open.extend(node.children());
+    }
+    assigned
 }
 
 /// The value that starts at `place` in both files.

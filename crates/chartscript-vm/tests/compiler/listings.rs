@@ -3,7 +3,7 @@
 use crate::scripts::compile_code;
 
 /// Checks the listing of `code`.
-fn check_listing(code: &str, expected: &str) {
+pub(crate) fn check_listing(code: &str, expected: &str) {
     let listing = compile_code(code).listing().to_string();
     assert_eq!(listing, expected, "the program of\n{code}");
 }

@@ -407,6 +407,7 @@ impl<'a> Lowerer<'a> {
         self.value_into(otherwise, span, Goal::part(result, size))?;
         self.body.used = used;
         self.step(0, span, Op::Label(end));
+        self.step(0, span, Op::Forget(result.num, size.nums));
         Ok(result)
     }
 

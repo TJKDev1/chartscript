@@ -1,8 +1,8 @@
 //! The check of a finished program: everything an instruction names exists. The VM relies on it,
 //! and never panics even so.
 
-use super::Program;
-use crate::instruction::{Access, File, Final};
+use super::{Program, Ring};
+use crate::instruction::{Access, File, Final, StoredKind};
 
 impl Program {
     /// Whether every register, jump target and cost an instruction names exists, and no
@@ -39,8 +39,23 @@ impl Program {
         } else {
             true
         };
-        registers_exist && target_exists && cost_exists
+        let stored_exists = instruction.stored().is_none_or(|stored| {
+            let total = match (stored.kind, stored.file) {
+                (StoredKind::State, File::Num) => self.slots.nums,
+                (StoredKind::State, File::Word) => self.slots.words,
+                (StoredKind::Series, File::Num) => length(&self.num_rings),
+                (StoredKind::Series, File::Word) => length(&self.word_rings),
+            };
+            let end = stored.first.checked_add(stored.count);
+            end.is_some_and(|past| past <= total)
+        });
+        registers_exist && target_exists && cost_exists && stored_exists
     }
+}
+
+/// The length of `rings`, far below the end of a `u32`.
+fn length(rings: &[Ring]) -> u32 {
+    u32::try_from(rings.len()).unwrap_or(u32::MAX)
 }
 
 /// Whether `index` is at most `length`. A jump past the last instruction ends the run.
@@ -55,7 +70,7 @@ mod tests {
     use chartscript_syntax::Span;
 
     use crate::instruction::{Final, UnaryOp};
-    use crate::program::{Fill, Origin, Program};
+    use crate::program::{Fill, Origin, Program, Ring};
     use crate::registers::{Num, Size, Word};
 
     /// A program of one instruction, with one filled register and one other in each file.
@@ -72,6 +87,14 @@ mod tests {
             nums: vec![Fill::Constant(1.0)],
             words: vec![Fill::Constant(1)],
             registers: Size { nums: 2, words: 2 },
+            slots: Size { nums: 1, words: 0 },
+            num_rings: vec![],
+            word_rings: vec![Ring {
+                start: 0,
+                bars: 1,
+                state: None,
+            }],
+            keeping: 1,
             operations: 0,
         }
     }
@@ -116,6 +139,11 @@ mod tests {
                 },
                 false,
             ),
+            (save(0, 1), true),
+            (save(1, 1), false),
+            (save(0, 2), false),
+            (keep(0), true),
+            (keep(1), false),
             (Final::Jump { to: 1 }, true),
             (Final::Jump { to: 2 }, false),
             (Final::Charge { units: 1, costs: 0 }, true),
@@ -126,6 +154,22 @@ mod tests {
         let mut without_origin = program(negate(1, 0));
         without_origin.origins.clear();
         assert!(!without_origin.is_sound(), "each instruction has an origin");
+    }
+
+    fn save(slot: u32, count: u32) -> Final {
+        Final::SaveNums {
+            slot,
+            from: Num(0),
+            count,
+        }
+    }
+
+    fn keep(series: u32) -> Final {
+        Final::KeepWords {
+            series,
+            from: Word(0),
+            count: 1,
+        }
     }
 
     fn copy(to: u32, count: u32) -> Final {

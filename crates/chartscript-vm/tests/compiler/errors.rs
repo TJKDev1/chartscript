@@ -72,6 +72,31 @@ let a = outer(n)";
     );
 }
 
+// BUILTINS.md §2: a setting reads as the script writes it, a fraction with `%` and a multiple of the
+// stop with `R`.
+#[test]
+fn a_refused_setting_reads_as_the_script_writes_it() {
+    let code = "\
+input share = 7% from 7% to 50% \"S\"
+input reward = 3R from 1R to 10R \"R\"
+let x = 1";
+    for (name, value, expected) in [
+        (
+            "share",
+            0.55,
+            "Line 3, column 7: the setting for `share` is 55%, and it goes from 7% to 50%",
+        ),
+        (
+            "reward",
+            0.5,
+            "Line 4, column 7: the setting for `reward` is 0.5R, and it goes from 1R to 10R",
+        ),
+    ] {
+        let set = [(name, InputValue::Number(value))];
+        assert_eq!(error_with(code, &set), expected, "{name}");
+    }
+}
+
 // BUILTINS.md §2: a setting suits its input.
 #[test]
 fn settings_that_do_not_suit_their_input_are_refused() {
@@ -157,16 +182,8 @@ fn what_is_missing_says_so() {
             "Line 3, column 9: ChartScript can't run colours yet",
         ),
         (
-            "let x = close[1]",
-            "Line 3, column 14: ChartScript can't run history yet",
-        ),
-        (
             "let x = list(capacity: 5)\nx.push(1)",
             "Line 3, column 9: ChartScript can't run lists yet",
-        ),
-        (
-            "state x = 0",
-            "Line 3, column 1: ChartScript can't run `state` yet",
         ),
         (
             "let x = \"a\"",
@@ -202,8 +219,8 @@ fn what_is_missing_is_found_where_it_is_read() {
             "Line 4, column 9: ChartScript can't run colours yet",
         ),
         (
-            "fn f(a) = a[1]\nlet x = f(close)",
-            "Line 3, column 12 (in f, called on line 4): ChartScript can't run history yet",
+            "fn f(a) = exp(a)\nlet x = f(close)",
+            "Line 3, column 11 (in f, called on line 4): ChartScript can't run `exp` yet",
         ),
     ] {
         assert_eq!(error_of(code), expected, "{code}");
@@ -236,14 +253,14 @@ fn a_function_that_nothing_calls_is_left_out() {
 
 #[test]
 fn a_missing_part_is_typed() {
-    let source = script("state x = 0");
+    let source = script("let x = \"a\"");
     let error = compile_source(&source, &[]).unwrap_err();
     assert_eq!(
         error.kind,
-        CompileErrorKind::Missing(Missing::State),
+        CompileErrorKind::Missing(Missing::Text),
         "a host can tell what's missing"
     );
-    assert_eq!(error.span.text(&source), "state x = 0", "and where");
+    assert_eq!(error.span.text(&source), "\"a\"", "and where");
 }
 
 #[test]

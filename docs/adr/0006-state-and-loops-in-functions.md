@@ -1,6 +1,7 @@
 # 0006: Loops, history and state inside functions
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0024](0024-how-far-back-an-index-reads.md) (which indexes are
+  bounded by constants)
 - Date: 2026-12-13
 - Issue: #67
 

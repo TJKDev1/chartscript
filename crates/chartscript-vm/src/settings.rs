@@ -1,13 +1,15 @@
 //! The values a user gives a script's inputs (LANGUAGE.md §6, BUILTINS.md §2).
 
 use alloc::collections::BTreeMap;
+use alloc::format;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use chartscript_check::DeclarationId;
-use chartscript_maths::equal;
+use chartscript_maths::{Shortest, equal, multiply, round};
 
 use crate::error::{CompileError, CompileErrorKind, SettingError};
-use crate::ir::{Input, InputKind};
+use crate::ir::{Input, InputKind, Unit};
 use crate::program::BarField;
 
 /// The value of each input that doesn't have its default.
@@ -73,7 +75,15 @@ impl Settings {
 /// Why an input of `kind` doesn't take `value`, if it doesn't.
 fn refusal(value: InputValue, kind: &InputKind) -> Option<SettingError> {
     match (value, kind) {
-        (InputValue::Number(number), InputKind::Number { range, choices, .. }) => {
+        (
+            InputValue::Number(number),
+            InputKind::Number {
+                unit,
+                range,
+                choices,
+                ..
+            },
+        ) => {
             let outside = range.filter(|(from, to)| number < *from || number > *to);
             let unlisted =
                 !choices.is_empty() && !choices.iter().any(|choice| equal(*choice, number));
@@ -81,12 +91,14 @@ fn refusal(value: InputValue, kind: &InputKind) -> Option<SettingError> {
                 Some(SettingError::NotFinite)
             } else if let Some((from, to)) = outside {
                 Some(SettingError::OutOfRange {
-                    value: number,
-                    from,
-                    to,
+                    value: shown(number, *unit),
+                    from: shown(from, *unit),
+                    to: shown(to, *unit),
                 })
             } else {
-                unlisted.then_some(SettingError::NotAChoice { value: number })
+                unlisted.then(|| SettingError::NotAChoice {
+                    value: shown(number, *unit),
+                })
             }
         }
         (InputValue::Bool(_), InputKind::Bool { .. })
@@ -96,5 +108,20 @@ fn refusal(value: InputValue, kind: &InputKind) -> Option<SettingError> {
             InputValue::Number(_) | InputValue::Bool(_) | InputValue::Column(_),
             InputKind::Number { .. } | InputKind::Bool { .. } | InputKind::Column { .. },
         ) => Some(SettingError::WrongType),
+    }
+}
+
+/// A setting as a script writes it: `0.5`, `50%` or `0.5R`.
+fn shown(number: f64, unit: Unit) -> String {
+    /// Enough decimals for any percentage someone writes, and few enough to leave out what
+    /// `0.07 * 100` adds.
+    const DECIMALS: f64 = 10.0;
+    match unit {
+        Unit::Plain => format!("{}", Shortest::new(number)),
+        Unit::Percent => {
+            let percent = round(multiply(number, 100.0), DECIMALS);
+            format!("{}%", Shortest::new(percent))
+        }
+        Unit::Risk => format!("{}R", Shortest::new(number)),
     }
 }

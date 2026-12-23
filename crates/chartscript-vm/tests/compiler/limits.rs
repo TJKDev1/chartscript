@@ -179,6 +179,14 @@ fn an_operation_takes_at_most_192_bytes() {
         ("", String::from("let x# = min(a, a, a, a, a, a, a, a)")),
         ("fn same(v) = v", String::from("let x# = same(r)")),
         ("fn none() = 1", String::from("let x# = none()")),
+        ("", String::from("let x# = a[1]")),
+        ("", String::from("let x# = (a + 1)[1]")),
+        ("", String::from("let x# = r[2]")),
+        ("", String::from("state x# = r")),
+        (
+            "fn kept(v) {\nstate s = v\nreturn s[1]\n}",
+            String::from("let x# = kept(a)"),
+        ),
         (
             "fn late(c, v) {\nif c { return v }\nreturn v\n}",
             String::from("let x# = late(b, r)"),

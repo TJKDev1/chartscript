@@ -28,6 +28,15 @@ pub struct Program {
     pub(crate) words: Vec<Fill<u32>>,
     /// The registers of each file, those filled included.
     pub(crate) registers: Size,
+    /// The slots of each file that `state` takes. The VM has two of each: what the last closed bar
+    /// left, and what the run has so far.
+    pub(crate) slots: Size,
+    /// Where each series of numbers is kept.
+    pub(crate) num_rings: Vec<Ring>,
+    /// Where each series of words is kept.
+    pub(crate) word_rings: Vec<Ring>,
+    /// What each run pays first, for what the script keeps from bar to bar.
+    pub(crate) keeping: u32,
     pub(crate) operations: u32,
 }
 
@@ -36,6 +45,16 @@ pub struct Program {
 pub(crate) enum Fill<V> {
     Constant(V),
     Bar(BarField),
+}
+
+/// Where a series keeps its values of earlier bars, among those of its file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Ring {
+    pub(crate) start: u32,
+    /// How many bars it keeps, 0 for a `state` that's only read one bar back.
+    pub(crate) bars: u32,
+    /// The slot of the `state` it's the history of, whose value of the bar before is there.
+    pub(crate) state: Option<u32>,
 }
 
 /// Where an instruction or a cost comes from.
@@ -143,6 +162,13 @@ impl Program {
         self.operations
     }
 
+    /// The units each run pays before its first instruction, for the `state` and the history the
+    /// script keeps from bar to bar (LANGUAGE.md §8).
+    #[must_use]
+    pub const fn units_for_keeping(&self) -> u32 {
+        self.keeping
+    }
+
     /// The bytes the program and its registers take, at most 192 for each operation (ADR 0023).
     #[must_use]
     pub fn size_in_bytes(&self) -> usize {
@@ -162,6 +188,8 @@ impl Program {
             size_of_val(self.calls.as_slice()),
             size_of_val(self.nums.as_slice()),
             size_of_val(self.words.as_slice()),
+            size_of_val(self.num_rings.as_slice()),
+            size_of_val(self.word_rings.as_slice()),
         ]
         .into_iter()
         .chain(registers)
@@ -169,8 +197,9 @@ impl Program {
     }
 
     /// The program as text, for tests and for reading: a line for each register that's filled
-    /// before a run, and then one for each instruction, with its index. `n0` is a register of the
-    /// `num` file and `w0` one of the `word` file.
+    /// before a run, one for each series with the bars it keeps, and then one for each
+    /// instruction, with its index. `n0` is a register of the `num` file, `sn0` a slot of `state` in
+    /// it and `hn0` a series, and `w0`, `sw0` and `hw0` are those of the `word` file.
     #[must_use]
     pub fn listing(&self) -> impl fmt::Display + '_ {
         fmt::from_fn(move |f| {
@@ -186,6 +215,8 @@ impl Program {
                     Fill::Bar(field) => writeln!(f, "w{index} = {}", field.name())?,
                 }
             }
+            write_rings(f, 'n', &self.num_rings)?;
+            write_rings(f, 'w', &self.word_rings)?;
             for (index, instruction) in self.instructions.iter().enumerate() {
                 writeln!(f, "{index}: {instruction}")?;
             }
@@ -206,4 +237,16 @@ impl Program {
             Ok(())
         })
     }
+}
+
+/// Writes a line of the listing for each series of the file `file`: `hn0: 3 bars of sn1`.
+fn write_rings(f: &mut fmt::Formatter<'_>, file: char, rings: &[Ring]) -> fmt::Result {
+    for (index, ring) in rings.iter().enumerate() {
+        write!(f, "h{file}{index}: {} bars", ring.bars)?;
+        if let Some(slot) = ring.state {
+            write!(f, " of s{file}{slot}")?;
+        }
+        writeln!(f)?;
+    }
+    Ok(())
 }

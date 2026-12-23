@@ -28,6 +28,8 @@ pub(crate) struct Script {
     pub(crate) nums: Vec<Global<f64>>,
     /// What fills each global register of the `word` file.
     pub(crate) words: Vec<Global<u32>>,
+    /// The inputs whose history something reads, in the script's own code or in a function.
+    pub(crate) series: Vec<Series>,
 }
 
 /// The code of the script itself or of one function.
@@ -42,6 +44,70 @@ pub(crate) struct Body {
     pub(crate) size: Size,
     /// How many labels it has outside unrolled loops.
     pub(crate) labels: u32,
+    /// How many slots its `state`s take. Each copy has its own.
+    pub(crate) state: Size,
+    /// Its names whose history something reads. Each copy keeps its own.
+    pub(crate) series: Vec<Series>,
+}
+
+/// A name whose history is read, and which of its values are: all of a number's, and those of the
+/// fields read for a record.
+#[derive(Clone, Debug)]
+pub(crate) struct Series {
+    /// Where its value of this bar is.
+    pub(crate) now: Registers<Place>,
+    /// Which of its registers of each file are read, sorted.
+    pub(crate) nums: Vec<u32>,
+    pub(crate) words: Vec<u32>,
+    /// Its first slot in each file, among the body's, if it's a `state`.
+    pub(crate) state: Option<Size>,
+}
+
+/// A read of history: `size` values from `offset` on in a value, `back` bars ago.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct HistoryRead {
+    pub(crate) of: ReadOf,
+    pub(crate) offset: Size,
+    pub(crate) size: Size,
+    pub(crate) back: Num<Place>,
+    pub(crate) to: Registers<Place>,
+}
+
+/// What a read of history reads.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ReadOf {
+    /// A name of the body, an index of [`Body::series`].
+    Name(usize),
+    /// An input that's a constant, an index of [`Script::series`].
+    Input(usize),
+    /// A bar field the user picked for an input, an index of [`Script::inputs`].
+    Column(usize),
+    /// A value of the bar.
+    Bar(BarField),
+    /// A value worked out just before, which each copy of the read keeps for itself.
+    Computed(Registers<Place>),
+}
+
+/// What a step does with what lasts from bar to bar.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Lasting {
+    /// Starts a `state` with this value, or with what the bar before left.
+    Start(State, Registers<Place>),
+    /// Leaves the value of a `state` for the next bar.
+    Save(State),
+    /// Reads history.
+    Read(HistoryRead),
+    /// Keeps this bar's value of the series at this index of [`Body::series`].
+    Keep(usize),
+}
+
+/// A `state` of a body.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct State {
+    /// Its first slot in each file, among the body's.
+    pub(crate) slot: Size,
+    pub(crate) size: Size,
+    pub(crate) variable: Registers<Place>,
 }
 
 /// One step of a [`Body`]: what it costs, where it comes from, and what it does after paying.
@@ -74,6 +140,15 @@ pub(crate) enum Op {
         builtin: &'static Builtin,
         param: &'static Param,
     },
+    /// Checks a constant index, `n` in `x[n]`, that depends on them.
+    CheckIndex(Num<Place>),
+    /// Forgets which numbers are in these registers: a name that a statement assigns again, or a
+    /// value that an `if` or a call chose.
+    Forget(Num<Place>, u32),
+    /// Starts, reads or keeps what lasts from bar to bar.
+    Lasting(Lasting),
+    /// The end of the body, where a `return` goes. What it keeps from bar to bar is saved after it.
+    Exit,
     /// Something the compiler can't translate yet.
     Missing(Missing),
 }
@@ -161,11 +236,23 @@ pub(crate) struct Input {
     pub(crate) kind: InputKind,
 }
 
+/// How a script writes a number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unit {
+    /// `0.5`
+    Plain,
+    /// `50%`
+    Percent,
+    /// `0.5R`
+    Risk,
+}
+
 /// The type of an input, its default and the values it takes.
 #[derive(Clone, Debug)]
 pub(crate) enum InputKind {
     /// A number, a fraction or a multiple of the stop.
     Number {
+        unit: Unit,
         default: f64,
         /// Its `from … to`, both ends included.
         range: Option<(f64, f64)>,

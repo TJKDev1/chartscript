@@ -9,6 +9,8 @@
 //! [`MAX_OPERATIONS`].
 
 mod constants;
+mod history;
+mod storage;
 mod writer;
 
 use alloc::vec::Vec;
@@ -24,6 +26,7 @@ use crate::registers::{Num, Registers, Size, Word};
 use crate::settings::{InputValue, Settings};
 use crate::{MAX_CALL_DEPTH, MAX_OPERATIONS, prices};
 use constants::{Constants, fills};
+use storage::{Kepts, Rings, Storage};
 use writer::Writer;
 
 /// Expands `script` into a program, with its inputs as `settings` has them.
@@ -31,8 +34,9 @@ pub(crate) fn expand(script: &Script, settings: &Settings) -> Result<Program, Co
     let inputs = settings.values_of(&script.inputs)?;
     let mut expander = Expander::new(script, &inputs)?;
     expander.run()?;
+    let rings = expander.storage.finish(&expander.writer.calls)?;
     expander
-        .into_program(&inputs)
+        .into_program(rings)
         .filter(Program::is_sound)
         .ok_or_else(|| internal(Span::new(0, 0)))
 }
@@ -44,6 +48,9 @@ const fn internal(span: Span) -> CompileError {
 
 struct Expander<'a> {
     script: &'a Script,
+    /// The value of each input, `None` for one the compiler can't translate yet.
+    inputs: &'a [Option<InputValue>],
+    storage: Storage<'a>,
     writer: Writer,
     /// The bodies being expanded, the script's own at the bottom.
     frames: Vec<Frame<'a>>,
@@ -73,6 +80,8 @@ struct Frame<'a> {
     result: Registers<u32>,
     /// The call it was expanded from, an index of the program's calls.
     call: Option<u32>,
+    /// Where what it keeps from bar to bar starts.
+    kept: Kepts,
     /// Its label 0 among all labels.
     labels: u32,
     /// The label at its end.
@@ -96,7 +105,7 @@ struct Loop {
 }
 
 impl<'a> Expander<'a> {
-    fn new(script: &'a Script, inputs: &[Option<InputValue>]) -> Result<Self, CompileError> {
+    fn new(script: &'a Script, inputs: &'a [Option<InputValue>]) -> Result<Self, CompileError> {
         let body = script
             .bodies
             .first()
@@ -105,6 +114,11 @@ impl<'a> Expander<'a> {
             nums: u32::try_from(script.nums.len()).unwrap_or(u32::MAX),
             words: u32::try_from(script.words.len()).unwrap_or(u32::MAX),
         };
+        let mut storage = Storage::default();
+        for series in &script.series {
+            storage.add_name(series, Size::default());
+        }
+        let kept = storage.open(body);
         let mut writer = Writer::default();
         let labels = writer.new_labels(body.labels);
         let exit = writer.new_labels(1);
@@ -115,11 +129,14 @@ impl<'a> Expander<'a> {
             first_arg: 0,
             result: registers_at(globals),
             call: None,
+            kept,
             labels,
             exit,
         };
         Ok(Self {
             script,
+            inputs,
+            storage,
             writer,
             frames: Vec::from([frame]),
             loops: Vec::new(),
@@ -134,7 +151,6 @@ impl<'a> Expander<'a> {
     fn run(&mut self) -> Result<(), CompileError> {
         while let Some(mut frame) = self.frames.last().copied() {
             let Some(step) = frame.body.steps.get(frame.next).copied() else {
-                self.writer.place_end(frame.exit);
                 self.args.truncate(frame.first_arg);
                 self.frames.pop();
                 self.forget_outermost();
@@ -177,9 +193,27 @@ impl<'a> Expander<'a> {
                 builtin,
                 param,
             } => {
-                let register = self.num(frame, value);
-                if let Some(refused) = self.constants.refusal(register, builtin, param, step.at) {
-                    return Err(self.error(frame, step.at, refused));
+                let register = self.num(frame, value).0;
+                let refused = self.constants.refusal(register, builtin, param, step.at);
+                self.accept(frame, step.at, refused)?;
+            }
+            Op::CheckIndex(back) => {
+                let register = self.num(frame, back).0;
+                let refused = self.constants.index_refusal(register, step.at);
+                self.accept(frame, step.at, refused)?;
+            }
+            Op::Forget(first, count) => {
+                self.constants.forget(self.num(frame, first).0, count);
+            }
+            Op::Lasting(lasting) => {
+                let done = self.lasting(frame, lasting, origin);
+                done.ok_or_else(|| internal(step.at))?;
+            }
+            Op::Exit => {
+                self.writer.place_end(frame.exit);
+                if frame.call.is_none() {
+                    let done = self.keep_inputs(frame, origin);
+                    done.ok_or_else(|| internal(step.at))?;
                 }
             }
             Op::Missing(missing) => {
@@ -210,6 +244,10 @@ impl<'a> Expander<'a> {
                     | Op::Label(_)
                     | Op::UnrolledEnd
                     | Op::CheckConstant { .. }
+                    | Op::CheckIndex(_)
+                    | Op::Forget(..)
+                    | Op::Lasting(_)
+                    | Op::Exit
                     | Op::Missing(_) => Passes::Here,
                 },
             ));
@@ -258,6 +296,7 @@ impl<'a> Expander<'a> {
             first_arg,
             result: self.registers_of(caller, call.result),
             call: Some(self.writer.add_call(CallSite { function, origin })),
+            kept: self.storage.open(body),
             labels: self.writer.new_labels(body.labels),
             exit: self.writer.new_labels(1),
         })
@@ -270,14 +309,14 @@ impl<'a> Expander<'a> {
         unrolled: UnrolledLoop,
         at: Span,
     ) -> Result<(), CompileError> {
-        let bound = |num| self.constants.value(self.num(frame, num));
+        let bound = |num| self.constants.value(self.num(frame, num).0);
         let (Some(from), Some(to)) = (bound(unrolled.from), bound(unrolled.to)) else {
             return Err(internal(at));
         };
         self.outermost.get_or_insert((at, Passes::InLoop));
         self.loops.push(Loop {
             start: frame.next,
-            variable: self.num(frame, unrolled.variable),
+            variable: self.num(frame, unrolled.variable).0,
             from,
             pass: 0,
             passes: range_passes(from, to, unrolled.range_end),
@@ -334,6 +373,24 @@ impl<'a> Expander<'a> {
         }
     }
 
+    /// Keeps the inputs whose history something reads, at the end of the script's own code.
+    fn keep_inputs(&mut self, frame: &Frame<'a>, origin: Origin) -> Option<()> {
+        for (index, series) in self.script.series.iter().enumerate() {
+            self.keep_series(frame, series, index, origin)?;
+        }
+        Some(())
+    }
+
+    /// Goes on unless a check at `at` found something to refuse.
+    fn accept(
+        &self,
+        frame: &Frame<'a>,
+        at: Span,
+        refused: Option<CompileErrorKind>,
+    ) -> Result<(), CompileError> {
+        refused.map_or(Ok(()), |kind| Err(self.error(frame, at, kind)))
+    }
+
     /// An error at `span` in `frame`, with the calls that led there.
     fn error(&self, frame: &Frame<'a>, span: Span, kind: CompileErrorKind) -> CompileError {
         CompileError {
@@ -349,8 +406,8 @@ impl<'a> Expander<'a> {
         instruction: Instruction<Place, Target>,
     ) -> Instruction<u32, u32> {
         instruction.relocated(
-            |place| self.num(frame, Num(place)),
-            |place| self.word(frame, Word(place)),
+            |place| self.num(frame, Num(place)).0,
+            |place| self.word(frame, Word(place)).0,
             |target| match target {
                 Target::Label(label) => frame.labels.saturating_add(label),
                 Target::Exit => frame.exit,
@@ -360,21 +417,21 @@ impl<'a> Expander<'a> {
 
     fn registers_of(&self, frame: &Frame<'a>, value: Registers<Place>) -> Registers<u32> {
         Registers {
-            num: Num(self.num(frame, value.num)),
-            word: Word(self.word(frame, value.word)),
+            num: self.num(frame, value.num),
+            word: self.word(frame, value.word),
         }
     }
 
     /// The register of the `num` file that `num` is in `frame`.
-    fn num(&self, frame: &Frame<'a>, num: Num<Place>) -> u32 {
-        self.place(frame, num.0, frame.base.nums, |registers| registers.num.0)
+    fn num(&self, frame: &Frame<'a>, num: Num<Place>) -> Num<u32> {
+        Num(self.place(frame, num.0, frame.base.nums, |registers| registers.num.0))
     }
 
     /// The register of the `word` file that `word` is in `frame`.
-    fn word(&self, frame: &Frame<'a>, word: Word<Place>) -> u32 {
-        self.place(frame, word.0, frame.base.words, |registers| {
+    fn word(&self, frame: &Frame<'a>, word: Word<Place>) -> Word<u32> {
+        Word(self.place(frame, word.0, frame.base.words, |registers| {
             registers.word.0
-        })
+        }))
     }
 
     /// The register `place` is in `frame`, in the file that `file` picks and where the body's own
@@ -400,7 +457,8 @@ impl<'a> Expander<'a> {
 
     /// The program, once every step is expanded. `None` if something in it doesn't add up, which
     /// is a bug.
-    fn into_program(self, inputs: &[Option<InputValue>]) -> Option<Program> {
+    fn into_program(self, rings: Rings) -> Option<Program> {
+        let inputs = self.inputs;
         let nums = fills(&self.script.nums, inputs, |value| match value {
             InputValue::Number(number) => Some(number),
             InputValue::Bool(_) | InputValue::Column(_) => None,
@@ -418,6 +476,10 @@ impl<'a> Expander<'a> {
             nums,
             words,
             registers: self.registers,
+            slots: rings.slots,
+            num_rings: rings.nums,
+            word_rings: rings.words,
+            keeping: rings.keeping,
             operations: self.operations,
         })
     }

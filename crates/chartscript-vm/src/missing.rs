@@ -13,14 +13,10 @@ pub enum Missing {
     Builtin(&'static Builtin),
     /// Colours.
     Colors,
-    /// History, `x[n]`.
-    History,
     /// Libraries, their functions included.
     Libraries,
     /// Lists.
     Lists,
-    /// `state`.
-    State,
     /// Strategies.
     Strategies,
     /// Text.
@@ -36,10 +32,8 @@ impl fmt::Display for Missing {
         let what = match self {
             Self::Builtin(builtin) => return write!(f, "`{}`", builtin.name),
             Self::Colors => "colours",
-            Self::History => "history",
             Self::Libraries => "libraries",
             Self::Lists => "lists",
-            Self::State => "`state`",
             Self::Strategies => "strategies",
             Self::Text => "text",
             Self::Timeframes => "timeframes and markets",

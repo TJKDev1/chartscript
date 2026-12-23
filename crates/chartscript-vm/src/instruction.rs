@@ -8,6 +8,7 @@ use core::fmt;
 
 use chartscript_maths::{RangeEnd, Shortest};
 
+use crate::program::BarField;
 use crate::registers::{Num, Word};
 
 /// An instruction of a [`Program`](crate::Program).
@@ -79,6 +80,87 @@ pub(crate) enum Instruction<P, T> {
         from: Num<P>,
         done: T,
     },
+    /// Gives `count` numbers of `state`: `first` on the first bar, which also becomes what the bar
+    /// before left, and what the last closed bar left on every other.
+    StartNums {
+        to: Num<P>,
+        first: Num<P>,
+        slot: u32,
+        count: u32,
+    },
+    /// The same for words.
+    StartWords {
+        to: Word<P>,
+        first: Word<P>,
+        slot: u32,
+        count: u32,
+    },
+    /// Leaves `count` numbers of `state` for the next bar, if this run closes the bar.
+    SaveNums { slot: u32, from: Num<P>, count: u32 },
+    /// The same for words.
+    SaveWords {
+        slot: u32,
+        from: Word<P>,
+        count: u32,
+    },
+    /// Reads `count` series that sit side by side, from `series` on, `back` bars ago. 0 bars ago
+    /// they're at `now`. A `back` that's `na`, below 0 or past what a series keeps gives the empty
+    /// value.
+    NumHistory {
+        to: Num<P>,
+        now: Num<P>,
+        series: u32,
+        back: Num<P>,
+        count: u32,
+    },
+    /// The same for words.
+    WordHistory {
+        to: Word<P>,
+        now: Word<P>,
+        series: u32,
+        back: Num<P>,
+        count: u32,
+    },
+    /// Adds this bar's value to each of `count` series, if this run closes the bar.
+    KeepNums {
+        series: u32,
+        from: Num<P>,
+        count: u32,
+    },
+    /// The same for words.
+    KeepWords {
+        series: u32,
+        from: Word<P>,
+        count: u32,
+    },
+    /// A number of the bar `back` bars ago.
+    BarNum {
+        to: Num<P>,
+        field: BarField,
+        back: Num<P>,
+    },
+    /// A bool of the bar `back` bars ago.
+    BarWord {
+        to: Word<P>,
+        field: BarField,
+        back: Num<P>,
+    },
+}
+
+/// The slots of `state` or the series an instruction names, side by side from `first`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Stored {
+    pub(crate) kind: StoredKind,
+    pub(crate) file: File,
+    pub(crate) first: u32,
+    pub(crate) count: u32,
+}
+
+/// What a script keeps from bar to bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StoredKind {
+    State,
+    Series,
 }
 
 /// How many words a loop over a range keeps in its `state`.
@@ -235,6 +317,92 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
                 from: num(from),
                 done: target(done),
             },
+            Self::StartNums {
+                to,
+                first,
+                slot,
+                count,
+            } => Instruction::StartNums {
+                to: num(to),
+                first: num(first),
+                slot,
+                count,
+            },
+            Self::StartWords {
+                to,
+                first,
+                slot,
+                count,
+            } => Instruction::StartWords {
+                to: word(to),
+                first: word(first),
+                slot,
+                count,
+            },
+            Self::SaveNums { slot, from, count } => Instruction::SaveNums {
+                slot,
+                from: num(from),
+                count,
+            },
+            Self::SaveWords { slot, from, count } => Instruction::SaveWords {
+                slot,
+                from: word(from),
+                count,
+            },
+            Self::NumHistory {
+                to,
+                now,
+                series,
+                back,
+                count,
+            } => Instruction::NumHistory {
+                to: num(to),
+                now: num(now),
+                series,
+                back: num(back),
+                count,
+            },
+            Self::WordHistory {
+                to,
+                now,
+                series,
+                back,
+                count,
+            } => Instruction::WordHistory {
+                to: word(to),
+                now: word(now),
+                series,
+                back: num(back),
+                count,
+            },
+            Self::KeepNums {
+                series,
+                from,
+                count,
+            } => Instruction::KeepNums {
+                series,
+                from: num(from),
+                count,
+            },
+            Self::KeepWords {
+                series,
+                from,
+                count,
+            } => Instruction::KeepWords {
+                series,
+                from: word(from),
+                count,
+            },
+            Self::BarNum { to, field, back } => Instruction::BarNum {
+                to: num(to),
+                field,
+                back: num(back),
+            },
+            Self::BarWord { to, field, back } => Instruction::BarWord {
+                to: word(to),
+                field,
+                back: num(back),
+            },
         }
     }
 
@@ -253,11 +421,65 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
             | Self::CopyNums { .. }
             | Self::CopyWords { .. }
             | Self::SetNum { .. }
-            | Self::RangeStart { .. } => None,
+            | Self::RangeStart { .. }
+            | Self::StartNums { .. }
+            | Self::StartWords { .. }
+            | Self::SaveNums { .. }
+            | Self::SaveWords { .. }
+            | Self::NumHistory { .. }
+            | Self::WordHistory { .. }
+            | Self::KeepNums { .. }
+            | Self::KeepWords { .. }
+            | Self::BarNum { .. }
+            | Self::BarWord { .. } => None,
         }
     }
 
+    /// The `state` slots or the series the instruction names, if it names any.
+    pub(crate) const fn stored(self) -> Option<Stored> {
+        let (kind, file, first, count) = match self {
+            Self::StartNums { slot, count, .. } | Self::SaveNums { slot, count, .. } => {
+                (StoredKind::State, File::Num, slot, count)
+            }
+            Self::StartWords { slot, count, .. } | Self::SaveWords { slot, count, .. } => {
+                (StoredKind::State, File::Word, slot, count)
+            }
+            Self::NumHistory { series, count, .. } | Self::KeepNums { series, count, .. } => {
+                (StoredKind::Series, File::Num, series, count)
+            }
+            Self::WordHistory { series, count, .. } | Self::KeepWords { series, count, .. } => {
+                (StoredKind::Series, File::Word, series, count)
+            }
+            Self::Charge { .. }
+            | Self::Unary { .. }
+            | Self::Binary { .. }
+            | Self::Compare { .. }
+            | Self::CompareWords { .. }
+            | Self::IsNa { .. }
+            | Self::Not { .. }
+            | Self::CopyNums { .. }
+            | Self::CopyWords { .. }
+            | Self::SetNum { .. }
+            | Self::Jump { .. }
+            | Self::JumpIf { .. }
+            | Self::RangeStart { .. }
+            | Self::RangeNext { .. }
+            | Self::BarNum { .. }
+            | Self::BarWord { .. } => return None,
+        };
+        Some(Stored {
+            kind,
+            file,
+            first,
+            count,
+        })
+    }
+
     /// The registers the instruction reads and writes.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per instruction, each with nothing but its own operands"
+    )]
     pub(crate) fn uses(self) -> impl Iterator<Item = Use<P>> {
         use Access::{Read, Write};
         let nums = |access, first: Num<P>, count| Some(Use::new(File::Num, first.0, count, access));
@@ -311,6 +533,51 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
                 words(Write, state, RANGE_STATE_WORDS),
                 nums(Write, variable, 1),
             ],
+            Self::StartNums {
+                to, first, count, ..
+            } => [nums(Read, first, count), nums(Write, to, count), None, None],
+            Self::StartWords {
+                to, first, count, ..
+            } => [
+                words(Read, first, count),
+                words(Write, to, count),
+                None,
+                None,
+            ],
+            Self::SaveNums { from, count, .. } | Self::KeepNums { from, count, .. } => {
+                [nums(Read, from, count), None, None, None]
+            }
+            Self::SaveWords { from, count, .. } | Self::KeepWords { from, count, .. } => {
+                [words(Read, from, count), None, None, None]
+            }
+            Self::NumHistory {
+                to,
+                now,
+                back,
+                count,
+                ..
+            } => [
+                nums(Read, now, count),
+                nums(Read, back, 1),
+                nums(Write, to, count),
+                None,
+            ],
+            Self::WordHistory {
+                to,
+                now,
+                back,
+                count,
+                ..
+            } => [
+                words(Read, now, count),
+                nums(Read, back, 1),
+                words(Write, to, count),
+                None,
+            ],
+            Self::BarNum { to, back, .. } => [nums(Read, back, 1), nums(Write, to, 1), None, None],
+            Self::BarWord { to, back, .. } => {
+                [nums(Read, back, 1), words(Write, to, 1), None, None]
+            }
         };
         uses.into_iter().flatten()
     }
@@ -330,6 +597,10 @@ impl<P> Use<P> {
 /// Writes the instruction as a line of [`Program::listing`](crate::Program::listing): its name,
 /// the register it writes, and what it reads.
 impl fmt::Display for Final {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per instruction, so the listing reads as a table"
+    )]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
             Self::Charge { units, .. } => write!(f, "charge {units}"),
@@ -339,8 +610,12 @@ impl fmt::Display for Final {
             Self::CompareWords { op, to, a, b } => write!(f, "{} {to}, {a}, {b}", op.name()),
             Self::IsNa { to, x } => write!(f, "is_na {to}, {x}"),
             Self::Not { to, x } => write!(f, "not {to}, {x}"),
-            Self::CopyNums { to, from, count } => write_copy(f, &to, &from, count),
-            Self::CopyWords { to, from, count } => write_copy(f, &to, &from, count),
+            Self::CopyNums { to, from, count } => {
+                write_counted(f, format_args!("copy {to}, {from}"), count)
+            }
+            Self::CopyWords { to, from, count } => {
+                write_counted(f, format_args!("copy {to}, {from}"), count)
+            }
             Self::SetNum { to, value } => write!(f, "set {to}, {}", Shortest::new(value)),
             Self::Jump { to } => write!(f, "jump {to}"),
             Self::JumpIf { condition, is, to } => write!(f, "jump_if_{is} {condition}, {to}"),
@@ -363,18 +638,73 @@ impl fmt::Display for Final {
                 from,
                 done,
             } => write!(f, "range_next {variable}, {state}, {from}, {done}"),
+            Self::StartNums {
+                to,
+                first,
+                slot,
+                count,
+            } => write_counted(f, format_args!("start {to}, {first}, sn{slot}"), count),
+            Self::StartWords {
+                to,
+                first,
+                slot,
+                count,
+            } => write_counted(f, format_args!("start {to}, {first}, sw{slot}"), count),
+            Self::SaveNums { slot, from, count } => {
+                write_counted(f, format_args!("save sn{slot}, {from}"), count)
+            }
+            Self::SaveWords { slot, from, count } => {
+                write_counted(f, format_args!("save sw{slot}, {from}"), count)
+            }
+            Self::NumHistory {
+                to,
+                now,
+                series,
+                back,
+                count,
+            } => write_counted(
+                f,
+                format_args!("history {to}, {now}, hn{series}, {back}"),
+                count,
+            ),
+            Self::WordHistory {
+                to,
+                now,
+                series,
+                back,
+                count,
+            } => write_counted(
+                f,
+                format_args!("history {to}, {now}, hw{series}, {back}"),
+                count,
+            ),
+            Self::KeepNums {
+                series,
+                from,
+                count,
+            } => write_counted(f, format_args!("keep hn{series}, {from}"), count),
+            Self::KeepWords {
+                series,
+                from,
+                count,
+            } => write_counted(f, format_args!("keep hw{series}, {from}"), count),
+            Self::BarNum { to, field, back } => {
+                write!(f, "bar_field {to}, {}, {back}", field.name())
+            }
+            Self::BarWord { to, field, back } => {
+                write!(f, "bar_field {to}, {}, {back}", field.name())
+            }
         }
     }
 }
 
-/// "copy n4, n0", or "copy n4, n0, 3" for three registers.
-fn write_copy(
+/// Writes `instruction`, and `count` after it if it's about more than one value.
+fn write_counted(
     f: &mut fmt::Formatter<'_>,
-    to: &dyn fmt::Display,
-    from: &dyn fmt::Display,
+    instruction: fmt::Arguments<'_>,
     count: u32,
 ) -> fmt::Result {
-    write!(f, "copy {to}, {from}")?;
+    f.write_fmt(instruction)?;
     if count == 1 {
         return Ok(());
     }
