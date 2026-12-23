@@ -297,9 +297,13 @@ impl ConstantError {
                 match through {
                     Some(passed) => {
                         write_passed(f, *passed, builtin, param, source)?;
-                        if let Some((least, most)) = both_ends(param) {
-                            write!(f, ", which goes from {} to {}", least.shown(), most.shown())?;
-                        }
+                        match both_ends(param) {
+                            Some((least, most)) => {
+                                write!(f, ", which goes from {} to {}", least.shown(), most.shown())
+                            }
+                            // Only a place has no most.
+                            None => f.write_str(", which can't be below 0"),
+                        }?;
                     }
                     None => write_range(f, builtin, param)?,
                 }
