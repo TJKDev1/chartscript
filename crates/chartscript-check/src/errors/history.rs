@@ -1,6 +1,5 @@
 //! The errors for history, `state` reads and `na`, and their messages (LANGUAGE.md §5 and §6).
 
-use alloc::string::String;
 use core::fmt;
 
 use chartscript_syntax::Span;
@@ -9,6 +8,7 @@ use super::type_names::{Articled, value_name};
 use super::types::{Keyword, Operator};
 use super::{line_of, quoted};
 use crate::builtins::ValueType;
+use crate::kept::ScriptText;
 
 /// An error in a read of history, of a `state` before it's assigned, or of `na`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,12 +38,12 @@ pub enum HistoryError {
     HistoryOfRecordWithSetting {
         /// The field, with the fields around it for one inside another record: `style` or
         /// `line.style`.
-        field: String,
+        field: ScriptText,
         /// The field's type.
         found: ValueType,
         /// A field that has history, which the fix reads, written the same way, if the record
         /// has one.
-        field_with_history: Option<String>,
+        field_with_history: Option<ScriptText>,
         /// The index between the brackets.
         index: Span,
     },

@@ -1,8 +1,6 @@
 //! The walk that resolves names, and the scopes it keeps as it goes.
 
-use alloc::borrow::ToOwned;
 use alloc::collections::BTreeMap;
-use alloc::string::String;
 use alloc::vec::Vec;
 
 use chartscript_syntax::ast::{
@@ -430,15 +428,18 @@ impl<'a> Resolver<'a> {
     /// Works out the error for each name that resolved to nothing, now that every declaration
     /// is known, and keeps the first [`MAX_ERRORS`](chartscript_syntax::MAX_ERRORS) errors in
     /// source order. A suggestion is worked out only for a name whose error is kept, so a script
-    /// of unknown names stays linear.
+    /// of unknown names stays linear. Pine's `nz(…)` has its error from the type checker.
     fn finish(mut self) -> Names {
         for name in core::mem::take(&mut self.unresolved) {
-            let suggests = self.errors.keeps(name.span);
-            if let Some(kind) = self.unresolved_error(&name, suggests) {
-                self.errors.push(CheckError {
-                    span: name.span,
-                    kind,
+            if let Some(kind) = self.declared_out_of_reach(&name) {
+                self.error(name.span, kind);
+            } else if name.used != NameUse::PineNzCall {
+                let mut errors = core::mem::take(&mut self.errors);
+                errors.push_with(name.span, |kept| {
+                    let suggestion = self.suggest(&name).map(|found| kept.copy(found));
+                    CheckError::new(name.span, CheckErrorKind::UnknownName { suggestion })
                 });
+                self.errors = errors;
             }
         }
         // This caps the name errors alone. GRAMMAR.md §7 caps syntax and check errors together,
@@ -453,12 +454,11 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// The error for a name that resolved to nothing: it's declared later in a scope around it,
-    /// or in its own declaration, or it's the script's `let` or `state` read in a function, or
-    /// it's unknown, with a suggestion when `suggests`. The innermost scope that declares it
-    /// decides, so a function's own local declared below the use wins over the script's `let`.
-    /// `None` for Pine's `nz(…)`, which the type checker reports.
-    fn unresolved_error(&self, name: &Unresolved<'a>, suggests: bool) -> Option<CheckErrorKind> {
+    /// The error for a name that resolved to nothing though the script declares it: later in a
+    /// scope around it, or in its own declaration, or as the script's `let` or `state`, read in a
+    /// function. The innermost scope that declares it decides, so a function's own local declared
+    /// below the use wins over the script's `let`. `None` for a name declared nowhere.
+    fn declared_out_of_reach(&self, name: &Unresolved<'a>) -> Option<CheckErrorKind> {
         let mut scope = Some(name.scope);
         while let Some(id) = scope {
             if let Some(found) = self.first_in_scope.get(&(id, name.name)) {
@@ -466,17 +466,13 @@ impl<'a> Resolver<'a> {
             }
             scope = self.scopes.get(id).and_then(|open| open.parent);
         }
-        if name.used == NameUse::PineNzCall {
-            return None;
-        }
-        let suggestion = if suggests { self.suggest(name) } else { None };
-        Some(CheckErrorKind::UnknownName { suggestion })
+        None
     }
 
     /// The name visible where `name` is, or the built-in, closest to it. The names are the
     /// [`SUGGESTED_DECLARATIONS`] declared nearest above it in the scopes around it, innermost
     /// first, leaving out the script's `let` and `state` in a function.
-    fn suggest(&self, name: &Unresolved<'a>) -> Option<String> {
+    fn suggest(&self, name: &Unresolved<'a>) -> Option<&'a str> {
         let source = self.tree.source();
         let scopes = core::iter::successors(Some(name.scope), |id| {
             self.scopes.get(*id).and_then(|scope| scope.parent)
@@ -497,7 +493,7 @@ impl<'a> Resolver<'a> {
             .iter()
             .filter(|candidate| candidate.is_bare_name() && candidate.is_in(self.version))
             .map(|candidate| candidate.name);
-        closest(name.name, declared.chain(builtins)).map(str::to_owned)
+        closest(name.name, declared.chain(builtins))
     }
 
     /// The error for `name`, which resolved to nothing though `found` declares it in a scope

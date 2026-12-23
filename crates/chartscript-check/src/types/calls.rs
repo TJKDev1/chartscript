@@ -1,10 +1,21 @@
 //! Calls, fields and methods: `x.f(1)[2]` and the arguments of a call (LANGUAGE.md §7,
 //! BUILTINS.md §1).
+//!
+//! The checker recurses for the values in a call's arguments and in an index, up to the nesting
+//! limit. So that a level takes little stack, what's known of a postfix expression is kept in a
+//! [`Chain`] on the heap, and only [`Checker::postfix`] and [`Checker::check_values`] are open while
+//! a value in it is checked. They do nothing but ask for the next value and hand back its type. The
+//! rest is in functions that return before the checker goes a level deeper.
+//!
+//! With all of this in one function, a debug build overflowed the plugin's 1 MiB at about 160
+//! nested calls (#131). `every_kind_of_expression_nested_to_the_limit` in `tests/limits.rs` holds
+//! it to 256.
 
+use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::rc::Rc;
 use alloc::string::{String, ToString};
-use alloc::vec::Vec;
+use alloc::vec::{self, Vec};
 use core::fmt;
 
 use chartscript_syntax::ast::{
@@ -12,15 +23,16 @@ use chartscript_syntax::ast::{
 };
 use chartscript_syntax::{Span, SyntaxToken};
 
-use super::checker::{Checker, Expect, Place, Typed, span_of};
+use super::checker::{Checker, Expect, NoListPlace, Place, Typed, span_of};
 use super::expressions::Operand;
-use super::table::{MAX_FIELDS, PendingField, Slot, TypeTable};
+use super::table::{MAX_FIELDS, Slot, TypeTable};
 use super::{BuiltinParam, Field, Type};
 use crate::builtins::{
     BUILTINS, Builtin, BuiltinKind, Param, ParamType, Passing, Returns, Signature, ValueType,
     builtin,
 };
 use crate::errors::{TypeError, TypeName};
+use crate::kept::{Kept, ScriptText};
 use crate::names::Resolution;
 use crate::names::suggest::closest;
 use crate::written::{BareNa, bare_na, pine_nz_callee};
@@ -28,7 +40,7 @@ use crate::written::{BareNa, bare_na, pine_nz_callee};
 /// The function a call is to, as the checker matches arguments to it. A function the script
 /// declares has one, which all its calls share.
 pub(super) struct Callee<'s> {
-    name: String,
+    name: &'s str,
     /// The built-in called, for a built-in or a list method.
     builtin: Option<&'static Builtin>,
     params: Vec<CalleeParam<'s>>,
@@ -48,6 +60,13 @@ struct CalleeParam<'s> {
     builtin: Option<&'static Param>,
 }
 
+/// What a parameter wanted, for an error about another value.
+#[derive(Clone, Copy)]
+enum Wanted {
+    Type(Type),
+    OneOf(&'static [ValueType]),
+}
+
 /// What a parameter takes.
 #[derive(Clone, Copy)]
 enum Takes {
@@ -64,7 +83,7 @@ impl<'s> Callee<'s> {
     }
 
     /// Options passed as arguments, as a header's are, named `name`.
-    pub(super) fn options(name: &str, signature: &'static Signature) -> Self {
+    pub(super) fn options(name: &'s str, signature: &'static Signature) -> Self {
         let params = signature
             .params
             .iter()
@@ -78,7 +97,7 @@ impl<'s> Callee<'s> {
         Self::new(name, params, signature.repeats_last)
     }
 
-    pub(super) fn declared(name: &str, written: &[(&'s str, Type)]) -> Self {
+    pub(super) fn declared(name: &'s str, written: &[(&'s str, Type)]) -> Self {
         let params = written
             .iter()
             .map(|(param, ty)| CalleeParam {
@@ -91,7 +110,7 @@ impl<'s> Callee<'s> {
         Self::new(name, params, false)
     }
 
-    fn new(name: &str, params: Vec<CalleeParam<'s>>, repeats_last: bool) -> Self {
+    fn new(name: &'s str, params: Vec<CalleeParam<'s>>, repeats_last: bool) -> Self {
         let mut places = BTreeMap::new();
         for (index, param) in params.iter().enumerate() {
             places.entry(param.name).or_insert(index);
@@ -108,7 +127,7 @@ impl<'s> Callee<'s> {
             _ => None,
         };
         Callee {
-            name: String::from(name),
+            name,
             builtin: None,
             params,
             places,
@@ -120,7 +139,7 @@ impl<'s> Callee<'s> {
     /// The parameters as BUILTINS.md writes them, in brackets: `(src, length)`. A function with
     /// more than [`SHOWN_PARAMS`] shows the first two and the last, so a message stays short and
     /// quick to write.
-    fn signature(&self) -> String {
+    fn signature(&self, kept: &Kept) -> ScriptText {
         let count = self.params.len();
         let shown: Vec<&CalleeParam<'_>> = if count > SHOWN_PARAMS {
             self.params
@@ -145,7 +164,7 @@ impl<'s> Callee<'s> {
             text.push_str(", …");
         }
         text.push(')');
-        text
+        kept.copy(&text)
     }
 }
 
@@ -154,8 +173,8 @@ impl<'s> Callee<'s> {
 const SHOWN_PARAMS: usize = 8;
 
 /// A parameter's name as an error writes it: `src`, or `size:` for one passed by name.
-fn written_name(param: &CalleeParam<'_>) -> String {
-    Written(param, Shown::WithoutDefault).to_string()
+fn written_name(param: &CalleeParam<'_>, kept: &Kept) -> ScriptText {
+    kept.copy(&Written(param, Shown::WithoutDefault).to_string())
 }
 
 /// A parameter as BUILTINS.md writes it: `src`, `size:` or `color: accent`, with its default or
@@ -198,12 +217,161 @@ pub(super) struct GivenArgument {
     value: Span,
 }
 
+/// A postfix expression being checked, one suffix after another.
+struct Chain<'a> {
+    postfix: PostfixExpr<'a>,
+    suffixes: Vec<Suffix<'a>>,
+    /// The place in `suffixes` of the next one.
+    next: usize,
+    /// What the base and the suffixes before `next` give.
+    operand: Operand,
+    /// The end of the value `operand` is.
+    operand_end: u32,
+    /// What the last call calls, for an error about the value it gives.
+    callee: Option<&'a str>,
+}
+
+/// The values one suffix reads, or a header's options: which to check next, and what's known from
+/// those checked so far.
+pub(super) enum Values<'a> {
+    /// `[…]`, on a value of type `ty`.
+    Index {
+        /// The index, until it's checked.
+        index: Option<IndexSuffix<'a>>,
+        /// Where an error about the index points.
+        span: Span,
+        ty: Type,
+    },
+    /// The arguments of a call of something that can't be matched to parameters. The call gives
+    /// an unknown value.
+    Unmatched(vec::IntoIter<Arg<'a>>),
+    Record(Box<RecordCall<'a>>),
+    Arguments(Box<Arguments<'a>>),
+}
+
+/// A call of `record(name: value, …)` being checked.
+pub(super) struct RecordCall<'a> {
+    args: vec::IntoIter<Arg<'a>>,
+    /// The argument whose value is being checked.
+    current: Option<Arg<'a>>,
+    fields: Vec<Field>,
+    seen: BTreeSet<&'a str>,
+    all_named: bool,
+    too_large: bool,
+    /// The call with its callee.
+    span: Span,
+}
+
+/// The arguments of a call, or a header's options, being matched to parameters and checked.
+pub(super) struct Arguments<'a> {
+    callee: Rc<Callee<'a>>,
+    args: vec::IntoIter<Arg<'a>>,
+    /// The argument whose value is being checked.
+    current: Option<Matched<'a>>,
+    given: Given,
+    matcher: Matcher<'a>,
+    /// The type of the items of the list a method is called on.
+    item: Option<Type>,
+    /// The call with its callee, which an error for a missing argument points at. A header's
+    /// options have none.
+    call: Option<Span>,
+    gives: Gives,
+}
+
+/// An argument and the parameter it was matched to.
+#[derive(Clone, Copy)]
+struct Matched<'a> {
+    arg: Arg<'a>,
+    /// The parameter's place, or `None` if it matched none, which has its error.
+    param: Option<usize>,
+}
+
+/// What a call gives, once its arguments are checked.
+#[derive(Clone, Copy)]
+enum Gives {
+    /// What the signature of this built-in or list method says.
+    Builtin(&'static Builtin, &'static Signature),
+    /// What a function the script declares returns.
+    Type(Type),
+}
+
+impl<'a> Values<'a> {
+    fn unmatched(call: CallSuffix<'a>) -> Self {
+        let args: Vec<Arg<'a>> = call.args().collect();
+        Self::Unmatched(args.into_iter())
+    }
+
+    /// How many values are left to check.
+    fn count(&self) -> usize {
+        match self {
+            Self::Index { index, .. } => usize::from(index.is_some()),
+            Self::Unmatched(args) => args.len(),
+            Self::Record(record) => record.args.len(),
+            Self::Arguments(arguments) => arguments.args.len(),
+        }
+    }
+
+    /// The options of a header, which `callee` takes.
+    pub(super) fn options(callee: Callee<'a>, options: Vec<Arg<'a>>) -> Self {
+        let gives = Gives::Type(TypeTable::nothing());
+        Self::arguments(Rc::new(callee), options, None, None, gives)
+    }
+
+    fn arguments(
+        callee: Rc<Callee<'a>>,
+        args: Vec<Arg<'a>>,
+        item: Option<Type>,
+        call: Option<Span>,
+        gives: Gives,
+    ) -> Self {
+        Self::Arguments(Box::new(Arguments {
+            callee,
+            args: args.into_iter(),
+            current: None,
+            given: Given::new(),
+            matcher: Matcher::default(),
+            item,
+            call,
+            gives,
+        }))
+    }
+}
+
 impl<'a> Checker<'a> {
     /// The value of a postfix expression, as a call on its own line or as a value. Only on its
     /// own line may a call give no value.
     pub(super) fn postfix(&mut self, postfix: PostfixExpr<'a>, place: Place) -> Typed {
+        let mut chain = Box::new(self.open_chain(postfix));
+        // `open_chain` leaves this base to us, so that it has returned before the checker goes a
+        // level deeper.
+        if let Some(base) = postfix.base().filter(|base| !matches!(base, Expr::Name(_))) {
+            chain.operand = Operand::Value(self.expr(Some(base), Expect::default()));
+        }
+        while let Some(mut values) = self.next_suffix_values(&mut chain) {
+            self.check_values(&mut values);
+            chain.operand = self.suffix_result(values);
+        }
+        self.close_chain(&chain, place)
+    }
+
+    /// Checks each of `values`. It's open at every level, so keep locals and error paths out of it.
+    ///
+    /// It counts them first, so no mistake in [`next_value`](Self::next_value) can make it loop
+    /// forever.
+    pub(super) fn check_values(&mut self, values: &mut Values<'a>) {
+        for _ in 0..values.count() {
+            let Some((value, expect)) = self.next_value(values) else {
+                return;
+            };
+            let typed = self.expr(value, expect);
+            self.finish_value(values, typed);
+        }
+    }
+
+    /// Starts checking `postfix` with its base, if that's a name. Any other is still to check.
+    fn open_chain(&mut self, postfix: PostfixExpr<'a>) -> Chain<'a> {
         let base = postfix.base();
-        let mut operand = match base {
+        let operand = match base {
             Some(Expr::Name(name)) => {
                 let operand = self.name(name, Expect::default());
                 if let Operand::Value(typed) = operand {
@@ -211,46 +379,97 @@ impl<'a> Checker<'a> {
                 }
                 operand
             }
-            other => Operand::Value(self.expr(other, Expect::default())),
+            _ => Operand::unknown(),
         };
-        let start = span_of(base).start;
-        // The value the next suffix applies to ends here.
-        let mut operand_end = span_of(base).end;
-        let suffixes: Vec<Suffix<'a>> = postfix.suffixes().collect();
-        let mut callee = None;
-        for (at, suffix) in suffixes.iter().enumerate() {
-            let next_is_call = matches!(suffixes.get(at.saturating_add(1)), Some(Suffix::Call(_)));
-            let span = Span::new(start, suffix.syntax().span().end);
-            let operand_span = Span::new(start, operand_end);
-            operand_end = span.end;
-            operand = match *suffix {
-                Suffix::Field(field) => self.field(operand, field, next_is_call, operand_span),
-                Suffix::Index(history) => self.index(operand, history, operand_span),
-                Suffix::Call(call) if at == 0 && is_plain_na(base) => {
-                    self.na_called(call, span);
-                    Operand::unknown()
-                }
-                Suffix::Call(call) if at == 0 && self.calls_pine_nz(postfix) => {
-                    self.nz_called(call, span);
-                    Operand::unknown()
-                }
-                Suffix::Call(call) => {
-                    let before = at.checked_sub(1).and_then(|index| suffixes.get(index));
-                    callee = callee_name(operand, base, before);
-                    Operand::Value(self.call(operand, call, span))
-                }
-                _ => Operand::unknown(),
-            };
+        Chain {
+            postfix,
+            suffixes: postfix.suffixes().collect(),
+            next: 0,
+            operand,
+            operand_end: span_of(base).end,
+            callee: None,
         }
-        let typed = self.value_of(operand, postfix.syntax().span());
-        let ends_in_call = matches!(suffixes.last(), Some(Suffix::Call(_)));
+    }
+
+    /// Goes along `chain` to the next suffix that reads values, and gives those. `None` at the end.
+    fn next_suffix_values(&mut self, chain: &mut Chain<'a>) -> Option<Values<'a>> {
+        let start = span_of(chain.postfix.base()).start;
+        loop {
+            let at = chain.next;
+            let suffix = *chain.suffixes.get(at)?;
+            chain.next = at.saturating_add(1);
+            let operand_span = Span::new(start, chain.operand_end);
+            let span = Span::new(start, suffix.syntax().span().end);
+            chain.operand_end = span.end;
+            match suffix {
+                Suffix::Field(field) => {
+                    let next_is_call =
+                        matches!(chain.suffixes.get(chain.next), Some(Suffix::Call(_)));
+                    chain.operand = self.field(chain.operand, field, next_is_call, operand_span);
+                }
+                Suffix::Index(history) => {
+                    return Some(self.index(chain.operand, history, operand_span));
+                }
+                Suffix::Call(call) => return Some(self.call(chain, at, call, span)),
+                _ => chain.operand = Operand::unknown(),
+            }
+        }
+    }
+
+    /// What `chain` gives as a whole, where it's used as `place`.
+    fn close_chain(&mut self, chain: &Chain<'a>, place: Place) -> Typed {
+        let span = chain.postfix.syntax().span();
+        let typed = self.value_of(chain.operand, span);
+        let ends_in_call = matches!(chain.suffixes.last(), Some(Suffix::Call(_)));
         let on_its_own = place == Place::Statement && ends_in_call;
         if matches!(self.table.slot(typed.ty), Slot::Nothing) && !on_its_own {
-            let function = callee.unwrap_or_default();
-            self.type_error(postfix.syntax().span(), TypeError::NoValue { function });
+            self.type_error_with(span, |_, kept| TypeError::NoValue {
+                function: kept.copy(chain.callee.unwrap_or("")),
+            });
             return Typed::unknown();
         }
         typed
+    }
+
+    /// The next of `values` to check, and what's expected of it.
+    fn next_value(&mut self, values: &mut Values<'a>) -> Option<(Option<Expr<'a>>, Expect)> {
+        match values {
+            Values::Index { index, .. } => Some((index.take()?.index(), Expect::default())),
+            Values::Unmatched(args) => Some((args.next()?.value(), Expect::default())),
+            Values::Record(record) => {
+                record.current = Some(record.args.next()?);
+                Some((record.current.and_then(Arg::value), Expect::default()))
+            }
+            Values::Arguments(arguments) => self.next_argument(arguments),
+        }
+    }
+
+    /// Handles the type of the value [`next_value`](Self::next_value) gave last.
+    fn finish_value(&mut self, values: &mut Values<'a>, typed: Typed) {
+        match values {
+            Values::Index { span, .. } => {
+                if !self.accepts(typed.ty, ValueType::Number) {
+                    self.type_error_with(*span, |table, kept| {
+                        let found = table.describe(typed.ty, kept);
+                        TypeError::IndexNotNumber { found }
+                    });
+                }
+            }
+            Values::Unmatched(_) => {}
+            Values::Record(record) => self.finish_field(record, typed),
+            Values::Arguments(arguments) => self.finish_argument(arguments, typed),
+        }
+    }
+
+    /// What the suffix that read `values` gives, now they're all checked.
+    pub(super) fn suffix_result(&mut self, values: Values<'a>) -> Operand {
+        let typed = match values {
+            Values::Index { ty, .. } => Typed::of(ty),
+            Values::Unmatched(_) => Typed::unknown(),
+            Values::Record(record) => self.record(*record),
+            Values::Arguments(arguments) => self.call_result(&arguments),
+        };
+        Operand::Value(typed)
     }
 
     /// `.name` after `operand`, which spans `operand_span`: a record's field, a list's method, or
@@ -272,9 +491,9 @@ impl<'a> Checker<'a> {
         let ty = value.ty;
         let list_method =
             builtin(name.text(), self.version).filter(|found| found.kind == BuiltinKind::Method);
-        match (self.table.slot(ty).clone(), list_method) {
+        match (self.table.slot(ty), list_method) {
             (Slot::Unknown, _) => Operand::unknown(),
-            (Slot::Record(fields), _) => self.record_field(&fields, name),
+            (Slot::Record(_), _) => self.record_field(ty, name),
             (Slot::List(_), Some(method)) if next_is_call => Operand::Method { list: ty, method },
             (Slot::List(_), Some(_)) => {
                 self.type_error(name.span(), TypeError::MethodNotCalled);
@@ -291,70 +510,73 @@ impl<'a> Checker<'a> {
                 Operand::Method { list: ty, method }
             }
             (Slot::Var { na: false, .. }, _) => {
-                let result = self.table.var(false);
-                let pending = PendingField {
-                    name: String::from(name.text()),
-                    result,
-                    span: name.span(),
-                };
-                self.table.expect_field(ty, pending);
+                let result = self.table.expect_field(ty, name.text(), name.span());
                 Operand::Value(Typed::of(result))
             }
             (_, Some(_)) if next_is_call => {
-                let found = self.table.describe(ty);
-                self.type_error(name.span(), TypeError::NotAList { found });
+                self.type_error_with(name.span(), |table, kept| {
+                    let found = table.describe(ty, kept);
+                    TypeError::NotAList { found }
+                });
                 Operand::unknown()
             }
             (_, _) => {
-                let error = TypeError::NoField {
-                    field: String::from(name.text()),
-                    found: self.table.describe(ty),
+                self.type_error_with(name.span(), |table, kept| TypeError::NoField {
+                    field: kept.copy(name.text()),
+                    found: table.describe(ty, kept),
                     suggestion: None,
-                };
-                self.type_error(name.span(), error);
+                });
                 Operand::unknown()
             }
         }
     }
 
-    fn record_field(&mut self, fields: &[Field], name: SyntaxToken<'a>) -> Operand {
-        if let Some(field) = fields.iter().find(|field| field.name == name.text()) {
-            return Operand::Value(Typed::of(field.ty));
+    /// The field `name` of the record `record`.
+    fn record_field(&mut self, record: Type, name: SyntaxToken<'a>) -> Operand {
+        if let Some(field) = self.table.field(record, name.text()) {
+            return Operand::Value(Typed::of(field));
         }
-        let names = fields.iter().map(|field| field.name.as_str());
-        let suggestion = closest(name.text(), names).map(String::from);
-        let error = TypeError::NoField {
-            field: String::from(name.text()),
-            found: self.table.describe_fields(fields),
-            suggestion,
-        };
-        self.type_error(name.span(), error);
+        self.type_error_with(name.span(), |table, kept| {
+            let suggestion = if let Slot::Record(fields) = table.slot(record) {
+                closest(name.text(), fields.iter().map(|field| &*field.name))
+            } else {
+                None
+            };
+            TypeError::NoField {
+                field: kept.copy(name.text()),
+                found: table.describe(record, kept),
+                suggestion: suggestion.map(|meant| kept.copy(meant)),
+            }
+        });
         Operand::unknown()
     }
 
     /// `operand[index]`, where `operand` spans `operand_span`: history, of the same type
     /// (LANGUAGE.md §5). The `[…]` suffix gets the type too, which the history pass reads.
-    fn index(&mut self, operand: Operand, history: IndexSuffix<'a>, operand_span: Span) -> Operand {
+    fn index(
+        &mut self,
+        operand: Operand,
+        history: IndexSuffix<'a>,
+        operand_span: Span,
+    ) -> Values<'a> {
         let value = self.value_of(operand, operand_span);
         self.note_expression_type(history.syntax().id(), value.ty);
-        let index = history.index();
-        let typed = self.expr(index, Expect::default());
-        if !self.accepts(typed.ty, ValueType::Number) {
-            let found = self.table.describe(typed.ty);
-            self.type_error(span_of(index), TypeError::IndexNotNumber { found });
+        Values::Index {
+            index: Some(history),
+            span: span_of(history.index()),
+            ty: value.ty,
         }
-        Operand::Value(Typed::of(value.ty))
     }
 
     /// Pine's `na(x)`, which ChartScript writes `x is na`. Its arguments are checked as values.
-    fn na_called(&mut self, call: CallSuffix<'a>, span: Span) {
+    fn na_called(&mut self, call: CallSuffix<'a>, span: Span) -> Values<'a> {
         let args: Vec<Arg<'a>> = call.args().collect();
         let tested = match args.as_slice() {
             [only] if only.name().is_none() => only.value().map(|value| value.syntax().span()),
             _ => None,
         };
-        self.unchecked_arguments(&args);
         self.type_error(span, TypeError::NaCalled { tested });
+        Values::unmatched(call)
     }
 
     /// Whether `postfix` calls Pine's `nz`, and the script declares no `nz`.
@@ -366,7 +588,7 @@ impl<'a> Checker<'a> {
 
     /// Pine's `nz(x)` or `nz(x, y)`, which ChartScript writes `x ?? 0` or `x ?? y`. Its
     /// arguments are checked as values.
-    fn nz_called(&mut self, call: CallSuffix<'a>, span: Span) {
+    fn nz_called(&mut self, call: CallSuffix<'a>, span: Span) -> Values<'a> {
         let args: Vec<Arg<'a>> = call.args().collect();
         let in_order = |arg: &Arg<'a>| {
             arg.name()
@@ -379,188 +601,223 @@ impl<'a> Checker<'a> {
             [value, instead] => (in_order(value), in_order(instead)),
             _ => (None, None),
         };
-        self.unchecked_arguments(&args);
         let error = TypeError::NzCalled {
             tested,
             replacement,
         };
         self.type_error(span, error);
+        Values::unmatched(call)
     }
 
-    /// A call of `operand` with the arguments of `call`, which spans `span` with its callee.
-    fn call(&mut self, operand: Operand, call: CallSuffix<'a>, span: Span) -> Typed {
-        let args: Vec<Arg<'a>> = call.args().collect();
-        match operand {
-            Operand::Builtin(builtin) => self.builtin_call(builtin, args, span),
-            Operand::Function(id) => {
-                let Some(function) = self.functions.get(&id) else {
-                    self.unchecked_arguments(&args);
-                    return Typed::unknown();
-                };
-                let (callee, result) = (Rc::clone(&function.callee), function.result);
-                self.arguments(&callee, args, None, Some(span));
-                Typed::of(result)
-            }
+    /// The values of `call`, the suffix of `chain` at `at`, which spans `span` with its callee.
+    fn call(
+        &mut self,
+        chain: &mut Chain<'a>,
+        at: usize,
+        call: CallSuffix<'a>,
+        span: Span,
+    ) -> Values<'a> {
+        let base = chain.postfix.base();
+        if at == 0 && is_plain_na(base) {
+            return self.na_called(call, span);
+        }
+        if at == 0 && self.calls_pine_nz(chain.postfix) {
+            return self.nz_called(call, span);
+        }
+        let before = at
+            .checked_sub(1)
+            .and_then(|index| chain.suffixes.get(index));
+        chain.callee = callee_name(chain.operand, base, before);
+        let args = || call.args().collect();
+        match chain.operand {
+            Operand::Builtin(builtin) => match &builtin.signature {
+                None => Values::unmatched(call),
+                Some(signature) if signature.returns == Returns::NewRecord => {
+                    Self::record_call(call, span)
+                }
+                Some(signature) => {
+                    let callee = Rc::new(Callee::builtin(builtin, signature));
+                    let gives = Gives::Builtin(builtin, signature);
+                    Values::arguments(callee, args(), None, Some(span), gives)
+                }
+            },
+            Operand::Function(id) => match self.functions.get(&id) {
+                None => Values::unmatched(call),
+                Some(function) => {
+                    let gives = Gives::Type(function.result);
+                    let callee = Rc::clone(&function.callee);
+                    Values::arguments(callee, args(), None, Some(span), gives)
+                }
+            },
             Operand::Method { list, method } => {
                 let item = self.item_of(list);
                 let Some(signature) = &method.signature else {
-                    return Typed::unknown();
+                    return Values::unmatched(call);
                 };
-                let callee = Callee::builtin(method, signature);
-                self.arguments(&callee, args, item, Some(span));
-                if signature.returns == Returns::Item {
-                    Typed::of(item.unwrap_or(TypeTable::unknown()))
-                } else {
-                    Typed::of(self.returned(signature.returns))
-                }
+                let callee = Rc::new(Callee::builtin(method, signature));
+                let gives = Gives::Builtin(method, signature);
+                Values::arguments(callee, args(), item, Some(span), gives)
             }
             Operand::Value(typed) => {
                 if !self.table.is_unknown(typed.ty) {
-                    let found = self.table.describe(typed.ty);
-                    self.type_error(span, TypeError::NotCallable { found });
+                    self.type_error_with(span, |table, kept| {
+                        let found = table.describe(typed.ty, kept);
+                        TypeError::NotCallable { found }
+                    });
                 }
-                self.unchecked_arguments(&args);
-                Typed::unknown()
+                Values::unmatched(call)
             }
-            Operand::Library | Operand::LibraryFunction => {
-                self.unchecked_arguments(&args);
-                Typed::unknown()
-            }
+            Operand::Library | Operand::LibraryFunction => Values::unmatched(call),
         }
-    }
-
-    /// Checks the values of arguments to a function whose parameters aren't known.
-    fn unchecked_arguments(&mut self, args: &[Arg<'a>]) {
-        for arg in args {
-            self.expr(arg.value(), Expect::default());
-        }
-    }
-
-    fn builtin_call(&mut self, builtin: &'static Builtin, args: Vec<Arg<'a>>, span: Span) -> Typed {
-        let Some(signature) = &builtin.signature else {
-            self.unchecked_arguments(&args);
-            return Typed::unknown();
-        };
-        if signature.returns == Returns::NewRecord {
-            return self.record_call(&args, span);
-        }
-        let callee = Callee::builtin(builtin, signature);
-        let given = self.arguments(&callee, args, None, Some(span));
-        // GRAMMAR.md §5: `label`'s default `at:` is `close`, a price, which a pane has no scale
-        // for.
-        let has_at = callee
-            .places
-            .get("at")
-            .is_some_and(|at| given.contains_key(at));
-        if builtin.name == "label" && self.in_pane && !has_at {
-            self.type_error(span, TypeError::LabelNeedsAt);
-        }
-        let ty = if let Returns::SameAsArgument(index) = signature.returns {
-            given
-                .get(&index)
-                .map_or(TypeTable::unknown(), |argument| argument.ty)
-        } else {
-            self.returned(signature.returns)
-        };
-        Typed::of(ty)
     }
 
     /// `record(name: value, …)`: a record of the named arguments (ADR 0007). Past 64 fields the
     /// record is too large, and the values after are still checked.
-    fn record_call(&mut self, args: &[Arg<'a>], span: Span) -> Typed {
-        let mut fields: Vec<Field> = Vec::new();
-        let mut seen: BTreeSet<&'a str> = BTreeSet::new();
-        let mut all_named = !args.is_empty();
-        let mut too_large = false;
-        for arg in args {
-            let value = arg.value();
-            let typed = self.expr(value, Expect::default());
-            let Some(name) = arg.name() else {
-                all_named = false;
-                continue;
-            };
-            if !seen.insert(name.text()) {
-                self.type_error(name.span(), TypeError::NamedTwice);
-                continue;
-            }
-            let list = self.no_list(typed.ty, span_of(value), TypeError::ListInRecord);
-            if list {
-                continue;
-            }
-            if fields.len() == MAX_FIELDS {
-                too_large = true;
-                continue;
-            }
-            fields.push(Field {
-                name: String::from(name.text()),
-                ty: typed.ty,
-            });
+    fn record_call(call: CallSuffix<'a>, span: Span) -> Values<'a> {
+        let args: Vec<Arg<'a>> = call.args().collect();
+        Values::Record(Box::new(RecordCall {
+            all_named: !args.is_empty(),
+            args: args.into_iter(),
+            current: None,
+            fields: Vec::new(),
+            seen: BTreeSet::new(),
+            too_large: false,
+            span,
+        }))
+    }
+
+    /// Adds the argument whose value `typed` is to `record` as a field.
+    fn finish_field(&mut self, record: &mut RecordCall<'a>, typed: Typed) {
+        let Some(arg) = record.current.take() else {
+            return;
+        };
+        let Some(name) = arg.name() else {
+            record.all_named = false;
+            return;
+        };
+        if !record.seen.insert(name.text()) {
+            self.type_error(name.span(), TypeError::NamedTwice);
+            return;
         }
-        if !all_named {
-            self.type_error(span, TypeError::RecordFieldsUnnamed);
+        if self.no_list(typed.ty, span_of(arg.value()), NoListPlace::Record) {
+            return;
+        }
+        if record.fields.len() == MAX_FIELDS {
+            record.too_large = true;
+            return;
+        }
+        record.fields.push(Field {
+            name: self.table.field_name(name.text()),
+            ty: typed.ty,
+        });
+    }
+
+    /// The record `call` builds.
+    fn record(&mut self, call: RecordCall<'a>) -> Typed {
+        if !call.all_named {
+            self.type_error(call.span, TypeError::RecordFieldsUnnamed);
             return Typed::unknown();
         }
-        let record = self.table.record(fields);
-        if too_large || self.table.field_count(record).is_none() {
-            self.type_error(span, TypeError::RecordTooLarge);
+        let record = self.table.record(call.fields);
+        if call.too_large || self.table.field_count(record).is_none() {
+            self.type_error(call.span, TypeError::RecordTooLarge);
             return Typed::unknown();
         }
-        self.records.push((record, span));
+        self.records.push((record, call.span));
         Typed::of(record)
     }
 
-    /// Matches `args` to `callee`'s parameters and checks each value, giving the value each
-    /// parameter got. `item` is the type of the items of the list a method is called on. `call`
-    /// is the call with its callee, which an error for a missing argument points at; a header's
-    /// options have none.
-    pub(super) fn arguments(
+    /// Matches the next of `arguments` to its parameter, and gives its value and what the
+    /// parameter expects of it.
+    fn next_argument(
         &mut self,
-        callee: &Callee<'_>,
-        args: Vec<Arg<'a>>,
-        item: Option<Type>,
-        call: Option<Span>,
-    ) -> Given {
-        let mut given = Given::new();
-        let mut matcher = Matcher::default();
-        for arg in args {
-            let value = arg.value();
-            let Some(param) = self.match_argument(callee, &mut matcher, arg, &given) else {
-                self.expr(value, Expect::default());
-                continue;
+        arguments: &mut Arguments<'a>,
+    ) -> Option<(Option<Expr<'a>>, Expect)> {
+        let arg = arguments.args.next()?;
+        let callee = Rc::clone(&arguments.callee);
+        let param = self.match_argument(&callee, &mut arguments.matcher, arg, &arguments.given);
+        arguments.current = Some(Matched { arg, param });
+        let Some(found) = param.and_then(|index| callee.params.get(index)) else {
+            return Some((arg.value(), Expect::default()));
+        };
+        if let (Some(builtin), Some(builtin_param)) = (callee.builtin, found.builtin) {
+            let matched_to = BuiltinParam {
+                builtin,
+                param: builtin_param,
             };
-            if let Some(builtin) = callee.builtin
-                && let Some(builtin_param) =
-                    callee.params.get(param).and_then(|found| found.builtin)
-            {
-                let matched_to = BuiltinParam {
-                    builtin,
-                    param: builtin_param,
-                };
-                self.parameters.push((arg.syntax().id(), matched_to));
-            }
-            let typed = self.argument(callee, param, value, item);
-            let argument = GivenArgument {
-                ty: typed.ty,
-                argument: arg.syntax().span(),
-                value: span_of(value),
-            };
-            given.insert(param, argument);
+            self.parameters.push((arg.syntax().id(), matched_to));
         }
+        let expect = if self.is_untyped_na(found, arg.value()) {
+            Expect::default()
+        } else {
+            expects(found.takes, arguments.item)
+        };
+        Some((arg.value(), expect))
+    }
+
+    /// Whether `value` is a bare `na` for a parameter whose type no call has fixed yet, which `na`
+    /// can't fix (ADR 0005).
+    fn is_untyped_na(&self, param: &CalleeParam<'_>, value: Option<Expr<'a>>) -> bool {
+        matches!(param.takes, Takes::Type(ty) if self.table.is_var(ty)) && is_plain_na(value)
+    }
+
+    /// Checks the argument whose value `typed` is against its parameter.
+    fn finish_argument(&mut self, arguments: &mut Arguments<'a>, typed: Typed) {
+        let Some(Matched {
+            arg,
+            param: Some(index),
+        }) = arguments.current.take()
+        else {
+            return;
+        };
+        let callee = Rc::clone(&arguments.callee);
+        let value = arg.value();
+        let checked = match callee.params.get(index) {
+            Some(param) => self.argument(&callee, param, (value, typed), arguments.item),
+            None => typed,
+        };
+        let argument = GivenArgument {
+            ty: checked.ty,
+            argument: arg.syntax().span(),
+            value: span_of(value),
+        };
+        arguments.given.insert(index, argument);
+    }
+
+    /// The checks of a call as a whole, and what it gives.
+    fn call_result(&mut self, arguments: &Arguments<'a>) -> Typed {
+        let Arguments { callee, given, .. } = arguments;
         // A value in the wrong place was likely meant for the parameter that looks missing.
-        if let Some(whole) = call
-            && !matcher.misplaced
+        if let Some(whole) = arguments.call
+            && !arguments.matcher.misplaced
         {
-            self.missing_argument(callee, &given, whole);
+            self.missing_argument(callee, given, whole);
         }
         if callee
             .params
             .iter()
             .all(|param| matches!(param.takes, Takes::Builtin(_)))
         {
-            self.risk_needs_stop(callee, &given);
-            self.distance_or_price(callee, &given);
+            self.risk_needs_stop(callee, given);
+            self.distance_or_price(callee, given);
         }
-        given
+        let (builtin, returns) = match arguments.gives {
+            Gives::Type(ty) => return Typed::of(ty),
+            Gives::Builtin(builtin, signature) => (builtin, signature.returns),
+        };
+        self.label_needs_at(builtin, arguments);
+        Typed::of(match returns {
+            Returns::Item => arguments.item.unwrap_or(TypeTable::unknown()),
+            Returns::SameAsArgument(index) => given
+                .get(&index)
+                .map_or(TypeTable::unknown(), |argument| argument.ty),
+            Returns::Nothing
+            | Returns::Value(_)
+            | Returns::Record(_)
+            | Returns::ListOfRecords(_)
+            | Returns::NewList
+            | Returns::NewRecord => self.returned(returns),
+        })
     }
 
     /// The parameter `arg` is for, with an error if it can't be matched or is passed the wrong
@@ -568,23 +825,22 @@ impl<'a> Checker<'a> {
     fn match_argument(
         &mut self,
         callee: &Callee<'_>,
-        matcher: &mut Matcher,
+        matcher: &mut Matcher<'a>,
         arg: Arg<'a>,
         given: &Given,
     ) -> Option<usize> {
         let span = arg.syntax().span();
         let Some(name) = arg.name() else {
-            if let Some(first) = &matcher.first_named {
-                let named = first.clone();
+            if let Some(first) = matcher.first_named {
                 matcher.misplaced = true;
-                self.type_error(span, TypeError::InOrderAfterNamed { named });
+                self.type_error_with(span, |_, kept| TypeError::InOrderAfterNamed {
+                    named: kept.copy(first),
+                });
                 return None;
             }
             return self.in_order_argument(callee, matcher, span);
         };
-        matcher
-            .first_named
-            .get_or_insert_with(|| String::from(name.text()));
+        matcher.first_named.get_or_insert(name.text());
         let Some(index) = callee.places.get(name.text()).copied() else {
             self.unknown_argument(callee, name);
             return None;
@@ -595,48 +851,31 @@ impl<'a> Checker<'a> {
         }
         let param = callee.params.get(index)?;
         if param.passing == Passing::InOrder {
-            let error = TypeError::NameNotTaken {
-                function: callee.name.clone(),
-                parameter: String::from(param.name),
+            self.type_error_with(span, |_, kept| TypeError::NameNotTaken {
+                function: kept.copy(callee.name),
+                parameter: kept.copy(param.name),
                 value: span_of(arg.value()),
-            };
-            self.type_error(span, error);
+            });
         }
         Some(index)
     }
 
-    /// `callee`'s parameters as an error at `span` writes them, or nothing for an error that
-    /// won't be kept: a call is checked in time that doesn't grow with the function's parameters.
-    fn signature_if_kept(&self, callee: &Callee<'_>, span: Span) -> String {
-        if self.errors.keeps(span) {
-            callee.signature()
-        } else {
-            String::new()
-        }
-    }
-
     /// Reports a named argument `callee` doesn't take, with the one Pine's name stands for or one
-    /// a few letters away. Working out the suggestion looks at every parameter, so it's done only
-    /// for an error that's kept.
+    /// a few letters away.
     fn unknown_argument(&mut self, callee: &Callee<'_>, name: SyntaxToken<'a>) {
-        let span = name.span();
-        let suggestion = if self.errors.keeps(span) {
+        self.type_error_with(name.span(), |_, kept| {
             let names = callee.params.iter().map(|param| param.name);
-            pine_argument(name.text())
+            let suggestion = pine_argument(name.text())
                 .iter()
                 .find(|meant| callee.places.contains_key(**meant))
                 .copied()
-                .or_else(|| closest(name.text(), names))
-                .map(String::from)
-        } else {
-            None
-        };
-        let error = TypeError::UnknownArgument {
-            function: callee.name.clone(),
-            suggestion,
-            signature: self.signature_if_kept(callee, span),
-        };
-        self.type_error(span, error);
+                .or_else(|| closest(name.text(), names));
+            TypeError::UnknownArgument {
+                function: kept.copy(callee.name),
+                suggestion: suggestion.map(|meant| kept.copy(meant)),
+                signature: callee.signature(kept),
+            }
+        });
     }
 
     /// The parameter a value in order is for: the next one passed in order, or the next passed by
@@ -644,7 +883,7 @@ impl<'a> Checker<'a> {
     fn in_order_argument(
         &mut self,
         callee: &Callee<'_>,
-        matcher: &mut Matcher,
+        matcher: &mut Matcher<'a>,
         span: Span,
     ) -> Option<usize> {
         if let Some(index) = matcher.next_in_order(callee) {
@@ -652,57 +891,52 @@ impl<'a> Checker<'a> {
         }
         if let Some(index) = matcher.next_by_name(callee) {
             let param = callee.params.get(index)?;
-            let function = callee.name.clone();
-            let parameter = String::from(param.name);
-            let error = match param.passing {
-                Passing::Optional { .. } => TypeError::NeedsNameAmongOptional {
-                    function,
-                    parameter,
-                },
-                Passing::InOrder | Passing::ByName => TypeError::NeedsName {
-                    function,
-                    parameter,
-                },
-            };
-            self.type_error(span, error);
+            self.type_error_with(span, |_, kept| {
+                let function = kept.copy(callee.name);
+                let parameter = kept.copy(param.name);
+                match param.passing {
+                    Passing::Optional { .. } => TypeError::NeedsNameAmongOptional {
+                        function,
+                        parameter,
+                    },
+                    Passing::InOrder | Passing::ByName => TypeError::NeedsName {
+                        function,
+                        parameter,
+                    },
+                }
+            });
             return Some(index);
         }
-        let error = TypeError::ExtraArgument {
-            function: callee.name.clone(),
-            signature: self.signature_if_kept(callee, span),
-        };
-        self.type_error(span, error);
+        self.type_error_with(span, |_, kept| TypeError::ExtraArgument {
+            function: kept.copy(callee.name),
+            signature: callee.signature(kept),
+        });
         None
     }
 
-    /// Checks the value of an argument against its parameter.
-    ///
-    /// The walk recurses through here for each call inside an argument, so the errors are made
-    /// in the functions below it, which keeps this one's frame small.
+    /// Checks `value`, an argument of type `typed` for `param`, and gives its type, or unknown if
+    /// it can't be told. `item` is the type of the items of the list a method is called on.
     fn argument(
         &mut self,
         callee: &Callee<'_>,
-        index: usize,
-        value: Option<Expr<'a>>,
+        param: &CalleeParam<'_>,
+        (value, typed): (Option<Expr<'a>>, Typed),
         item: Option<Type>,
     ) -> Typed {
-        let Some(param) = callee.params.get(index) else {
-            return self.expr(value, Expect::default());
-        };
         let span = span_of(value);
-        if let Takes::Type(ty) = param.takes
-            && self.table.is_var(ty)
-            && is_plain_na(value)
-        {
-            self.expr(value, Expect::default());
+        if self.is_untyped_na(param, value) {
             self.report_bare_na(callee, param, span);
             return Typed::unknown();
         }
-        let typed = self.expr(value, expects(param.takes, item));
         let wanted = match param.takes {
             Takes::Builtin(ParamType::Item) => return self.list_item(typed, item, span),
+            // A value that keeps its history, such as `value_when`'s `src`, isn't a list.
             Takes::Builtin(ParamType::Series) => {
-                self.series_argument(callee, param, typed.ty, span);
+                let place = NoListPlace::Series {
+                    function: callee.builtin.map_or("", |builtin| builtin.name),
+                    parameter: param.builtin.map_or("", |builtin| builtin.name),
+                };
+                self.no_list(typed.ty, span, place);
                 return typed;
             }
             Takes::Builtin(ParamType::Constant(constants)) => {
@@ -722,26 +956,10 @@ impl<'a> Checker<'a> {
     }
 
     fn report_bare_na(&mut self, callee: &Callee<'_>, param: &CalleeParam<'_>, span: Span) {
-        let error = TypeError::NaForUntypedParameter {
-            function: callee.name.clone(),
-            parameter: String::from(param.name),
-        };
-        self.type_error(span, error);
-    }
-
-    /// Checks a value that keeps its history, such as `value_when`'s `src`, isn't a list.
-    fn series_argument(
-        &mut self,
-        callee: &Callee<'_>,
-        param: &CalleeParam<'_>,
-        ty: Type,
-        span: Span,
-    ) {
-        let error = TypeError::ListAsSeries {
-            function: callee.name.clone(),
-            parameter: String::from(param.name),
-        };
-        self.no_list(ty, span, error);
+        self.type_error_with(span, |_, kept| TypeError::NaForUntypedParameter {
+            function: kept.copy(callee.name),
+            parameter: kept.copy(param.name),
+        });
     }
 
     fn report_not_one_of(
@@ -751,17 +969,16 @@ impl<'a> Checker<'a> {
         constants: &'static [&'static str],
         span: Span,
     ) {
-        let error = TypeError::NotOneOfConstants {
-            function: callee.name.clone(),
-            parameter: String::from(param.name),
+        self.type_error_with(span, |_, kept| TypeError::NotOneOfConstants {
+            function: kept.copy(callee.name),
+            parameter: kept.copy(param.name),
             constants,
-        };
-        self.type_error(span, error);
+        });
     }
 
     /// What a parameter of a function the script declares, of type `ty`, wanted, if `found` isn't
     /// it. A call that fixes the type, with its value at `span`, is noted for later errors.
-    fn parameter_mismatch(&mut self, ty: Type, found: Type, span: Span) -> Option<TypeName> {
+    fn parameter_mismatch(&mut self, ty: Type, found: Type, span: Span) -> Option<Wanted> {
         let open = self.table.is_var(ty);
         let wanted = self.mismatch(ty, found);
         if open && !self.table.is_var(ty) {
@@ -770,63 +987,69 @@ impl<'a> Checker<'a> {
         wanted
     }
 
-    /// Reports an argument of type `found` at `span` for `param`, which takes `expected`.
+    /// Reports an argument of type `found` at `span` for `param`, which takes `wanted`.
     fn report_argument(
         &mut self,
         callee: &Callee<'_>,
         param: &CalleeParam<'_>,
-        expected: TypeName,
+        wanted: Wanted,
         (found_ty, span): (Type, Span),
     ) {
-        let function = callee.name.clone();
-        let parameter = written_name(param);
-        let found = self.table.describe(found_ty);
         let fixed_by = match param.takes {
             Takes::Type(ty) => self.fixed_by.get(&ty).copied(),
             Takes::Builtin(_) => None,
         };
-        let error = match fixed_by {
-            Some(call) => TypeError::ParameterTypeFixed {
-                function,
-                parameter,
-                expected,
-                found,
-                call,
-            },
-            None => TypeError::ArgumentType {
-                function,
-                parameter,
-                expected,
-                found,
-            },
-        };
-        self.type_error(span, error);
+        self.type_error_with(span, |table, kept| {
+            let function = kept.copy(callee.name);
+            let parameter = written_name(param, kept);
+            let expected = match wanted {
+                Wanted::Type(ty) => table.describe(ty, kept),
+                Wanted::OneOf(types) => TypeName::OneOf(types),
+            };
+            let found = table.describe(found_ty, kept);
+            match fixed_by {
+                Some(call) => TypeError::ParameterTypeFixed {
+                    function,
+                    parameter,
+                    expected,
+                    found,
+                    call,
+                },
+                None => TypeError::ArgumentType {
+                    function,
+                    parameter,
+                    expected,
+                    found,
+                },
+            }
+        });
     }
 
     /// What a parameter that takes `expected` wanted, if `found` isn't it.
-    fn mismatch(&mut self, expected: Type, found: Type) -> Option<TypeName> {
-        let wanted = self.table.describe(expected);
-        self.table.unify(expected, found).err().map(|_| wanted)
+    fn mismatch(&mut self, expected: Type, found: Type) -> Option<Wanted> {
+        // Unifying changes nothing when it fails, so `expected` still is what it was before.
+        let failed = self.table.unify(expected, found).is_err();
+        failed.then_some(Wanted::Type(expected))
     }
 
     /// What a parameter that takes any of `types` wanted, if `found` is none of them.
-    fn one_of(&mut self, found: Type, types: &'static [ValueType]) -> Option<TypeName> {
+    fn one_of(&mut self, found: Type, types: &'static [ValueType]) -> Option<Wanted> {
         if self.table.is_var(found)
             && let Some(first) = types.first()
             && self.table.unify(found, TypeTable::value(*first)).is_err()
         {
-            return Some(TypeName::OneOf(types));
+            return Some(Wanted::OneOf(types));
         }
         let fits = self.table.is_unknown(found)
             || self
                 .value_type(found)
                 .is_some_and(|value| types.contains(&value));
-        (!fits).then_some(TypeName::OneOf(types))
+        (!fits).then_some(Wanted::OneOf(types))
     }
 
     /// Checks an item given to `push` or `set` is of the list's type.
     fn list_item(&mut self, typed: Typed, items: Option<Type>, span: Span) -> Typed {
-        if self.no_list(typed.ty, span, TypeError::ListInList) {
+        if self.no_list(typed.ty, span, NoListPlace::List) {
             return typed;
         }
         let Some(item) = items else {
@@ -835,11 +1058,10 @@ impl<'a> Checker<'a> {
         if let Err(mismatch) = self.table.unify(item, typed.ty)
             && !self.report_if_too_large(mismatch, span)
         {
-            let error = TypeError::ListItemType {
-                holds: self.table.describe(item),
-                found: self.table.describe(typed.ty),
-            };
-            self.type_error(span, error);
+            self.type_error_with(span, |table, kept| TypeError::ListItemType {
+                holds: table.describe(item, kept),
+                found: table.describe(typed.ty, kept),
+            });
         }
         typed
     }
@@ -852,12 +1074,27 @@ impl<'a> Checker<'a> {
                 && matches!(param.passing, Passing::InOrder | Passing::ByName)
         });
         if let Some((_, param)) = missing {
-            let error = TypeError::MissingArgument {
-                function: callee.name.clone(),
-                parameter: written_name(param),
-                signature: self.signature_if_kept(callee, call),
-            };
-            self.type_error(call, error);
+            self.type_error_with(call, |_, kept| TypeError::MissingArgument {
+                function: kept.copy(callee.name),
+                parameter: written_name(param, kept),
+                signature: callee.signature(kept),
+            });
+        }
+    }
+
+    /// GRAMMAR.md §5: `label`'s default `at:` is `close`, a price, which a pane has no scale for.
+    fn label_needs_at(&mut self, builtin: &Builtin, arguments: &Arguments<'a>) {
+        let Arguments { callee, given, .. } = arguments;
+        let has_at = callee
+            .places
+            .get("at")
+            .is_some_and(|at| given.contains_key(at));
+        if let Some(whole) = arguments.call
+            && builtin.name == "label"
+            && self.in_pane
+            && !has_at
+        {
+            self.type_error(whole, TypeError::LabelNeedsAt);
         }
     }
 
@@ -923,21 +1160,21 @@ fn names_one_of(value: Option<Expr<'_>>, constants: &[&str]) -> bool {
 
 /// The name of what a call calls, for an error about the value it gives: a method's, the field's
 /// after `.`, or the name the expression starts with.
-fn callee_name(
+fn callee_name<'a>(
     operand: Operand,
-    base: Option<Expr<'_>>,
-    before: Option<&Suffix<'_>>,
-) -> Option<String> {
+    base: Option<Expr<'a>>,
+    before: Option<&Suffix<'a>>,
+) -> Option<&'a str> {
     if let Operand::Method { method, .. } = operand {
-        return Some(String::from(method.name));
+        return Some(method.name);
     }
     if let Some(Suffix::Field(field)) = before {
-        return field.name().map(|name| String::from(name.text()));
+        return field.name().map(SyntaxToken::text);
     }
     let Some(Expr::Name(name)) = base else {
         return None;
     };
-    name.name().map(|token| String::from(token.text()))
+    name.name().map(SyntaxToken::text)
 }
 
 /// The list method Pine's name `name` stands for, or one a few letters away.
@@ -961,7 +1198,7 @@ pub(super) fn list_methods() -> impl Iterator<Item = &'static str> {
 /// Which parameter the next argument in order is for. Each cursor only moves forward, so matching
 /// a call's arguments looks at each parameter at most once.
 #[derive(Default)]
-struct Matcher {
+struct Matcher<'a> {
     /// The place to look for the next parameter passed in order from.
     in_order: usize,
     /// The last parameter passed in order, which `min(a, b, …)` takes again.
@@ -970,12 +1207,12 @@ struct Matcher {
     took_optional: bool,
     /// The place to look for the next parameter passed by name from.
     by_name: usize,
-    first_named: Option<String>,
+    first_named: Option<&'a str>,
     /// Whether a value in order came after a named one.
     misplaced: bool,
 }
 
-impl Matcher {
+impl Matcher<'_> {
     /// The next parameter passed in order, or the last again for `min(a, b, …)`, or the
     /// built-in's one optional parameter when it comes last.
     fn next_in_order(&mut self, callee: &Callee<'_>) -> Option<usize> {

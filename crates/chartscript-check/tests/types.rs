@@ -815,6 +815,18 @@ mod tests {
         );
     }
 
+    // LANGUAGE.md §5: a parameter's type is that of what the body does with it, its fields' too, so
+    // using one field as two types is an error where the second use is.
+    #[test]
+    fn a_field_of_a_parameter_has_one_type() {
+        checks("fn f(p) = p.x + p.x\nlet y = f(record(x: 1))");
+        fails(
+            "fn f(p) {\nlet a = p.x + 1\nlet b = not p.x\nreturn a\n}",
+            "p.x",
+            "`not` takes bools, such as `close > open`; this is a number",
+        );
+    }
+
     // LANGUAGE.md §5: a parameter whose fields are read takes a record with them, and the first
     // call fixes which.
     #[test]

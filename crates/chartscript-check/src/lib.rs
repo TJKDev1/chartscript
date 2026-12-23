@@ -77,6 +77,7 @@ pub use errors::{
     PlacementError, ScriptValue, Skipped, TypeError, TypeName, ValueFrom, WrittenAs,
 };
 pub use history::{Depth, History, HistoryOf, HistoryRead, check_history};
+pub use kept::ScriptText;
 pub use names::{Declaration, DeclarationId, DeclarationKind, Names, Resolution, resolve_names};
 pub use placement::{Placement, StatefulCall, StatefulKind, check_placement};
 pub use types::{BuiltinParam, Field, Type, TypeKind, Types, check_types};
