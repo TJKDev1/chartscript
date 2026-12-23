@@ -149,8 +149,7 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// Walks the tree in source order, with an explicit stack of the nodes open, and returns
-    /// what it found.
+    /// Walks the tree in source order, and returns what it found.
     pub(super) fn run(mut self) -> Names {
         let root = self.tree.root();
         self.open_scope(ScopeKind::Script, root.id());
@@ -160,7 +159,6 @@ impl<'a> Resolver<'a> {
 }
 
 impl<'a> Visitor<'a> for Resolver<'a> {
-    /// Handles `node` before its children, and says whether to walk into them.
     fn enter(&mut self, node: SyntaxNode<'a>, parent: SyntaxNode<'a>) -> bool {
         let kind = node.kind();
         if is_broken(self.tree, node.id()) {

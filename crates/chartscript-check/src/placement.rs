@@ -37,9 +37,6 @@
 //! A call of a library's function isn't checked here: the checker doesn't read the library yet
 //! (#41).
 //!
-//! The walk keeps an explicit stack, one entry per node open, so a script at the nesting limit
-//! needs no deep native stack.
-//!
 //! [`check_constants`]: crate::check_constants
 //! [`check_history`]: crate::check_history
 //! [`resolve_names`]: crate::resolve_names

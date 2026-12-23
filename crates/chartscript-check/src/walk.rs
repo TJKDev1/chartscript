@@ -16,7 +16,8 @@ pub(crate) trait Visitor<'a> {
     fn leave(&mut self, node: SyntaxNode<'a>);
 }
 
-/// Walks the tree under `root` in source order. The root itself is left but not entered.
+/// Walks the tree under `root` in source order. The root is left but not entered: a pass sets up
+/// for it before the walk. The resolver opens the script's scope there, and `leave` closes it.
 ///
 /// It keeps an explicit stack, one entry per node open, so a script at the nesting limit needs no
 /// deep native stack.

@@ -373,8 +373,9 @@ mod tests {
         (
             name.to_owned(),
             format!(
-                "`{name}` here is the script's own, but this call also uses `{name}` as the \
-                 built-in {ty} (BUILTINS.md §3); give the script's another name"
+                "`{name}` means two things in this call: here it's the `{name}` this script \
+                 declares, and elsewhere the built-in {ty} (BUILTINS.md §3); rename the script's \
+                 `{name}`"
             ),
         )
     }
@@ -402,14 +403,14 @@ mod tests {
         for code in [
             "let up = close > open\nplot(close, \"C\", color: if up then up else down)",
             "let up = close > open\nplot(close, \"C\", color: fade(if up then up else down, 50%))",
+            // What's called is part of the call too: a list, or a function.
+            "state up = list(capacity: 5)\nup.push(#ff0000)\nup.push(up)",
+            "fn up(c: color) = fade(c, 50%)\nlet c = up(up)",
             "fn tint(up) = fade(if up then up else down, 50%)\nplot(close, \"C\", color: \
              tint(close > open))",
         ] {
             assert_eq!(warnings(code), (vec![colour.clone()], 0), "{code}");
         }
-        let in_a_loop = "state hits = 0\nfor up in 0..3 {\nhits = max(up, if up > 1 then 1 else \
-                         0)\n}\nplot(hits, \"H\", color: up)";
-        assert_eq!(warnings(in_a_loop), (vec![], 0), "in calls of their own");
     }
 
     // ADR 0004: a library's name warns in the same words. Libraries aren't found yet (#41), so the
@@ -439,6 +440,9 @@ mod tests {
             "let line = hl2\nplot(hl2, \"Line\", kind: line)",
             "let line = hl2\nplot(line, \"Line\")\nplot(close, \"Close\", kind: line)",
             "plot(close, \"Close\", kind: line)",
+            // The loop's variable is in calls of its own, and the colour in another.
+            "state hits = 0\nfor up in 0..3 {\nhits = max(up, if up > 1 then 1 else 0)\n}\n\
+             plot(hits, \"H\", color: up)",
             // Outside any call, `up` is the condition and then the colour.
             "let up = close > open\nlet c = if up then up else down",
         ] {
