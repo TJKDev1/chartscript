@@ -1,6 +1,7 @@
 //! Tokens and the kinds of token (GRAMMAR.md §2).
 
 use crate::span::Span;
+use crate::version_line::LanguageVersion;
 
 /// A token: what it is, and the bytes of source it covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -286,36 +287,83 @@ pub enum SyntaxKind {
     Interpolation,
 }
 
-/// The reserved words of GRAMMAR.md §2, which can't be names.
-const KEYWORDS: [(SyntaxKind, &str); 28] = [
-    (SyntaxKind::IndicatorKw, "indicator"),
-    (SyntaxKind::StrategyKw, "strategy"),
-    (SyntaxKind::LibraryKw, "library"),
-    (SyntaxKind::VersionKw, "version"),
-    (SyntaxKind::InputKw, "input"),
-    (SyntaxKind::GroupKw, "group"),
-    (SyntaxKind::LetKw, "let"),
-    (SyntaxKind::StateKw, "state"),
-    (SyntaxKind::FnKw, "fn"),
-    (SyntaxKind::ExportKw, "export"),
-    (SyntaxKind::ReturnKw, "return"),
-    (SyntaxKind::UseKw, "use"),
-    (SyntaxKind::AsKw, "as"),
-    (SyntaxKind::IfKw, "if"),
-    (SyntaxKind::ThenKw, "then"),
-    (SyntaxKind::ElseKw, "else"),
-    (SyntaxKind::WhenKw, "when"),
-    (SyntaxKind::OnKw, "on"),
-    (SyntaxKind::ForKw, "for"),
-    (SyntaxKind::InKw, "in"),
-    (SyntaxKind::AndKw, "and"),
-    (SyntaxKind::OrKw, "or"),
-    (SyntaxKind::NotKw, "not"),
-    (SyntaxKind::IsKw, "is"),
-    (SyntaxKind::ModKw, "mod"),
-    (SyntaxKind::NaKw, "na"),
-    (SyntaxKind::TrueKw, "true"),
-    (SyntaxKind::FalseKw, "false"),
+/// A reserved word, which can't be a name, and the language versions that reserve it.
+#[derive(Clone, Copy, Debug)]
+struct Keyword {
+    /// Its own kind, shared with no other word, because [`SyntaxKind::text`] gives a kind one
+    /// spelling. A respelled keyword needs a new kind.
+    kind: SyntaxKind,
+    text: &'static str,
+    /// The first language version that reserves it.
+    since: LanguageVersion,
+    /// The first language version that doesn't any more, if a version freed the word.
+    until: Option<LanguageVersion>,
+}
+
+impl Keyword {
+    /// A keyword from version 1 on.
+    const fn v1(kind: SyntaxKind, text: &'static str) -> Self {
+        Self {
+            kind,
+            text,
+            since: LanguageVersion::V1,
+            until: None,
+        }
+    }
+
+    /// Whether the word is reserved in a script written for `version`.
+    fn is_in(&self, version: LanguageVersion) -> bool {
+        self.since <= version && self.until.is_none_or(|until| version < until)
+    }
+}
+
+/// The reserved words of every language version. GRAMMAR.md §2 lists the newest version's.
+const KEYWORDS: &[Keyword] = &[
+    Keyword::v1(SyntaxKind::IndicatorKw, "indicator"),
+    Keyword::v1(SyntaxKind::StrategyKw, "strategy"),
+    Keyword::v1(SyntaxKind::LibraryKw, "library"),
+    Keyword::v1(SyntaxKind::VersionKw, "version"),
+    Keyword::v1(SyntaxKind::InputKw, "input"),
+    Keyword::v1(SyntaxKind::GroupKw, "group"),
+    Keyword::v1(SyntaxKind::LetKw, "let"),
+    Keyword::v1(SyntaxKind::StateKw, "state"),
+    Keyword::v1(SyntaxKind::FnKw, "fn"),
+    Keyword::v1(SyntaxKind::ExportKw, "export"),
+    Keyword::v1(SyntaxKind::ReturnKw, "return"),
+    Keyword::v1(SyntaxKind::UseKw, "use"),
+    Keyword::v1(SyntaxKind::AsKw, "as"),
+    Keyword::v1(SyntaxKind::IfKw, "if"),
+    Keyword::v1(SyntaxKind::ThenKw, "then"),
+    Keyword::v1(SyntaxKind::ElseKw, "else"),
+    Keyword::v1(SyntaxKind::WhenKw, "when"),
+    Keyword::v1(SyntaxKind::OnKw, "on"),
+    Keyword::v1(SyntaxKind::ForKw, "for"),
+    Keyword::v1(SyntaxKind::InKw, "in"),
+    Keyword::v1(SyntaxKind::AndKw, "and"),
+    Keyword::v1(SyntaxKind::OrKw, "or"),
+    Keyword::v1(SyntaxKind::NotKw, "not"),
+    Keyword::v1(SyntaxKind::IsKw, "is"),
+    Keyword::v1(SyntaxKind::ModKw, "mod"),
+    Keyword::v1(SyntaxKind::NaKw, "na"),
+    Keyword::v1(SyntaxKind::TrueKw, "true"),
+    Keyword::v1(SyntaxKind::FalseKw, "false"),
+    // Two words that only the tests reserve: one that version 2 adds and one that it frees. They
+    // borrow the kinds of `let` and `mod`, which a real keyword must not do. They come after those,
+    // so `SyntaxKind::text` still gives `let` and `mod`.
+    #[cfg(test)]
+    Keyword {
+        kind: SyntaxKind::LetKw,
+        text: "new_in_two",
+        since: LanguageVersion::V2,
+        until: None,
+    },
+    #[cfg(test)]
+    Keyword {
+        kind: SyntaxKind::ModKw,
+        text: "gone_in_two",
+        since: LanguageVersion::V1,
+        until: Some(LanguageVersion::V2),
+    },
 ];
 
 /// The version line's first word. It isn't reserved, but the lexer gives it a kind of its own
@@ -470,10 +518,11 @@ impl SyntaxKind {
     pub fn text(self) -> Option<&'static str> {
         KEYWORDS
             .iter()
-            .chain(&SYMBOLS)
-            .chain([&VERSION_LINE_WORD])
+            .map(|keyword| (keyword.kind, keyword.text))
+            .chain(SYMBOLS)
+            .chain([VERSION_LINE_WORD])
             .find(|(kind, _)| *kind == self)
-            .map(|(_, text)| *text)
+            .map(|(_, text)| text)
     }
 
     /// The kind of token that closes this one, if this is an opening bracket: `)` for `(`, `]`
@@ -496,18 +545,28 @@ impl SyntaxKind {
     }
 }
 
-/// The keyword spelled `word`, if it is one of GRAMMAR.md §2's reserved words.
-pub(crate) fn keyword(word: &str) -> Option<SyntaxKind> {
+/// The keyword spelled `word`, if a script written for `version` can't use it as a name
+/// (GRAMMAR.md §2).
+pub(crate) fn keyword(word: &str, version: LanguageVersion) -> Option<SyntaxKind> {
     KEYWORDS
         .iter()
-        .find(|(_, text)| *text == word)
-        .map(|(kind, _)| *kind)
+        .find(|keyword| keyword.text == word && keyword.is_in(version))
+        .map(|keyword| keyword.kind)
+}
+
+/// Whether `kind` is a keyword's kind in any version. It needs no version, because the lexer gives
+/// a word such a kind only in the versions that reserve it.
+pub(crate) fn is_keyword(kind: SyntaxKind) -> bool {
+    KEYWORDS.iter().any(|keyword| keyword.kind == kind)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{KEYWORDS, NODE_KINDS, STATEMENT_KINDS, SyntaxKind, keyword};
+    use alloc::vec::Vec;
+
+    use super::{KEYWORDS, Keyword, NODE_KINDS, STATEMENT_KINDS, SyntaxKind, is_keyword, keyword};
     use crate::token::SyntaxKind as K;
+    use crate::version_line::LanguageVersion;
 
     // GRAMMAR.md §2, "Names and keywords": these are keywords and can't be used as names.
     #[test]
@@ -515,10 +574,66 @@ mod tests {
         let reserved = "indicator strategy library version input group let state fn export return \
                         use as if then else when on for in and or not is mod na true false";
         for word in reserved.split_whitespace() {
-            let kind = keyword(word).unwrap_or_else(|| panic!("{word} is a keyword"));
+            let kind = keyword(word, LanguageVersion::NEWEST)
+                .unwrap_or_else(|| panic!("{word} is a keyword"));
             assert_eq!(kind.text(), Some(word), "{word} spells itself");
         }
-        assert_eq!(KEYWORDS.len(), 28, "28 reserved words");
+        let in_the_code: Vec<&str> = keywords_of_the_language()
+            .filter(|keyword| keyword.is_in(LanguageVersion::NEWEST))
+            .map(|keyword| keyword.text)
+            .collect();
+        let in_the_docs: Vec<&str> = reserved.split_whitespace().collect();
+        assert_eq!(in_the_code, in_the_docs, "the newest version's keywords");
+    }
+
+    /// Every version's keywords, without the tests' own two, `new_in_two` and `gone_in_two`.
+    fn keywords_of_the_language() -> impl Iterator<Item = &'static Keyword> {
+        KEYWORDS
+            .iter()
+            .filter(|keyword| !keyword.text.ends_with("_in_two"))
+    }
+
+    // An error quotes a keyword by its kind, so a kind two words shared would show one as the
+    // other.
+    #[test]
+    fn each_keyword_has_a_kind_of_its_own() {
+        for keyword in keywords_of_the_language() {
+            assert_eq!(
+                keyword.kind.text(),
+                Some(keyword.text),
+                "{:?} spells one word",
+                keyword.kind
+            );
+        }
+    }
+
+    // ADR 0016, "In the compiler": a word is reserved in the versions from its `since` up to its
+    // `until`, and is an ordinary name in the others.
+    #[test]
+    fn a_keyword_is_reserved_in_its_versions_only() {
+        let (one, two, three) = (
+            LanguageVersion::V1,
+            LanguageVersion::V2,
+            LanguageVersion::V3,
+        );
+        let cases = [
+            ("let", [Some(K::LetKw); 3]),
+            ("new_in_two", [None, Some(K::LetKw), Some(K::LetKw)]),
+            ("gone_in_two", [Some(K::ModKw), None, None]),
+        ];
+        for (word, expected) in cases {
+            let found = [one, two, three].map(|version| keyword(word, version));
+            assert_eq!(found, expected, "{word} in versions 1, 2 and 3");
+        }
+    }
+
+    // GRAMMAR.md §2: `chartscript` isn't reserved, though the version line gives it a kind.
+    #[test]
+    fn which_kinds_are_keywords() {
+        assert!(is_keyword(K::LetKw), "`let`");
+        for kind in [K::Ident, K::Plus, K::ChartscriptKw] {
+            assert!(!is_keyword(kind), "{kind:?}");
+        }
     }
 
     // GRAMMAR.md §2: words with a meaning in one place are ordinary names elsewhere.
@@ -534,11 +649,19 @@ mod tests {
             "bar",
             "from",
             "to",
+            "step",
         ] {
-            assert_eq!(keyword(word), None, "{word} is a name");
+            assert_eq!(
+                keyword(word, LanguageVersion::NEWEST),
+                None,
+                "{word} is a name"
+            );
         }
-        assert_eq!(keyword("step"), None, "step is a name");
-        assert_eq!(keyword("Let"), None, "keywords are lower case");
+        assert_eq!(
+            keyword("Let", LanguageVersion::NEWEST),
+            None,
+            "keywords are lower case"
+        );
     }
 
     #[test]

@@ -7,7 +7,7 @@ use core::fmt::Write as _;
 use super::Lexer;
 use crate::bytes::{is_word, run_length};
 use crate::errors::SyntaxErrorKind;
-use crate::token::{SyntaxKind, keyword};
+use crate::token::SyntaxKind;
 
 impl Lexer<'_> {
     /// Reads a token that starts with a digit: a library's version after `version`, a version
@@ -30,8 +30,22 @@ impl Lexer<'_> {
             let number = NumberLiteral::read(self.rest_text());
             match number.kind() {
                 Ok(kind) => self.push(kind, number.text.len()),
+                Err(SyntaxErrorKind::UnknownUnit { unit }) => {
+                    self.push_error(number.text.len(), self.unknown_unit(unit));
+                }
                 Err(error) => self.push_error(number.text.len(), error),
             }
+        }
+    }
+
+    /// The error for letters after a number that aren't a unit. A keyword with no space before it,
+    /// as in `5mod 2`, gets a message of its own.
+    fn unknown_unit(&self, unit: String) -> SyntaxErrorKind {
+        let letters =
+            unit.trim_end_matches(|character: char| character.is_ascii_digit() || character == '_');
+        match self.keyword(letters) {
+            Some(keyword) => SyntaxErrorKind::SpaceBeforeKeyword { keyword },
+            None => SyntaxErrorKind::UnknownUnit { unit },
         }
     }
 
@@ -168,7 +182,11 @@ impl<'a> NumberLiteral<'a> {
                     suggestion: self.whole_timeframe(),
                 });
             }
-            unit => return Err(unknown_unit(unit)),
+            unit => {
+                return Err(SyntaxErrorKind::UnknownUnit {
+                    unit: String::from(unit),
+                });
+            }
         };
         let value = self.value(shift);
         if value.is_some_and(f64::is_infinite) {
@@ -254,19 +272,6 @@ fn whole_after_scaling(value: u64, scale: i64) -> Option<u64> {
     }
 }
 
-/// The error for letters after a number that aren't a unit. A keyword with no space before it,
-/// as in `5mod 2`, gets a message of its own.
-fn unknown_unit(unit: &str) -> SyntaxErrorKind {
-    let letters =
-        unit.trim_end_matches(|character: char| character.is_ascii_digit() || character == '_');
-    match keyword(letters) {
-        Some(kind) => SyntaxErrorKind::SpaceBeforeKeyword { keyword: kind },
-        None => SyntaxErrorKind::UnknownUnit {
-            unit: String::from(unit),
-        },
-    }
-}
-
 /// Whether `run` is the grammar's `digits`: digits, with each `_` between two of them.
 pub(super) fn is_digits(run: &str) -> bool {
     run.starts_with(|first: char| first.is_ascii_digit())
@@ -314,8 +319,11 @@ mod tests {
     use alloc::borrow::ToOwned;
     use alloc::string::String;
 
+    use crate::errors::SyntaxErrorKind;
+    use crate::lexer::lex_up_to;
     use crate::testing::{failures, owned, owned_tokens, tokens_after_version_line};
     use crate::token::SyntaxKind as K;
+    use crate::version_line::LanguageVersion;
 
     fn one(code: &str) -> (K, String) {
         let found = tokens_after_version_line(code);
@@ -463,6 +471,28 @@ mod tests {
             tokens_after_version_line("5mod 2").len(),
             2,
             "the error token and 2"
+        );
+    }
+
+    // ADR 0016, "In the compiler": a word is a keyword after a number only in the versions that
+    // reserve it.
+    #[test]
+    fn a_keyword_after_a_number_depends_on_the_version() {
+        let error = |version| {
+            let source = alloc::format!("chartscript {version}\n5new_in_two");
+            lex_up_to(&source, LanguageVersion::V2).errors[0].clone()
+        };
+        assert_eq!(
+            error(LanguageVersion::V1).kind,
+            SyntaxErrorKind::UnknownUnit {
+                unit: "new_in_two".to_owned()
+            },
+            "a name in version 1"
+        );
+        assert_eq!(
+            error(LanguageVersion::V2).kind,
+            SyntaxErrorKind::SpaceBeforeKeyword { keyword: K::LetKw },
+            "a keyword in version 2"
         );
     }
 
