@@ -396,7 +396,7 @@ impl<'a> Folder<'a> {
 
 /// The name `statement` assigns: a field or an item is assigned through the name it's read
 /// from.
-fn assigned_name(statement: AssignStmt<'_>) -> Option<NameExpr<'_>> {
+pub(crate) fn assigned_name(statement: AssignStmt<'_>) -> Option<NameExpr<'_>> {
     let target = statement.target()?;
     let read_from = if let Expr::Postfix(postfix) = target {
         postfix.base()?

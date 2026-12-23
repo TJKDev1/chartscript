@@ -37,6 +37,8 @@ pub struct Builtin {
     /// What a call of it does besides giving a value, which decides where the call may go
     /// (LANGUAGE.md §8 and §9).
     pub role: Role,
+    /// Which scripts may use it (BUILTINS.md §14 and §15).
+    pub scripts: Scripts,
 }
 
 impl Builtin {
@@ -102,6 +104,14 @@ impl Builtin {
         }
     }
 
+    /// The same built-in, for strategies only (BUILTINS.md §14 and §15).
+    const fn strategy_only(self) -> Self {
+        Self {
+            scripts: Scripts::StrategiesOnly,
+            ..self
+        }
+    }
+
     /// Whether the name means this built-in on its own, outside a field or a method call.
     #[must_use]
     pub const fn is_bare_name(&self) -> bool {
@@ -149,6 +159,17 @@ pub enum Role {
     Effect,
     /// A reserved name, which goes only where `ReservedUse` says (BUILTINS.md §3).
     Reserved(ReservedUse),
+}
+
+/// Which scripts may use a [`Builtin`] (BUILTINS.md §14 and §15).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Scripts {
+    /// Every script: indicators, strategies and libraries.
+    All,
+    /// Strategies only, as orders and the position are: `enter`, `exit`, `cancel`, `position`
+    /// and `equity`.
+    StrategiesOnly,
 }
 
 /// Where a reserved name may go (BUILTINS.md §3).
@@ -478,6 +499,7 @@ const fn v1(name: &'static str, kind: BuiltinKind, section: u8, signature: Signa
         until: None,
         signature: Some(signature),
         role: Role::Plain,
+        scripts: Scripts::All,
     }
 }
 
@@ -534,6 +556,7 @@ const fn reserved(name: &'static str, reserved_use: ReservedUse) -> Builtin {
         until: None,
         signature: None,
         role: Role::Reserved(reserved_use),
+        scripts: Scripts::All,
     }
 }
 
@@ -1131,7 +1154,8 @@ pub const BUILTINS: &[Builtin] = &[
         ],
         GIVES_NOTHING,
     )
-    .effect(),
+    .effect()
+    .strategy_only(),
     function(
         "exit",
         14,
@@ -1141,8 +1165,11 @@ pub const BUILTINS: &[Builtin] = &[
         ],
         GIVES_NOTHING,
     )
-    .effect(),
-    function("cancel", 14, &[], GIVES_NOTHING).effect(),
+    .effect()
+    .strategy_only(),
+    function("cancel", 14, &[], GIVES_NOTHING)
+        .effect()
+        .strategy_only(),
     // §15. Strategy values.
     v1(
         "position",
@@ -1158,8 +1185,9 @@ pub const BUILTINS: &[Builtin] = &[
                 ("pnl", Number),
             ]),
         },
-    ),
-    value("equity", 15, Number),
+    )
+    .strategy_only(),
+    value("equity", 15, Number).strategy_only(),
     // LANGUAGE.md §7: records (ADR 0007).
     Builtin {
         name: "record",
@@ -1176,6 +1204,7 @@ pub const BUILTINS: &[Builtin] = &[
             returns: Returns::NewRecord,
         }),
         role: Role::Plain,
+        scripts: Scripts::All,
     },
 ];
 

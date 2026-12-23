@@ -939,6 +939,17 @@ when crossunder(f, s) {
 
 `atr(14)` sits in a `let` above the `when`, because a stateful call can't run inside one (§9).
 
+`enter`, `exit`, `cancel`, `position` and `equity` are for strategies only (BUILTINS.md §14 and
+§15). A Pine script that calls `strategy.entry` therefore needs a `strategy` header here, not
+`indicator`. A library can't use them either, because indicators call its functions too. The
+messages, which are the same for the other names:
+
+| Script | Message |
+|---|---|
+| `enter(long, size: 25%)` in an indicator | `enter` is for strategies only; start the script with `strategy "…"` in place of `indicator "…"` |
+| `cancel()` in a library's function | `cancel` is for strategies only, so a library can't call it; return a value from the function, and call `cancel` in a `when` in the strategy |
+| `position.size` in a library's function | `position` is for strategies only, so a library can't read it; give the function a parameter, and pass the value in from the strategy |
+
 A strategy runs against the backtest broker or a paper account by default. Live trading needs the
 user to opt in, and each live order goes through the host's confirmation
 and maximum order value.

@@ -4,14 +4,15 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
 use chartscript_syntax::ast::{
-    AstNode, BinaryExpr, BinaryOp, CallSuffix, ElseBranch, ElseExprBranch, Expr, FnDecl, ForStmt,
-    IfExpr, IfStmt, IndexSuffix, NameExpr, PostfixExpr, Suffix, WhenStmt,
+    AssignStmt, AstNode, BinaryExpr, BinaryOp, CallSuffix, ElseBranch, ElseExprBranch, Expr,
+    FnDecl, ForStmt, Header, IfExpr, IfStmt, IndexSuffix, NameExpr, PostfixExpr, Script, Suffix,
+    WhenStmt,
 };
 use chartscript_syntax::{Children, NodeId, Span, SyntaxKind, SyntaxNode, SyntaxToken, SyntaxTree};
 
 use super::{Placement, StatefulCall, StatefulKind};
-use crate::builtins::{Builtin, Gap, ParamType, ReservedUse, Role};
-use crate::constants::fold::{Constness, Folder, Rule};
+use crate::builtins::{Builtin, Gap, ParamType, ReservedUse, Role, Scripts};
+use crate::constants::fold::{Constness, Folder, Rule, assigned_name};
 use crate::errors::{
     CheckError, CheckErrorKind, Enclosing, KeptErrors, Keyword, PlacementError, Skipped,
 };
@@ -20,6 +21,10 @@ use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
 
 pub(super) struct Walker<'a> {
     tree: &'a SyntaxTree,
+    /// The kind of script the header declares.
+    script_kind: ScriptKind,
+    /// The name the assignment the walk is in assigns, or reads the field it assigns from.
+    assigned: Option<NodeId>,
     names: &'a Names,
     history: &'a History,
     folder: Folder<'a>,
@@ -40,6 +45,16 @@ pub(super) struct Walker<'a> {
     /// the call around it already covers it, as moving that call moves its arguments too.
     quiet_until: u32,
     errors: KeptErrors,
+}
+
+/// The kind of script the header declares.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ScriptKind {
+    Indicator,
+    Strategy,
+    Library,
+    /// No header, which is a syntax error, so nothing more is said.
+    Unknown,
 }
 
 /// A place open in the walk, from the node that opens it.
@@ -94,8 +109,16 @@ struct Function {
 
 impl<'a> Walker<'a> {
     pub(super) fn new(tree: &'a SyntaxTree, names: &'a Names, history: &'a History) -> Self {
+        let script_kind = match Script::cast(tree.root()).and_then(Script::header) {
+            Some(Header::Indicator(_)) => ScriptKind::Indicator,
+            Some(Header::Strategy(_)) => ScriptKind::Strategy,
+            Some(Header::Library(_)) => ScriptKind::Library,
+            Some(_) | None => ScriptKind::Unknown,
+        };
         Self {
             tree,
+            script_kind,
+            assigned: None,
             names,
             history,
             folder: Folder::new(tree, names),
@@ -159,12 +182,15 @@ impl<'a> Walker<'a> {
             self.open_loop(statement);
         } else if kind == SyntaxKind::StateDecl {
             self.check_state(node);
+        } else if let Some(statement) = AssignStmt::cast(node) {
+            self.assigned = assigned_name(statement).map(|name| name.syntax().id());
         } else if let Some(binary) = BinaryExpr::cast(node) {
             self.open_logic(binary);
         } else if let Some(postfix) = PostfixExpr::cast(node) {
             self.check_postfix(postfix);
         } else if let Some(name) = NameExpr::cast(node) {
             self.check_reserved(name);
+            self.check_strategy_only(name);
         }
         true
     }
@@ -344,7 +370,14 @@ impl<'a> Walker<'a> {
                         self.check_stateful_call(span, call.syntax().id(), kind, postfix);
                     }
                     Role::Output(gap) => self.check_output(span, gap),
-                    Role::Effect => self.check_effect(span),
+                    Role::Effect => {
+                        // An order in an indicator or a library has `check_strategy_only`'s error
+                        // at its name. Moving it into `when` wouldn't help, so it gets no second
+                        // one.
+                        if self.strategy_only_error(builtin).is_none() {
+                            self.check_effect(span);
+                        }
+                    }
                 }
             }
             Some(Resolution::Declared(id)) => self.check_function_call(postfix, span, id, call),
@@ -557,6 +590,34 @@ impl<'a> Walker<'a> {
             ReservedUse::HostOnly => PlacementError::HostColorUsed,
         };
         self.push_error(name.syntax().span(), error);
+    }
+
+    /// Checks a name that means a built-in for strategies only, such as `enter` or `position`, is
+    /// in a strategy (BUILTINS.md §14 and §15). One that's assigned has the names pass's error, in
+    /// a strategy too.
+    fn check_strategy_only(&mut self, name: NameExpr<'a>) {
+        let node = name.syntax().id();
+        if let Some(Resolution::Builtin(builtin)) = self.names.resolution(node)
+            && self.assigned != Some(node)
+            && let Some(error) = self.strategy_only_error(builtin)
+        {
+            self.push_error(name.syntax().span(), error);
+        }
+    }
+
+    /// The error for using `builtin` in this kind of script, if it's for strategies only. A script
+    /// with no header has a syntax error already, so it gets none.
+    fn strategy_only_error(&self, builtin: &'static Builtin) -> Option<PlacementError> {
+        match (builtin.scripts, self.script_kind) {
+            (Scripts::All, _)
+            | (Scripts::StrategiesOnly, ScriptKind::Strategy | ScriptKind::Unknown) => None,
+            (Scripts::StrategiesOnly, ScriptKind::Indicator) => {
+                Some(PlacementError::StrategyOnlyInIndicator)
+            }
+            (Scripts::StrategiesOnly, ScriptKind::Library) => {
+                Some(PlacementError::StrategyOnlyInLibrary { builtin })
+            }
+        }
     }
 
     /// The outermost block or function open, for a statement that only goes at the top level.
