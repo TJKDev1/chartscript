@@ -3,6 +3,14 @@
 version = 4
 
 [[package]]
+name = "achart-indicator-maths"
+version = "0.0.0"
+source = "git+https://github.com/TJKDev1/achartengine?rev=cf62c5fbddbc73d6a82eb50576ab44e813b7bd7d#cf62c5fbddbc73d6a82eb50576ab44e813b7bd7d"
+dependencies = [
+ "libm",
+]
+
+[[package]]
 name = "chartscript"
 version = "0.0.0"
 
@@ -28,6 +36,7 @@ version = "0.0.0"
 name = "chartscript-vm"
 version = "0.0.0"
 dependencies = [
+ "achart-indicator-maths",
  "chartscript-check",
  "chartscript-maths",
  "chartscript-syntax",
