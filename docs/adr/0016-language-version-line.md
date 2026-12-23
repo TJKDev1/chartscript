@@ -144,8 +144,9 @@ A version too large for a `u16` counts as newer than the compiler's.
 
 Each keyword and built-in has a `since` version and an optional `until`, the first version without
 it. A changed rule is a variant of one `Change` enum, tagged with the version that brought it, and
-the code asks `version.has(Change::X)`. Searching for `Change` finds every place where versions
-differ.
+the code asks `version.has(Change::X)`. Searching for `Change::` finds every changed rule, and
+searching for a version, such as `LanguageVersion::V2`, finds the keywords and built-ins it added or
+removed.
 
 ### In the docs
 

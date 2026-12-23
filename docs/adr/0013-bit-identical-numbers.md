@@ -1,6 +1,7 @@
 # 0013: How numbers stay bit-identical
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0022](0022-fixed-places-in-integers.md) (how `{x}`, `{x:n}` and
+  `round` work out their digits)
 - Date: 2026-12-14
 - Issue: #4
 

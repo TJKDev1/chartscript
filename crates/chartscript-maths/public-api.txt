@@ -1,0 +1,108 @@
+pub mod chartscript_maths
+#[non_exhaustive] pub enum chartscript_maths::LiteralError
+pub chartscript_maths::LiteralError::Malformed
+pub chartscript_maths::LiteralError::TooLarge
+impl core::clone::Clone for chartscript_maths::LiteralError
+pub fn chartscript_maths::LiteralError::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_maths::LiteralError
+impl core::cmp::PartialEq for chartscript_maths::LiteralError
+pub fn chartscript_maths::LiteralError::eq(&self, &Self) -> bool
+impl core::error::Error for chartscript_maths::LiteralError
+impl core::fmt::Debug for chartscript_maths::LiteralError
+pub fn chartscript_maths::LiteralError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for chartscript_maths::LiteralError
+pub fn chartscript_maths::LiteralError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for chartscript_maths::LiteralError
+impl core::marker::StructuralPartialEq for chartscript_maths::LiteralError
+impl core::marker::Forget for chartscript_maths::LiteralError
+impl core::marker::Freeze for chartscript_maths::LiteralError
+impl core::marker::Move for chartscript_maths::LiteralError
+impl core::marker::Send for chartscript_maths::LiteralError
+impl core::marker::Sync for chartscript_maths::LiteralError
+impl core::marker::Unpin for chartscript_maths::LiteralError
+impl core::marker::UnsafeUnpin for chartscript_maths::LiteralError
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_maths::LiteralError
+impl core::panic::unwind_safe::UnwindSafe for chartscript_maths::LiteralError
+#[non_exhaustive] pub enum chartscript_maths::RangeEnd
+pub chartscript_maths::RangeEnd::Excluded
+pub chartscript_maths::RangeEnd::Included
+impl core::clone::Clone for chartscript_maths::RangeEnd
+pub fn chartscript_maths::RangeEnd::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_maths::RangeEnd
+impl core::cmp::PartialEq for chartscript_maths::RangeEnd
+pub fn chartscript_maths::RangeEnd::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_maths::RangeEnd
+pub fn chartscript_maths::RangeEnd::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for chartscript_maths::RangeEnd
+impl core::marker::StructuralPartialEq for chartscript_maths::RangeEnd
+impl core::marker::Forget for chartscript_maths::RangeEnd
+impl core::marker::Freeze for chartscript_maths::RangeEnd
+impl core::marker::Move for chartscript_maths::RangeEnd
+impl core::marker::Send for chartscript_maths::RangeEnd
+impl core::marker::Sync for chartscript_maths::RangeEnd
+impl core::marker::Unpin for chartscript_maths::RangeEnd
+impl core::marker::UnsafeUnpin for chartscript_maths::RangeEnd
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_maths::RangeEnd
+impl core::panic::unwind_safe::UnwindSafe for chartscript_maths::RangeEnd
+pub struct chartscript_maths::Fixed
+impl chartscript_maths::Fixed
+pub const fn chartscript_maths::Fixed::new(f64, u8) -> core::option::Option<Self>
+impl core::clone::Clone for chartscript_maths::Fixed
+pub fn chartscript_maths::Fixed::clone(&self) -> Self
+impl core::fmt::Debug for chartscript_maths::Fixed
+pub fn chartscript_maths::Fixed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for chartscript_maths::Fixed
+pub fn chartscript_maths::Fixed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for chartscript_maths::Fixed
+impl core::marker::Forget for chartscript_maths::Fixed
+impl core::marker::Freeze for chartscript_maths::Fixed
+impl core::marker::Move for chartscript_maths::Fixed
+impl core::marker::Send for chartscript_maths::Fixed
+impl core::marker::Sync for chartscript_maths::Fixed
+impl core::marker::Unpin for chartscript_maths::Fixed
+impl core::marker::UnsafeUnpin for chartscript_maths::Fixed
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_maths::Fixed
+impl core::panic::unwind_safe::UnwindSafe for chartscript_maths::Fixed
+pub struct chartscript_maths::Shortest(_)
+impl chartscript_maths::Shortest
+pub const fn chartscript_maths::Shortest::new(f64) -> Self
+impl core::clone::Clone for chartscript_maths::Shortest
+pub fn chartscript_maths::Shortest::clone(&self) -> Self
+impl core::fmt::Debug for chartscript_maths::Shortest
+pub fn chartscript_maths::Shortest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for chartscript_maths::Shortest
+pub fn chartscript_maths::Shortest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for chartscript_maths::Shortest
+impl core::marker::Forget for chartscript_maths::Shortest
+impl core::marker::Freeze for chartscript_maths::Shortest
+impl core::marker::Move for chartscript_maths::Shortest
+impl core::marker::Send for chartscript_maths::Shortest
+impl core::marker::Sync for chartscript_maths::Shortest
+impl core::marker::Unpin for chartscript_maths::Shortest
+impl core::marker::UnsafeUnpin for chartscript_maths::Shortest
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_maths::Shortest
+impl core::panic::unwind_safe::UnwindSafe for chartscript_maths::Shortest
+pub const chartscript_maths::MAX_PLACES: u8
+pub const chartscript_maths::NA: f64
+pub const fn chartscript_maths::abs(f64) -> f64
+pub const fn chartscript_maths::add(f64, f64) -> f64
+pub fn chartscript_maths::ceil(f64) -> f64
+pub const fn chartscript_maths::clamp(f64, f64, f64) -> f64
+pub const fn chartscript_maths::divide(f64, f64) -> f64
+pub const fn chartscript_maths::equal(f64, f64) -> bool
+pub const fn chartscript_maths::finite_or_na(f64) -> f64
+pub fn chartscript_maths::floor(f64) -> f64
+pub const fn chartscript_maths::less(f64, f64) -> bool
+pub const fn chartscript_maths::less_or_equal(f64, f64) -> bool
+pub const fn chartscript_maths::max(f64, f64) -> f64
+pub const fn chartscript_maths::min(f64, f64) -> f64
+pub const fn chartscript_maths::multiply(f64, f64) -> f64
+pub const fn chartscript_maths::negate(f64) -> f64
+pub fn chartscript_maths::range_passes(f64, f64, chartscript_maths::RangeEnd) -> u32
+pub fn chartscript_maths::range_value(f64, u32) -> f64
+pub fn chartscript_maths::read_literal(&str) -> core::result::Result<f64, chartscript_maths::LiteralError>
+pub const fn chartscript_maths::remainder(f64, f64) -> f64
+pub fn chartscript_maths::round(f64, f64) -> f64
+pub fn chartscript_maths::sqrt(f64) -> f64
+pub const fn chartscript_maths::subtract(f64, f64) -> f64
+pub fn chartscript_maths::whole_index(f64) -> core::option::Option<u32>
