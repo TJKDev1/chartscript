@@ -4,14 +4,15 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
 use chartscript_syntax::ast::{
-    AstNode, BinaryExpr, BinaryOp, CallSuffix, ElseBranch, ElseExprBranch, Expr, FnDecl, ForStmt,
-    Header, IfExpr, IfStmt, IndexSuffix, NameExpr, PostfixExpr, Script, Suffix, WhenStmt,
+    AssignStmt, AstNode, BinaryExpr, BinaryOp, CallSuffix, ElseBranch, ElseExprBranch, Expr,
+    FnDecl, ForStmt, Header, IfExpr, IfStmt, IndexSuffix, NameExpr, PostfixExpr, Script, Suffix,
+    WhenStmt,
 };
 use chartscript_syntax::{Children, NodeId, Span, SyntaxKind, SyntaxNode, SyntaxToken, SyntaxTree};
 
 use super::{Placement, StatefulCall, StatefulKind};
 use crate::builtins::{Builtin, Gap, ParamType, ReservedUse, Role, Scripts};
-use crate::constants::fold::{Constness, Folder, Rule};
+use crate::constants::fold::{Constness, Folder, Rule, assigned_name};
 use crate::errors::{
     CheckError, CheckErrorKind, Enclosing, KeptErrors, Keyword, PlacementError, Skipped,
 };
@@ -20,8 +21,10 @@ use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
 
 pub(super) struct Walker<'a> {
     tree: &'a SyntaxTree,
-    /// What the script's header makes it.
-    script: ScriptKind,
+    /// The kind of script the header declares.
+    script_kind: ScriptKind,
+    /// The name the assignment the walk is in assigns, or reads the field it assigns from.
+    assigned: Option<NodeId>,
     names: &'a Names,
     history: &'a History,
     folder: Folder<'a>,
@@ -44,7 +47,7 @@ pub(super) struct Walker<'a> {
     errors: KeptErrors,
 }
 
-/// What a script's header makes it, for the built-ins for strategies only.
+/// The kind of script the header declares.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ScriptKind {
     Indicator,
@@ -106,7 +109,7 @@ struct Function {
 
 impl<'a> Walker<'a> {
     pub(super) fn new(tree: &'a SyntaxTree, names: &'a Names, history: &'a History) -> Self {
-        let script = match Script::cast(tree.root()).and_then(Script::header) {
+        let script_kind = match Script::cast(tree.root()).and_then(Script::header) {
             Some(Header::Indicator(_)) => ScriptKind::Indicator,
             Some(Header::Strategy(_)) => ScriptKind::Strategy,
             Some(Header::Library(_)) => ScriptKind::Library,
@@ -114,7 +117,8 @@ impl<'a> Walker<'a> {
         };
         Self {
             tree,
-            script,
+            script_kind,
+            assigned: None,
             names,
             history,
             folder: Folder::new(tree, names),
@@ -178,6 +182,8 @@ impl<'a> Walker<'a> {
             self.open_loop(statement);
         } else if kind == SyntaxKind::StateDecl {
             self.check_state(node);
+        } else if let Some(statement) = AssignStmt::cast(node) {
+            self.assigned = assigned_name(statement).map(|name| name.syntax().id());
         } else if let Some(binary) = BinaryExpr::cast(node) {
             self.open_logic(binary);
         } else if let Some(postfix) = PostfixExpr::cast(node) {
@@ -365,8 +371,10 @@ impl<'a> Walker<'a> {
                     }
                     Role::Output(gap) => self.check_output(span, gap),
                     Role::Effect => {
-                        // A strategy's effect in another script gets that error alone.
-                        if self.allows(builtin) {
+                        // An order in an indicator or a library has `check_strategy_only`'s error
+                        // at its name. Moving it into `when` wouldn't help, so it gets no second
+                        // one.
+                        if self.strategy_only_error(builtin).is_none() {
                             self.check_effect(span);
                         }
                     }
@@ -585,32 +593,30 @@ impl<'a> Walker<'a> {
     }
 
     /// Checks a name that means a built-in for strategies only, such as `enter` or `position`, is
-    /// in a strategy (BUILTINS.md §14 and §15).
+    /// in a strategy (BUILTINS.md §14 and §15). One that's assigned has the names pass's error, in
+    /// a strategy too.
     fn check_strategy_only(&mut self, name: NameExpr<'a>) {
-        let Some(Resolution::Builtin(builtin)) = self.names.resolution(name.syntax().id()) else {
-            return;
-        };
-        if self.allows(builtin) {
-            return;
+        let node = name.syntax().id();
+        if let Some(Resolution::Builtin(builtin)) = self.names.resolution(node)
+            && self.assigned != Some(node)
+            && let Some(error) = self.strategy_only_error(builtin)
+        {
+            self.push_error(name.syntax().span(), error);
         }
-        let error = match self.script {
-            ScriptKind::Library => PlacementError::StrategyOnlyInLibrary { builtin },
-            // `allows` keeps a strategy and a script with no header from getting here.
-            ScriptKind::Indicator | ScriptKind::Strategy | ScriptKind::Unknown => {
-                PlacementError::StrategyOnlyInIndicator
-            }
-        };
-        self.push_error(name.syntax().span(), error);
     }
 
-    /// Whether this script may use `builtin`: a built-in for strategies only goes in a strategy,
-    /// or in a script with no header, which has a syntax error already.
-    fn allows(&self, builtin: &Builtin) -> bool {
-        match builtin.scripts {
-            Scripts::StrategiesOnly => {
-                matches!(self.script, ScriptKind::Strategy | ScriptKind::Unknown)
+    /// The error for using `builtin` in this kind of script, if it's for strategies only. A script
+    /// with no header has a syntax error already, so it gets none.
+    fn strategy_only_error(&self, builtin: &'static Builtin) -> Option<PlacementError> {
+        match (builtin.scripts, self.script_kind) {
+            (Scripts::All, _)
+            | (Scripts::StrategiesOnly, ScriptKind::Strategy | ScriptKind::Unknown) => None,
+            (Scripts::StrategiesOnly, ScriptKind::Indicator) => {
+                Some(PlacementError::StrategyOnlyInIndicator)
             }
-            Scripts::All => true,
+            (Scripts::StrategiesOnly, ScriptKind::Library) => {
+                Some(PlacementError::StrategyOnlyInLibrary { builtin })
+            }
         }
     }
 

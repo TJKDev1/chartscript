@@ -192,7 +192,7 @@ impl PlacementError {
                 BuiltinKind::Function => write!(
                     f,
                     "`{text}` is for strategies only, so a library can't call it; return a \
-                     signal from the function, and call `{text}` in the strategy"
+                     value from the function, and call `{text}` in a `when` in the strategy"
                 ),
                 // `position` and `equity`, the strategy's values.
                 BuiltinKind::Value
@@ -200,8 +200,8 @@ impl PlacementError {
                 | BuiltinKind::Method
                 | BuiltinKind::Reserved => write!(
                     f,
-                    "`{text}` is for strategies only, so a library can't read it; pass what the \
-                     function needs from it as a parameter"
+                    "`{text}` is for strategies only, so a library can't read it; give the \
+                     function a parameter, and pass the value in from the strategy"
                 ),
             },
         }
