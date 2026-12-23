@@ -11,10 +11,10 @@
 //! with its `else if` branches one flat `IfExpr`.
 
 use super::recovery::{error_here, expected, skip_bracket, skip_to_list_end};
-use super::{CompletedMarker, Parser, Stuck, is_keyword};
+use super::{CompletedMarker, Parser, Stuck};
 use crate::errors::{Bracket, Expected, Nesting, SyntaxError, SyntaxErrorKind};
 use crate::span::Span;
-use crate::token::{SyntaxKind, Token};
+use crate::token::{SyntaxKind, Token, is_keyword};
 
 /// The precedence of `or`, the loosest operator.
 const OR: u8 = 1;

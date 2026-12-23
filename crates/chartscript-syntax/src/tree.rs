@@ -42,6 +42,7 @@ pub struct SyntaxTree {
     /// The statements that hold an error, in pre-order, whether or not the error was kept.
     broken_statements: Vec<NodeId>,
     version: Option<LanguageVersion>,
+    rules_version: LanguageVersion,
 }
 
 /// One node of a [`SyntaxTree`]: its kind, its tokens and where its descendants end.
@@ -139,6 +140,14 @@ impl SyntaxTree {
     #[must_use]
     pub const fn version(&self) -> Option<LanguageVersion> {
         self.version
+    }
+
+    /// The version whose rules the script is read and checked by, whether or not its version line
+    /// is right: [`version`](Self::version), or the one the line's fix writes. If neither is a
+    /// version this compiler supports, it's the newest (LANGUAGE.md §2).
+    #[must_use]
+    pub const fn rules_version(&self) -> LanguageVersion {
+        self.rules_version
     }
 
     /// The root, a [`SyntaxKind::Script`] node over every token.

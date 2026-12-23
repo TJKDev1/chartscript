@@ -104,6 +104,7 @@ pub(crate) fn build(
         more_errors: kept.more_errors,
         broken_statements: kept.broken_statements,
         version: lexed.version,
+        rules_version: lexed.rules_version,
     }
 }
 
