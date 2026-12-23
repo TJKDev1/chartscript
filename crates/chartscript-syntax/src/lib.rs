@@ -13,7 +13,9 @@
 //! [`ast::LetDecl`], read its parts for the checker.
 //!
 //! [`read_version`] reads only the version line that starts every script ([ADR 0016]), so a host
-//! can learn a script's language version without parsing it.
+//! can learn a script's language version without parsing it. [`lex`] and [`parse`] read the script
+//! with the rules of the version its line names, and a pass after them asks
+//! [`LanguageVersion::has`] whether a [`Change`] applies.
 //!
 //! ```
 //! use chartscript_syntax::{lex, SyntaxKind};
@@ -38,6 +40,7 @@ extern crate alloc;
 
 pub mod ast;
 mod bytes;
+mod change;
 mod errors;
 mod lexer;
 mod parser;
@@ -48,6 +51,7 @@ mod token;
 mod tree;
 mod version_line;
 
+pub use change::Change;
 pub use errors::{Bracket, Expected, Fix, Nesting, SyntaxError, SyntaxErrorKind};
 pub use lexer::{Lexed, lex};
 pub use parser::parse;

@@ -61,7 +61,7 @@ pub(crate) use limits::{Progress, Stuck};
 use crate::errors::{Expected, Nesting, SyntaxError, SyntaxErrorKind};
 use crate::lexer::{Lexed, lex};
 use crate::span::{Span, span_or_end, to_u32, to_usize};
-use crate::token::{SyntaxKind, Token};
+use crate::token::{SyntaxKind, Token, is_keyword};
 use crate::tree::SyntaxTree;
 use crate::tree::builder::{self, Event};
 
@@ -130,13 +130,19 @@ pub(crate) struct Parser<'a> {
 /// `source` is longer than [`MAX_SCRIPT_BYTES`](crate::MAX_SCRIPT_BYTES), as [`lex`] gives. Such
 /// a script isn't read at all.
 pub fn parse(source: &str) -> Result<SyntaxTree, SyntaxError> {
-    let mut parser = Parser::new(source, lex(source)?);
+    Ok(parse_lexed(source, lex(source)?))
+}
+
+/// Parses `source`, whose tokens are `lexed`. The lexer has already read its words by the
+/// script's language version, and the tree keeps that version for the passes after it.
+fn parse_lexed(source: &str, lexed: Lexed) -> SyntaxTree {
+    let mut parser = Parser::new(source, lexed);
     // A parser that got stuck has already recorded why, and the builder puts what it didn't read
     // in an `Error` node, so the tree is built either way.
     match items::script(&mut parser) {
         Ok(()) | Err(Stuck) => {}
     }
-    Ok(parser.finish())
+    parser.finish()
 }
 
 impl<'a> Parser<'a> {
@@ -540,12 +546,6 @@ impl<'a> Parser<'a> {
     }
 }
 
-/// Whether `kind` is one of GRAMMAR.md §2's reserved words.
-fn is_keyword(kind: SyntaxKind) -> bool {
-    kind.text()
-        .is_some_and(|text| crate::token::keyword(text) == Some(kind))
-}
-
 /// Whether a token of `kind` can start a value: an expression (GRAMMAR.md §4).
 const fn starts_value(kind: SyntaxKind) -> bool {
     matches!(
@@ -667,13 +667,14 @@ mod tests {
     use alloc::string::{String, ToString};
     use alloc::vec::Vec;
 
-    use super::{Parser, Progress, Stuck};
+    use super::{Parser, Progress, Stuck, parse_lexed};
     use crate::errors::{Nesting, SyntaxError, SyntaxErrorKind};
-    use crate::lexer::lex;
+    use crate::lexer::{lex, lex_as};
     use crate::span::Span;
     use crate::testing::{check_tree, check_tree_of_any_depth, children, internal_errors};
     use crate::token::SyntaxKind as K;
     use crate::tree::SyntaxTree;
+    use crate::version_line::LanguageVersion;
     use crate::{MAX_ERRORS, MAX_NESTING};
 
     fn parser(source: &str) -> Parser<'_> {
@@ -687,6 +688,27 @@ mod tests {
             kind: SyntaxErrorKind::NestedTooDeep {
                 nesting: Nesting::Expression,
             },
+        }
+    }
+
+    // ADR 0016, "What a version promises": a word that version 2 reserves is still a name in a
+    // version 1 script, and one that version 2 frees is a name only from there on.
+    #[test]
+    fn a_script_is_parsed_by_its_version() {
+        let source = "chartscript 1\nindicator \"x\"\nlet new_in_two = 1\nlet gone_in_two = 2";
+        for (version, reserved) in [
+            (LanguageVersion::V1, "gone_in_two"),
+            (LanguageVersion::V2, "new_in_two"),
+        ] {
+            let tree = parse_lexed(source, lex_as(source, version));
+            let errors: Vec<(&str, &SyntaxErrorKind)> = tree
+                .errors()
+                .iter()
+                .map(|error| (error.span.text(source), &error.kind))
+                .collect();
+            let as_name = SyntaxErrorKind::KeywordAsName { keyword: K::ModKw };
+            assert_eq!(errors, [(reserved, &as_name)], "version {version}");
+            assert_eq!(tree.version(), Some(version), "the tree's version");
         }
     }
 

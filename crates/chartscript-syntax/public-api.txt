@@ -1409,6 +1409,25 @@ impl core::marker::Unpin for chartscript_syntax::Bracket
 impl core::marker::UnsafeUnpin for chartscript_syntax::Bracket
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::Bracket
 impl core::panic::unwind_safe::UnwindSafe for chartscript_syntax::Bracket
+#[non_exhaustive] pub enum chartscript_syntax::Change
+impl core::clone::Clone for chartscript_syntax::Change
+pub fn chartscript_syntax::Change::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_syntax::Change
+impl core::cmp::PartialEq for chartscript_syntax::Change
+pub fn chartscript_syntax::Change::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_syntax::Change
+pub fn chartscript_syntax::Change::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for chartscript_syntax::Change
+impl core::marker::StructuralPartialEq for chartscript_syntax::Change
+impl core::marker::Forget for chartscript_syntax::Change
+impl core::marker::Freeze for chartscript_syntax::Change
+impl core::marker::Move for chartscript_syntax::Change
+impl core::marker::Send for chartscript_syntax::Change
+impl core::marker::Sync for chartscript_syntax::Change
+impl core::marker::Unpin for chartscript_syntax::Change
+impl core::marker::UnsafeUnpin for chartscript_syntax::Change
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::Change
+impl core::panic::unwind_safe::UnwindSafe for chartscript_syntax::Change
 #[non_exhaustive] pub enum chartscript_syntax::Element<'a>
 pub chartscript_syntax::Element::Node(chartscript_syntax::SyntaxNode<'a>)
 pub chartscript_syntax::Element::Token(chartscript_syntax::SyntaxToken<'a>)
@@ -1824,6 +1843,8 @@ impl chartscript_syntax::LanguageVersion
 pub const chartscript_syntax::LanguageVersion::NEWEST: Self
 pub const chartscript_syntax::LanguageVersion::V1: Self
 pub const fn chartscript_syntax::LanguageVersion::get(self) -> u16
+impl chartscript_syntax::LanguageVersion
+pub fn chartscript_syntax::LanguageVersion::has(self, chartscript_syntax::Change) -> bool
 impl core::clone::Clone for chartscript_syntax::LanguageVersion
 pub fn chartscript_syntax::LanguageVersion::clone(&self) -> Self
 impl core::cmp::Eq for chartscript_syntax::LanguageVersion

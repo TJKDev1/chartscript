@@ -27,6 +27,13 @@ impl LanguageVersion {
     /// The newest version this compiler supports. It supports every version from 1 up to this.
     pub const NEWEST: Self = Self::V1;
 
+    /// Version 2, which doesn't exist yet, to test what differs between versions.
+    #[cfg(test)]
+    pub(crate) const V2: Self = Self(NonZeroU16::MIN.saturating_add(1));
+    /// Version 3, for the same tests.
+    #[cfg(test)]
+    pub(crate) const V3: Self = Self(NonZeroU16::MIN.saturating_add(2));
+
     /// The version's number.
     #[must_use]
     pub const fn get(self) -> u16 {
@@ -491,9 +498,8 @@ mod tests {
                 write_too_new(f, "3", self.0)
             }
         }
-        let two = LanguageVersion(core::num::NonZeroU16::new(2).unwrap());
         assert_eq!(
-            TooNew(two).to_string(),
+            TooNew(LanguageVersion::V2).to_string(),
             "this script is written for ChartScript 3, and this app supports ChartScript 1 to 2; \
              update the app to run it",
             "an app that supports 1 to 2"
@@ -539,25 +545,18 @@ mod tests {
     fn a_missing_version() {
         let message =
             "the ChartScript version is a whole number from 1; write `chartscript 1`".to_owned();
-        for source in [
-            "chartscript",
-            "chartscript  ",
-            "chartscript // 1",
-            "chartscript\n1",
-        ] {
-            let (actual, wrong, fixed) = failure(source);
-            assert_eq!(
-                (actual, wrong),
-                (message.clone(), String::new()),
-                "{source:?}"
-            );
-            assert!(
-                fixed.starts_with("chartscript 1"),
-                "{source:?} becomes {fixed:?}"
-            );
+        let cases = [
+            ("chartscript", 11, "chartscript 1"),
+            ("chartscript  ", 13, "chartscript 1"),
+            ("chartscript // 1", 12, "chartscript 1// 1"),
+            ("chartscript\n1", 11, "chartscript 1\n1"),
+        ];
+        for (source, at, fixed) in cases {
+            let expected = (message.clone(), String::new(), fixed.to_owned());
+            assert_eq!(failure(source), expected, "{source:?}");
+            let error = read_version(source).unwrap_err();
+            assert_eq!(error.span, Span::new(at, at), "where {source:?} points");
         }
-        let error = read_version("chartscript  ").unwrap_err();
-        assert_eq!(error.span, Span::new(13, 13), "after the spaces");
     }
 
     // LANGUAGE.md §2: `Chartscript 1`, in any mix of cases, is the version line, written wrong.
@@ -625,18 +624,34 @@ mod tests {
     #[test]
     fn several_problems_get_one_fix() {
         let cases = [
-            ("CHARTSCRIPT 2.0 x", "2.0", "chartscript 2\nx"),
-            ("Chartscript 1 x", "Chartscript", "chartscript 1\nx"),
-            ("Chartscript 7", "Chartscript", "chartscript 7"),
-            ("chartscript 9 x", "x", "chartscript 9\nx"),
+            (
+                "CHARTSCRIPT 2.0 x",
+                "the ChartScript version is a whole number from 1; write `chartscript 2`",
+                "2.0",
+                "chartscript 2\nx",
+            ),
+            (
+                "Chartscript 1 x",
+                "write `chartscript` in lower case: `chartscript 1`",
+                "Chartscript",
+                "chartscript 1\nx",
+            ),
+            (
+                "Chartscript 7",
+                "write `chartscript` in lower case: `chartscript 7`",
+                "Chartscript",
+                "chartscript 7",
+            ),
+            (
+                "chartscript 9 x",
+                "the version line holds only the version; start a new line after `chartscript 9`",
+                "x",
+                "chartscript 9\nx",
+            ),
         ];
-        for (source, wrong, fixed) in cases {
-            let (_, actual_wrong, actual_fixed) = failure(source);
-            assert_eq!(
-                (actual_wrong.as_str(), actual_fixed.as_str()),
-                (wrong, fixed),
-                "{source}"
-            );
+        for (source, message, wrong, fixed) in cases {
+            let expected = (message.to_owned(), wrong.to_owned(), fixed.to_owned());
+            assert_eq!(failure(source), expected, "{source}");
         }
     }
 
@@ -671,6 +686,8 @@ mod tests {
             let expected = (message.to_owned(), wrong.to_owned(), fixed.to_owned());
             assert_eq!(failure(source), expected, "{source:?}");
         }
+        let only_a_comment = read_version("// only a comment").unwrap_err();
+        assert_eq!(only_a_comment.span, Span::new(17, 17), "at the end");
     }
 
     // GRAMMAR.md §2: a lone CR isn't a line end, so it doesn't skip a blank line.
@@ -691,7 +708,6 @@ mod tests {
             .map(LanguageVersion::get)
             .to_vec();
         assert_eq!(all, [1, 1], "version 1 is the newest today");
-        let two = LanguageVersion(core::num::NonZeroU16::new(2).unwrap());
-        assert_eq!(two.get(), 2, "a later version's number");
+        assert_eq!(LanguageVersion::V2.get(), 2, "a later version's number");
     }
 }

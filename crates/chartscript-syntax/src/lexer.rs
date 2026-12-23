@@ -44,7 +44,9 @@ pub struct Lexed {
 /// Reads `source` into tokens.
 ///
 /// The version line is read as [`read_version`](crate::read_version) reads it, and an error there
-/// is among the errors. The rest is read with the newest version's rules, whatever the line says.
+/// is among the errors. The rest is read with the rules of the version the line names. If
+/// [`Lexed::version`] is `None`, it's read with the newest version's rules, so the script's other
+/// errors are reported too (LANGUAGE.md §2).
 ///
 /// # Errors
 ///
@@ -60,16 +62,20 @@ pub fn lex(source: &str) -> Result<Lexed, SyntaxError> {
             kind,
         });
     }
-    let read = Lexer::new(source).run();
-    let mut errors = read.errors;
-    let mut tokens = brackets::close_brackets(read.tokens, &mut errors);
-    statement_ends::mark_statement_ends(source, &mut tokens);
-    errors.sort_by_key(|error| error.span.start);
-    Ok(Lexed {
-        tokens,
-        errors,
-        version: read.version,
-    })
+    let mut lexer = Lexer::new(source);
+    lexer.read_version_line();
+    Ok(lexer.finish())
+}
+
+/// Reads `source` with `version`'s rules, whatever its version line says, to test versions that
+/// don't exist yet. The version line's errors are left out.
+#[cfg(test)]
+pub(crate) fn lex_as(source: &str, version: LanguageVersion) -> Lexed {
+    let mut lexer = Lexer::new(source);
+    lexer.read_version_line();
+    lexer.errors.clear();
+    lexer.version = Some(version);
+    lexer.finish()
 }
 
 /// Symbols from other languages and the keywords to write instead (GRAMMAR.md §7). Each is an
@@ -79,13 +85,6 @@ pub(crate) const SYMBOLS_FOR_KEYWORDS: [(&str, SyntaxKind); 3] = [
     ("||", SyntaxKind::OrKw),
     ("!", SyntaxKind::NotKw),
 ];
-
-/// What the first step read.
-struct Read {
-    tokens: Vec<Token>,
-    errors: Vec<SyntaxError>,
-    version: Option<LanguageVersion>,
-}
 
 /// Reads tokens as written, from `pos` up to `end`.
 struct Lexer<'a> {
@@ -98,6 +97,8 @@ struct Lexer<'a> {
     tokens: Vec<Token>,
     errors: Vec<SyntaxError>,
     version_line: Option<VersionLine>,
+    /// The version the version line names, once it's read, if it's right and supported.
+    version: Option<LanguageVersion>,
     /// The kind of the last token that isn't trivia. It decides what a word or a number after it
     /// is: a word after `.` is a name, and digits after `version` are a library's version.
     last_significant: Option<SyntaxKind>,
@@ -118,33 +119,49 @@ impl<'a> Lexer<'a> {
             tokens: Vec::with_capacity(source.len().checked_div(3).unwrap_or(0)),
             errors: Vec::new(),
             version_line: None,
+            version: None,
             last_significant: None,
             line_ended: false,
             text_after_use: false,
         }
     }
 
-    fn run(mut self) -> Read {
-        if self.source.starts_with('\u{feff}') {
-            self.push(SyntaxKind::Bom, '\u{feff}'.len_utf8());
-        }
-        let mut version = None;
+    /// Finds the version line and the version it names, before any token is read. Its tokens are
+    /// read in their place, by [`lex_version_line`](Self::lex_version_line).
+    fn read_version_line(&mut self) {
         match version_line::scan(self.source) {
             Ok(line) => {
                 match version_line::check(self.source, &line) {
-                    Ok(supported) => version = Some(supported),
+                    Ok(supported) => self.version = Some(supported),
                     Err(error) => self.errors.push(error.into()),
                 }
                 self.version_line = Some(line);
             }
             Err(missing) => self.errors.push(missing.into()),
         }
-        self.lex_to_end();
-        Read {
-            tokens: self.tokens,
-            errors: self.errors,
-            version,
+    }
+
+    /// Reads the tokens, then closes brackets and marks where statements end.
+    fn finish(mut self) -> Lexed {
+        if self.source.starts_with('\u{feff}') {
+            self.push(SyntaxKind::Bom, '\u{feff}'.len_utf8());
         }
+        self.lex_to_end();
+        let mut errors = self.errors;
+        let mut tokens = brackets::close_brackets(self.tokens, &mut errors);
+        statement_ends::mark_statement_ends(self.source, &mut tokens);
+        errors.sort_by_key(|error| error.span.start);
+        Lexed {
+            tokens,
+            errors,
+            version: self.version,
+        }
+    }
+
+    /// The keyword spelled `word` in the script's language version, or in the newest if its
+    /// version line names none (LANGUAGE.md §2).
+    fn keyword(&self, word: &str) -> Option<SyntaxKind> {
+        keyword(word, self.version.unwrap_or(LanguageVersion::NEWEST))
     }
 
     /// Reads tokens up to `end`. Each token takes at least one byte. If one ever doesn't, which
@@ -231,7 +248,7 @@ impl<'a> Lexer<'a> {
     fn lex_word(&mut self) {
         let length = run_length(self.rest(), is_word);
         let word = self.rest_text().get(..length).unwrap_or("");
-        let kind = match keyword(word) {
+        let kind = match self.keyword(word) {
             // After `.`, every word is a name, so a library's `select` stays callable as
             // `lv.select(…)` from a version that made `select` a keyword (GRAMMAR.md §2).
             Some(kind) if self.last_significant != Some(SyntaxKind::Dot) => kind,
@@ -383,7 +400,7 @@ mod tests {
     use alloc::string::ToString;
     use alloc::vec::Vec;
 
-    use super::{Lexer, lex};
+    use super::{Lexer, lex, lex_as};
     use crate::errors::SyntaxErrorKind;
     use crate::testing::{
         failures, owned, owned_tokens, script, shape, significant, tokens_after_version_line,
@@ -641,6 +658,36 @@ mod tests {
             "a version error"
         );
         assert_eq!(lexed.version, None, "no version");
+    }
+
+    // ADR 0016, "What a version promises", and LANGUAGE.md §2: a word is a keyword only in the
+    // versions that reserve it. A script whose version line names no version gets the newest's.
+    #[test]
+    fn words_are_read_by_the_version_the_line_names() {
+        let kinds = |version| {
+            let lexed = lex_as("chartscript 1\nnew_in_two gone_in_two", version);
+            [lexed.tokens[4].kind, lexed.tokens[6].kind]
+        };
+        assert_eq!(kinds(LanguageVersion::V1), [K::Ident, K::ModKw], "1");
+        assert_eq!(kinds(LanguageVersion::V2), [K::ModKw, K::Ident], "2");
+        let newest = [K::Ident, K::ModKw];
+        for line in ["chartscript 1", "chartscript 9", "chartscript x", "x"] {
+            let source = alloc::format!("{line}\nnew_in_two gone_in_two");
+            let words: Vec<K> = significant(&source)
+                .into_iter()
+                .filter(|(_, text)| text.ends_with("_in_two"))
+                .map(|(kind, _)| kind)
+                .collect();
+            assert_eq!(words, newest, "after {line:?}");
+        }
+    }
+
+    // GRAMMAR.md §2: after `.` every word is a name, so what a library exports stays callable
+    // from a version that made its name a keyword.
+    #[test]
+    fn a_later_keyword_is_a_name_after_a_dot() {
+        let lexed = lex_as("chartscript 1\nlv.new_in_two", LanguageVersion::V2);
+        assert_eq!(lexed.tokens[6].kind, K::Ident, "after the `.`");
     }
 
     // ADR 0016: a script without the line gets an error at its first token, and no version.
