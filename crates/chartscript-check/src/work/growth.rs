@@ -1,5 +1,8 @@
-//! Scripts made at random from what nests and what repeats, each at two sizes, where the checker's
-//! work must grow about in step with the script (ADR 0001, "Hostile input").
+//! Scripts at two sizes, where the checker's work must grow about in step with the script (ADR
+//! 0001, "Hostile input"): those that once took far longer than their size, and scripts made at
+//! random from what nests and what repeats.
+//!
+//! It counts steps instead of taking the time, so the result is the same on every machine.
 
 use alloc::format;
 use alloc::string::{String, ToString as _};
@@ -17,20 +20,245 @@ std::thread_local! {
 
 /// Counts `steps` of work.
 pub(crate) fn count(steps: usize) {
-    STEPS.with(|counted| counted.set(counted.get().saturating_add(steps)));
+    STEPS.set(STEPS.get().saturating_add(steps));
 }
 
 /// How often the parts of a script repeat at the smaller size. It's past every limit the checker
-/// has on one thing, such as the 64 fields of a record and the 100 errors kept, so the work a limit
-/// bounds is as large already.
+/// has on one thing, such as the 64 fields of a record and the 100 errors kept, so work that a
+/// limit bounds is at its most already.
 const SMALL: usize = 150;
 
-/// How many times larger the larger size is.
+/// How many times more often they repeat at the larger size.
 const TIMES: usize = 8;
 
-/// How much faster than the script the work may grow. Sorting and searching take a logarithm more,
-/// and work that grows with the square of the script grows [`TIMES`] times faster.
-const FASTER: usize = 2;
+/// A piece of a script, written out at any size. A capital letter in its text stands for something
+/// that depends on the size or on the round:
+///
+/// - `N` is the round's number, and `M` the one before.
+/// - `I` and `O` are the round's number in 64s, the rest and the whole ones, for 64 fields in each
+///   of several values.
+/// - `L` is a name that's longer the larger the size. It never goes in what repeats, because the
+///   script would then grow with the square of the size.
+#[derive(Clone, Debug)]
+enum Piece {
+    Once(String),
+    /// Repeated, from round 0 up.
+    Up(String),
+    /// Repeated, from the last round down to 0.
+    Down(String),
+    /// A start, two texts that each repeat, one after the other, and an end.
+    Chain([String; 4]),
+}
+
+fn once(text: &str) -> Piece {
+    Piece::Once(String::from(text))
+}
+
+fn up(text: &str) -> Piece {
+    Piece::Up(String::from(text))
+}
+
+fn down(text: &str) -> Piece {
+    Piece::Down(String::from(text))
+}
+
+fn chain(texts: [&str; 4]) -> Piece {
+    Piece::Chain(texts.map(String::from))
+}
+
+/// `text` in round `round`.
+fn in_round(text: &str, round: usize) -> String {
+    text.replace('N', &round.to_string())
+        .replace('M', &round.saturating_sub(1).to_string())
+        .replace('I', &round.checked_rem(64).unwrap().to_string())
+        .replace('O', &round.checked_div(64).unwrap().to_string())
+}
+
+/// `piece` at `size`.
+fn written(piece: &Piece, size: usize) -> String {
+    let single = |text: &str| text.replace('L', &"n".repeat(size.saturating_mul(8)));
+    let rounds = |text: &str| -> String { (0..size).map(|at| in_round(text, at)).collect() };
+    match piece {
+        Piece::Once(text) => single(text),
+        Piece::Up(text) => rounds(text),
+        Piece::Down(text) => (0..size).rev().map(|at| in_round(text, at)).collect(),
+        Piece::Chain([start, first, second, end]) => {
+            [single(start), rounds(first), rounds(second), single(end)].concat()
+        }
+    }
+}
+
+/// How many bytes the script of `pieces` has at `size`, and how many steps checking it takes.
+fn measured(pieces: &[Piece], size: usize) -> (usize, usize) {
+    let body: String = pieces.iter().map(|piece| written(piece, size)).collect();
+    let source = format!("chartscript 1\nindicator \"x\"\n{body}");
+    let tree = parse(&source).unwrap();
+    let wrong = tree.errors().first().map(|error| error.message(&source));
+    assert!(wrong.is_none(), "{} in {pieces:#?}", wrong.unwrap());
+    STEPS.set(0);
+    let _checked = check(&tree);
+    (source.len(), STEPS.get())
+}
+
+/// Checks that from the smaller size to the larger, the work of checking `pieces` grows at most
+/// half as much again as the script. Sorting and searching take a logarithm more, and work that
+/// grows with the square of the script grows [`TIMES`] times as much.
+fn check_growth(name: &str, pieces: &[Piece]) {
+    let (small_bytes, small) = measured(pieces, SMALL);
+    let (large_bytes, large) = measured(pieces, SMALL.saturating_mul(TIMES));
+    assert!(small > SMALL, "{name}: {small} steps counted");
+    if std::env::var("SURVEY").is_ok() {
+        std::eprintln!(
+            "{name}: {small_bytes} {small} {large_bytes} {large} {:.2}",
+            large as f64 * small_bytes as f64 / (small as f64 * large_bytes as f64)
+        );
+        return;
+    }
+    assert!(
+        large.saturating_mul(small_bytes).saturating_mul(2)
+            <= small.saturating_mul(large_bytes).saturating_mul(3),
+        "{name}: from {small} steps for {small_bytes} bytes to {large} for {large_bytes}, in \
+         {pieces:#?}"
+    );
+}
+
+#[test]
+fn scripts_that_once_took_far_longer_than_their_size() {
+    let end = "return 1\n}\n";
+    let deep = |inside: &str| format!("{}{inside}{}", "record(a: ".repeat(60), ")".repeat(60));
+    let wide = |value: &str| {
+        let fields: Vec<String> = (0..64).map(|at| format!("a{at}: {value}")).collect();
+        format!("record({})", fields.join(", "))
+    };
+    let cases: [(&str, Vec<Piece>); 17] = [
+        (
+            "reads beside a long field name",
+            Vec::from([once("let p = record(b: 1, L: 2)\n"), up("let yN = p.b\n")]),
+        ),
+        (
+            "fields of an unknown parameter, compared with another",
+            Vec::from([once("fn f(p, q) {\n"), up("let bN = q == p.a\n"), once(end)]),
+        ),
+        (
+            "fields of an unknown parameter, compared with `na`",
+            Vec::from([
+                once("fn f(p) {\n"),
+                up("let bN = p.a\nlet cN = p is na\n"),
+                once(end),
+            ]),
+        ),
+        (
+            "a call of a call of a long name",
+            Vec::from([chain(["let y = L", "()", "", "\n"])]),
+        ),
+        (
+            "arguments after a long name",
+            Vec::from([chain(["let y = max(L: 1", ", 1", "", ")\n"])]),
+        ),
+        (
+            "arguments of a function with a long name",
+            Vec::from([
+                once("fn L() = 1\n"),
+                chain(["let y = L(1", ", 1", "", ")\n"]),
+            ]),
+        ),
+        (
+            "fields of `bars(…)`, then history",
+            Vec::from([chain(["let y = bars(1d)", ".a", "[1]", "\n"])]),
+        ),
+        (
+            "two parameters with too many fields to merge",
+            Vec::from([
+                once("fn f(p, q) {\n"),
+                up("let xN = p.aO.bI\nlet yN = q.aO.bI\n"),
+                up("let zN = p == q\n"),
+                once(end),
+            ]),
+        ),
+        (
+            "records that double through lists",
+            Vec::from([
+                up("state lN = list(capacity: 1)\n"),
+                up("let rN = record(a: lM.at(0), b: lM.at(0))\n"),
+                down("lN.push(rN)\n"),
+                up("let hN = rN[1]\n"),
+            ]),
+        ),
+        (
+            "a deep record that doesn't fit",
+            Vec::from([
+                Piece::Once(format!("fn f(p) = p{} + 1\n", ".a".repeat(60))),
+                Piece::Once(format!("let r = {}\n", deep("\"x\""))),
+                up("f(r)\nf(record(a: r))\n"),
+            ]),
+        ),
+        (
+            "errors about a large type",
+            Vec::from([
+                once("state l1 = list(capacity: 1)\nstate l2 = list(capacity: 1)\n"),
+                Piece::Once(format!("let r3 = {}\n", wide("l2.at(0)"))),
+                Piece::Once(format!("let r2 = {}\n", wide("l1.at(0)"))),
+                Piece::Once(format!("let r1 = {}\n", wide("1"))),
+                once("l2.push(r2)\nl1.push(r1)\n"),
+                up("let xN = r3 and r3\nlet hN = r3[1]\n"),
+            ]),
+        ),
+        (
+            "list items linked in a row",
+            Vec::from([
+                up("state lN = list(capacity: 1)\n"),
+                up("lN.push(lM.at(0))\n"),
+                down("lN.push(lM.at(0))\n"),
+            ]),
+        ),
+        (
+            "a long signature",
+            Vec::from([
+                chain(["fn f(", "aN, ", "", "b) = 1\n"]),
+                up("f()\nf(zz: 1)\n"),
+            ]),
+        ),
+        (
+            "a long call of a long signature",
+            Vec::from([
+                chain(["fn f(", "aN, ", "", "b) = 1\n"]),
+                chain(["let y = f(", "aN: 1, ", "1, ", "1)\n"]),
+                chain(["let z = f(", "1, ", "", "1)\n"]),
+            ]),
+        ),
+        (
+            "a length that reads many parameters",
+            Vec::from([
+                chain(["fn f(", "aN, ", "", "b) {\n"]),
+                chain(["let m = 0", " + aN", "", "\n"]),
+                up("let tN = ema(close, m)\n"),
+                once(end),
+            ]),
+        ),
+        (
+            "a loop's bound that reads many parameters",
+            Vec::from([
+                chain(["fn f(", "aN, ", "", "b) {\n"]),
+                chain(["for i in 0..0", " + aN", "", " {\n"]),
+                up("let tN = ema(close, 3)\n"),
+                once("}\n"),
+                once(end),
+            ]),
+        ),
+        (
+            "a parameter passed on as many lengths",
+            Vec::from([
+                once("fn f0(n) {\n"),
+                up("let tN = ema(close, n) + sma(close, n)\n"),
+                once(end),
+                up("let yN = f0(N)\n"),
+            ]),
+        ),
+    ];
+    for (name, pieces) in cases {
+        check_growth(name, &pieces);
+    }
+}
 
 /// A small xorshift generator, so every run checks the same scripts.
 struct Random(u64);
@@ -45,7 +273,7 @@ impl Random {
 
     /// A number from 0 to `bound`, `bound` left out.
     fn below(&mut self, bound: usize) -> usize {
-        let divisor = u64::try_from(bound.max(1)).unwrap();
+        let divisor = u64::try_from(bound).unwrap();
         usize::try_from(self.next().checked_rem(divisor).unwrap()).unwrap()
     }
 
@@ -54,344 +282,231 @@ impl Random {
     }
 }
 
-/// A piece of a script, written out at any size. In its text a capital letter stands for something
-/// that depends on the size or on the round:
-///
-/// - `N` is the round's number, and `M` the one before.
-/// - `I` and `O` are the round's number in 64s: the rest and the whole ones, for 64 names in each of
-///   64 values.
-/// - `L` is a name as long as the piece repeats. It never goes in what repeats, because the script
-///   would grow with the square of the size.
-#[derive(Clone, Debug)]
-enum Piece {
-    Once(String),
-    /// Repeated, each with its number.
-    Lines(String),
-    /// Repeated, from the last number to the first.
-    LinesDown(String),
-    /// One line: what it starts with, what repeats after that, what repeats after those, and what
-    /// it ends with.
-    Chain([String; 4]),
-}
+// The texts a random script is made of. In them, `$e` stands for an expression, `$v` for a name or
+// a literal, `$f` for a field, `$w` for 64 fields, and `$x` for a new name, which what comes after
+// may read.
 
-/// `template` in round `round`.
-fn round_of(template: &str, round: usize) -> String {
-    template
-        .replace('N', &round.to_string())
-        .replace('M', &round.saturating_sub(1).to_string())
-        .replace('I', &round.checked_rem(64).unwrap().to_string())
-        .replace('O', &round.checked_div(64).unwrap().to_string())
-}
+/// Expressions, in brackets where an operator could join what's beside them.
+const EXPRESSIONS: [&str; 18] = [
+    "$v",
+    "$v",
+    "($e).$f",
+    "($e).$f.$f",
+    "($e)[1]",
+    "($e)[$e]",
+    "($e).at(0)",
+    "$v($e, $e)",
+    "$v($f: $e)",
+    "record(a: $e, b: $e)",
+    "record($f: $e, a: $e)",
+    "($e == $e)",
+    "($e + $e)",
+    "($e is na)",
+    "(if $e then $e else $e)",
+    "ema($e, $e)",
+    "max($e, $e)",
+    "fade($e, $e)",
+];
 
-/// The script of `pieces`, each repeated `size` times.
-fn written(pieces: &[Piece], size: usize) -> String {
-    let long = "n".repeat(size.saturating_mul(8));
-    let once = |text: &str| text.replace('L', &long);
-    let rounds = |text: &str| -> String { (0..size).map(|round| round_of(text, round)).collect() };
-    let mut script = String::from("chartscript 1\nindicator \"x\"\n");
-    for piece in pieces {
-        script.push_str(&match piece {
-            Piece::Once(text) => once(text),
-            Piece::Lines(text) => rounds(text),
-            Piece::LinesDown(text) => (0..size).rev().map(|n| round_of(text, n)).collect(),
-            Piece::Chain([start, first, second, end]) => format!(
-                "{}{}{}{}",
-                once(start),
-                rounds(first),
-                rounds(second),
-                once(end)
-            ),
-        });
-    }
-    script
-}
+const LITERALS: [&str; 9] = ["close", "1", "0.5", "\"t\"", "na", "true", "up", "1d", "zz"];
 
-/// The bytes in the script of `pieces` at `size`, and the work of checking it.
-fn work_of(pieces: &[Piece], size: usize) -> (usize, usize) {
-    let source = written(pieces, size);
-    let tree = parse(&source).unwrap();
-    let first = tree.errors().first().map(|error| error.span.text(&source));
-    assert_eq!(first, None, "parses: {pieces:#?}");
-    STEPS.set(0);
-    let _checked = check(&tree);
-    (source.len(), STEPS.get())
-}
+/// What's declared once.
+const DECLARATIONS: [&str; 7] = [
+    "let $x = $e\n",
+    "let $x = record($w)\n",
+    "let $x = record(L: $e, b: $e)\n",
+    "state $x = $e\n",
+    "state $x = list(capacity: 5)\n",
+    "let $x = L.a\n",
+    "let $x = L($e, L: $e)\n",
+];
 
-/// Checks that the work of checking `pieces` grows at most [`FASTER`] times faster than the script.
-fn check_growth(name: &str, pieces: &[Piece]) {
-    let (small_bytes, small) = work_of(pieces, SMALL);
-    let (large_bytes, large) = work_of(pieces, SMALL.saturating_mul(TIMES));
-    assert!(small > 0 && large > 0, "counted");
-    let growth = large as f64 * small_bytes as f64 / (small as f64 * large_bytes as f64);
-    std::eprintln!("{name}: {small_bytes} {small} {large_bytes} {large} {growth:.2}");
-    if growth > 1.3 {
-        std::eprintln!("BAD {growth:.2} {pieces:#?}");
-    }
-}
+/// Functions, which only go at the top level.
+const FUNCTIONS: [&str; 5] = [
+    "fn $x(a, b) = a\n",
+    "fn $x(a, b) = a.b.a == b\n",
+    "fn $x(a, b) = record(a: b, b: a)\n",
+    "fn $x(L, b) = ema(close, b)\n",
+    "fn $x(a, b) {\nif a { return b }\nreturn a.b\n}\n",
+];
 
-/// Makes a script's pieces.
+/// Lines that repeat.
+const LINES: [&str; 11] = [
+    "let $x = $e\n",
+    "let $x = $e\n",
+    "let $x = $v.$f.$f\n",
+    "let $x = $v == $v\n",
+    "state $x = list(capacity: 1)\n",
+    "state $x = $e\n",
+    "($v).push($e)\n",
+    "$v($e, $e)\n",
+    "plot($e, \"P\", color: $e)\n",
+    "for iN in 0..$v {\nlet $x = ema(close, $v)\n}\n",
+    "if $e {\nlet $x = $e\n}\n",
+];
+
+/// Lines as long as the script: how each starts, what repeats and how it ends.
+const LONG_LINES: [[&str; 3]; 10] = [
+    ["let $x = $e", "$s", "\n"],
+    ["let $x = bars(1d)", "$s", "\n"],
+    ["let $x = L", "$s", "\n"],
+    ["let $x = 0", " + $e", "\n"],
+    ["let $x = true", " and $e", "\n"],
+    ["let $x = $v", " ?? $e", "\n"],
+    ["let $x = record(", "aN: $e, ", "b: 1)\n"],
+    ["let $x = $v(", "$e, ", "1)\n"],
+    ["let $x = $v(", "$f: $e, ", "1)\n"],
+    ["plot(", "$e, ", "1)\n"],
+];
+
+/// What `$s` stands for in them.
+const SUFFIXES: [&str; 6] = [".$f", "()", "($e)", "[1]", "[$e]", "(1, a: $e)"];
+
+/// Makes the pieces of a random script.
 struct Maker {
     random: Random,
     pieces: Vec<Piece>,
-    /// The values declared so far that the next piece can read, `oK` once and `vKN` each round.
-    once: Vec<String>,
-    each: Vec<String>,
-    functions: Vec<String>,
-    /// Whether the pieces go in a function's body, with the parameters `p` and `q`.
-    in_function: bool,
-    next: usize,
+    /// The names the next piece can read, with an `N` if each round has its own.
+    names: Vec<String>,
+    /// How many names there have been.
+    named: usize,
 }
 
 impl Maker {
-    fn new(seed: u64) -> Self {
-        Self {
-            random: Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1),
-            pieces: Vec::new(),
-            once: Vec::new(),
-            each: Vec::new(),
-            functions: Vec::new(),
-            in_function: false,
-            next: 0,
-        }
-    }
-
-    fn name(&mut self, prefix: &str) -> String {
-        self.next += 1;
-        format!("{prefix}{}x", self.next)
-    }
-
-    /// A name or a literal. `repeats` says whether it may differ in each round.
-    fn atom(&mut self, repeats: bool) -> String {
-        let mut declared = self.once.clone();
-        if repeats {
-            for name in &self.each {
-                declared.push(format!("{name}N"));
-                declared.push(format!("{name}M"));
-            }
-            declared.push(String::from("zzN"));
-        }
-        if self.in_function {
-            declared.extend(["p", "q", "p", "q"].map(String::from));
-        }
-        let literal = self.random.below(4) == 0;
-        if literal || declared.is_empty() {
-            let literals = ["close", "1", "\"t\"", "na", "true", "bar_index", "zz", "1d"];
-            return String::from(self.random.pick(&literals));
-        }
-        declared[self.random.below(declared.len())].clone()
-    }
-
-    fn field(&mut self, repeats: bool) -> &'static str {
-        if repeats {
-            self.random
-                .pick(&["a", "b", "zz", "aN", "aI", "bI", "aO", "cI"])
-        } else {
-            self.random.pick(&["a", "b", "zz", "a1", "a7"])
-        }
-    }
-
-    /// An expression up to `depth` deep that reads as a value anywhere, so in brackets if it has an
-    /// operator.
-    fn expr(&mut self, depth: usize, repeats: bool) -> String {
-        if depth == 0 {
-            return self.atom(repeats);
-        }
-        let inner = self.expr(depth - 1, repeats);
-        let other = self.expr(depth - 1, repeats);
-        let field = self.field(repeats);
-        match self.random.below(16) {
-            0..=2 => self.atom(repeats),
-            3 | 4 => format!("({inner}).{field}"),
-            5 => format!("({inner}).{field}.{}", self.field(repeats)),
-            6 => format!("({inner})[1]"),
-            7 | 8 => format!("record(a: {inner}, b: {other})"),
-            9 => format!("record({field}: {inner})"),
-            10 | 11 => format!("({inner} == {other})"),
-            12 => format!("(if {inner} then {other} else {inner})"),
-            13 => format!("({inner}).at(0)"),
-            14 => format!("ema({inner}, {other})"),
-            _ => match self.functions.len() {
-                0 => format!("({inner} + {other})"),
-                many => {
-                    let function = self.functions[self.random.below(many)].clone();
-                    format!("{function}({inner}, {other})")
+    /// `text` with a random choice for each `$`, for a piece that repeats or not. An expression
+    /// holds others up to `depth` deep.
+    fn filled(&mut self, text: &str, repeats: bool, depth: usize) -> String {
+        let mut filled = String::new();
+        let mut parts = text.split('$');
+        filled.push_str(parts.next().unwrap());
+        for part in parts {
+            let (kind, rest) = part.split_at(1);
+            filled.push_str(&match kind {
+                "e" if depth == 0 => self.name(repeats),
+                "e" => {
+                    let chosen = self.random.pick(&EXPRESSIONS);
+                    self.filled(chosen, repeats, depth - 1)
                 }
-            },
+                "s" => {
+                    let chosen = self.random.pick(&SUFFIXES);
+                    self.filled(chosen, repeats, depth - 1)
+                }
+                "v" => self.name(repeats),
+                "f" if repeats => String::from(self.random.pick(&["a", "b", "aN", "aI", "bO"])),
+                "f" => String::from(self.random.pick(&["a", "b", "a1", "zz"])),
+                "w" => {
+                    let value = self.filled("$e", repeats, 1);
+                    let fields: Vec<String> = (0..64).map(|at| format!("a{at}: {value}")).collect();
+                    fields.join(", ")
+                }
+                _ => String::from("$x"),
+            });
+            filled.push_str(rest);
         }
+        filled
     }
 
-    /// Something declared once: a value, a list, a record or a function, wide or with a long name.
-    fn declare_once(&mut self) {
-        let name = self.name("o");
-        let inner = self.expr(2, false);
-        let other = self.expr(1, false);
-        let wide: Vec<String> = (0..64).map(|at| format!("a{at}: {inner}")).collect();
-        let text = match self.random.below(9) {
-            0 => format!("let {name} = {inner}\n"),
-            1 => format!("state {name} = list(capacity: 5)\n"),
-            2 => format!("state {name} = {inner}\n"),
-            3 => format!("let {name} = record({})\n", wide.join(", ")),
-            4 => format!("let {name} = record(L: {inner}, b: {other})\n"),
-            5 | 6 if !self.in_function => {
-                self.functions.push(name.clone());
-                let (first, second) = (self.random.pick(&["a", "L"]), "b");
-                let body = self
-                    .random
-                    .pick(&["b", "b.a.b", "a == b", "record(a: b, b: b)"]);
-                let read = body.replace('a', if first == "L" { "b" } else { "a" });
-                self.pieces.push(Piece::Once(format!(
-                    "fn {name}({first}, {second}) = {read}\n"
-                )));
-                return;
-            }
-            _ => format!("let {name} = {}\n", self.expr(3, false)),
-        };
-        self.pieces.push(Piece::Once(text));
-        self.once.push(name);
+    /// A name declared above or a literal.
+    fn name(&mut self, repeats: bool) -> String {
+        let known: Vec<&String> = self
+            .names
+            .iter()
+            .filter(|name| repeats || !name.contains('N'))
+            .collect();
+        if known.is_empty() || self.random.below(4) == 0 {
+            return String::from(self.random.pick(&LITERALS));
+        }
+        let chosen = known[self.random.below(known.len())].clone();
+        if self.random.below(4) == 0 {
+            return chosen.replace('N', "M");
+        }
+        chosen
     }
 
-    /// A statement on every line.
-    fn repeat_line(&mut self) {
-        let name = self.name("v");
-        let value = self.expr(3, true);
-        let shallow = self.expr(1, true);
-        let target = self.atom(true);
-        let text = match self.random.below(8) {
-            0..=2 => format!("let {name}N = {value}\n"),
-            3 => format!("state {name}N = list(capacity: 1)\n"),
-            4 => format!("state {name}N = {value}\n"),
-            5 if !self.in_function => {
-                self.functions.push(format!("{name}N"));
-                format!("fn {name}N(a, b) = record(a: b, b: a)\n")
-            }
-            6 if self.once.is_empty() => format!("max({value}, {shallow})\n"),
-            6 => {
-                let assigned = self.once[self.random.below(self.once.len())].clone();
-                self.pieces
-                    .push(Piece::Lines(format!("{assigned} = {value}\n")));
-                return;
-            }
-            _ => {
-                let line = format!("({target}).push({shallow})\n");
-                self.pieces.push(if self.random.below(2) == 0 {
-                    Piece::Lines(line)
-                } else {
-                    Piece::LinesDown(line)
-                });
-                return;
-            }
-        };
-        self.each.push(name);
-        self.pieces.push(Piece::Lines(text));
+    /// Declares the new name of a piece, if `text` has one, and puts it in the text.
+    fn declared(&mut self, text: &str, repeats: bool) -> String {
+        self.named += 1;
+        let name = format!("v{}{}", self.named, if repeats { "xN" } else { "x" });
+        if text.contains("$x") {
+            self.names.push(name.clone());
+        }
+        text.replace("$x", &name)
     }
 
-    /// One line as long as the script: operators, suffixes, arguments, fields or parameters.
-    fn chain(&mut self) {
-        let name = self.name("o");
-        let head = self.expr(1, false);
-        let link = |maker: &mut Self| {
-            let inner = maker.expr(1, true);
-            let field = maker.field(true);
-            match maker.random.below(5) {
-                0 => format!(".{field}"),
-                1 => String::from("()"),
-                2 => format!("({inner})"),
-                3 => String::from("[1]"),
-                _ => format!("[{inner}]"),
-            }
-        };
-        let (first, second) = (link(self), link(self));
-        let (inner, other) = (self.expr(1, true), self.expr(1, true));
-        let start = format!("let {name} = ");
-        let parts = match self.random.below(8) {
-            0..=2 => [format!("{start}({head})"), first, second, String::new()],
-            3 => {
-                let calls = format!("{start}bars(1d)");
-                [calls, first, second, String::new()]
-            }
-            4 => {
-                let operator = self.random.pick(&["+", "and", "??"]);
-                let step = |value: &str| format!(" {operator} {value}");
-                [
-                    format!("{start}{head}"),
-                    step(&inner),
-                    step(&other),
-                    String::new(),
-                ]
-            }
-            5 => {
-                let field = format!("aN: {inner}, ");
-                let again = format!("bN: {other}, ");
-                [
-                    format!("{start}record("),
-                    field,
-                    again,
-                    String::from("b: 1)"),
-                ]
-            }
-            6 => {
-                let callee = self.random.pick(&["max", "ema", "zz", "plot"]);
-                let named = format!("{}: {other}, ", self.field(true));
-                [
-                    format!("{start}{callee}("),
-                    format!("{inner}, "),
-                    named,
-                    String::from("1)"),
-                ]
-            }
-            _ if self.in_function => [format!("{start}L"), first, second, String::new()],
-            _ => {
-                self.functions.push(name.clone());
-                let params = [
-                    format!("fn {name}("),
-                    "aN, ".into(),
-                    "bN, ".into(),
-                    "c) = 1".into(),
-                ];
-                let [open, a, b, close] = params;
-                self.pieces
-                    .push(Piece::Chain([open, a, b, format!("{close}\n")]));
-                return;
-            }
-        };
-        let [open, a, b, close] = parts;
+    fn single(&mut self, texts: &[&str]) {
+        let chosen = self.random.pick(texts);
+        let text = self.filled(chosen, false, 2);
+        let declared = self.declared(&text, false);
+        self.pieces.push(Piece::Once(declared));
+    }
+
+    fn line(&mut self) {
+        let chosen = self.random.pick(&LINES);
+        let text = self.filled(chosen, true, 2);
+        let declared = self.declared(&text, true);
+        self.pieces.push(if self.random.below(3) == 0 {
+            Piece::Down(declared)
+        } else {
+            Piece::Up(declared)
+        });
+    }
+
+    fn long_line(&mut self) {
+        let [start, link, end] = LONG_LINES[self.random.below(LONG_LINES.len())];
+        let started = self.filled(start, false, 1);
+        let links = [self.filled(link, true, 1), self.filled(link, true, 1)];
+        let declared = self.declared(&started, false);
+        let [first, second] = links;
         self.pieces
-            .push(Piece::Chain([open, a, b, format!("{close}\n")]));
-        self.once.push(name);
+            .push(Piece::Chain([declared, first, second, String::from(end)]));
     }
 
     fn piece(&mut self) {
         match self.random.below(6) {
-            0..=2 => self.declare_once(),
-            3 | 4 => self.repeat_line(),
-            _ => self.chain(),
+            0 | 1 => self.single(&DECLARATIONS),
+            2..=4 => self.line(),
+            _ => self.long_line(),
         }
     }
 
-    /// A script of a few pieces, some of them in a function.
-    fn script(mut self) -> Vec<Piece> {
-        for _ in 0..4 {
-            self.piece();
+    /// The pieces of the script of `seed`: some at the top level and some in a function.
+    fn script(seed: u64) -> Vec<Piece> {
+        let mut maker = Self {
+            random: Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15)),
+            pieces: Vec::new(),
+            names: Vec::new(),
+            named: 0,
+        };
+        maker.single(&FUNCTIONS);
+        for _ in 0..3 {
+            maker.piece();
         }
-        self.pieces
-            .push(Piece::Once(String::from("fn body(p, q) {\n")));
-        let (once, each) = (self.once.clone(), self.each.clone());
-        self.in_function = true;
         // A function can't read the script's values, but the errors for that take work too.
+        let outside = maker.names.clone();
+        maker.names.extend(["p", "q", "aN"].map(String::from));
+        maker
+            .pieces
+            .push(chain(["fn body(p, q", ", aN", "", ") {\n"]));
         for _ in 0..5 {
-            self.piece();
+            maker.piece();
         }
-        self.pieces.push(Piece::Once(String::from("return 1\n}\n")));
-        self.in_function = false;
-        (self.once, self.each) = (once, each);
-        self.repeat_line();
-        self.pieces
+        maker.pieces.push(once("return 1\n}\n"));
+        maker.names = outside;
+        maker.names.push(String::from("body"));
+        maker.line();
+        maker.pieces
+    }
+}
+
+/// Checks the random scripts of `seeds`.
+fn check_random(seeds: core::ops::Range<u64>) {
+    for seed in seeds {
+        check_growth(&format!("script {seed}"), &Maker::script(seed));
     }
 }
 
 #[test]
 fn random_scripts() {
-    for seed in 0..200 {
-        check_growth(&format!("script {seed}"), &Maker::new(seed).script());
-    }
+    let end: u64 = std::env::var("SURVEY").map_or(12, |n| n.parse().unwrap());
+    check_random(1..end);
 }
