@@ -2,17 +2,23 @@
 //!
 //! - every register, slot, ring, jump target, cost and call that's named exists, each filled register
 //!   has a value of its file, and no instruction writes one;
-//! - each ring starts where the one before it ends;
-//! - each charge is the sum of its operations' costs, and all of them add up to the program's
-//!   operations;
+//! - each ring starts where the one before it ends, and the memory a machine allocates is within the
+//!   limits;
+//! - each charge is for something and is the sum of its operations' costs, and all of them add up to
+//!   the program's operations;
 //! - everything an operation pays for stands after a charge in its own stretch, and every way back to
 //!   the start of a loop goes through a charge, so nothing runs for free and nothing runs forever;
 //! - each call is expanded from one before it, so the calls that led somewhere come to an end.
 
 use alloc::vec::Vec;
 
-use super::{BarField, Cost, Fill, Program, Ring};
+use super::{BarField, Cost, Fill, NameKind, Program, Ring};
 use crate::instruction::{Access, File, Final};
+use crate::registers::Size;
+use crate::{MAX_OPERATIONS, MAX_STORAGE};
+
+/// The bytes of program and registers an operation takes at most (ADR 0023, "Consequences").
+const BYTES_PER_OPERATION: u64 = 192;
 
 impl Program {
     /// Whether everything in the [module's](self) list holds.
@@ -20,6 +26,8 @@ impl Program {
         self.fills_fit()
             && self.rings_fit(File::Num)
             && self.rings_fit(File::Word)
+            && self.memory_fits()
+            && self.names_exist()
             && self.calls_end()
             && self.costs_add_up()
             && self.stretches_are_paid_for()
@@ -29,12 +37,45 @@ impl Program {
                 .all(|instruction| self.has_all_of(*instruction))
     }
 
-    /// Whether each filled register gets a value of its file.
+    /// Whether each filled register exists and gets a value of its file.
     fn fills_fit(&self) -> bool {
         let is_word = |field: BarField| field == BarField::IsClosed;
         let num_fits = |fill: &Fill<f64>| !matches!(fill, Fill::Bar(field) if is_word(*field));
         let word_fits = |fill: &Fill<u32>| !matches!(fill, Fill::Bar(field) if !is_word(*field));
-        self.nums.iter().all(num_fits) && self.words.iter().all(word_fits)
+        let exist =
+            |fills: usize, registers: u32| u32::try_from(fills).is_ok_and(|n| n <= registers);
+        exist(self.nums.len(), self.registers.nums)
+            && exist(self.words.len(), self.registers.words)
+            && self.nums.iter().all(num_fits)
+            && self.words.iter().all(word_fits)
+    }
+
+    /// Whether the registers take no more than the most operations do, and the slots and rings no more
+    /// than a script may keep.
+    fn memory_fits(&self) -> bool {
+        let places = |rings: &[Ring]| {
+            rings.iter().fold(0_u32, |total, ring| {
+                total.saturating_add(ring.bars.saturating_mul(ring.count))
+            })
+        };
+        let rings = Size {
+            nums: places(&self.num_rings),
+            words: places(&self.word_rings),
+        };
+        let kept = self.slots.bytes().saturating_add(rings.bytes());
+        let most = BYTES_PER_OPERATION.saturating_mul(u64::from(MAX_OPERATIONS));
+        self.registers.bytes() <= most && kept <= MAX_STORAGE
+    }
+
+    /// Whether each of the script's own names has a register.
+    fn names_exist(&self) -> bool {
+        self.names.iter().all(|name| {
+            let registers = match name.kind {
+                NameKind::Number => self.registers.nums,
+                NameKind::Bool | NameKind::Side => self.registers.words,
+            };
+            name.register < registers
+        })
     }
 
     /// Whether each call is expanded from an earlier one, and each cost from one that exists.
@@ -65,7 +106,7 @@ impl Program {
             else {
                 continue;
             };
-            if *first != next {
+            if *first != next || *units == 0 {
                 return false;
             }
             let mut paid = 0_u32;
@@ -213,7 +254,7 @@ mod tests {
     use chartscript_syntax::Span;
 
     use crate::instruction::{Final, UnaryOp};
-    use crate::program::{BarField, CallSite, Cost, Fill, Origin, Program, Ring};
+    use crate::program::{BarField, CallSite, Cost, Fill, Name, NameKind, Origin, Program, Ring};
     use crate::registers::{Num, Size, Word};
 
     fn origin(call: Option<u32>) -> Origin {
@@ -360,6 +401,9 @@ mod tests {
             (vec![ring(0, 3, 2, None), ring(5, 1, 1, None)], false),
             (vec![ring(1, 3, 1, None)], false),
             (vec![ring(0, u32::MAX, 2, None)], false),
+            // One bar more than fits in 32 MiB with the slot and the ring of words, and as many as fit.
+            (vec![ring(0, 4_194_303, 1, None)], false),
+            (vec![ring(0, 4_194_302, 1, None)], true),
             (vec![ring(0, 0, 1, Some(0))], true),
             (vec![ring(0, 0, 1, Some(1))], false),
             (vec![ring(0, 0, 2, Some(0))], false),
@@ -369,6 +413,54 @@ mod tests {
                 ..program(vec![], &[])
             };
             assert_eq!(found.is_sound(), sound, "{rings:?}");
+        }
+    }
+
+    #[test]
+    fn the_memory_is_within_the_limits() {
+        let with = |nums, words| Program {
+            registers: Size { nums, words },
+            ..program(vec![], &[])
+        };
+        assert!(with(5_999_999, 2).is_sound(), "48,000,000 bytes");
+        assert!(!with(5_999_999, 3).is_sound(), "4 more");
+        assert!(!with(6_000_000, 1).is_sound(), "4 more");
+        assert!(with(1, 1).is_sound(), "one for each that's filled");
+        assert!(!with(0, 1).is_sound(), "none for the number");
+        assert!(!with(1, 0).is_sound(), "none for the word");
+        let words = |bars| Program {
+            word_rings: vec![Ring {
+                start: 0,
+                bars,
+                count: 1,
+                state: None,
+            }],
+            ..program(vec![], &[])
+        };
+        assert!(words(8_388_606).is_sound(), "32 MiB with the slot");
+        assert!(!words(8_388_607).is_sound(), "4 bytes more");
+    }
+
+    #[test]
+    fn each_name_has_a_register() {
+        let named = |kind, register| Program {
+            names: vec![Name {
+                at: Span::new(0, 0),
+                kind,
+                register,
+            }],
+            registers: Size { nums: 4, words: 3 },
+            ..program(vec![], &[])
+        };
+        for (kind, register, sound) in [
+            (NameKind::Number, 3, true),
+            (NameKind::Number, 4, false),
+            (NameKind::Bool, 2, true),
+            (NameKind::Bool, 3, false),
+            (NameKind::Side, 3, false),
+        ] {
+            let found = named(kind, register).is_sound();
+            assert_eq!(found, sound, "{kind:?} in {register}");
         }
     }
 
@@ -402,6 +494,7 @@ mod tests {
             (vec![charge(3, 1)], vec![3], false),
             (vec![charge(3, 0)], vec![0, 3], false),
             (vec![], vec![1], false),
+            (vec![charge(0, 0)], vec![], false),
         ] {
             let found = program(instructions, &units);
             assert_eq!(found.is_sound(), sound, "{units:?}");

@@ -4,10 +4,11 @@ use chartscript_maths::{NA, add, divide, finite_or_na, multiply};
 
 use crate::program::BarField;
 
-/// The columns of the chart's bars, oldest first. The engine lends them for a run.
+/// The columns of the chart's bars, oldest first, which a host lends for a run.
 ///
-/// A price or a volume that's missing is NaN, and so counts as `na`, as an infinity does. A column
-/// may end before the others: what isn't there is `na` too.
+/// There are as many bars as the longest column has rows. A price or a volume that's missing is NaN,
+/// and so counts as `na`, as an infinity does. A column may end before the others, or stay empty:
+/// what isn't there is `na` too.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Bars<'a> {
     /// The first price of each bar.
@@ -25,7 +26,16 @@ pub struct Bars<'a> {
 }
 
 impl Bars<'_> {
-    /// The number `field` is on the bar `row`. `is_closed` isn't one.
+    /// How many bars there are.
+    pub(crate) fn rows(&self) -> usize {
+        [self.open, self.high, self.low, self.close, self.volume]
+            .map(<[f64]>::len)
+            .into_iter()
+            .fold(self.time.len(), usize::max)
+    }
+
+    /// The number `field` is on the bar `row`. `is_closed` is a bool, which the machine works out, so
+    /// here it gives `na`.
     pub(crate) fn num(&self, field: BarField, row: usize) -> f64 {
         let price = |column: &[f64]| column.get(row).copied().map_or(NA, finite_or_na);
         match field {
@@ -58,14 +68,15 @@ fn milliseconds(nanoseconds: i64) -> f64 {
         .map_or(NA, whole_number)
 }
 
-/// `number` as a script's number, for one within 2^53 of 0, where it's exact.
+/// `number` as a script's number, exact within 2^53 of 0. `as` isn't allowed and `f64` has no
+/// `From<i64>`, so it's put together from its upper and lower 32 bits.
 fn whole_number(number: i64) -> f64 {
-    const HALF: f64 = 4_294_967_296.0;
+    const TWO_TO_THE_32: f64 = 4_294_967_296.0;
     let high = i32::try_from(number >> 32);
     let low = u32::try_from(number & i64::from(u32::MAX));
     let halves = high.ok().zip(low.ok());
     halves.map_or(NA, |(top, bottom)| {
-        add(multiply(f64::from(top), HALF), f64::from(bottom))
+        add(multiply(f64::from(top), TWO_TO_THE_32), f64::from(bottom))
     })
 }
 
@@ -108,6 +119,38 @@ mod tests {
         }
         let before_1970 = bars.num(BarField::Time, 0);
         assert_eq!(before_1970.to_bits(), (-1.0_f64).to_bits(), "rounded down");
+    }
+
+    #[test]
+    fn the_longest_column_says_how_many_bars_there_are() {
+        let rows = |bars: Bars<'_>| bars.rows();
+        assert_eq!(rows(Bars::default()), 0, "no bars");
+        let (one, two) = ([1.0], [1.0, 2.0]);
+        let all = Bars {
+            open: &one,
+            high: &one,
+            low: &one,
+            close: &one,
+            volume: &one,
+            time: &[0],
+        };
+        assert_eq!(rows(all), 1, "one of each");
+        for longer in [
+            Bars { open: &two, ..all },
+            Bars { high: &two, ..all },
+            Bars { low: &two, ..all },
+            Bars { close: &two, ..all },
+            Bars {
+                volume: &two,
+                ..all
+            },
+            Bars {
+                time: &[0, 1],
+                ..all
+            },
+        ] {
+            assert_eq!(rows(longer), 2, "{longer:?}");
+        }
     }
 
     // ADR 0013: a NaN or an infinity in a column reads as `na`.

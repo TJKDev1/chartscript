@@ -17,12 +17,6 @@ use crate::program::{CallSite, Origin, Ring};
 use crate::registers::Size;
 use crate::{MAX_STORAGE, prices};
 
-/// The bytes the limit counts for a number (ADR 0014, "Limits checked before the first bar").
-const NUM_BYTES: u64 = 8;
-
-/// The bytes it counts for a word.
-const WORD_BYTES: u64 = 4;
-
 /// A `state` needs a ring only when it's read at least this many bars back. One bar back is in its
 /// slot.
 const STATE_RING_FROM: u32 = 2;
@@ -199,11 +193,14 @@ impl Storage {
     fn check_limit(&self, calls: &[CallSite]) -> Result<(), CompileError> {
         // The limit counts a `state` twice (ADR 0014).
         let states = self.states.iter().map(|(size, origin)| {
-            let twice = bytes(*size).saturating_mul(2);
+            let twice = size.bytes().saturating_mul(2);
             (twice, StoragePart::State, *origin)
         });
         let rings = self.histories.iter().filter_map(|kept| {
-            let ring = bytes(kept.size()).saturating_mul(u64::from(kept.ring_bars()));
+            let ring = kept
+                .size()
+                .bytes()
+                .saturating_mul(u64::from(kept.ring_bars()));
             Some((ring, StoragePart::History, kept.deepest?))
         });
         let mut total = 0_u64;
@@ -294,12 +291,6 @@ fn bits(first: u32, count: u32) -> u64 {
         .checked_shr(64_u32.saturating_sub(count))
         .unwrap_or(0);
     ones.checked_shl(first).unwrap_or(0)
-}
-
-/// The bytes the limit counts for values of `size`.
-fn bytes(size: Size) -> u64 {
-    let nums = u64::from(size.nums).saturating_mul(NUM_BYTES);
-    nums.saturating_add(u64::from(size.words).saturating_mul(WORD_BYTES))
 }
 
 #[cfg(test)]

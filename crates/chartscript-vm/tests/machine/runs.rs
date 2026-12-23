@@ -4,7 +4,8 @@
 use chartscript_check::check;
 use chartscript_syntax::parse;
 use chartscript_vm::{
-    Bars, Machine, Pass, Program, RunErrorKind, Settings, Side, UNITS_PER_RUN, Value, compile,
+    Bars, Machine, Pass, Program, RunError, RunErrorKind, Settings, Side, UNITS_PER_RUN, Value,
+    compile,
 };
 
 /// A script with `code` from line 3 on.
@@ -305,10 +306,8 @@ for i in 0..=1 { for j in i * 0.5..3 { last = src[j * 2] ?? -1 } }";
     );
 }
 
-// LANGUAGE.md §12: a run on an open bar leaves nothing behind, whatever it assigned.
-#[test]
-fn a_tick_leaves_nothing_for_the_next_run() {
-    let code = "\
+/// A script that keeps something in each way there is.
+const KEEPS: &str = "\
 state first = close
 state total = 0
 total = total[1] + close
@@ -325,10 +324,46 @@ if close > 45 { seen = true }
 let up = close > 45
 let was_up = up[1]
 let was_high = (close > 45)[1]";
-    let source = script(code);
+
+/// What its names hold after each of nine runs: two ticks and the close, of each of three bars. On the
+/// first bar, a `state` starts from this run's own first value.
+const AFTER_EACH_RUN: [(&str, &str); 14] = [
+    ("first", "50 51 1 1 1 1 1 1 1"),
+    ("total", "50 51 1 61 62 3 73 74 7"),
+    ("x", "50 51 1 60 61 2 70 71 4"),
+    ("before", "na na na 1 1 1 2 2 2"),
+    ("two", "0 0 0 0 0 0 1 1 1"),
+    ("computed", "na na na 2 2 2 3 3 3"),
+    ("done", "false false true false false true false false true"),
+    (
+        "was_done",
+        "false false false true true true true true true",
+    ),
+    ("index", "0 0 0 1 1 1 2 2 2"),
+    (
+        "begun",
+        "true true false false false false false false false",
+    ),
+    ("seen", "true true false true true false true true false"),
+    ("up", "true true false true true false true true false"),
+    // Only the ticks were above 45, so this stays false.
+    (
+        "was_up",
+        "false false false false false false false false false",
+    ),
+    (
+        "was_high",
+        "false false false false false false false false false",
+    ),
+];
+
+// LANGUAGE.md §12: a run on an open bar leaves nothing behind, whatever it assigned.
+#[test]
+fn a_tick_leaves_nothing_for_the_next_run() {
+    let source = script(KEEPS);
     let mut machine = Machine::new(program_of(&source));
     let mut closes = Vec::new();
-    let mut found = Vec::new();
+    let mut found = vec![Vec::new(); AFTER_EACH_RUN.len()];
     for (tick, close) in [(50.0, 1.0), (60.0, 2.0), (70.0, 4.0)] {
         for (price, pass) in [
             (tick, Pass::Tick),
@@ -342,28 +377,223 @@ let was_high = (close > 45)[1]";
                 ..Bars::default()
             };
             assert_eq!(machine.run(&bars, pass), Ok(()), "a run");
-            let values = machine.values(&source).map(|(_, value)| written(value));
-            found.push(values.collect::<Vec<_>>().join(" "));
+            for (values, (name, _)) in found.iter_mut().zip(AFTER_EACH_RUN) {
+                values.push(written(value_of(&machine, &source, name)));
+            }
+        }
+    }
+    for (values, (name, expected)) in found.iter().zip(AFTER_EACH_RUN) {
+        assert_eq!(values.join(" "), expected, "`{name}`");
+    }
+}
+
+/// Runs `machine` once with `pass` on the bars that close at `closes`.
+fn run_on(machine: &mut Machine, closes: &[f64], pass: Pass) -> Result<(), RunError> {
+    let bars = Bars {
+        close: closes,
+        ..Bars::default()
+    };
+    machine.run(&bars, pass)
+}
+
+// ADR 0014, "A run": a revise of history resets the memory and runs from the first bar.
+#[test]
+fn a_restarted_machine_runs_like_a_new_one() {
+    let source = script(
+        "\
+state first = close
+state total = 0
+total = total[1] + close
+let far = total[3]
+let was = (close > 2)[1]
+let slow = 0
+for i in 0..close * 1_000 { slow += 1 }",
+    );
+    let program = program_of(&source);
+    let state = |machine: &Machine| {
+        let names = ["first", "total", "far", "was", "slow"];
+        let values = names.map(|name| written(value_of(machine, &source, name)));
+        (values, machine.closed_bars(), machine.units_spent())
+    };
+    let new = Machine::new(program.clone());
+    // Bar 3 runs out of fuel, and stops the script.
+    let closes = [1.0, 2.0, 3.0, 2_000.0];
+    for (closed, what) in [(0, "a new one"), (3, "after three bars"), (4, "stopped")] {
+        let mut machine = Machine::new(program.clone());
+        for bar in 0..closed {
+            let result = run_on(&mut machine, &closes, Pass::Close);
+            assert_eq!(result.is_ok(), bar < 3, "bar {bar}");
+        }
+        machine.restart();
+        assert_eq!(state(&machine), state(&new), "nothing is left, {what}");
+        let mut fresh = new.clone();
+        for pass in [Pass::Tick, Pass::Close, Pass::Tick, Pass::Close] {
+            let revised = [5.0, 6.0];
+            assert_eq!(run_on(&mut machine, &revised, pass), Ok(()), "{what}");
+            assert_eq!(run_on(&mut fresh, &revised, pass), Ok(()), "a new one");
+            assert_eq!(state(&machine), state(&fresh), "{what}");
+        }
+    }
+}
+
+/// Checks that `machine` refuses to run on the bars that close at `closes`, with `message`, and that
+/// nothing changes.
+fn check_refused(machine: &mut Machine, source: &str, closes: &[f64], message: &str) {
+    let state = |of: &Machine| {
+        let n = written(value_of(of, source, "n"));
+        (n, of.closed_bars(), of.units_spent())
+    };
+    let before = state(machine);
+    for pass in [Pass::Tick, Pass::Close] {
+        let error = run_on(machine, closes, pass).unwrap_err();
+        assert_eq!(error.kind, RunErrorKind::NoBar);
+        assert_eq!(error.bar, before.1, "the bar it's for");
+        assert!(error.span.is_empty() && error.calls.is_empty(), "no place");
+        assert_eq!(error.located(source).to_string(), message);
+        assert_eq!(state(machine), before, "after a {pass:?}");
+    }
+}
+
+// A run for a bar that the host didn't give is the host's mistake: it changes nothing.
+#[test]
+fn a_run_for_a_bar_that_is_not_there_is_an_error() {
+    let source = script("state n = 0\nn = n[1] + 1");
+    let mut machine = Machine::new(program_of(&source));
+    let on =
+        |bar| format!("the script can't run on bar {bar}, because the bars given end before it");
+    check_refused(&mut machine, &source, &[], &on(0));
+    for _ in 0..2 {
+        assert_eq!(run_on(&mut machine, &[1.0, 2.0], Pass::Close), Ok(()));
+    }
+    check_refused(&mut machine, &source, &[1.0, 2.0], &on(2));
+    assert_eq!(run_on(&mut machine, &[1.0, 2.0, 3.0], Pass::Close), Ok(()));
+    assert_eq!(written(value_of(&machine, &source, "n")), "3", "one bar on");
+}
+
+// ADR 0014, "Memory": a ring of the 5,000 bars that nothing bounds goes round, of a `state` too.
+#[test]
+fn a_ring_of_5_000_bars_goes_round() {
+    let source = script(
+        "\
+let back = bar_index
+if bar_index > 10 { back = 5_000 }
+if bar_index == 5_009 { back = 5_001 }
+let x = close * 2
+state s = -1
+s = close * 3
+let a = x[back]
+let b = s[back]
+let c = (close + 1)[back]",
+    );
+    let mut machine = Machine::new(program_of(&source));
+    let closes: Vec<f64> = (0..5_010).map(f64::from).collect();
+    let mut found = Vec::new();
+    for bar in 0..closes.len() {
+        assert_eq!(run_on(&mut machine, &closes, Pass::Close), Ok(()));
+        if [0, 10, 11, 4_999, 5_000, 5_001, 5_008, 5_009].contains(&bar) {
+            let values = ["a", "b", "c"].map(|name| written(value_of(&machine, &source, name)));
+            found.push(format!("{bar}: {}", values.join(" ")));
         }
     }
     assert_eq!(
         found,
         [
-            // On the first bar, a `state` starts from this run's own first value.
-            "50 50 50 na 0 na false false 0 true true true false false",
-            "51 51 51 na 0 na false false 0 true true true false false",
-            "1 1 1 na 0 na true false 0 false false false false false",
-            "1 61 60 1 0 2 false true 1 false true true false false",
-            "1 62 61 1 0 2 false true 1 false true true false false",
-            "1 3 2 1 0 2 true true 1 false false false false false",
-            "1 73 70 2 1 3 false true 2 false true true false false",
-            "1 74 71 2 1 3 false true 2 false true true false false",
-            "1 7 4 2 1 3 true true 2 false false false false false",
+            "0: 0 0 1",
+            "10: 0 0 1",
+            "11: na -1 na",
+            "4999: na -1 na",
+            "5000: 0 0 1",
+            "5001: 2 3 2",
+            "5008: 16 24 9",
+            // One bar further back than the ring goes.
+            "5009: na na na",
         ]
     );
 }
 
-// BUILTINS.md §4: what a script reads of the bars, now and earlier.
+// BUILTINS.md §5.
+#[test]
+fn maths_with_three_arguments() {
+    check_bars(
+        "let a = clamp(close, 2, 4)\nlet b = min(close, 3, 2.5)\nlet c = max(2, close, 3, 1)",
+        &[1.0, 3.0, 5.0, f64::NAN],
+        &[("a", "2 3 4 na"), ("b", "1 2.5 2.5 na"), ("c", "3 3 5 na")],
+    );
+}
+
+/// A hash of numbers, in order (64-bit FNV-1a).
+struct Digest(u64);
+
+impl Digest {
+    fn number(&mut self, bits: u64) {
+        for byte in bits.to_le_bytes() {
+            self.0 = (self.0 ^ u64::from(byte)).wrapping_mul(0x0100_0000_01B3);
+        }
+    }
+}
+
+// ADR 0013: every platform gives the same bits. The tests run on this machine and on WASM, and each
+// checks its own against this hash.
+#[test]
+fn the_bits_of_the_values_are_the_same_everywhere() {
+    let mut digest = Digest(0xCBF2_9CE4_8422_2325);
+    let closes: Vec<f64> = (0..200)
+        .map(|bar| {
+            if bar % 17 == 5 {
+                f64::NAN
+            } else {
+                100.0 + f64::from(bar * 7919 % 101) / 7.0
+            }
+        })
+        .collect();
+    for code in [
+        "\
+state average = na
+average = (average[1] ?? close) + ((close ?? 100) - (average[1] ?? close)) * 2 / 21
+let gap = close - average
+let far = average[bar_index / 3]",
+        "\
+fn deviation(src, length) {
+    let whole = 0
+    let squares = 0
+    for i in 0..length {
+        let x = src[i] ?? 100
+        whole += x
+        squares += x * x
+    }
+    return sqrt(max(squares / length - whole * whole / (length * length), 0))
+}
+let wide = deviation(close, 20)
+let narrow = round(deviation(close / 3, 5), 3)
+let ratio = narrow / wide mod 0.1",
+        "\
+state long_side = true
+if close < close[1] { long_side = not long_side[1] }
+let zero = -0 * (close ?? 1)
+let least = min(close, close[1], hl2 ?? 1e300) * 1e10
+let side = if long_side then long else short",
+    ] {
+        let source = script(code);
+        let mut machine = Machine::new(program_of(&source));
+        for _ in 0..closes.len() {
+            assert_eq!(run_on(&mut machine, &closes, Pass::Close), Ok(()), "{code}");
+            for (_, value) in machine.values(&source) {
+                digest.number(match value {
+                    Value::Number(number) => number.to_bits(),
+                    Value::Bool(holds) => u64::from(holds),
+                    Value::Side(Side::Flat) => 0,
+                    Value::Side(Side::Long) => 1,
+                    Value::Side(Side::Short) => 2,
+                    Value::Side(_) | _ => panic!("a value the tests don't know"),
+                });
+            }
+        }
+    }
+    assert_eq!(format!("{:016x}", digest.0), "e7034ae105eda5b1");
+}
+
+// BUILTINS.md §4: what a script reads of the bars, now and earlier. The digits of `a` are the volume,
+// close, low, high and open.
 #[test]
 fn the_fields_of_the_bars() {
     let source = script(
@@ -412,7 +642,7 @@ state b = a == 5
 let c = na",
     );
     let mut machine = Machine::new(program_of(&source));
-    assert_eq!(machine.run(&Bars::default(), Pass::Close), Ok(()));
+    assert_eq!(run_on(&mut machine, &[1.0], Pass::Close), Ok(()));
     let found: Vec<String> = machine
         .values(&source)
         .map(|(name, value)| format!("{name} = {}", written(value)))
@@ -467,7 +697,7 @@ fn error_of(code: &str) -> String {
 fn a_run_gets_a_million_units() {
     let source = script("for i in 0..999_998 { }");
     let mut machine = Machine::new(program_of(&source));
-    assert_eq!(machine.run(&Bars::default(), Pass::Close), Ok(()));
+    assert_eq!(run_on(&mut machine, &[1.0], Pass::Close), Ok(()));
     assert_eq!(machine.units_spent(), UNITS_PER_RUN);
     assert_eq!(
         error_of("for i in 0..999_999 { }"),
@@ -547,10 +777,12 @@ let t = slow(close)",
     for pass in [Pass::Tick, Pass::Close] {
         let again = run(&mut machine, 1.0, pass);
         assert_eq!(again, Err(last.clone()), "every later run");
+        assert_eq!(machine.units_spent(), UNITS_PER_RUN, "of the last that ran");
     }
 }
 
-// The fuzz target `vm` starts from these, because few scripts that it makes up from the docs' run.
+// The fuzz target `vm` starts from these too, because most of the docs' scripts use what the VM can't
+// run yet. This checks that they still run.
 #[test]
 fn the_seeds_of_the_fuzz_target_run() {
     let closes = [1.0, 2.0, 1.5, f64::NAN, 4.0];

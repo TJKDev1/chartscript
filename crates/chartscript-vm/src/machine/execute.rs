@@ -10,7 +10,6 @@ use super::{Machine, Pass, RunError, UNITS_PER_RUN};
 use crate::bars::Bars;
 use crate::instruction::{BinaryOp, Comparison, Equality, Final, Instruction, UnaryOp};
 use crate::program::Ring;
-use crate::registers::Num;
 
 /// What a run does after an instruction.
 enum Next {
@@ -50,6 +49,7 @@ impl Machine {
     )]
     fn step(&mut self, instruction: Final, bars: &Bars<'_>) -> Next {
         match instruction {
+            // `execute` pays these itself, because it holds the fuel.
             Instruction::Charge { .. } => {}
             Instruction::Unary { op, to, x } => {
                 self.nums.set(to.0, unary(op, self.nums.get(x.0)));
@@ -148,7 +148,14 @@ impl Machine {
                 keep,
             } => {
                 let found = ring_at(&self.program.num_rings, ring);
-                let read = self.reading((to.0, now.0), (value, count), back);
+                let read = Read {
+                    to: to.0,
+                    now: now.0,
+                    column: value.into(),
+                    count: count.into(),
+                    bar: self.closed,
+                    back: whole_index(self.nums.get(back.0)),
+                };
                 self.nums.read(found, read);
                 if keep && self.pass == Pass::Close {
                     self.nums.keep(found, now.0, self.closed);
@@ -164,7 +171,14 @@ impl Machine {
                 keep,
             } => {
                 let found = ring_at(&self.program.word_rings, ring);
-                let read = self.reading((to.0, now.0), (value, count), back);
+                let read = Read {
+                    to: to.0,
+                    now: now.0,
+                    column: value.into(),
+                    count: count.into(),
+                    bar: self.closed,
+                    back: whole_index(self.nums.get(back.0)),
+                };
                 self.words.read(found, read);
                 if keep && self.pass == Pass::Close {
                     self.words.keep(found, now.0, self.closed);
@@ -203,19 +217,6 @@ impl Machine {
 
     const fn is_first_bar(&self) -> bool {
         self.closed == 0
-    }
-
-    /// A read of history into `to` of what's in `now` on this bar, of the ring's values from
-    /// `values.0` on, `values.1` of them, as many bars back as `back` holds.
-    fn reading(&self, (to, now): (u32, u32), values: (u8, u8), back: Num<u32>) -> Read {
-        Read {
-            to,
-            now,
-            value: values.0.into(),
-            count: values.1.into(),
-            bar: self.closed,
-            back: whole_index(self.nums.get(back.0)),
-        }
     }
 
     /// The row `back` bars ago, if there's one.

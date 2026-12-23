@@ -5,108 +5,191 @@ use core::cmp::Ordering;
 
 use chartscript_check::check;
 use chartscript_syntax::parse;
-use chartscript_vm::{Bars, Machine, Pass, Settings, Value, compile};
+use chartscript_vm::{Bars, Machine, Pass, RunError, RunErrorKind, Settings, Value, compile};
 
 use crate::generator::Writer;
-use crate::reference::{self, Reference};
+use crate::reference::{self, Outcome, Reference, Stop};
 
-/// The most units a run may use to be compared. The evaluator is slow, and a loop that uses more does
-/// the same thing again and again.
+/// The most units a run may use to be compared, unless it uses all it has. The evaluator is slow, and a
+/// loop that uses more does the same thing again and again.
 const MOST_UNITS: u32 = 10_000;
 
-/// Prices for `count` bars that go up and down, with a gap.
-fn prices(count: u32) -> Vec<f64> {
-    (0..count)
-        .map(|bar| {
-            if bar == 5 {
-                return f64::NAN;
-            }
-            f64::from(bar.strict_mul(7).strict_rem(11)) - 3.25
-        })
-        .collect()
+/// How many runs that use up their fuel each test compares. The evaluator takes long to get there.
+const MOST_STOPPED: u32 = 4;
+
+/// The bars each script runs on.
+const BARS: u32 = 12;
+
+/// The prices of the bars.
+struct Prices {
+    high: Vec<f64>,
+    low: Vec<f64>,
+    close: Vec<f64>,
 }
 
-/// Whether both are `na`, or the same number. `0` and `-0` are one number (ADR 0013).
+impl Prices {
+    /// Bars that go up and down, with a gap.
+    fn new() -> Self {
+        let close: Vec<f64> = (0..BARS)
+            .map(|bar| {
+                if bar == 5 {
+                    return f64::NAN;
+                }
+                f64::from(bar.strict_mul(7).strict_rem(11)) - 3.25
+            })
+            .collect();
+        Self {
+            high: close.iter().map(|price| price + 1.5).collect(),
+            low: close.iter().map(|price| price - 2.0).collect(),
+            close,
+        }
+    }
+
+    /// The same bars, with other prices on the bar `row`, as while it was open.
+    fn while_open(&self, row: usize) -> Self {
+        let other = |column: &[f64], price: f64| {
+            let mut changed = column.to_vec();
+            changed[row] = price;
+            changed
+        };
+        let price = f64::from(u32::try_from(row).unwrap());
+        Self {
+            high: other(&self.high, 9.0 - price),
+            low: other(&self.low, f64::NAN),
+            close: other(&self.close, price / 2.0),
+        }
+    }
+
+    fn bars(&self) -> Bars<'_> {
+        Bars {
+            high: &self.high,
+            low: &self.low,
+            close: &self.close,
+            ..Bars::default()
+        }
+    }
+}
+
+/// Whether both are `na`, or the same value. `0` and `-0` are one number (ADR 0013).
 fn same(found: Value, expected: &reference::Value) -> bool {
     match (found, expected) {
         (Value::Number(a), reference::Value::Num(b)) => {
             (a.is_nan() && b.is_nan()) || a.partial_cmp(b) == Some(Ordering::Equal)
         }
         (Value::Bool(a), reference::Value::Bool(b)) => a == *b,
+        (Value::Side(a), reference::Value::Side(b)) => a == *b,
         _ => false,
     }
 }
 
-/// Runs `count` generated scripts on both, and says how many ran to the end.
-fn compare_scripts(seed: u64, count: u32) -> u32 {
-    let close = prices(12);
-    let high: Vec<f64> = close.iter().map(|price| price + 1.5).collect();
-    let low: Vec<f64> = close.iter().map(|price| price - 2.0).collect();
-    let bars = Bars {
-        high: &high,
-        low: &low,
-        close: &close,
-        ..Bars::default()
+/// Where `error` stopped, as the evaluator says it.
+fn stop_of(error: &RunError, source: &str) -> Stop {
+    assert_eq!(error.kind, RunErrorKind::OutOfFuel);
+    let calls = error.calls.iter();
+    Stop {
+        at: error.span,
+        calls: calls
+            .map(|call| (call.function.text(source).to_owned(), call.at))
+            .collect(),
+    }
+}
+
+/// Checks that a run of `machine` that gave `result` did what `expected` says.
+fn check_run(
+    machine: &Machine,
+    result: &Result<(), RunError>,
+    expected: &Outcome,
+    (source, run): (&str, &str),
+) {
+    let stopped = result.as_ref().err().map(|error| stop_of(error, source));
+    assert_eq!(stopped, expected.stopped, "how {run} ends in\n{source}");
+    assert_eq!(
+        machine.units_spent(),
+        expected.units,
+        "the fuel of {run} in\n{source}"
+    );
+    if stopped.is_some() {
+        return;
+    }
+    for (name, found) in machine.values(source) {
+        let wanted = &expected.names[name];
+        assert!(
+            same(found, wanted),
+            "`{name}` after {run} is {found:?} and not {wanted:?} in\n{source}"
+        );
+    }
+}
+
+/// How many scripts ran to the end, and how many runs were compared that ran out of fuel.
+#[derive(Debug, Default)]
+struct Counts {
+    finished: u32,
+    stopped: u32,
+}
+
+/// Runs the script on both, with a run on each bar while it's open and one when it closes, until a run
+/// uses too much to compare.
+fn compare_script(source: &str, prices: &Prices, counts: &mut Counts) {
+    let tree = parse(source).unwrap();
+    let checked = check(&tree);
+    let messages: Vec<String> = checked
+        .errors()
+        .iter()
+        .map(|error| error.message(source).to_string())
+        .collect();
+    assert!(messages.is_empty(), "{messages:?} in\n{source}");
+    let program = match compile(&checked, &Settings::new()) {
+        Ok(program) => program,
+        Err(error) => panic!("{} in\n{source}", error.located(source)),
     };
-    let open = Bars {
-        high: &close,
-        low: &high,
-        close: &low,
-        ..Bars::default()
-    };
-    let mut writer = Writer::new(seed, 0);
-    let mut finished = 0_u32;
-    for _ in 0..count {
-        let source = writer.script();
-        let tree = parse(&source).unwrap();
-        let checked = check(&tree);
-        assert!(!checked.has_errors(), "the checker takes\n{source}");
-        let program = compile(&checked, &Settings::new()).unwrap();
-        let keeping = program.units_for_keeping();
-        let mut machine = Machine::new(program);
-        let mut expected = Reference::new(&tree, bars);
-        let mut ran = true;
-        for bar in 0..close.len() {
-            // A run on the open bar, at other prices, leaves nothing behind (LANGUAGE.md §12).
-            let ticked = machine.run(&open, Pass::Tick);
-            if ticked.is_err() || machine.units_spent() > MOST_UNITS {
-                ran = false;
-                break;
+    let still_open: Vec<Prices> = (0..prices.close.len())
+        .map(|row| prices.while_open(row))
+        .collect();
+    let mut machine = Machine::new(program);
+    let mut evaluator = Reference::new(&tree, prices.bars());
+    for (row, open) in still_open.iter().enumerate() {
+        for (pass, bars) in [(Pass::Tick, open.bars()), (Pass::Close, prices.bars())] {
+            let result = machine.run(&bars, pass);
+            if result.is_err() {
+                counts.stopped = counts.stopped.strict_add(1);
             }
-            let result = machine.run(&bars, Pass::Close);
-            if machine.units_spent() > MOST_UNITS {
-                ran = false;
-                break;
+            let too_much = if result.is_err() {
+                counts.stopped > MOST_STOPPED
+            } else {
+                machine.units_spent() > MOST_UNITS
+            };
+            if too_much {
+                return;
             }
-            let (names, units) = expected.close_bar();
-            let whole = units.strict_add(keeping);
-            assert_eq!(result, Ok(()), "bar {bar} runs in\n{source}");
-            assert_eq!(
-                machine.units_spent(),
-                whole,
-                "the fuel of bar {bar} in\n{source}"
-            );
-            for (name, found) in machine.values(&source) {
-                let wanted = &names[name];
-                assert!(
-                    same(found, wanted),
-                    "`{name}` on bar {bar} is {found:?} and not {wanted:?} in\n{source}"
-                );
+            let expected = evaluator.run(bars, pass);
+            let run = format!("the {pass:?} of bar {row}");
+            check_run(&machine, &result, &expected, (source, &run));
+            if result.is_err() && pass == Pass::Close {
+                return;
             }
         }
-        finished = finished.strict_add(u32::from(ran));
     }
-    finished
+    counts.finished = counts.finished.strict_add(1);
+}
+
+/// Compares 150 generated scripts, of which most run to the end.
+fn compare_scripts(seed: u64) {
+    let prices = Prices::new();
+    let mut writer = Writer::new(seed, 0);
+    let mut counts = Counts::default();
+    for _ in 0..150 {
+        compare_script(&writer.script(), &prices, &mut counts);
+    }
+    assert!(counts.finished >= 75, "{counts:?} of 150");
+    assert!(counts.stopped >= MOST_STOPPED, "{counts:?}");
 }
 
 #[test]
 fn generated_scripts_run_as_the_language_says() {
-    let finished = compare_scripts(0x9e37_79b9_7f4a_7c15, 150);
-    assert!(finished >= 75, "{finished} of 150 run to the end");
+    compare_scripts(0x9e37_79b9_7f4a_7c15);
 }
 
 #[test]
 fn more_generated_scripts_run_as_the_language_says() {
-    let finished = compare_scripts(0x5851_f42d_4c95_7f2d, 150);
-    assert!(finished >= 75, "{finished} of 150 run to the end");
+    compare_scripts(0x5851_f42d_4c95_7f2d);
 }

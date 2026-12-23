@@ -40,14 +40,14 @@ impl<V: Copy> Filled<V> {
                 places.push(None);
                 continue;
             }
-            let fill = fill_of(global, inputs, &value_of)?;
+            let filled = fill_of(global, inputs, &value_of)?;
             let next = length(&fills);
-            let place = match fill {
+            let place = match filled {
                 Fill::Constant(_) => next,
                 Fill::Bar(field) => *fields.entry(field).or_insert(next),
             };
             if place == next {
-                fills.push(fill);
+                fills.push(filled);
             }
             places.push(Some(place));
         }
@@ -70,11 +70,11 @@ impl<V: Copy> Filled<V> {
 /// Which of `globals`, the first registers of `file`, any of `instructions` reads.
 fn read_among<V>(globals: &[Global<V>], file: File, instructions: &[Final]) -> Vec<bool> {
     let mut read: Vec<bool> = globals.iter().map(|_| false).collect();
-    let used = instructions
+    let uses = instructions
         .iter()
         .flat_map(|instruction| instruction.uses());
     // A global is one value, so an instruction that reads several registers has none among them.
-    for register in used.filter(|used| used.file == file).map(|used| used.first) {
+    for register in uses.filter(|used| used.file == file).map(|used| used.first) {
         let index = usize::try_from(register).unwrap_or(usize::MAX);
         if let Some(is_read) = read.get_mut(index) {
             *is_read = true;

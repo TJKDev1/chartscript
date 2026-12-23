@@ -1,26 +1,27 @@
-//! One file of a machine's memory: its registers, the slots of `state`, and the rings of the values
-//! whose history is read (ADR 0014, "Memory").
+//! What a machine holds of one kind of value: its registers, the slots of `state`, and the rings of
+//! what's read with history (ADR 0014, "Memory").
 
 use alloc::vec::Vec;
 use core::iter;
 
 use crate::program::Ring;
 
-/// A value a file holds. Its empty value is what there is before the data (ADR 0005).
-pub(super) trait Cell: Copy {
+/// A value that memory holds. Its empty value is what there is before the data (ADR 0005).
+pub(super) trait Stored: Copy {
     const EMPTY: Self;
 }
 
-impl Cell for f64 {
+impl Stored for f64 {
     const EMPTY: Self = chartscript_maths::NA;
 }
 
-impl Cell for u32 {
+impl Stored for u32 {
     const EMPTY: Self = 0;
 }
 
+/// The registers, slots and rings of one kind of value.
 #[derive(Clone, Debug)]
-pub(super) struct File<V> {
+pub(super) struct Memory<V> {
     registers: Vec<V>,
     /// What the last closed bar left of each `state`. Only a run that closes its bar writes here, and
     /// the first bar's runs, which start each `state`.
@@ -34,10 +35,10 @@ pub(super) struct File<V> {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Read {
     pub(super) to: u32,
-    /// The registers that hold them on this bar.
+    /// The first of the registers that hold them on this bar.
     pub(super) now: u32,
-    /// The first of them among the ring's values.
-    pub(super) value: u32,
+    /// The first of the ring's columns to read. A ring has one for each value it keeps of a bar.
+    pub(super) column: u32,
     pub(super) count: u32,
     /// The row of this bar.
     pub(super) bar: usize,
@@ -45,19 +46,26 @@ pub(super) struct Read {
     pub(super) back: Option<u32>,
 }
 
-impl<V: Cell> File<V> {
-    /// An empty file with this many registers and slots, and room for `rings`.
+impl<V: Stored> Memory<V> {
+    /// Empty memory with this many registers and slots, and room for `rings`.
     pub(super) fn new(registers: u32, slots: u32, rings: &[Ring]) -> Self {
         let empty = |count: usize| iter::repeat_n(V::EMPTY, count).collect::<Vec<V>>();
         let kept = rings
             .iter()
             .map(|ring| index(ring.bars).saturating_mul(index(ring.count)))
-            .sum();
+            .fold(0, usize::saturating_add);
         Self {
             registers: empty(index(registers)),
             slots: empty(index(slots)),
             rings: empty(kept),
         }
+    }
+
+    /// Empties everything, without giving up the memory.
+    pub(super) fn clear(&mut self) {
+        self.registers.fill(V::EMPTY);
+        self.slots.fill(V::EMPTY);
+        self.rings.fill(V::EMPTY);
     }
 
     pub(super) fn get(&self, register: u32) -> V {
@@ -75,11 +83,12 @@ impl<V: Cell> File<V> {
         }
     }
 
-    /// Puts the `count` values of `state` at `slot` in the registers from `to` on. On the first bar
-    /// that's what the registers from `first` on hold, which then counts as what the bar before left
-    /// (ADR 0003). On every other it's what the last closed bar left.
-    pub(super) fn start(&mut self, to: u32, first: Option<u32>, slot: u32, count: u32) {
-        if let Some(from) = first {
+    /// Puts the `count` values of `state` at `slot` in the registers from `to` on. `initial` is given
+    /// on the first bar only. The values are then what the registers from there on hold, which counts
+    /// as what the bar before left (ADR 0003). On every other bar they're what the last closed bar
+    /// left.
+    pub(super) fn start(&mut self, to: u32, initial: Option<u32>, slot: u32, count: u32) {
+        if let Some(from) = initial {
             self.save(slot, from, count);
         }
         for by in 0..count {
@@ -99,22 +108,22 @@ impl<V: Cell> File<V> {
 
     /// Adds the values in the registers from `from` on to `ring`, as those of the bar `bar`. They take
     /// the place of the oldest, which nothing reads after this in the same run. On the first bar, the
-    /// ring of a `state` first gets its initial value for every bar before it, so its slots may only
-    /// be saved after this.
+    /// ring of a `state` first gets its initial value for every bar before it. It reads that value from
+    /// the slots, so a `state` is kept before it's saved.
     pub(super) fn keep(&mut self, ring: Ring, from: u32, bar: usize) {
         if let Some(slot) = ring.state.filter(|_| bar == 0) {
-            for value in 0..ring.count {
-                let initial = value_at(&self.slots, index(slot.saturating_add(value)));
-                let start = start_of(ring, value);
+            for column in 0..ring.count {
+                let initial = value_at(&self.slots, index(slot.saturating_add(column)));
+                let start = start_of(ring, column);
                 let part = start..start.saturating_add(index(ring.bars));
                 if let Some(places) = self.rings.get_mut(part) {
                     places.fill(initial);
                 }
             }
         }
-        for value in 0..ring.count {
-            if let Some(place) = place_in(ring, value, bar) {
-                let kept = self.get(from.saturating_add(value));
+        for column in 0..ring.count {
+            if let Some(place) = place_in(ring, column, bar) {
+                let kept = self.get(from.saturating_add(column));
                 put(&mut self.rings, place, kept);
             }
         }
@@ -125,46 +134,46 @@ impl<V: Cell> File<V> {
         for by in 0..read.count {
             let found = match read.back {
                 Some(0) => self.get(read.now.saturating_add(by)),
-                Some(back) => self.earlier(ring, read.value.saturating_add(by), read.bar, back),
+                Some(back) => self.earlier(ring, read.column.saturating_add(by), read.bar, back),
                 None => V::EMPTY,
             };
             self.set(read.to.saturating_add(by), found);
         }
     }
 
-    /// The value `value` of `ring` as it was `back` bars before the bar `bar`, at least 1.
-    fn earlier(&self, ring: Ring, value: u32, bar: usize, back: u32) -> V {
+    /// What the column `column` of `ring` held `back` bars before the bar `bar`, at least 1.
+    fn earlier(&self, ring: Ring, column: u32, bar: usize, back: u32) -> V {
         // Before its first bar, a `state` has its initial value, which the first bar puts in the slot
         // (ADR 0003).
         let is_in_slot = back == 1 || (bar == 0 && back <= ring.bars);
         if let Some(slot) = ring.state.filter(|_| is_in_slot) {
-            return value_at(&self.slots, index(slot.saturating_add(value)));
+            return value_at(&self.slots, index(slot.saturating_add(column)));
         }
         if back > ring.bars {
             return V::EMPTY;
         }
-        // Counted from one round of the ring later, so that a bar before the first has a place too.
-        let since = bar
+        // One round of the ring is added, so that a bar before the first has a place too.
+        let earlier_bar = bar
             .saturating_add(index(ring.bars))
             .saturating_sub(index(back));
-        place_in(ring, value, since).map_or(V::EMPTY, |place| value_at(&self.rings, place))
+        place_in(ring, column, earlier_bar).map_or(V::EMPTY, |place| value_at(&self.rings, place))
     }
 }
 
-/// Where the part of `ring` for its value `value` starts.
-fn start_of(ring: Ring, value: u32) -> usize {
-    let before = index(value).saturating_mul(index(ring.bars));
+/// Where the part of `ring` for its column `column` starts.
+fn start_of(ring: Ring, column: u32) -> usize {
+    let before = index(column).saturating_mul(index(ring.bars));
     index(ring.start).saturating_add(before)
 }
 
-/// Where `ring` keeps its value `value` of the bar `bar`, if it keeps any.
-fn place_in(ring: Ring, value: u32, bar: usize) -> Option<usize> {
+/// Where `ring` keeps the column `column` of the bar `bar`, if it keeps any bars.
+fn place_in(ring: Ring, column: u32, bar: usize) -> Option<usize> {
     let position = bar.checked_rem(index(ring.bars))?;
-    start_of(ring, value).checked_add(position)
+    start_of(ring, column).checked_add(position)
 }
 
 /// The value at `place`, or the empty value if there's none.
-fn value_at<V: Cell>(values: &[V], place: usize) -> V {
+fn value_at<V: Stored>(values: &[V], place: usize) -> V {
     values.get(place).copied().unwrap_or(V::EMPTY)
 }
 
