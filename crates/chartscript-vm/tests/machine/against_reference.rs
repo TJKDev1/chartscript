@@ -68,8 +68,8 @@ fn compare_scripts(seed: u64, count: u32) -> u32 {
         let mut ran = true;
         for bar in 0..close.len() {
             // A run on the open bar, at other prices, leaves nothing behind (LANGUAGE.md §12).
-            machine.run(&open, Pass::Tick).ok();
-            if machine.units_spent() > MOST_UNITS {
+            let ticked = machine.run(&open, Pass::Tick);
+            if ticked.is_err() || machine.units_spent() > MOST_UNITS {
                 ran = false;
                 break;
             }

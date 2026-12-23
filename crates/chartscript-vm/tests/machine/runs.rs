@@ -38,8 +38,9 @@ fn written(value: Value) -> String {
     match value {
         Value::Number(number) if number.is_nan() => String::from("na"),
         Value::Number(number) => number.to_string(),
-        Value::Bool(value) => value.to_string(),
-        other => format!("{other:?}"),
+        Value::Bool(holds) => holds.to_string(),
+        Value::Side(side) => format!("{side:?}"),
+        _ => panic!("a value the tests don't know"),
     }
 }
 
@@ -447,13 +448,13 @@ n = n[1] + 1
 let t = slow(close)",
     );
     let mut machine = Machine::new(program_of(&source));
-    let run = |machine: &mut Machine, close: f64, pass| {
+    let run = |on: &mut Machine, close: f64, pass| {
         let closes = [1.0, close, close];
         let bars = Bars {
             close: &closes,
             ..Bars::default()
         };
-        machine.run(&bars, pass)
+        on.run(&bars, pass)
     };
     assert_eq!(run(&mut machine, 1.0, Pass::Close), Ok(()), "bar 0");
     let error = run(&mut machine, 500_000.0, Pass::Tick).unwrap_err();
