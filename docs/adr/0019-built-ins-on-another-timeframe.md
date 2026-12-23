@@ -1,7 +1,8 @@
 # 0019: Built-ins on a `bars(tf)` field step on its bars
 
 - Status: accepted, amended by [ADR 0014](0014-the-vm.md) (how the passes on a `bars` clock roll
-  back on a tick and pay for fuel)
+  back on a tick and pay for fuel) and [ADR 0023](0023-what-an-operation-costs.md) (what a call
+  costs, so `sma(htf.close, 20)` below costs `k × 23`)
 - Date: 2026-12-14
 - Issue: #79
 

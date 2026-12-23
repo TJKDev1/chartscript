@@ -364,13 +364,17 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
 **Limits** ([ADR 0014](adr/0014-the-vm.md))
 - Functions call each other at most 32 deep.
 - Once every function call is expanded in place, and every loop that holds a stateful call is
-  unrolled, the script has at most 250,000 operations: operators, history reads, calls,
-  assignments and loops.
+  unrolled, the script has at most 250,000 operations. Each counts its price in fuel (LANGUAGE.md
+  §8), whether or not it runs. A loop that isn't unrolled counts one pass. Window lengths, inner
+  bars, bytes of text, the number of items in a list, drawings taken back and the price of keeping
+  state add nothing ([ADR 0023](adr/0023-what-an-operation-costs.md)).
 - The script's state, history, lists and indicators fit in 32 MiB, counting each text value at
   1,024 bytes.
 - A record has at most 64 fields, counting those of the records inside it.
 - The colours a script can make, through `fade` and `mix`, number at most 4,096, and a colour can't
-  be mixed from its own history.
+  be mixed from its own history. Each output counts the different
+  colours its colour argument can give, a default included and `na` left out, and added up over all
+  outputs they number at most 4,096 too, which keeps the settings window bounded.
 
 **Units (§4)**
 - `RISK` is only allowed as the value of `take:` or `trail:`, and as the default, bounds, step and
