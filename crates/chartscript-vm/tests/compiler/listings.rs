@@ -1,0 +1,510 @@
+//! The program of each construct, instruction by instruction (ADR 0014, "Instructions").
+
+use chartscript_vm::{BarField, InputValue, Side};
+
+use crate::scripts::{compile_code, compile_source, script};
+
+/// Checks the listing of `code`. What stands after a `#` in `expected` is a note for the reader.
+fn check_listing(code: &str, expected: &str) {
+    let listing = compile_code(code).listing().to_string();
+    let lines: Vec<&str> = expected
+        .lines()
+        .map(|line| {
+            line.split_once('#')
+                .map_or(line, |(before, _)| before)
+                .trim_end()
+        })
+        .collect();
+    assert_eq!(
+        listing.lines().collect::<Vec<_>>(),
+        lines,
+        "the program of\n{code}"
+    );
+}
+
+// LANGUAGE.md §7: chains group from the left, and `*` binds tighter than `-`. The bar's fields and
+// the constants are filled in before a run, each once.
+#[test]
+fn arithmetic() {
+    let code = "\
+let a = close
+let b = a - open * 2 / high mod 3
+let c = -b ?? 0";
+    let expected = "\
+n0 = close
+n1 = open
+n2 = 2
+n3 = high
+n4 = 3
+n5 = 0
+0: charge 9
+1: copy n6, n0
+2: multiply n8, n1, n2
+3: divide n8, n8, n3
+4: mod n8, n8, n4
+5: subtract n7, n6, n8
+6: negate n9, n7
+7: coalesce n8, n9, n5
+";
+    check_listing(code, expected);
+}
+
+// LANGUAGE.md §7: `a > b` is `b < a`, and `and` and `or` leave out the side that can't matter.
+#[test]
+fn comparisons_and_logic() {
+    let code = "\
+let a = close > open
+let b = close >= open and not a or low is not na
+let c = a == b
+let d = close != 1";
+    let expected = "\
+n0 = close
+n1 = open
+n2 = low
+n3 = 1
+0: charge 4
+1: less w0, n1, n0
+2: less_or_equal w1, n1, n0
+3: jump_if_false w1, 6
+4: charge 1
+5: not w1, w0
+6: charge 1
+7: jump_if_true w1, 11
+8: charge 1
+9: is_na w1, n2
+10: not w1, w1
+11: charge 5
+12: equal w2, w0, w1
+13: not_equal w3, n0, n3
+";
+    check_listing(code, expected);
+}
+
+// LANGUAGE.md §6: `x += 2` changes `x` in place. `x = …` may read `x`, so its value is copied.
+#[test]
+fn assignments() {
+    let code = "\
+let x = 1
+x = x + close
+x += 2";
+    let expected = "\
+n0 = 1
+n1 = close
+n2 = 2
+0: charge 4
+1: copy n3, n0
+2: add n4, n3, n1
+3: copy n3, n4
+4: add n3, n3, n2
+";
+    check_listing(code, expected);
+}
+
+// LANGUAGE.md §7: `else if` is an `if` in the `else`, and only the branch chosen runs.
+#[test]
+fn if_expressions() {
+    let code = "\
+let x = if close > open then 1 else if close < open then 2 else na";
+    let expected = "\
+n0 = close
+n1 = open
+n2 = 1
+n3 = 2
+n4 = na
+0: charge 2
+1: less w0, n1, n0
+2: jump_if_false w0, 5
+3: copy n5, n2
+4: jump 11
+5: charge 2
+6: less w0, n0, n1
+7: jump_if_false w0, 10
+8: copy n5, n3
+9: jump 11
+10: copy n5, n4
+11: charge 1
+";
+    check_listing(code, expected);
+}
+
+// LANGUAGE.md §8: a name declared in a block gives its register back at the end of it.
+#[test]
+fn if_statements() {
+    let code = "\
+let x = 0
+if close > open {
+    let y = high
+    x = y
+} else if close < open {
+    x = low
+} else {
+    x = 3
+}
+let z = x";
+    let expected = "\
+n0 = 0
+n1 = close
+n2 = open
+n3 = high
+n4 = low
+n5 = 3
+0: charge 3
+1: copy n6, n0
+2: less w0, n2, n1
+3: jump_if_false w0, 8
+4: charge 2
+5: copy n7, n3
+6: copy n6, n7
+7: jump 16
+8: charge 2
+9: less w0, n1, n2
+10: jump_if_false w0, 14
+11: charge 1
+12: copy n6, n4
+13: jump 16
+14: charge 1
+15: copy n6, n5
+16: charge 1
+17: copy n7, n6
+";
+    check_listing(code, expected);
+}
+
+// ADR 0014, "Instructions": the passes are counted once, before the first.
+#[test]
+fn range_loops() {
+    let code = "\
+let t = 0
+for i in 1..=bar_index {
+    t += i
+}";
+    let expected = "\
+n0 = 0
+n1 = 1
+n2 = bar_index
+0: charge 2
+1: copy n3, n0
+2: copy n5, n1
+3: range_start w0, n5..=n2
+4: range_next n4, w0, n5, 8
+5: charge 2
+6: add n3, n3, n4
+7: jump 4
+";
+    check_listing(code, expected);
+}
+
+// LANGUAGE.md §9: each call is a copy of the function, and a `return` in it goes on after the call.
+#[test]
+fn early_returns() {
+    let code = "\
+fn sign(a) {
+    if a > 0 {
+        return 1
+    }
+    return -1
+}
+let x = sign(close - open) + sign(low)";
+    let expected = "\
+n0 = close
+n1 = open
+n2 = low
+n3 = 0
+n4 = 1
+0: charge 5
+1: subtract n6, n0, n1
+2: less w0, n3, n6
+3: jump_if_false w0, 7
+4: charge 1               # `return 1` of the first call
+5: copy n7, n4
+6: jump 9
+7: charge 2               # `return -1`
+8: negate n7, n4
+9: charge 4               # the second call, whose result is in n8
+10: less w0, n3, n2
+11: jump_if_false w0, 15
+12: charge 1
+13: copy n8, n4
+14: jump 17
+15: charge 2
+16: negate n8, n4
+17: charge 2
+18: add n5, n7, n8
+";
+    check_listing(code, expected);
+}
+
+// ADR 0014, "Fuel": an `else` after a branch that returns goes on to what follows the `if`, in one
+// stretch, because nothing jumps to its end.
+#[test]
+fn an_else_after_a_return() {
+    let code = "\
+fn f(a) {
+    let x = 0
+    if a > 1 { return 1 } else { x = 2 }
+    return x
+}
+let y = f(close)";
+    let expected = "\
+n0 = close
+n1 = 0
+n2 = 1
+n3 = 2
+0: charge 5
+1: copy n5, n1
+2: less w0, n2, n0
+3: jump_if_false w0, 7
+4: charge 1
+5: copy n4, n2
+6: jump 10
+7: charge 2               # `x = 2` and `return x`
+8: copy n5, n3
+9: copy n4, n5
+10: charge 1
+";
+    check_listing(code, expected);
+}
+
+// ADR 0014, "Compiling": a parameter is the argument's own register, through nested calls too.
+#[test]
+fn nested_calls() {
+    let code = "\
+fn first(a, b) = a
+fn outer(a) = first(a, 2) * a
+let x = outer(close)";
+    let expected = "\
+n0 = close
+n1 = 2
+0: charge 9
+1: copy n3, n0
+2: multiply n2, n3, n0
+";
+    check_listing(code, expected);
+}
+
+// ADR 0014, "Values": a record's fields sit side by side, sorted by name, whatever order they're
+// written in, and a copy is one instruction for each file.
+#[test]
+fn records() {
+    let code = "\
+let p = record(price: high, up: close > open, inner: record(a: 1, b: low))
+let q = p
+q = record(up: true, price: 2, inner: p.inner)
+let x = q.inner.b + p.price";
+    let expected = "\
+n0 = high
+n1 = close
+n2 = open
+n3 = 1
+n4 = low
+n5 = 2
+w0 = 1
+0: copy n8, n0            # p: inner.a in n6, inner.b in n7, price in n8, up in w1
+1: charge 17
+2: less w1, n2, n1
+3: copy n6, n3
+4: copy n7, n4
+5: copy n9, n6, 3         # q in n9 to n11 and w2
+6: copy w2, w1
+7: copy w3, w0            # the new record in n12 to n14 and w3, in the order it's written
+8: copy n14, n5
+9: copy n12, n6, 2        # p.inner: a and b, side by side
+10: copy n9, n12, 3
+11: copy w2, w3
+12: add n12, n10, n8      # q.inner.b + p.price
+";
+    check_listing(code, expected);
+}
+
+// LANGUAGE.md §9: a record passed and returned.
+#[test]
+fn records_through_functions() {
+    let code = "\
+fn pick(c, a, b) = if c then a else b
+let p = record(x: 1, y: true)
+let q = record(x: 2, y: false)
+let r = pick(p.y, p, q).x";
+    let expected = "\
+n0 = 1
+n1 = 2
+w0 = 1
+w1 = 0
+0: copy n2, n0
+1: copy w2, w0
+2: charge 13
+3: copy n3, n1
+4: copy w3, w1
+5: jump_if_false w2, 9
+6: copy n5, n2
+7: copy w4, w2
+8: jump 11
+9: copy n5, n3
+10: copy w4, w3
+11: charge 2
+12: copy n4, n5
+";
+    check_listing(code, expected);
+}
+
+// BUILTINS.md §5.
+#[test]
+fn maths() {
+    let code = "\
+let x = min(close, open, 3)
+let y = clamp(x, 0, 100)
+let z = round(y)
+let w = round(abs(z), 2)";
+    let expected = "\
+n0 = close
+n1 = open
+n2 = 3
+n3 = 0
+n4 = 100
+n5 = 2
+0: charge 19
+1: min n6, n0, n1
+2: min n6, n6, n2
+3: max n7, n6, n3
+4: min n7, n7, n4
+5: round n8, n7, n3
+6: abs n10, n8
+7: round n9, n10, n5
+";
+    check_listing(code, expected);
+}
+
+// LANGUAGE.md §6: an input is filled in like a constant, and one whose default is a bar field is a
+// column. ADR 0014, "Values": `flat` is 0, `long` 1 and `short` 2.
+#[test]
+fn inputs() {
+    let code = "\
+input n = 5 \"N\"
+input enabled = true \"O\"
+input src = hl2 \"S\"
+let x = if enabled then src * n else 0
+let s = long
+let f = s == flat";
+    let expected = "\
+n0 = hl2
+n1 = 5
+n2 = 0
+w0 = 1
+w1 = 1
+w2 = 0
+0: charge 1
+1: jump_if_false w0, 5
+2: charge 1
+3: multiply n3, n0, n1
+4: jump 6
+5: copy n3, n2
+6: charge 4
+7: copy w3, w1
+8: equal w4, w3, w2
+";
+    check_listing(code, expected);
+}
+
+// LANGUAGE.md §8: a loop's bounds are fixed before it starts, so the body may change `x`. The `ok`
+// that `and` reads isn't the one being worked out.
+#[test]
+fn bounds_are_fixed_before_the_loop() {
+    let code = "\
+let x = close
+let ok = true
+ok = x > 1 and ok
+for i in x..5 {
+    x += 1
+}";
+    let expected = "\
+n0 = close
+n1 = 1
+n2 = 5
+w0 = 1
+0: charge 4
+1: copy n3, n0
+2: copy w1, w0
+3: less w2, n1, n3
+4: jump_if_false w2, 6
+5: copy w2, w1
+6: charge 2
+7: copy w1, w2
+8: copy n5, n3
+9: range_start w2, n5..n2
+10: range_next n4, w2, n5, 14
+11: charge 2
+12: add n3, n3, n1
+13: jump 10
+";
+    check_listing(code, expected);
+}
+
+/// The values that fill the registers of `code`'s program, with the settings `values`.
+fn fills(code: &str, values: &[(&str, InputValue)]) -> Vec<String> {
+    let program = compile_source(&script(code), values).unwrap();
+    let listing = program.listing().to_string();
+    listing
+        .lines()
+        .filter(|line| line.contains(" = "))
+        .map(str::to_owned)
+        .collect()
+}
+
+// LANGUAGE.md §6: a default is written out, with a `-` or without.
+#[test]
+fn defaults_of_inputs() {
+    for (default, filled) in [
+        ("5", "n0 = 5"),
+        ("-5", "n0 = -5"),
+        ("25%", "n0 = 0.25"),
+        ("volume", "n0 = volume"),
+        ("true", "w0 = 1"),
+        ("false", "w0 = 0"),
+        ("flat", "w0 = 0"),
+        ("long", "w0 = 1"),
+        ("short", "w0 = 2"),
+    ] {
+        let code = format!("input i = {default} \"I\"\nlet x = i");
+        assert_eq!(fills(&code, &[]), [filled], "`input i = {default}`");
+    }
+}
+
+// The same inputs with settings.
+#[test]
+fn settings_of_inputs() {
+    for (default, value, filled) in [
+        ("5", InputValue::Number(-1.5), "n0 = -1.5"),
+        ("true", InputValue::Bool(false), "w0 = 0"),
+        ("false", InputValue::Bool(true), "w0 = 1"),
+        ("flat", InputValue::Side(Side::Long), "w0 = 1"),
+        ("flat", InputValue::Side(Side::Short), "w0 = 2"),
+        ("long", InputValue::Side(Side::Flat), "w0 = 0"),
+        ("close", InputValue::Column(BarField::Low), "n0 = low"),
+    ] {
+        let code = format!("input i = {default} \"I\"\nlet x = i");
+        assert_eq!(
+            fills(&code, &[("i", value)]),
+            [filled],
+            "{value:?} for {default}"
+        );
+    }
+}
+
+// ADR 0014, "Memory": each record has registers of its own, also when no name holds it.
+#[test]
+fn records_without_a_name_do_not_share_registers() {
+    let code = "\
+let a = record(x: close, y: low).x + record(x: open, y: high).x";
+    let expected = "\
+n0 = close
+n1 = low
+n2 = open
+n3 = high
+0: copy n5, n0
+1: copy n6, n1
+2: charge 8
+3: copy n7, n2               # past the first record, which is still needed
+4: copy n8, n3
+5: add n4, n5, n7
+";
+    check_listing(code, expected);
+}

@@ -1,0 +1,20 @@
+[package]
+name = "chartscript-vm"
+description = "ChartScript's compiler from a checked script to bytecode, and the VM that runs it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+authors.workspace = true
+
+[dependencies]
+chartscript-check = { path = "../chartscript-check", version = "0.0.0" }
+chartscript-maths = { path = "../chartscript-maths", version = "0.0.0" }
+chartscript-syntax = { path = "../chartscript-syntax", version = "0.0.0" }
+
+[lints]
+workspace = true

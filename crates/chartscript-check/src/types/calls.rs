@@ -301,6 +301,16 @@ impl<'a> Values<'a> {
         Self::Unmatched(args.into_iter())
     }
 
+    /// How many values are left to check.
+    fn count(&self) -> usize {
+        match self {
+            Self::Index { index, .. } => usize::from(index.is_some()),
+            Self::Unmatched(args) => args.len(),
+            Self::Record(record) => record.args.len(),
+            Self::Arguments(arguments) => arguments.args.len(),
+        }
+    }
+
     /// The options of a header, which `callee` takes.
     pub(super) fn options(callee: Callee<'a>, options: Vec<Arg<'a>>) -> Self {
         let gives = Gives::Type(TypeTable::nothing());
@@ -345,8 +355,14 @@ impl<'a> Checker<'a> {
     }
 
     /// Checks each of `values`. It's open at every level, so keep locals and error paths out of it.
+    ///
+    /// It counts them first, so no mistake in [`next_value`](Self::next_value) can make it loop
+    /// forever.
     pub(super) fn check_values(&mut self, values: &mut Values<'a>) {
-        while let Some((value, expect)) = self.next_value(values) {
+        for _ in 0..values.count() {
+            let Some((value, expect)) = self.next_value(values) else {
+                return;
+            };
             let typed = self.expr(value, expect);
             self.finish_value(values, typed);
         }

@@ -16,6 +16,7 @@ use crate::errors::{
 };
 use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
 use crate::returns::EarlyReturns;
+use crate::types::table::MAX_FIELDS;
 use crate::types::{Type, TypeKind, Types};
 use crate::walk::{Visitor, block_keyword, is_skipped, walk};
 use crate::written::{bare_na, plain_name};
@@ -48,9 +49,9 @@ pub(super) struct Walker<'a> {
     early_reads: Vec<EarlyRead>,
     reads: Vec<HistoryRead>,
     depths: Vec<Option<Depth>>,
-    /// The field that's a setting in each record type read with history, worked out once per
-    /// type, so reading one record on every line costs one walk of its fields.
-    record_settings: BTreeMap<Type, Option<RecordSetting<'a>>>,
+    /// Whether each record type read with history has it, worked out once per type, so reading one
+    /// record on every line costs one walk of its fields.
+    records: BTreeMap<Type, RecordHistory<'a>>,
     errors: KeptErrors,
 }
 
@@ -88,6 +89,16 @@ struct Compound {
     /// The value after the operator.
     value: Span,
     brackets: Brackets,
+}
+
+/// Whether a record type has history.
+#[derive(Clone, Debug)]
+enum RecordHistory<'a> {
+    Kept,
+    /// It has a field that's a setting.
+    Setting(RecordSetting<'a>),
+    /// It has more fields than a record may, which is an error where it's built.
+    TooLarge,
 }
 
 /// The first field of a record that's a setting, for the error on reading the record's history.
@@ -160,7 +171,7 @@ impl<'a> Walker<'a> {
             early_reads: Vec::new(),
             reads: Vec::new(),
             depths: core::iter::repeat_n(None, count).collect(),
-            record_settings: BTreeMap::new(),
+            records: BTreeMap::new(),
             errors: KeptErrors::default(),
         }
     }
@@ -469,7 +480,11 @@ impl<'a> Walker<'a> {
                 list: value,
                 index,
             })),
-            TypeKind::Record(_) => self.record_setting(read).map(NoHistory::RecordWithSetting),
+            TypeKind::Record(_) => match self.record_history(read) {
+                RecordHistory::Kept => None,
+                RecordHistory::Setting(setting) => Some(NoHistory::RecordWithSetting(setting)),
+                RecordHistory::TooLarge => Some(NoHistory::ErrorElsewhere),
+            },
         }
     }
 
@@ -509,22 +524,23 @@ impl<'a> Walker<'a> {
         Some(ty)
     }
 
-    /// The first field of the record type `record` that's a setting, if it has one, worked out
-    /// once per type.
-    fn record_setting(&mut self, record: Type) -> Option<RecordSetting<'a>> {
-        if let Some(known) = self.record_settings.get(&record) {
+    /// Whether the record type `record` has history, worked out once per type.
+    fn record_history(&mut self, record: Type) -> RecordHistory<'a> {
+        if let Some(known) = self.records.get(&record) {
             return known.clone();
         }
         let found = self.find_record_setting(record);
-        self.record_settings.insert(record, found.clone());
+        self.records.insert(record, found.clone());
         found
     }
 
-    /// The first field, by name and depth first, of the record type `record` that's a setting,
-    /// with the first one that has history. A record holds at most
-    /// [`MAX_FIELDS`](crate::types::table::MAX_FIELDS) (64) fields, nested ones included
-    /// (LANGUAGE.md §12), so the walk is short.
-    fn find_record_setting(&self, record: Type) -> Option<RecordSetting<'a>> {
+    /// Looks for the first field, by name and depth first, of the record type `record` that's a
+    /// setting, and the first one that has history.
+    ///
+    /// A record holds at most [`MAX_FIELDS`] fields, nested ones included (ADR 0014). One that has
+    /// more has an error, but it still has its type, which can stand for more fields than there's
+    /// memory for. So the walk stops there.
+    fn find_record_setting(&self, record: Type) -> RecordHistory<'a> {
         let types = self.types;
         // Each field met, as its name and the place in `met` of the field it's in.
         let mut met: Vec<(&str, Option<usize>)> = Vec::new();
@@ -534,6 +550,9 @@ impl<'a> Walker<'a> {
         push_fields(&mut stack, types.kind(record), None);
         while let Some((name, ty, parent)) = stack.pop() {
             let place = met.len();
+            if place == MAX_FIELDS {
+                return RecordHistory::TooLarge;
+            }
             met.push((name, parent));
             let kind = types.kind(ty);
             match kind {
@@ -545,8 +564,10 @@ impl<'a> Walker<'a> {
                 TypeKind::List(_) | TypeKind::Nothing | TypeKind::Unknown => {}
             }
         }
-        let (place, found) = setting?;
-        Some(RecordSetting {
+        let Some((place, found)) = setting else {
+            return RecordHistory::Kept;
+        };
+        RecordHistory::Setting(RecordSetting {
             path: field_path(&met, place),
             found,
             path_with_history: with_history.map(|other| field_path(&met, other)),
