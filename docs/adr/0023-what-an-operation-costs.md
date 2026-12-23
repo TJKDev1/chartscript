@@ -42,7 +42,8 @@ exception.
 ## Decision
 
 Option 3, with one price for every call. The prices below replace ADR 0014's table under "Fuel", the
-paragraph after it, and its extras for text and lists. The rest of that section stands.
+paragraph after it, its extras for text and lists, and its statement that copying the carried state,
+writing the rings and saving lists cost nothing. The rest of that section stands.
 
 | What runs | Units |
 |---|---|
@@ -55,7 +56,7 @@ paragraph after it, and its extras for text and lists. The rest of that section 
 | A `for` loop | 1 to start, and for each pass 1 and what its body runs |
 | A text with `{…}` in it | 1 for each `{…}` |
 
-Names, literals, brackets and reading a field cost nothing. A `state`'s first value is worked out on
+Inputs, names, literals, brackets and reading a field cost nothing. A `state`'s first value is worked out on
 every run, because it may hold a stateful call, so it costs the same on every run. So do the
 operators in a constant, as in `sma(close, n * 2)`. The condition of a `when` is worked out on every
 tick, also for a `when` that acts only when the bar closes.
@@ -74,8 +75,11 @@ The extras:
     parameter can't be assigned. Reading a field, as in `p[1].price` or `xs.at(0).price`, copies
     that field alone.
   - A list that a `return` or an `if` expression gives isn't copied either, because nothing can
-    change it before it's read. The one exception is a `for` over such a list, whose body could
-    change the original: `for x in pick(c, xs, ys)` copies the list first, and pays for it.
+    change it before it's read. The one exception is a `for` written directly over a call of a
+    function the script or a library declares, or over an `if` expression, as in
+    `for x in pick(c, xs, ys)`. Its body could change the original, so it copies the list first, and
+    pays for it. A `for` over a name doesn't copy: the body can't change that list, and a function
+    can't change a list it was passed. Nor does one over `intrabars(…)`, which no script can change.
 - **Text:** a join or a text with `{…}` adds 1 for every 16 bytes it makes, rounded up. `==` and `!=`
   on text add 1 for every 16 bytes of the shorter side, rounded down, and a drawing with a `key:` 1
   for every 16 bytes of the key, rounded down.
@@ -86,13 +90,20 @@ The extras:
 **Keeping state.** Each run, and each pass over a bar of a `bars(…)` clock, starts by paying for the
 state it keeps:
 
-- 1, and 1 for every 8 values, rounded down, of its `state` variables, its `when` conditions and the
-  series whose history the script reads. This price is the same on every run. The 250,000 operations
-  keep it below 250,000 units, because an operation declares or reads fewer than 8 values for each
-  unit it costs.
+- 1, and 1 for every 8 values, rounded down once for the total. The values are those of its `state`
+  variables that aren't lists, one for each `when`, and those of each series whose history the script
+  reads. A series counts once however often it's read, and a record counts only the fields read with
+  history. A `state` read with history counts as both. Bar fields and fields of `bars(…)` don't
+  count, because the engine keeps their history. A parameter read with history counts in each call,
+  even when it's passed a bar field, because each call keeps its own copy (LANGUAGE.md §9). A run
+  counts what's on the chart's clock, and a pass what's on its own. This price is the same on every run. The 250,000 operations keep it below
+  250,000 units, because an operation declares or reads fewer than 8 values for each unit it costs.
 - For each `state` list that the run or pass before it changed, 1 for every 8 values the list holds
   in its saved copy, rounded down. That pays for the one copy such a change causes: a tick's change
   is copied back, and a closed bar's is saved.
+
+A clock's second copy (ADR 0014, "Clocks") leaves its `state` lists out. A list is copied into it only
+when a pass first changes that list, and the price of the changed list pays for that copy.
 
 **The 250,000 operations** are counted in the same units on the expanded code, whether or not an
 operation runs. An unrolled loop counts 1 to start, and 1 and its body for each pass. Any other loop
@@ -102,17 +113,23 @@ don't make the program larger: a window's length, inner bars, the bytes of a tex
 list, drawings taken back and the price of keeping state.
 
 **Colours.** `fade` and `mix` of a colour chosen at run time look the result up. The compiler keeps
-one table for the whole script, with an entry for each colour built from others, and the cap of 4,096
-colours bounds it. A table for each call, as ADR 0014 can be read, could reach 2 GB. A plot offers
-one settings entry for each colour it can have, and one script can have thousands of plots, so the
-entries of all its outputs together are capped at 4,096 too:
+one table for the whole script, with one entry for each colour built from others, found by how that
+colour is built: for `fade`, the colour without its opacity and the new opacity, and for `mix`, the
+two colours and the share. So the cap of 4,096 colours bounds it. A table for each call, as ADR 0014
+can be read, could reach 2 GB, and one found by the colour given to `fade` could need 4,000,000
+entries for 2,000 colours.
+
+A plot offers a settings entry for each colour it can have, and a script can have thousands of plots.
+So each output counts the different colours its colour argument can give, a default included and `na`
+left out, and added up over all outputs they number at most 4,096. The error points at the first
+output, in source order, that passes the limit:
 
 ```
-Line 9, column 13: the colours of this script's outputs make more than 4,096 entries in the settings window; they pass the limit here
+Line 9, column 1: the outputs of this script can have more than 4,096 colours in all; they pass the limit here
 ```
 
 So every statement and every operation costs at least 1 each time it's expanded or runs. What stays
-free (names, literals, brackets, reading a field, `else` and the braces of a block) is always part of
+free (inputs, names, literals, brackets, reading a field, `else` and the braces of a block) is always part of
 something that's counted. Before it expands anything, the compiler looks up every name and drops the
 brackets, so neither is repeated for each copy.
 

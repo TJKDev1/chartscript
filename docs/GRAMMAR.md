@@ -372,8 +372,9 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
   1,024 bytes.
 - A record has at most 64 fields, counting those of the records inside it.
 - The colours a script can make, through `fade` and `mix`, number at most 4,096, and a colour can't
-  be mixed from its own history. The colours each output can have, added up over the outputs, number
-  at most 4,096 too, because each is an entry in the settings window.
+  be mixed from its own history. Each output counts the different
+  colours its colour argument can give, a default included and `na` left out, and added up over all
+  outputs they number at most 4,096 too, which keeps the settings window bounded.
 
 **Units (§4)**
 - `RISK` is only allowed as the value of `take:` or `trail:`, and as the default, bounds, step and
