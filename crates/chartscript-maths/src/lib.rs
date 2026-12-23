@@ -1,10 +1,12 @@
 //! ChartScript's number rules, so the checker's constant folding and the VM give the same bits
 //! on every machine ([ADR 0013]).
 //!
-//! A **number** here is an `f64` that is finite or `na`, and `na` is a NaN. Every function takes
-//! numbers and gives a number, and an `na` it gives is always [`NA`], the one canonical NaN. An
-//! infinity isn't a number, so a value from outside a script goes through [`finite_or_na`] first.
-//! Any NaN works as an argument.
+//! A **number** here is an `f64` that is finite or `na`, and `na` is a NaN. Any NaN works as an
+//! argument, and an `na` that comes back is always [`NA`], the one canonical NaN. Pass a value from
+//! outside a script through [`finite_or_na`] first: an infinity isn't a number. A function that
+//! gets one anyway still never returns an infinity, but its result has no meaning in the language.
+//!
+//! `exp`, `log` and `pow` aren't here yet (#91).
 //!
 //! ```
 //! use chartscript_maths::{NA, Fixed, Shortest, divide, read_literal, round};
@@ -33,8 +35,7 @@ pub use arithmetic::{
     NA, abs, add, clamp, divide, equal, finite_or_na, less, less_or_equal, max, min, multiply,
     negate, remainder, subtract,
 };
-pub use binary::whole_index;
 pub use print::{Fixed, Shortest};
 pub use range::{RangeEnd, range_passes, range_value};
 pub use read::{LiteralError, read_literal};
-pub use round::{MAX_PLACES, ceil, floor, round, sqrt};
+pub use round::{MAX_PLACES, ceil, floor, round, sqrt, whole_index};

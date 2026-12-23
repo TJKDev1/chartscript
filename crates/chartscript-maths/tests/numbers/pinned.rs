@@ -1,6 +1,7 @@
 use chartscript_maths::{
-    Fixed, RangeEnd, Shortest, abs, add, ceil, clamp, divide, floor, max, min, multiply, negate,
-    range_passes, range_value, read_literal, remainder, round, sqrt, subtract,
+    Fixed, RangeEnd, Shortest, abs, add, ceil, clamp, divide, equal, finite_or_na, floor, less,
+    less_or_equal, max, min, multiply, negate, range_passes, range_value, read_literal, remainder,
+    round, sqrt, subtract, whole_index,
 };
 
 use crate::samples::{FOREIGN, Random, edges};
@@ -33,6 +34,7 @@ fn add_results(digest: &mut Digest, a: f64, b: f64, places: u8) {
         clamp(a, b, 100.0),
         negate(a),
         abs(a),
+        finite_or_na(a),
         floor(a),
         ceil(a),
         sqrt(a),
@@ -41,6 +43,13 @@ fn add_results(digest: &mut Digest, a: f64, b: f64, places: u8) {
     ] {
         digest.number(result);
     }
+    for holds in [equal(a, b), less(a, b), less_or_equal(a, b)] {
+        digest.bytes(&[u8::from(holds)]);
+    }
+    // `u32::MAX` is an index of its own, so `None` is written as a byte before it.
+    let index = whole_index(a);
+    digest.bytes(&[u8::from(index.is_some())]);
+    digest.bytes(&index.unwrap_or(0).to_le_bytes());
     for end in [RangeEnd::Excluded, RangeEnd::Included] {
         digest.bytes(&range_passes(a, b, end).to_le_bytes());
     }
@@ -54,6 +63,9 @@ fn add_results(digest: &mut Digest, a: f64, b: f64, places: u8) {
 
 // LANGUAGE.md §1 and ADR 0013: the same bits on every machine. This runs on x86-64, AArch64 and
 // WASM, and a change to any result, on one of them or on all, changes the hash.
+//
+// If only some targets fail, their results differ: that's a bug. If all fail, a result changed. Put
+// the new hash here only if that change is meant, because it changes what scripts give (ADR 0016).
 #[test]
 fn every_result_has_the_same_bits_everywhere() {
     let mut digest = Digest(0xCBF2_9CE4_8422_2325);
@@ -68,5 +80,5 @@ fn every_result_has_the_same_bits_everywhere() {
         let places = u8::try_from(random.below(21)).unwrap();
         add_results(&mut digest, random.number(), random.number(), places);
     }
-    assert_eq!(digest.0, 0x1877_B498_8009_2B0D, "the hash of every result");
+    assert_eq!(digest.0, 0x7AB1_0D1B_851C_EA52, "the hash of every result");
 }

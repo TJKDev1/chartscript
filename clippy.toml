@@ -82,8 +82,8 @@ disallowed-methods = [
   { path = "f32::powi", reason = "precision is unspecified and may vary by platform; use `chartscript-maths` (ADR 0013)" },
   { path = "f32::cbrt", reason = "std transcendentals differ by platform; use `chartscript-maths` (ADR 0013)" },
   { path = "f32::hypot", reason = "std transcendentals differ by platform; use `chartscript-maths` (ADR 0013)" },
-  # `chartscript-maths` takes `floor`, `ceil` and `sqrt` from `libm`, which are exact or correctly
-  # rounded. The rest of its maths isn't, so an upgrade could change a script's output (ADR 0013).
+  # `chartscript-maths` takes `floor`, `ceil` and `sqrt` from `libm`. These are the functions in it
+  # that aren't exact or correctly rounded, so an upgrade could change a script's output (ADR 0013).
   { path = "libm::acos", reason = "libm doesn't promise correct rounding; a script function needs a correctly rounded port in `chartscript-maths` (ADR 0013)" },
   { path = "libm::acosh", reason = "libm doesn't promise correct rounding; a script function needs a correctly rounded port in `chartscript-maths` (ADR 0013)" },
   { path = "libm::asin", reason = "libm doesn't promise correct rounding; a script function needs a correctly rounded port in `chartscript-maths` (ADR 0013)" },
@@ -165,4 +165,6 @@ disallowed-types = [
   { path = "hashbrown::HashSet", reason = "iteration order depends on the hasher; use BTreeSet or IndexSet" },
   { path = "hashbrown::hash_map::HashMap", reason = "iteration order depends on the hasher; use BTreeMap or IndexMap" },
   { path = "hashbrown::hash_set::HashSet", reason = "iteration order depends on the hasher; use BTreeSet or IndexSet" },
+  # Its methods are the functions banned above, under names the list doesn't catch.
+  { path = "libm::Libm", reason = "it gives the maths `disallowed-methods` bans; call an exact function such as `libm::floor` (ADR 0013)" },
 ]

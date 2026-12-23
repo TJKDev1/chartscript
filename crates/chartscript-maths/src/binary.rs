@@ -3,13 +3,13 @@
 /// The bits of an `f64` that hold its fraction, below the 11 bits of its exponent.
 const FRACTION_BITS: u32 = 52;
 
-/// The exact value of `|x|` below 2^53, as `significand / 2^places`.
+/// The exact value of `|x|` below 2^53, as `significand / 2^binary_places`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Binary {
     /// Below 2^53.
     pub(crate) significand: u64,
     /// The binary places after the point, at most 1,074.
-    pub(crate) places: u32,
+    pub(crate) binary_places: u32,
 }
 
 impl Binary {
@@ -19,7 +19,7 @@ impl Binary {
         const FRACTION: u64 = (1 << FRACTION_BITS) - 1;
         const EXPONENT: u64 = 0x7FF;
         /// The exponent field of the numbers from 2^52 to 2^53, whose last bit is worth 1.
-        const WHOLE: u32 = 1075;
+        const WHOLE_FIELD: u32 = 1075;
 
         let bits = x.to_bits();
         let field = u32::try_from((bits >> FRACTION_BITS) & EXPONENT).ok()?;
@@ -29,27 +29,12 @@ impl Binary {
         let (significand, scale) = if field == 0 {
             (fraction, 1)
         } else {
-            (fraction | (1 << FRACTION_BITS), field)
+            (fraction.saturating_add(1 << FRACTION_BITS), field)
         };
         Some(Self {
             significand,
-            places: WHOLE.checked_sub(scale)?,
+            // Fields above `WHOLE_FIELD` are the numbers from 2^53 up, the infinities and the NaNs.
+            binary_places: WHOLE_FIELD.checked_sub(scale)?,
         })
     }
-}
-
-/// The whole number a computed index `x[n]` or a list's place means: `n` rounded down. `None` if
-/// `n` is `na`, below 0, or 2^32 or more, which is further back than any script keeps
-/// (LANGUAGE.md §5).
-#[must_use]
-pub fn whole_index(n: f64) -> Option<u32> {
-    if n < 0.0 {
-        return None;
-    }
-    let Binary {
-        significand,
-        places,
-    } = Binary::of(n)?;
-    // A shift by 64 or more leaves nothing of the significand: `n` is below 1.
-    u32::try_from(significand.checked_shr(places).unwrap_or(0)).ok()
 }

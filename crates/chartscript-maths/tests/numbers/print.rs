@@ -42,6 +42,8 @@ fn check_shortest(x: f64) {
 
     let (digits, power) = digits_and_power(size);
     assert!(reads_back(digits, power), "the digits of {text}");
+    // A decimal with fewer digits is also one with a single digit fewer, padded with zeros. If any
+    // of those reads back, one of the two around `x` does. The range has one more on each side.
     let shorter = digits.strict_div(10);
     for candidate in shorter.saturating_sub(1)..=shorter.strict_add(2) {
         assert!(
@@ -50,11 +52,12 @@ fn check_shortest(x: f64) {
             power.strict_add(1)
         );
     }
-    let exact = Exact::of(x).size();
+    // If a nearer decimal with as many digits exists, the neighbour on that side is nearer too.
+    let exact = Exact::of(x).abs();
     let distance = |candidate: u64| {
         Exact::decimal(&candidate.to_string(), power)
             .minus(&exact)
-            .size()
+            .abs()
     };
     for candidate in [digits.strict_sub(1), digits.strict_add(1)] {
         if reads_back(candidate, power) {

@@ -1,7 +1,7 @@
 //! How often a range loop runs, and the number each pass gets (ADR 0014, "Instructions").
 
 use crate::arithmetic::add;
-use crate::binary::whole_index;
+use crate::round::whole_index;
 
 /// Whether a range's end is in it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,8 +16,8 @@ pub enum RangeEnd {
 /// How many passes a loop over `from..to` or `from..=to` makes: the number of whole numbers `k`
 /// from 0 up with `from + k` before the end, in exact arithmetic. A bound that is `na` gives 0.
 ///
-/// More passes than a `u32` holds give `u32::MAX`, thousands of times more than a bar's fuel pays
-/// for. Every pass is then a number that [`range_value`] gives exactly.
+/// The count stops at `u32::MAX`, over 4,000 times what a bar's 1,000,000 units of fuel pay for, so
+/// every pass number fits the `u32` that [`range_value`] takes.
 #[must_use]
 pub fn range_passes(from: f64, to: f64, end: RangeEnd) -> u32 {
     let distance = to - from;
@@ -27,10 +27,11 @@ pub fn range_passes(from: f64, to: f64, end: RangeEnd) -> u32 {
     let Some(whole) = whole_index(distance) else {
         return u32::MAX;
     };
-    // Pass `k` runs while `k` is below the exact distance, or not above it for `..=`. `distance` is
-    // off from the exact one by less than 1, and never to the other side of a whole number, so the
-    // passes below `whole` run, the ones above it don't, and the exact distance decides for
-    // `whole` itself. The two terms of `past` are exact, so its sign is right.
+    // Pass `k` runs while `k` is below the exact distance, or not above it for `..=`. Every whole
+    // number up to 2^32 is an `f64`, so rounding can move the distance onto one but never past it.
+    // Passes below `whole` therefore run, those above it don't, and only `whole` itself is open.
+    // Both terms of `past` are exact, and a sum of two numbers rounds to 0 only if it is 0, so the
+    // sign of `past` is right.
     let past = (distance - f64::from(whole)) + rounding_error(from, to, distance);
     let whole_runs = match end {
         RangeEnd::Excluded => past > 0.0,

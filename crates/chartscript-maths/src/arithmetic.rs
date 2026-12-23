@@ -1,6 +1,8 @@
 //! The operators, and the built-ins that only compare or change a sign (ADR 0013, "Operations").
 
 /// `na`: the canonical NaN, `0x7FF8_0000_0000_0000`.
+///
+/// Test for `na` with `x.is_nan()`: `x == NA` and `equal(x, NA)` are always `false`.
 pub const NA: f64 = f64::from_bits(0x7FF8_0000_0000_0000);
 
 /// `x` if it's finite, and [`NA`] if it's an infinity or any NaN.
@@ -42,6 +44,8 @@ pub const fn divide(a: f64, b: f64) -> f64 {
 #[inline]
 #[must_use]
 pub const fn remainder(a: f64, b: f64) -> f64 {
+    // `%` on `f64` is exact on every target we build for, though `core` documents a formula that
+    // isn't. `remainder_is_exact` in the tests pins it (ADR 0022).
     finite_or_na(a % b)
 }
 

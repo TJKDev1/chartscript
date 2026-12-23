@@ -16,7 +16,8 @@ impl<const N: usize> Buffer<N> {
         }
     }
 
-    /// The text written so far.
+    /// The text written so far. Only whole `&str`s are copied in, so the bytes are always UTF-8 and
+    /// the `""` is never used.
     pub(crate) fn text(&self) -> &str {
         self.bytes
             .get(..self.length)
