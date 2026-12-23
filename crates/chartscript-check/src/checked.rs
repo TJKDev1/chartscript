@@ -6,9 +6,10 @@ use core::fmt;
 
 use chartscript_syntax::{MAX_ERRORS, NodeId, Span, SyntaxError, SyntaxErrorKind, SyntaxTree};
 
+use crate::warnings::find_warnings;
 use crate::{
-    CheckError, Constants, History, Names, Placement, Resolution, Types, check_constants,
-    check_history, check_placement, check_types, resolve_names,
+    CheckError, CheckWarning, Constants, History, Names, Placement, Resolution, Types,
+    check_constants, check_history, check_placement, check_types, resolve_names,
 };
 
 /// Checks `tree`: resolves its names, then checks its types, its reads of history, where its
@@ -33,6 +34,7 @@ pub fn check(tree: &SyntaxTree) -> Checked<'_> {
         (constants.errors(), constants.more_errors()),
     ];
     let (errors, more_errors) = merged_errors(tree, passes);
+    let (warnings, more_warnings) = find_warnings(tree, &names, &types);
     Checked {
         tree,
         names,
@@ -42,10 +44,13 @@ pub fn check(tree: &SyntaxTree) -> Checked<'_> {
         constants,
         errors,
         more_errors,
+        warnings,
+        more_warnings,
     }
 }
 
-/// What [`check`] found in a script: its tree, each pass's result, and the script's errors.
+/// What [`check`] found in a script: its tree, each pass's result, and the script's errors and
+/// warnings.
 ///
 /// Only a `Checked` without errors may be compiled. With errors, the passes left out what they
 /// skipped or couldn't work out, so [`has_errors`](Self::has_errors) comes first.
@@ -64,6 +69,10 @@ pub struct Checked<'t> {
     errors: Vec<ScriptError>,
     /// How many errors past `MAX_ERRORS` were left out.
     more_errors: usize,
+    /// In source order, at most `MAX_WARNINGS`.
+    warnings: Vec<CheckWarning>,
+    /// How many warnings past `MAX_WARNINGS` were left out.
+    more_warnings: usize,
 }
 
 impl<'t> Checked<'t> {
@@ -138,6 +147,21 @@ impl<'t> Checked<'t> {
     #[must_use]
     pub const fn more_errors(&self) -> usize {
         self.more_errors
+    }
+
+    /// The script's warnings, apart from its errors, in source order: the first
+    /// [`MAX_WARNINGS`](crate::MAX_WARNINGS).
+    /// A script with warnings still compiles.
+    #[must_use]
+    pub fn warnings(&self) -> &[CheckWarning] {
+        &self.warnings
+    }
+
+    /// How many warnings past the first [`MAX_WARNINGS`](crate::MAX_WARNINGS) were left out: the
+    /// 3 of `and 3 more warnings` (GRAMMAR.md §7).
+    #[must_use]
+    pub const fn more_warnings(&self) -> usize {
+        self.more_warnings
     }
 }
 

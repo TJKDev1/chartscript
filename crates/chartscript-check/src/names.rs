@@ -19,9 +19,8 @@
 //! declared, with [`Declaration::skipped`] set, so its uses resolve and give no error of their
 //! own. Names in a skipped statement have no entry in the table.
 //!
-//! The walk keeps an explicit stack, one entry per node open, so a script at the nesting limit
-//! needs no deep native stack. Lookups go through a `BTreeMap` from each name to its declarations,
-//! so a script of 1 MiB of declarations resolves in `O(n log n)`.
+//! Lookups go through a `BTreeMap` from each name to its declarations, so a script of 1 MiB of
+//! declarations resolves in `O(n log n)`.
 
 mod resolver;
 pub(crate) mod suggest;

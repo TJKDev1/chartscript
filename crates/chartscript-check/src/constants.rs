@@ -31,9 +31,6 @@
 //! evaluates each such value in each copy of the function it makes (ADR 0006, ADR 0014), and
 //! checks it with [`check_argument_value`] or [`check_index_value`], as this pass does.
 //!
-//! The walk keeps an explicit stack, one entry per node open, so a script at the nesting limit
-//! needs no deep native stack.
-//!
 //! [`check_placement`]: crate::check_placement
 
 pub(crate) mod fold;

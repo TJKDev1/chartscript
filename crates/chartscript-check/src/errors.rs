@@ -10,12 +10,12 @@ mod type_names;
 mod types;
 
 use alloc::string::String;
-use alloc::vec::Vec;
 use core::fmt;
 
 use chartscript_syntax::{LineColumn, MAX_ERRORS, Span};
 
 use crate::builtins::{Builtin, BuiltinKind};
+use crate::kept::{KeptFirst, Reported};
 use crate::names::DeclarationKind;
 
 pub use constants::{
@@ -25,6 +25,7 @@ pub(crate) use constants::{shown, shown_percent};
 pub use history::{Brackets, HistoryError};
 pub use placement::{Enclosing, PlacementError, Skipped};
 pub use type_names::TypeName;
+pub(crate) use types::constant_type_name;
 pub use types::{Arity, InputPart, Keyword, Operator, TypeError, WrittenAs};
 
 /// An error the checker found: where it is and what's wrong.
@@ -59,62 +60,16 @@ impl CheckError {
     }
 }
 
-/// The first [`MAX_ERRORS`] errors a pass finds, in source order, and how many more it found.
-///
-/// A script can have an error on every line, so the errors past those are counted, never stored.
-/// The passes find errors mostly in source order, so an error rarely starts before every one
-/// kept.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct KeptErrors {
-    /// At most `MAX_ERRORS`, in the order found.
-    kept: Vec<CheckError>,
-    more: usize,
-}
+impl Reported for CheckError {
+    const MOST: usize = MAX_ERRORS;
 
-impl KeptErrors {
-    /// Keeps `error` if it's among the first `MAX_ERRORS` in source order so far, in place of the
-    /// kept one that starts last, and counts it or the one it replaces.
-    pub(crate) fn push(&mut self, error: CheckError) {
-        if self.kept.len() < MAX_ERRORS {
-            self.kept.push(error);
-            return;
-        }
-        self.more = self.more.saturating_add(1);
-        if let Some(latest) = self.latest()
-            && let Some(kept) = self.kept.get(latest)
-            && error.span.start < kept.span.start
-        {
-            // Not put in its slot: `kept` stays in the order found, which `into_sorted` keeps for
-            // errors that start together.
-            self.kept.remove(latest);
-            self.kept.push(error);
-        }
-    }
-
-    /// Whether an error at `span` would be kept, for an error whose message takes work to make.
-    pub(crate) fn keeps(&self, span: Span) -> bool {
-        self.kept.len() < MAX_ERRORS
-            || self
-                .latest()
-                .and_then(|latest| self.kept.get(latest))
-                .is_some_and(|kept| span.start < kept.span.start)
-    }
-
-    /// The errors kept, in source order, and how many more were found.
-    pub(crate) fn into_sorted(mut self) -> (Vec<CheckError>, usize) {
-        self.kept.sort_by_key(|error| error.span.start);
-        (self.kept, self.more)
-    }
-
-    /// The place of the kept error that starts last, the later one of two that start together.
-    fn latest(&self) -> Option<usize> {
-        self.kept
-            .iter()
-            .enumerate()
-            .max_by_key(|(_, error)| error.span.start)
-            .map(|(index, _)| index)
+    fn span(&self) -> Span {
+        self.span
     }
 }
+
+/// The first [`MAX_ERRORS`] errors a pass finds.
+pub(crate) type KeptErrors = KeptFirst<CheckError>;
 
 /// The longest source a message quotes in a fix. Longer source, or source over more than one
 /// line, is written `x`.

@@ -8,7 +8,7 @@ use chartscript_syntax::ast::{
     AssignOp, AssignStmt, AstNode, BinaryExpr, BinaryOp, Expr, IndexSuffix, PostfixExpr, Suffix,
     UnaryOp,
 };
-use chartscript_syntax::{Children, NodeId, Span, SyntaxKind, SyntaxNode, SyntaxTree};
+use chartscript_syntax::{NodeId, Span, SyntaxKind, SyntaxNode, SyntaxTree};
 
 use super::{Depth, History, HistoryOf, HistoryRead};
 use crate::builtins::ValueType;
@@ -17,6 +17,7 @@ use crate::errors::{
 };
 use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
 use crate::types::{Type, TypeKind, Types};
+use crate::walk::{Visitor, is_skipped, walk};
 use crate::written::{bare_na, plain_name};
 
 pub(super) struct Walker<'a> {
@@ -149,34 +150,17 @@ impl<'a> Walker<'a> {
         }
     }
 
-    /// Walks the tree in source order, with an explicit stack of the nodes open, and returns
-    /// what it found.
+    /// Walks the tree in source order, and returns what it found.
     pub(super) fn run(mut self) -> History {
-        let root = self.tree.root();
-        let mut stack: Vec<(SyntaxNode<'a>, Children<'a>)> = Vec::from([(root, root.children())]);
-        while let Some((entry, children)) = stack.last_mut() {
-            let node = *entry;
-            if let Some(child) = children.next() {
-                if self.enter(child, node) {
-                    stack.push((child, child.children()));
-                }
-            } else {
-                stack.pop();
-                self.leave(node);
-            }
-        }
+        walk(self.tree.root(), &mut self);
         self.finish()
     }
+}
 
-    /// Handles `node` before its children, and says whether to walk into them.
+impl<'a> Visitor<'a> for Walker<'a> {
     fn enter(&mut self, node: SyntaxNode<'a>, parent: SyntaxNode<'a>) -> bool {
         let kind = node.kind();
-        let broken = self
-            .tree
-            .broken_statements()
-            .binary_search(&node.id())
-            .is_ok();
-        if kind == SyntaxKind::Error || broken {
+        if is_skipped(self.tree, node) {
             self.note_skipped_assignments(node);
             return false;
         }
@@ -208,7 +192,9 @@ impl<'a> Walker<'a> {
             self.blocks.pop();
         }
     }
+}
 
+impl<'a> Walker<'a> {
     /// Opens the block `node` if it's the block of an `if`, `when` or `for`.
     fn open_block(&mut self, node: SyntaxNode<'a>, parent: SyntaxNode<'a>) {
         if let Some(keyword) = block_keyword(parent.kind()) {
