@@ -759,6 +759,50 @@ mod tests {
         }
     }
 
+    // BUILTINS.md §12: a place through a function's parameter says what it can't be.
+    #[test]
+    fn the_compiler_s_check_of_a_place_through_a_parameter() {
+        let through = Passed::new(Span::new(0, 1), Span::new(2, 3), Span::new(5, 8));
+        assert_eq!(
+            message_for("at", "i", -1.0, ValueFrom::Literals, Some(through)),
+            Some(String::from(
+                "`f`'s `n` sets `at`'s `i` on line 2, which can't be below 0; this one is -1"
+            ))
+        );
+    }
+
+    // ADR 0013: a result that isn't finite is `na`, whatever takes it.
+    #[test]
+    fn the_compiler_s_checks_take_infinity_as_na() {
+        for (name, param, accepts_na) in [
+            ("sma", "length", false),
+            ("plot", "offset", false),
+            ("hline", "price", false),
+            ("fade", "opacity", false),
+            ("mix", "share", false),
+            ("at", "i", true),
+        ] {
+            let message = |value| message_for(name, param, value, ValueFrom::Literals, None);
+            let na = message(f64::NAN);
+            assert_eq!(na.is_none(), accepts_na, "`na` as {name}'s {param}: {na:?}");
+            assert!(
+                na.as_ref()
+                    .is_none_or(|text| text.ends_with("; this one is na")),
+                "{na:?}"
+            );
+            for value in [f64::INFINITY, f64::NEG_INFINITY] {
+                assert_eq!(message(value), na, "{value} as {name}'s {param}");
+            }
+        }
+        for value in [f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(
+                check_index_value(value),
+                check_index_value(f64::NAN),
+                "{value} as an index"
+            );
+        }
+    }
+
     // LANGUAGE.md §3: a constant index is a whole number, 0 or more, and not `na`.
     #[test]
     fn the_compiler_s_check_of_an_index_gives_the_pass_s_errors() {

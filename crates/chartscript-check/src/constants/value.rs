@@ -87,8 +87,16 @@ impl Range {
 /// (BUILTINS.md §2 and §12). A parameter whose value may vary, or that takes a literal or an input
 /// alone, takes any value.
 ///
-/// `na` is NaN. `from` says what the value was worked out from, and `through` the function's
-/// parameter it was passed to, if it was, for the message.
+/// A share's `value` is a fraction, so 1 is 100%. A value that isn't finite counts as `na`
+/// (ADR 0013).
+///
+/// `from` says what the value was worked out from, for the message. `through` is the function's
+/// parameter the value is passed to, if the function passes it on unchanged, as `f(0)` does for
+/// `fn f(n) = sma(close, n)`. It's `None` where the function works the argument out from the
+/// parameter, as in `sma(close, n * 2)`, because `value` isn't what the call passes there.
+///
+/// The [`CheckError`](crate::CheckError) goes on the value in the call of the function with
+/// `through`, the `0` of `f(0)`, and on the built-in's argument without it.
 ///
 /// [`check_constants`](crate::check_constants) checks what it can work out with the inputs'
 /// defaults. The compiler checks each value that depends on the settings or on a function's
@@ -115,8 +123,8 @@ pub fn check_argument_value(
         from,
         through,
     };
-    if value.is_nan() {
-        let na = Some(shown(value));
+    if !value.is_finite() {
+        let na = Some(String::from("na"));
         return match param.constancy {
             // A length's `na` counts no bars, so it's out of its range.
             Constancy::Length { .. } => Some(out_of_range(na)),
@@ -143,13 +151,15 @@ pub fn check_argument_value(
 }
 
 /// The error in the constant index `value` of a read of history, `n` in `x[n]`, if it has one:
-/// it's a whole number, 0 or more, and not `na` (LANGUAGE.md §3). `na` is NaN.
+/// it's a whole number, 0 or more, and not `na` (LANGUAGE.md §3). A value that isn't finite counts
+/// as `na` (ADR 0013). The [`CheckError`](crate::CheckError) goes on the index between the brackets,
+/// which its message quotes.
 ///
 /// The compiler checks an index that depends on the settings or on a function's parameters with
 /// it, as [`check_argument_value`] does an argument.
 #[must_use]
 pub fn check_index_value(value: f64) -> Option<HistoryError> {
-    if value.is_nan() {
+    if !value.is_finite() {
         Some(HistoryError::NaIndex)
     } else if value < 0.0 {
         Some(HistoryError::NegativeIndex)
