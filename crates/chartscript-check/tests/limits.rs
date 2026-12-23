@@ -421,7 +421,8 @@ mod tests {
 
     // ADR 0001, "Hostile input": records that double at each level through list items bound
     // only after they're built. Each one is small when it's built, so `finish` finds the ones
-    // that grew past 64 fields, without walking the 2^200 fields of the largest.
+    // that grew past 64 fields, without walking the 2^200 fields of the largest. Nor does any other
+    // pass, for the history of one or of a field in it.
     #[test]
     fn records_that_grow_after_they_are_built() {
         let levels = 200;
@@ -441,7 +442,8 @@ mod tests {
             writeln!(code, "l{level}.push(r{level})").unwrap();
         }
         code.push_str("l0.push(1)\nlet deep = l3.at(0).a.b.a == 1\n");
-        let (errors, more) = type_check_in_plugin_stack(code);
+        writeln!(code, "let old = r{levels}[1]\nlet field = r{levels}[1].a").unwrap();
+        let (errors, more) = type_check_in_plugin_stack(code.clone());
         // r1 has 2 fields, r2 6, r3 14, r4 30, r5 62 and r6 126.
         assert_eq!(
             errors.len() + more,
@@ -454,6 +456,9 @@ mod tests {
                 .all(|(text, _)| text.starts_with("record(a: l")),
             "each at its `record`"
         );
+        let (all, _) = check_in_plugin_stack(code);
+        assert_eq!(all.len(), 100, "no other pass adds one");
+        assert!(all.iter().all(|(text, _)| text.starts_with("record(a: l")));
     }
 
     // ADR 0001, "Hostile input": 1 MiB of list items made one type through each other, in the
@@ -1515,8 +1520,19 @@ mod tests {
             record_of_64("1")
         );
         check_repeated(&before, " and r3", "\n", 128 * 1024);
+        check_repeated(&before, "\nlet hN = r3[1]", "\n", 128 * 1024);
         let assigned = before.replace("let y = r3", "let r4 = r1");
         check_repeated(&assigned, "\nr3 = r4", "\n", 128 * 1024);
+        // Two of them, with the same fields but no type in common.
+        let copy = before
+            .replace("l1", "m1")
+            .replace("l2", "m2")
+            .replace("r1", "s1")
+            .replace("r2", "s2")
+            .replace("r3", "s3")
+            .replace("let y = s3", "");
+        let equal = format!("{}\n{copy}", before.replace("let y = r3", ""));
+        check_repeated(&equal, "\nr3 = s3", "\n", 256 * 1024);
     }
 
     // ADR 0001, "Hostile input": two parameters that can't be merged, compared on every line. Each
@@ -1536,7 +1552,20 @@ mod tests {
             }
         }
         reads.push_str("let z = p == q");
-        check_repeated(&reads, " and p == q", "\nreturn 1\n}\n", 512 * 1024);
+        let end = "\nreturn 1\n}\n";
+        check_repeated(&reads, " and p == q", end, 512 * 1024);
+        // The same, with no name in common inside the first 64.
+        let different: String = reads
+            .lines()
+            .map(|line| {
+                if line.contains(" = q.") {
+                    format!("{}\n", line.replace(".b", ".c"))
+                } else {
+                    format!("{line}\n")
+                }
+            })
+            .collect();
+        check_repeated(different.trim_end(), " and p == q", end, 512 * 1024);
     }
 
     // ADR 0001, "Hostile input": a record 60 deep that doesn't fit, passed on every line.
