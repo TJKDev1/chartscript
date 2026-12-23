@@ -195,7 +195,7 @@ when the node is built and nothing writes.
 | Moves and choices | `move_num d, a`, `select_num d, cond, a, b` |
 | Control | `jump t`, `jump_if_false c, t`, `loop_start i, from, to, t`, `loop_next i, t` |
 | History | `history_num d, series, n` with a constant or register `n`; `bar_field d, column, n` |
-| State | `load_state_num d, slot`, `store_state_num slot, a`, `load_prev_num d, slot` |
+| State | `load_state_num d, slot`, `store_state_num slot, a` |
 | Built-ins | `call_builtin id, args, results, kernel` |
 | Lists | `list_push list, item`, `list_at d, list, i`, `list_set list, i, item`, `list_remove list, i`, `list_size d, list`, `list_clear list`, `list_next item, list, t` |
 | Text | `text_join d, a, b`, `format_num d, a, decimals` |
@@ -246,10 +246,11 @@ Nothing allocates after the node is built except text: each join or interpolatio
 Each text value lives in a register, a slot, a ring entry or a list item, and is at most 1,024
 bytes, so the limits below bound it.
 
-**Slots are numbered** in one walk over the expanded program, in source order: each `state`, each
-stateful built-in call, each `when` and each series with history takes the next free slots, kernel
-or ring. Numbering only has to be stable within one compiled script, because an edited script starts
-from the first bar again. Source order is the simplest stable order.
+**Slots are numbered** in the order the copies of the functions are made, and within a copy in
+source order: each `state`, each stateful built-in call and each `when` takes the next free slots or
+kernel. A ring is numbered where its series is kept: at the end of its copy, at the read for a computed
+value, and at the end of the script for an input. Numbering only has to be stable within one compiled
+script, because an edited script starts from the first bar again.
 
 **History reads.** On bar `t`, `x[n]` with `n` of 1 or more reads the ring at `(t - n) mod D`, a
 position from 0 to `D - 1`. Rings start filled with the empty value, so a read from before the first
@@ -288,8 +289,8 @@ that's read with history gets a ring on that clock (Clocks, below).
 A run's outputs, its effects, its drawings and the fired flags it sets take effect only when it
 finishes.
 
-A run that fails stops the script for good, so nothing reads the slots and rings that a failed closing
-run has half written.
+A closing run that fails stops the script for good, so nothing reads the slots and rings it has half
+written.
 
 A tick leaves the carried state, the kernels and the rings alone, so starting over costs nothing for
 them. The one exception is the first bar's initial values, which every run of that bar writes again.
@@ -364,7 +365,7 @@ the block runs (ADR 0002):
 | `on every bar` | `pass` is `close` and the condition holds |
 | `on every tick` | The condition holds |
 
-Every run writes the condition into the working slot, and `close` carries it over.
+Only a run that closes the bar writes the condition into the slot, after `when_check` has read it.
 
 The `on tick` row amends ADR 0002, which ran the block on the first such tick only. Here it runs on
 every tick where the condition holds and didn't on the last closed bar, and in the final pass, while

@@ -120,7 +120,8 @@ pub(crate) enum Instruction<P, T> {
     /// - `na`, below 0, or more than the ring keeps gives the empty value. A `state` whose ring has 0
     ///   bars still keeps 1, in its slot.
     /// - For a `state`, 1 gives its slot, and on the first bar so does any larger number it keeps.
-    /// - Anything else reads the ring, which gives the empty value for a bar before the first.
+    /// - Anything else reads the ring. For a bar before the first, that gives the initial value of a
+    ///   `state`, which its first keep fills the ring with, and the empty value of anything else.
     ///
     /// With `keep`, it then keeps the values at `now`, as [`KeepNums`](Self::KeepNums) does, unless the
     /// ring has 0 bars: they were worked out for this read alone.
