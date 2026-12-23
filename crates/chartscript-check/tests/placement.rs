@@ -30,9 +30,14 @@ mod tests {
 
     /// What the passes give for `code`, after a version line and a header. It must parse.
     fn passes(code: &str) -> Case {
-        let source = format!("chartscript 1\nstrategy \"x\"\n{code}\n");
+        let case = passes_of_script(format!("chartscript 1\nstrategy \"x\"\n{code}\n"));
+        assert_eq!(case.tree.errors(), [], "{code} parses");
+        case
+    }
+
+    /// What the passes give for the whole script `source`.
+    fn passes_of_script(source: String) -> Case {
         let tree = parse(&source).unwrap();
-        assert_eq!(tree.errors(), [], "{code} parses");
         let checked = check(&tree);
         let names = checked.names().clone();
         let placement = checked.placement().clone();
@@ -605,6 +610,161 @@ mod tests {
         for code in cases {
             let found = errors(code);
             assert_eq!(found.len(), 1, "{code}: {found:?}");
+            let message = &found[0].1;
+            assert!(
+                LANGUAGE_MD.contains(&format!("| {message} |")),
+                "LANGUAGE.md has `{message}`"
+            );
+        }
+    }
+
+    /// Every error of the whole script `source`, as the text each points at and its message.
+    fn script_errors(source: &str) -> Vec<(String, String)> {
+        passes_of_script(source.to_owned()).errors
+    }
+
+    /// The message for the strategy-only built-in `name` in an indicator.
+    fn strategy_only(name: &str) -> String {
+        format!(
+            "`{name}` is for strategies only; start the script with `strategy \"…\"` in place of \
+             `indicator \"…\"`"
+        )
+    }
+
+    // BUILTINS.md §14 and §15: `enter`, `exit`, `cancel`, `position` and `equity` are for
+    // strategies only.
+    #[test]
+    fn orders_and_the_position_are_for_strategies_only() {
+        let code = "when close > open {\n    enter(long, size: 25%)\n    exit(all)\n    cancel()\n}\n\
+                    let p = position.size + equity\n";
+        let strategy = format!("chartscript 1\nstrategy \"s\"\n{code}");
+        assert_eq!(script_errors(&strategy), [], "a strategy may use them");
+        let indicator = format!("chartscript 1\nindicator \"i\"\n{code}");
+        let expected: Vec<(String, String)> = ["enter", "exit", "cancel", "position", "equity"]
+            .into_iter()
+            .map(|name| (name.to_owned(), strategy_only(name)))
+            .collect();
+        assert_eq!(script_errors(&indicator), expected, "one error for each");
+    }
+
+    // An order outside `when` in an indicator gets the error for strategies only, not that one
+    // too: moving it into `when` wouldn't help.
+    #[test]
+    fn an_order_outside_when_in_an_indicator_gets_one_error() {
+        let source = "chartscript 1\nindicator \"i\"\nif close > open {\n    exit(long)\n}\n";
+        assert_eq!(
+            script_errors(source),
+            [(String::from("exit"), strategy_only("exit"))]
+        );
+    }
+
+    // GRAMMAR.md §5: every use of one gets the one error, whatever is done with it.
+    #[test]
+    fn every_use_of_a_strategy_value_in_an_indicator_is_one_error() {
+        for (code, name) in [
+            ("let p = equity[1]", "equity"),
+            ("plot(position.size[1], \"P\")", "position"),
+            ("plot(1, \"E {equity}\")", "equity"),
+            ("fn f(x) {\nenter(long, size: 25%)\nreturn x\n}", "enter"),
+            ("fn f(x) = x + equity", "equity"),
+            ("let x = 1\nx = equity", "equity"),
+        ] {
+            let source = format!("chartscript 1\nindicator \"i\"\n{code}\n");
+            assert_eq!(
+                script_errors(&source),
+                [(name.to_owned(), strategy_only(name))],
+                "{code}"
+            );
+        }
+    }
+
+    // LANGUAGE.md §4: a built-in name can't be assigned, in a strategy either, so a `strategy`
+    // header wouldn't help and that's the only error.
+    #[test]
+    fn assigning_a_strategy_value_gives_the_same_errors_in_every_script() {
+        for code in [
+            "equity = 100",
+            "position += 1",
+            "(equity) = 1",
+            "position.size = 5",
+        ] {
+            let errors_with =
+                |header: &str| script_errors(&format!("chartscript 1\n{header}\n{code}\n"));
+            let in_a_strategy = errors_with("strategy \"s\"");
+            assert!(!in_a_strategy.is_empty(), "{code} is an error");
+            assert_eq!(errors_with("indicator \"i\""), in_a_strategy, "{code}");
+        }
+        let value = "chartscript 1\nindicator \"i\"\nequity = equity\n";
+        let messages: Vec<String> = script_errors(value).into_iter().map(|(_, m)| m).collect();
+        assert_eq!(messages.len(), 2, "the target and the value: {messages:?}");
+        assert_eq!(messages[1], strategy_only("equity"), "the value is a use");
+    }
+
+    // LANGUAGE.md §4: a script that declares `position` has the error for that alone, not one for
+    // each use.
+    #[test]
+    fn a_declared_position_is_one_error() {
+        let source = "chartscript 1\nindicator \"i\"\nlet position = 1\nplot(position, \"P\")\n";
+        let found = script_errors(source);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].0, "position", "at the declaration");
+        assert!(!found[0].1.contains("strategies"), "{found:?}");
+    }
+
+    // GRAMMAR.md §3: a script with no header is a syntax error, which is all that's said, since the
+    // header it needs may be a strategy's.
+    #[test]
+    fn a_script_with_no_header_may_use_strategy_values() {
+        let found = script_errors("chartscript 1\nlet p = position.size\n");
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].1.contains("the header"), "{found:?}");
+    }
+
+    // BUILTINS.md §14 and §15: a library's functions serve indicators too, so they can't use what's
+    // for strategies only either.
+    #[test]
+    fn a_library_cant_use_orders_or_the_position() {
+        let source = "chartscript 1\nlibrary \"l\" version 1.0\nexport fn f(x) = x + position.size\n\
+                      export fn g(x) {\n    cancel()\n    return x\n}\n";
+        let others = "chartscript 1\nlibrary \"l\" version 1.0\nexport fn f(x) {\n    \
+                      enter(long, size: 25%)\n    return x + equity\n}\n";
+        let named: Vec<String> = script_errors(others)
+            .into_iter()
+            .map(|(at, _)| at)
+            .collect();
+        assert_eq!(named, ["enter", "equity"], "one error for each");
+        assert_eq!(
+            script_errors(source),
+            [
+                (
+                    String::from("position"),
+                    String::from(
+                        "`position` is for strategies only, so a library can't read it; give \
+                         the function a parameter, and pass the value in from the strategy"
+                    )
+                ),
+                (
+                    String::from("cancel"),
+                    String::from(
+                        "`cancel` is for strategies only, so a library can't call it; return a \
+                         value from the function, and call `cancel` in a `when` in the strategy"
+                    )
+                ),
+            ]
+        );
+    }
+
+    // LANGUAGE.md §11: the messages for strategies only are in its table.
+    #[test]
+    fn strategy_only_messages_are_in_the_docs() {
+        let cases = [
+            "chartscript 1\nindicator \"i\"\nwhen close > open {\n    enter(long, size: 25%)\n}\n",
+            "chartscript 1\nlibrary \"l\" version 1.0\nexport fn f(x) = x + position.size\n",
+            "chartscript 1\nlibrary \"l\" version 1.0\nexport fn g(x) {\n    cancel()\n    return x\n}\n",
+        ];
+        for source in cases {
+            let found = script_errors(source);
+            assert_eq!(found.len(), 1, "{source}: {found:?}");
             let message = &found[0].1;
             assert!(
                 LANGUAGE_MD.contains(&format!("| {message} |")),

@@ -8,9 +8,9 @@
 //! LANGUAGE.md §7 lists for types and calls. [`check_history`] checks each read of history, of a
 //! `state` and of `na`, and gives how far back each value is read (LANGUAGE.md §5).
 //! [`check_placement`] checks where effects, outputs, `when`, `state` and stateful calls go, and
-//! lists what keeps state (LANGUAGE.md §8 and §9). [`check_constants`] checks the arguments that
-//! must be constants, such as lengths, works out their values and checks the inputs passed as
-//! them (BUILTINS.md §2).
+//! that only strategies use orders and the position, and lists what keeps state (LANGUAGE.md §8,
+//! §9 and §11). [`check_constants`] checks the arguments that must be constants, such as lengths,
+//! works out their values and checks the inputs passed as them (BUILTINS.md §2).
 //!
 //! [`check`] runs them all in order and gives one list of errors, the syntax errors and those of
 //! every pass, in source order and limited to the first 100 (GRAMMAR.md §7). Its result, a
