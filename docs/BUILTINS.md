@@ -94,8 +94,8 @@ Line 3, column 19: `sma` needs a whole number for `length`; this one is 2.5
 
 An input passed as a length gets that range in the settings window. An input passed as several
 gets the range they all accept: one passed to `sma` and `hma` goes from 2 to 10,000. An input with
-its own `from … to` keeps that range, as long as it fits inside the length's, and one without
-keeps its default inside it. Its default, its `from`, its `to` and its `step` must be whole
+its own `from … to` keeps that range, as long as it fits inside the length's. Its default has to be
+inside the length's range as well. Its default, its `from`, its `to` and its `step` must be whole
 numbers too, and so must those of an input passed as an offset, an index `x[n]` or a list's
 place. An index or a place starts at 0, so such an input can't start below it. An input passed
 through a `let` that holds it, as in `let l = length`, counts as passed itself. Each of these is
@@ -118,12 +118,21 @@ Line 3, column 19: `sma` needs `length` from 1 to 10,000; these settings make it
 Line 3, column 19: `sma` needs a whole number for `length`; these settings make it 7.5
 ```
 
-`mix`'s `share` goes from 0% to 100%, and so must the default, the `from` and the `to` of an
-input passed as one, as an input passed as a length keeps to the length's range:
+`mix`'s `share` goes from 0% to 100%. An input passed as a share must stay in that range too: its
+default, its `from` and its `to` are checked, and the error is at the input:
 
 ```
 Line 3, column 23: `mix` needs `share` from 0% to 100%; this one is 150%
 Line 1, column 7: `share` defaults to 150%, but `mix` on line 3 takes at most 100%; write `= 100%`
+```
+
+A constant is checked as it comes out after rounding ([ADR 0013](adr/0013-bit-identical-numbers.md)).
+`0.1 * 3 * 10` is just past 3, so it's no length, and `100% - 90% - 10%` is just below 0%, so it's no
+share. The message says so and leaves out the digits:
+
+```
+Line 3, column 19: `sma` needs a whole number for `length`; this one isn't a whole number after rounding
+Line 3, column 23: `mix` needs `share` from 0% to 100%; this one falls just outside after rounding
 ```
 
 **`na` handling** comes in three kinds, named in the tables below:

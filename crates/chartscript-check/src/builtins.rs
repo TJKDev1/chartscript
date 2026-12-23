@@ -9,7 +9,7 @@ use core::fmt;
 
 use chartscript_syntax::LanguageVersion;
 
-use crate::constants::InputLimits;
+use crate::constants::{InputLimits, Range};
 
 use ParamType::{Item, Series};
 use ValueType::{
@@ -388,23 +388,16 @@ pub enum Constancy {
 }
 
 impl Constancy {
-    /// The whole numbers a constant of this kind takes, or `None` for one that counts nothing.
-    pub(crate) const fn limits(self) -> Option<InputLimits> {
-        match self {
-            Self::Length { from } => Some(InputLimits {
-                from: Some(from),
-                to: Some(MAX_LENGTH),
-            }),
-            Self::Offset => Some(InputLimits {
-                from: None,
-                to: None,
-            }),
-            Self::Place => Some(InputLimits {
-                from: Some(0),
-                to: None,
-            }),
-            Self::Varies | Self::Constant | Self::Share | Self::LiteralOrInput => None,
-        }
+    /// The range of a constant of this kind, or `None` for one that takes any value of its type.
+    pub(crate) const fn range(self) -> Option<Range> {
+        let (from, to) = match self {
+            Self::Length { from } => (Some(from), Some(MAX_LENGTH)),
+            Self::Offset => (None, None),
+            Self::Place => (Some(0), None),
+            Self::Share => return Some(Range::Share),
+            Self::Varies | Self::Constant | Self::LiteralOrInput => return None,
+        };
+        Some(Range::Whole(InputLimits { from, to }))
     }
 }
 

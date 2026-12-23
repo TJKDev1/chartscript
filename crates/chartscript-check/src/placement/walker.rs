@@ -572,10 +572,8 @@ impl<'a> Walker<'a> {
     }
 
     fn push_error(&mut self, span: Span, error: PlacementError) {
-        self.errors.push(CheckError {
-            span,
-            kind: CheckErrorKind::Placement(error),
-        });
+        self.errors
+            .push(CheckError::new(span, CheckErrorKind::Placement(error)));
     }
 
     /// Gives back what the walk found.

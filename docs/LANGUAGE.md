@@ -870,6 +870,7 @@ first bar ([BUILTINS.md](BUILTINS.md) §2). The errors for constants:
 | `plot(close, "C", offset: 2.5)` | `plot` needs a whole number for `offset`; this one is 2.5 |
 | `hline(1e300 * 1e300, "H")` | `hline`'s `price` can't be `na`; this one is na |
 | `mix(down, up, 150%)` | `mix` needs `share` from 0% to 100%; this one is 150% |
+| `mix(down, up, 100% - 90% - 10%)` | `mix` needs `share` from 0% to 100%; this one falls just outside after rounding |
 | `mix(down, up, s * 2)`, for `input s = 60%` | `mix` needs `share` from 0% to 100%; these settings make it 120% |
 | `bars(tf)`, for `let tf = 1d` | `bars`'s `tf` must be a literal or an input, because the chart loads it before the first bar; `tf` isn't one |
 | `xs.at(-1)` | `at` counts places from the newest item, at 0, so `i` can't be below 0; this one is -1 |

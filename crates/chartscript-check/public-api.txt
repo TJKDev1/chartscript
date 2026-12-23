@@ -549,7 +549,7 @@ pub chartscript_check::ConstantError::OutOfRange::builtin: &'static chartscript_
 pub chartscript_check::ConstantError::OutOfRange::from: chartscript_check::ValueFrom
 pub chartscript_check::ConstantError::OutOfRange::param: &'static chartscript_check::builtins::Param
 pub chartscript_check::ConstantError::OutOfRange::through: core::option::Option<chartscript_check::Passed>
-pub chartscript_check::ConstantError::OutOfRange::value: alloc::string::String
+pub chartscript_check::ConstantError::OutOfRange::value: core::option::Option<alloc::string::String>
 pub chartscript_check::ConstantError::ParameterNotConstant
 pub chartscript_check::ConstantError::ParameterNotConstant::function: chartscript_syntax::span::Span
 pub chartscript_check::ConstantError::ParameterNotConstant::needs: chartscript_check::NeedsConstant
@@ -1353,6 +1353,7 @@ pub chartscript_check::CheckError::kind: chartscript_check::CheckErrorKind
 pub chartscript_check::CheckError::span: chartscript_syntax::span::Span
 impl chartscript_check::CheckError
 pub fn chartscript_check::CheckError::message<'a>(&'a self, &'a str) -> impl core::fmt::Display + 'a
+pub const fn chartscript_check::CheckError::new(chartscript_syntax::span::Span, chartscript_check::CheckErrorKind) -> Self
 impl core::clone::Clone for chartscript_check::CheckError
 pub fn chartscript_check::CheckError::clone(&self) -> Self
 impl core::cmp::Eq for chartscript_check::CheckError
@@ -1608,6 +1609,8 @@ impl core::panic::unwind_safe::UnwindSafe for chartscript_check::Names
 pub chartscript_check::Passed::at: chartscript_syntax::span::Span
 pub chartscript_check::Passed::function: chartscript_syntax::span::Span
 pub chartscript_check::Passed::parameter: chartscript_syntax::span::Span
+impl chartscript_check::Passed
+pub const fn chartscript_check::Passed::new(chartscript_syntax::span::Span, chartscript_syntax::span::Span, chartscript_syntax::span::Span) -> Self
 impl core::clone::Clone for chartscript_check::Passed
 pub fn chartscript_check::Passed::clone(&self) -> Self
 impl core::cmp::Eq for chartscript_check::Passed
@@ -1719,8 +1722,10 @@ impl core::marker::UnsafeUnpin for chartscript_check::Types
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::Types
 impl core::panic::unwind_safe::UnwindSafe for chartscript_check::Types
 pub fn chartscript_check::check(&chartscript_syntax::tree::SyntaxTree) -> chartscript_check::Checked<'_>
+pub fn chartscript_check::check_argument_value(&'static chartscript_check::builtins::Builtin, &'static chartscript_check::builtins::Param, f64, chartscript_check::ValueFrom, core::option::Option<chartscript_check::Passed>) -> core::option::Option<chartscript_check::ConstantError>
 pub fn chartscript_check::check_constants(&chartscript_syntax::tree::SyntaxTree, &chartscript_check::Names, &chartscript_check::Types, &chartscript_check::History, &chartscript_check::Placement) -> chartscript_check::Constants
 pub fn chartscript_check::check_history(&chartscript_syntax::tree::SyntaxTree, &chartscript_check::Names, &chartscript_check::Types) -> chartscript_check::History
+pub fn chartscript_check::check_index_value(f64) -> core::option::Option<chartscript_check::HistoryError>
 pub fn chartscript_check::check_placement(&chartscript_syntax::tree::SyntaxTree, &chartscript_check::Names, &chartscript_check::History) -> chartscript_check::Placement
 pub fn chartscript_check::check_types(&chartscript_syntax::tree::SyntaxTree, &chartscript_check::Names) -> chartscript_check::Types
 pub fn chartscript_check::resolve_names(&chartscript_syntax::tree::SyntaxTree) -> chartscript_check::Names

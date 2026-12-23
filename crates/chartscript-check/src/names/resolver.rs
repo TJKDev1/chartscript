@@ -539,7 +539,7 @@ impl<'a> Resolver<'a> {
     }
 
     fn error(&mut self, span: Span, kind: CheckErrorKind) {
-        self.errors.push(CheckError { span, kind });
+        self.errors.push(CheckError::new(span, kind));
     }
 
     /// The declaration of `name` visible here.
