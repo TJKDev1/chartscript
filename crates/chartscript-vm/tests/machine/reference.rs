@@ -13,6 +13,7 @@
 extern crate alloc;
 
 use alloc::collections::BTreeMap;
+use core::cmp::Ordering;
 
 use chartscript_maths::{RangeEnd, range_passes, round};
 use chartscript_syntax::ast::{
@@ -94,6 +95,24 @@ struct Frame {
     path: Path,
     names: BTreeMap<String, Value>,
     states: Vec<String>,
+}
+
+/// A read of history.
+struct Read<'n> {
+    /// The name it reads, if it isn't of a computed value.
+    name: Option<&'n str>,
+    /// The fields between the name and the index.
+    fields: &'n [String],
+    back: f64,
+    /// Which of the script's reads it is.
+    node: String,
+}
+
+impl Read<'_> {
+    fn field_of(&self, value: &Value) -> Value {
+        let fields = self.fields.iter();
+        fields.fold(value.clone(), |found, field| found.field(field).clone())
+    }
 }
 
 /// Whether a statement went on to the next.
@@ -373,7 +392,8 @@ impl<'a> Reference<'a> {
         };
         // The name a read is of, with the fields before it, as long as nothing else is.
         let mut fields: Vec<String> = Vec::new();
-        for suffix in &suffixes[rest..] {
+        let mut indexed = false;
+        for (place, suffix) in suffixes[rest..].iter().enumerate() {
             match suffix {
                 Suffix::Field(field) => {
                     let name = field.name().unwrap().text();
@@ -382,8 +402,16 @@ impl<'a> Reference<'a> {
                 }
                 Suffix::Index(index) => {
                     let back = self.eval(index.index().unwrap(), frame).num();
-                    let read = named.filter(|_| rest == 0);
-                    value = self.history(read, &fields, &value, back, postfix, frame);
+                    let read = Read {
+                        // Only the first index reads a name: `x[1][2]` reads the value `x[1]`.
+                        name: named.filter(|_| rest == 0 && !indexed),
+                        fields: &fields,
+                        back,
+                        node: format!("{}.{place}", postfix.syntax().id().get()),
+                    };
+                    value = self.history(&read, &value, frame);
+                    indexed = true;
+                    fields.clear();
                     self.pay_for(&value);
                 }
                 _ => panic!("the generator doesn't write {:?}", postfix.syntax().text()),
@@ -392,53 +420,38 @@ impl<'a> Reference<'a> {
         value
     }
 
-    /// The value of `name`, or of the read itself if it's of a computed value, `back` bars ago, where
-    /// `now` is its value on this bar.
-    fn history(
-        &mut self,
-        name: Option<&str>,
-        fields: &[String],
-        now: &Value,
-        back: f64,
-        postfix: PostfixExpr<'a>,
-        frame: &Frame,
-    ) -> Value {
-        // A name is the script's or a parameter's before it's the bar's.
-        let path = match name {
+    /// The value `read` reads, where `now` is what it reads on this bar.
+    fn history(&mut self, read: &Read<'_>, now: &Value, frame: &Frame) -> Value {
+        let path = match read.name {
             Some(found) => format!("{}/{found}", frame.path),
-            None => format!("{}@{}", frame.path, postfix.syntax().id().get()),
+            None => format!("{}@{}", frame.path, read.node),
         };
-        if name.is_none() {
+        if read.name.is_none() {
             self.now.insert(path.clone(), now.clone());
         }
-        if back.is_nan() || back < 0.0 {
-            return now.empty();
-        }
-        let back = back.floor();
-        if back == 0.0 {
-            return now.clone();
-        }
-        let row = f64::from(u32::try_from(self.row).unwrap());
-        let is_state = name.is_some_and(|found| frame.states.iter().any(|state| state == found));
-        if back > row {
-            // Past the 5,000 bars that a computed index keeps, there's nothing either.
-            return if is_state && back <= 5_000.0 {
-                self.initial[&path].clone()
+        // More bars than there are here is as good as one more.
+        let row = u32::try_from(self.row).unwrap();
+        let back = read.back.floor();
+        let Some(bars_back) = (0..=row).find(|bars| same_number(f64::from(*bars), back)) else {
+            // A `state` has its initial value before the first bar, as far back as 5,000 bars, which
+            // is what a computed index keeps.
+            let is_state = read
+                .name
+                .is_some_and(|found| frame.states.iter().any(|state| state == found));
+            return if is_state && back > 0.0 && back <= 5_000.0 {
+                read.field_of(&self.initial[&path])
             } else {
                 now.empty()
             };
+        };
+        if bars_back == 0 {
+            return now.clone();
         }
-        let bars_back =
-            (0..=self.row).find(|bars| f64::from(u32::try_from(*bars).unwrap()) == back);
-        let then = self.row.strict_sub(bars_back.unwrap());
-        match name {
+        let then = usize::try_from(row.strict_sub(bars_back)).unwrap();
+        match read.name {
+            // A name is the script's or a parameter's before it's the bar's.
             Some(found) if !frame.names.contains_key(found) => self.bar_value(found, then),
-            _ => {
-                let kept = self.kept[&path][then].clone();
-                fields
-                    .iter()
-                    .fold(kept, |value, field| value.field(field).clone())
-            }
+            _ => read.field_of(&self.kept[&path][then]),
         }
     }
 
@@ -453,8 +466,8 @@ impl<'a> Reference<'a> {
         }
         let written = u32::try_from(args.len()).unwrap();
         self.units = self.units.strict_add(1).strict_add(written);
-        let nums = |args: &[(Option<String>, Value)]| -> Vec<f64> {
-            args.iter().map(|(_, value)| value.num()).collect()
+        let nums = |given: &[(Option<String>, Value)]| -> Vec<f64> {
+            given.iter().map(|(_, value)| value.num()).collect()
         };
         match name {
             "record" => {
@@ -471,8 +484,8 @@ impl<'a> Reference<'a> {
             }
             "min" | "max" => Value::Num(least_or_most(name, &nums(&args))),
             "round" => {
-                let args = nums(&args);
-                Value::Num(round(args[0], args[1]))
+                let given = nums(&args);
+                Value::Num(round(given[0], given[1]))
             }
             "abs" => Value::Num(nums(&args)[0].abs()),
             "sqrt" => Value::Num(finite(nums(&args)[0].sqrt())),
@@ -535,6 +548,11 @@ fn finite(value: f64) -> f64 {
     if value.is_finite() { value } else { f64::NAN }
 }
 
+/// Whether they're one number, as 0 and -0 are. `na` equals nothing.
+fn same_number(a: f64, b: f64) -> bool {
+    a.partial_cmp(&b) == Some(Ordering::Equal)
+}
+
 fn arithmetic(op: BinaryOp, a: f64, b: f64) -> f64 {
     finite(match op {
         BinaryOp::Add => a + b,
@@ -556,8 +574,8 @@ fn operator(op: BinaryOp, a: &Value, b: &Value) -> Value {
         BinaryOp::LessOrEqual => Value::Bool(left <= right),
         BinaryOp::Greater => Value::Bool(left > right),
         BinaryOp::GreaterOrEqual => Value::Bool(left >= right),
-        BinaryOp::Equal => Value::Bool(left >= right && left <= right),
-        BinaryOp::NotEqual => Value::Bool(!(left >= right && left <= right)),
+        BinaryOp::Equal => Value::Bool(same_number(left, right)),
+        BinaryOp::NotEqual => Value::Bool(!(same_number(left, right))),
         BinaryOp::Coalesce => Value::Num(if left.is_nan() { right } else { left }),
         _ => Value::Num(arithmetic(op, left, right)),
     }

@@ -2,10 +2,10 @@
 //!
 //! [`Machine::run`] goes through the program once, for the bar after the last one that closed. A run's
 //! `state` lives in registers, which it fills from what the last closed bar left. A [`Pass::Close`]
-//! leaves the new values for the next bar, and adds this bar's to each series. A [`Pass::Tick`] writes
+//! leaves the new values for the next bar, and adds this bar's to each ring. A [`Pass::Tick`] writes
 //! none of that, so the next run starts from the same place without copying anything back.
 //!
-//! The check of a finished program proves that every register, slot and series it names exists, that
+//! The check of a finished program proves that every register, slot and ring it names exists, that
 //! every pass of a loop pays, and so that a run ends. The machine still reads and writes through
 //! `get`, with the empty value for what isn't there, so a mistake there can't make it panic.
 

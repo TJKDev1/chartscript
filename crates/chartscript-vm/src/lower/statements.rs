@@ -12,7 +12,7 @@ use chartscript_syntax::{Span, SyntaxKind, SyntaxToken};
 
 use super::expressions::Goal;
 use super::{Lowered, Lowerer, Stop, all_at};
-use crate::instruction::{BinaryOp, Instruction, RANGE_STATE_WORDS};
+use crate::instruction::{BinaryOp, Instruction, RANGE_COUNTER_WORDS};
 use crate::ir::{Address, Lasting, Op, State, Target, UnrolledLoop};
 use crate::missing::Missing;
 use crate::prices;
@@ -69,6 +69,9 @@ impl<'a> Lowerer<'a> {
         self.body.names.insert(id, variable);
         self.note_name(name_of(declaration.name(), node.span()), ty, variable);
         self.forget_if_assigned(id, variable, size, node.span());
+        if self.checked.history().depth_of(id).is_some() {
+            self.note_keeper(node.span())?;
+        }
         Ok(())
     }
 
@@ -98,6 +101,8 @@ impl<'a> Lowerer<'a> {
         self.body.names.insert(id, variable);
         self.note_name(name_of(declaration.name(), span), ty, variable);
         self.body.states.push(state);
+        self.body.slots.insert(id, slot);
+        self.note_keeper(span)?;
         Ok(())
     }
 
@@ -226,22 +231,22 @@ impl<'a> Lowerer<'a> {
     }
 
     fn range_loop(&mut self, range: &LoopRange, block: Block<'a>, span: Span) -> Lowered<()> {
-        let state_size = Size {
+        let counter_size = Size {
             nums: 0,
-            words: RANGE_STATE_WORDS,
+            words: RANGE_COUNTER_WORDS,
         };
-        let state = self.fresh(state_size).word;
+        let counter = self.fresh(counter_size).word;
         let start = Instruction::RangeStart {
-            state,
+            counter,
             from: range.from,
             last: range.last,
             range_end: range.range_end,
         };
         self.emit(prices::OPERATION, span, start);
         let (next, done) = (self.new_label(), self.new_label());
-        self.step(0, span, Op::Label(next));
+        self.step(0, span, Op::LoopStart(next));
         let pass = Instruction::RangeNext {
-            state,
+            counter,
             variable: range.variable,
             from: range.from,
             done: Target::Label(done),
@@ -262,7 +267,12 @@ impl<'a> Lowerer<'a> {
         let start = self.body.current.steps.len();
         // Holds the place of the loop's step until its end is known.
         self.step(prices::OPERATION, span, Op::Pay);
+        let before = (self.body.returns, self.body.keepers);
         let written = self.block(block);
+        // A `return` in one pass would skip what the passes after it keep (#124).
+        if self.body.returns > before.0 && self.body.keepers > before.1 {
+            return Err(Stop::Bug(span));
+        }
         let labels = mem::replace(&mut self.body.labels, outer_first_label);
         // The loop may make no pass, so what's missing in its body doesn't stop the code after it.
         if let Err(Stop::Bug(at)) = written {
@@ -287,6 +297,7 @@ impl<'a> Lowerer<'a> {
         let span = returned.syntax().span();
         let value = returned.value().ok_or(Stop::Bug(span))?;
         self.give_result(value, span)?;
+        self.body.returns = self.body.returns.saturating_add(1);
         self.emit(
             0,
             span,

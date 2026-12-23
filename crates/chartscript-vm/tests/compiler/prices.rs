@@ -133,7 +133,12 @@ fn copying_a_record_costs_one_for_every_8_values() {
         let call = units(&before, "let x = same(p)");
         assert_eq!(call, 2 + (1 + extra) + (1 + extra), "a call with {fields}");
     }
-    // `record(…)` pays for each record given to it, rounded down once.
+    // `record(…)` pays for each record given to it, rounded down once, and not for its other fields.
+    assert_eq!(
+        units("", &format!("let x = {}.f0", record(8))),
+        1 + 8 + 1,
+        "8 numbers"
+    );
     let p = record(5);
     let before = format!("let p = {p}");
     let nested = units(&before, "let x = record(a: p, b: p, c: 1).c");

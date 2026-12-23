@@ -178,6 +178,7 @@ fn check_bytes(prelude: &str, statement: &str) {
     let operations = usize::try_from(program.operations()).unwrap();
     assert!(operations > 20_000, "enough to count: {operations}");
     let bytes = program.size_in_bytes().div_ceil(operations);
+    assert!(bytes >= 16, "a cost alone takes 16 bytes: {bytes}");
     assert!(
         bytes <= 192,
         "`{statement}` takes {bytes} bytes for each operation"
@@ -223,6 +224,8 @@ fn what_is_kept_takes_at_most_192_bytes_an_operation() {
     check_bytes("", "let x# = a[1]");
     check_bytes("", "let x# = (a + 1)[1]");
     check_bytes("", "let x# = (m)[2]");
+    check_bytes("", "let x# = m[1][1][1][1][1][1][1][1]");
+    check_bytes("", "let x# = m[1].a[1][1][1][1][1][1][1]");
     check_bytes("", "state x# = m");
     let kept = "fn kept(v) {\nstate s = v\nreturn s[1]\n}";
     check_bytes(kept, "let x# = kept(m)");

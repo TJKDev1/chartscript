@@ -185,7 +185,11 @@ impl Writer {
     fn block(&mut self, functions: usize) -> String {
         let kept = (self.numbers.len(), self.bools.len(), self.records.len());
         let count = self.random.below(4);
-        let out = (0..count).map(|_| self.statement(functions)).collect();
+        let mut out: String = (0..count).map(|_| self.statement(functions)).collect();
+        if self.in_function && self.room < 3 && self.random.below(4) == 0 {
+            let value = self.number(functions);
+            writeln!(out, "return {value}").unwrap();
+        }
         self.numbers.truncate(kept.0);
         self.bools.truncate(kept.1);
         self.records.truncate(kept.2);

@@ -31,7 +31,7 @@ pub(crate) struct Script {
     /// The numbers, bools and sides of the script's own names, outside its blocks.
     pub(crate) names: Vec<Named>,
     /// The inputs whose history something reads, in the script's own code or in a function.
-    pub(crate) series: Vec<Series>,
+    pub(crate) input_histories: Vec<History>,
 }
 
 /// A name of the script's own code that holds one value.
@@ -56,18 +56,14 @@ pub(crate) struct Body {
     /// How many slots its `state`s take. Each copy has its own.
     pub(crate) state: Size,
     /// Its names whose history something reads. Each copy keeps its own.
-    pub(crate) series: Vec<Series>,
+    pub(crate) histories: Vec<History>,
 }
 
-/// A name whose history is read, and which of its values are: all of a number's, and those of the
-/// fields read for a record.
-#[derive(Clone, Debug)]
-pub(crate) struct Series {
+/// A name or an input whose history is read.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct History {
     /// Where its value of this bar is.
     pub(crate) now: Registers<Address>,
-    /// Which of its registers of each file are read, sorted.
-    pub(crate) nums: Vec<u32>,
-    pub(crate) words: Vec<u32>,
     /// Its first slot in each file, among the body's, if it's a `state`.
     pub(crate) state: Option<Size>,
 }
@@ -85,9 +81,9 @@ pub(crate) struct HistoryRead {
 /// What a read of history reads.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum ReadOf {
-    /// A name of the body, an index of [`Body::series`].
+    /// A name of the body, an index of [`Body::histories`].
     Name(usize),
-    /// An input that's a constant, an index of [`Script::series`].
+    /// An input that's a constant, an index of [`Script::input_histories`].
     Input(usize),
     /// A bar field the user picked for an input, an index of [`Script::inputs`].
     Column(usize),
@@ -100,13 +96,14 @@ pub(crate) enum ReadOf {
 /// What a step does with what lasts from bar to bar.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Lasting {
-    /// Starts a `state` with this value, or with what the bar before left.
+    /// Starts a `state` with this value on the first bar, and with what the last closed bar left on
+    /// every other.
     Start(State, Registers<Address>),
     /// Leaves the value of a `state` for the next bar.
     Save(State),
     /// Reads history.
     Read(HistoryRead),
-    /// Keeps this bar's value of the series at this index of [`Body::series`].
+    /// Keeps this bar's value of the history at this index of [`Body::histories`].
     Keep(usize),
 }
 
@@ -134,7 +131,9 @@ pub(crate) enum Op {
     Pay,
     /// Runs an instruction.
     Run(Instruction<Address, Target>),
-    /// Marks where jumps to this label go.
+    /// Marks the start of a loop, where the jump at its end goes back to.
+    LoopStart(u32),
+    /// Marks where the jumps before it to this label go. If there are none, it does nothing.
     Label(u32),
     /// Runs the body of a function.
     Call(Call),

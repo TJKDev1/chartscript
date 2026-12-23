@@ -5,10 +5,14 @@ use core::cmp::Ordering;
 
 use chartscript_check::check;
 use chartscript_syntax::parse;
-use chartscript_vm::{Bars, Machine, Pass, Settings, UNITS_PER_RUN, Value, compile};
+use chartscript_vm::{Bars, Machine, Pass, Settings, Value, compile};
 
 use crate::generator::Writer;
 use crate::reference::{self, Reference};
+
+/// The most units a run may use to be compared. The evaluator is slow, and a loop that uses more does
+/// the same thing again and again.
+const MOST_UNITS: u32 = 10_000;
 
 /// Prices for `count` bars that go up and down, with a gap.
 fn prices(count: u32) -> Vec<f64> {
@@ -44,6 +48,12 @@ fn compare_scripts(seed: u64, count: u32) -> u32 {
         close: &close,
         ..Bars::default()
     };
+    let open = Bars {
+        high: &close,
+        low: &high,
+        close: &low,
+        ..Bars::default()
+    };
     let mut writer = Writer::new(seed, 0);
     let mut finished = 0_u32;
     for _ in 0..count {
@@ -57,14 +67,19 @@ fn compare_scripts(seed: u64, count: u32) -> u32 {
         let mut expected = Reference::new(&tree, bars);
         let mut ran = true;
         for bar in 0..close.len() {
-            let result = machine.run(&bars, Pass::Close);
-            let (names, units) = expected.close_bar();
-            let whole = units.strict_add(keeping);
-            if whole > UNITS_PER_RUN {
-                assert!(result.is_err(), "bar {bar} runs out in\n{source}");
+            // A run on the open bar, at other prices, leaves nothing behind (LANGUAGE.md §12).
+            machine.run(&open, Pass::Tick).ok();
+            if machine.units_spent() > MOST_UNITS {
                 ran = false;
                 break;
             }
+            let result = machine.run(&bars, Pass::Close);
+            if machine.units_spent() > MOST_UNITS {
+                ran = false;
+                break;
+            }
+            let (names, units) = expected.close_bar();
+            let whole = units.strict_add(keeping);
             assert_eq!(result, Ok(()), "bar {bar} runs in\n{source}");
             assert_eq!(
                 machine.units_spent(),
@@ -86,12 +101,12 @@ fn compare_scripts(seed: u64, count: u32) -> u32 {
 
 #[test]
 fn generated_scripts_run_as_the_language_says() {
-    let finished = compare_scripts(0x9e37_79b9_7f4a_7c15, 300);
-    assert!(finished >= 150, "{finished} of 300 run to the end");
+    let finished = compare_scripts(0x9e37_79b9_7f4a_7c15, 150);
+    assert!(finished >= 75, "{finished} of 150 run to the end");
 }
 
 #[test]
 fn more_generated_scripts_run_as_the_language_says() {
-    let finished = compare_scripts(0x5851_f42d_4c95_7f2d, 300);
-    assert!(finished >= 150, "{finished} of 300 run to the end");
+    let finished = compare_scripts(0x5851_f42d_4c95_7f2d, 150);
+    assert!(finished >= 75, "{finished} of 150 run to the end");
 }

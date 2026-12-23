@@ -1,12 +1,12 @@
 //! `state` and history: what's kept from bar to bar, how much, and what it costs (LANGUAGE.md §5, §6
 //! and §9; ADR 0014, "Memory"; ADR 0024).
 
-use chartscript_vm::{BarField, InputValue};
+use chartscript_vm::{BarField, CompileErrorKind, InputValue};
 
 use crate::listings::check_listing;
 use crate::scripts::{compile_code, compile_source, error_of, error_with, script};
 
-/// The bars each series of numbers keeps, in the order of the listing.
+/// The bars each ring of numbers has, in the order of the listing.
 fn bars_kept(code: &str) -> Vec<u32> {
     let listing = compile_code(code).listing().to_string();
     listing
@@ -51,7 +51,6 @@ hn0: 0 bars of sn0
 9: charge 1
 10: copy n4, n0
 11: save sn0, n4
-12: keep hn0, n4
 ";
     check_listing(code, expected);
 }
@@ -77,10 +76,19 @@ hn0: 3 bars of sn0
 5: copy n4, n5
 6: history n6, n4, hn0, n3
 7: copy n5, n6
-8: save sn0, n4
-9: keep hn0, n4
+8: keep hn0, n4             # the ring's initial value is in the slot until the save
+9: save sn0, n4
 ";
     check_listing(code, expected);
+}
+
+// ADR 0014, "Memory": this bar's value is in its register and the bar before's in its slot.
+#[test]
+fn a_state_needs_a_ring_from_two_bars_back() {
+    for (back, bars) in [(0, 0), (1, 0), (2, 2), (3, 3)] {
+        let code = format!("state s = 0\nlet a = s[{back}]");
+        assert_eq!(bars_kept(&code), [bars], "`s[{back}]`");
+    }
 }
 
 // ADR 0014, "Memory": the bar's fields need no ring.
@@ -158,14 +166,13 @@ n2 = open
 n3 = low
 n4 = 2
 n5 = 1
-hn0: 2 bars
-hn1: 2 bars
+hn0: 2 bars, 2 values
 hw0: 2 bars
 0: copy n7, n0
 1: charge 12
 2: less w0, n2, n1
 3: copy n6, n3
-4: history n9, n7, hn1, n4
+4: history n9, n7, hn0+1, n4
 5: copy n8, n9
 6: history w2, w0, hw0, n5
 7: copy w1, w2
@@ -212,23 +219,21 @@ hn1: 0 bars of sn1
 10: charge 1
 11: copy n5, n2
 12: save sn0, n6            # both ways out leave the value
-13: keep hn0, n6
-14: charge 5
-15: less w1, n0, n1
-16: start n7, n2, sn1
-17: jump_if_false w1, 24
-18: charge 4
-19: history n9, n7, hn1, n3
-20: add n8, n9, n3
-21: copy n7, n8
-22: copy n6, n7
-23: jump 26
-24: charge 1
-25: copy n6, n2
-26: save sn1, n7
-27: keep hn1, n7
-28: charge 2
-29: add n4, n5, n6
+13: charge 5
+14: less w1, n0, n1
+15: start n7, n2, sn1
+16: jump_if_false w1, 23
+17: charge 4
+18: history n9, n7, hn1, n3
+19: add n8, n9, n3
+20: copy n7, n8
+21: copy n6, n7
+22: jump 25
+23: charge 1
+24: copy n6, n2
+25: save sn1, n7
+26: charge 2
+27: add n4, n5, n6
 ";
     check_listing(code, expected);
 }
@@ -254,9 +259,194 @@ hn0: 1 bars
     check_listing(code, expected);
 }
 
+// ADR 0014, "Memory": a computed value is worked out for its read, which keeps it too. Nothing else
+// could.
+#[test]
+fn a_computed_value_is_kept_by_its_read() {
+    let code = "let a = (close - open)[2] + close[1][3]";
+    let expected = "\
+n0 = close
+n1 = open
+n2 = 2
+n3 = 1
+n4 = 3
+hn0: 2 bars
+hn1: 3 bars
+0: charge 6
+1: subtract n6, n0, n1
+2: history_kept n7, n6, hn0, n2
+3: bar_field n8, close, n3
+4: history_kept n9, n8, hn1, n4
+5: add n5, n7, n9
+";
+    check_listing(code, expected);
+}
+
+// LANGUAGE.md §9: each pass of a loop with a stateful call keeps its own history and `state`.
+#[test]
+fn each_pass_of_an_unrolled_loop_keeps_its_own() {
+    let code = "\
+let t = 0
+for i in 1..=2 { t += (close + i)[i] }";
+    let expected = "\
+n0 = 0
+n1 = 1
+n2 = 2
+n3 = close
+hn0: 1 bars
+hn1: 2 bars
+0: charge 10
+1: copy n4, n0
+2: copy n6, n1
+3: set n5, 1
+4: add n7, n3, n5
+5: history_kept n8, n7, hn0, n5
+6: add n4, n4, n8
+7: set n5, 2
+8: add n7, n3, n5
+9: history_kept n8, n7, hn1, n5
+10: add n4, n4, n8
+";
+    check_listing(code, expected);
+}
+
+// ADR 0014, "Memory": a `state` of any type has slots of each file, and a field read with history
+// has the slots of that field.
+#[test]
+fn a_state_can_be_a_bool_or_a_record() {
+    let code = "\
+state up = close > open
+state p = record(a: high, b: low, c: up)
+let x = up[1]
+let y = p[3].b
+let z = p[1].c";
+    let expected = "\
+n0 = close
+n1 = open
+n2 = high
+n3 = low
+n4 = 1
+n5 = 3
+hn0: 3 bars of sn1           # `b`, the second number of `p`
+hw0: 0 bars of sw0
+hw1: 3 bars of sw1           # as many as `b`
+0: charge 13
+1: less w1, n1, n0
+2: start w0, w1, sw0
+3: copy n8, n2
+4: copy n9, n3
+5: copy w2, w0
+6: start n6, n8, sn0, 2
+7: start w1, w2, sw1
+8: history w3, w0, hw0, n4
+9: copy w2, w3
+10: history n9, n7, hn0, n5
+11: copy n8, n9
+12: history w4, w1, hw1, n4
+13: copy w3, w4
+14: keep hn0, n7
+15: keep hw1, w1
+16: save sw0, w0
+17: save sn0, n6, 2
+18: save sw1, w1
+";
+    check_listing(code, expected);
+}
+
+// Until the checker refuses it (#124): what comes after an early `return` misses the bars that take
+// it, so it can't keep what the script says it does. The compiler stops instead of keeping something
+// else.
+#[test]
+fn nothing_after_an_early_return_keeps_anything() {
+    for kept in [
+        "state s = x\nreturn s",
+        "let y = x + 1\nreturn y[1]",
+        "return (x + 1)[1]",
+        "return other(x)",
+    ] {
+        let code = format!(
+            "fn other(x) = x[1]\nfn f(x, c) {{\nif c {{ return 0 }}\n{kept}\n}}\nlet a = f(close, close > open)"
+        );
+        let error = compile_source(&script(&code), &[]).unwrap_err();
+        assert_eq!(error.kind, CompileErrorKind::Internal, "{kept}");
+    }
+    let in_a_loop = "\
+fn other(x) = x[1]
+fn f(x, c) {
+    for i in 0..2 {
+        let y = other(x)
+        if c { return y }
+    }
+    return 0
+}
+let a = f(close, close > open)";
+    let error = compile_source(&script(in_a_loop), &[]).unwrap_err();
+    assert_eq!(error.kind, CompileErrorKind::Internal, "the next pass");
+    // A parameter is kept at the end of the call, which every way out passes.
+    let before = "\
+fn f(x, c) {
+    state s = x
+    let y = x[1]
+    if c { return y }
+    s = x[2] + s[1]
+    return s
+}
+let a = f(close, close > open)";
+    assert_eq!(bars_kept(before), [2, 0], "what runs on every bar compiles");
+}
+
+// ADR 0024: only the reads that are expanded count. A loop that makes no pass expands none.
+#[test]
+fn a_read_that_is_never_expanded_keeps_nothing() {
+    let code = "\
+fn other(x) = x[1]
+fn f(src, p) {
+    let t = src[0]
+    for i in 0..0 { t += src[8] + p.b[3] + other(src) }
+    return t
+}
+let r = record(a: 1, b: close)
+let a = f(close, r) + f(open, r) + f(high, r) + f(low, r)
+let b = f(close, r) + f(open, r) + f(high, r) + f(low, r)";
+    let program = compile_code(code);
+    assert_eq!(bars_kept(code), [0; 8], "one read of this bar in each call");
+    assert_eq!(program.units_for_keeping(), 2, "and 8 values to keep");
+}
+
+/// Loops around one read, `src[INDEX]`, whose index can be any of the names in them.
+const LOOPS: &str = "\
+fn same(v) = v
+input n = 4 \"N\"
+let held = n + 2
+let changed = 1
+changed = 2
+let made = record(length: 3)
+let src = close + 1
+let t = 0
+for i in 0..10 {
+    for j in n..=12 {
+        for k in i..12 {
+            for half in 0.5..3 {
+                for up_to in 0..changed {
+                    for late in i * 0.5..3 {
+                        for whole in -i * 2 + j - 1..3 {
+                            for backwards in 9..2 {
+                                for up_to_na in 0..0 / 0 {
+                                    let far = i + 1
+                                    t += src[INDEX]
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}";
+
 // ADR 0024: which indexes are bounded, and how many bars they keep.
 #[test]
-fn a_series_keeps_what_its_indexes_reach() {
+fn a_history_keeps_what_its_indexes_reach() {
     for (index, bars) in [
         // Constants, whatever they're made with.
         ("0", 0),
@@ -277,6 +467,12 @@ fn a_series_keeps_what_its_indexes_reach() {
         ("k", 11),
         ("half", 3),
         ("far", 10),
+        // A `..` leaves out its end, but a loop that may start between whole numbers can end closer
+        // to it than 1.
+        ("late * 2", 6),
+        ("whole", 2),
+        // A loop whose end is before its start makes no pass, and keeps what its start gives.
+        ("backwards", 9),
         // A most below 0 never reads an earlier bar.
         ("i - 20", 0),
         // Nothing bounds these.
@@ -287,30 +483,13 @@ fn a_series_keeps_what_its_indexes_reach() {
         ("if close > open then 1 else 2", 5_000),
         ("same(1)", 5_000),
         ("up_to", 5_000),
+        ("up_to_na", 5_000),
+        ("made.length", 5_000),
         ("1e300 * i * 1e300", 5_000),
+        ("i * -1e300 * 1e300", 5_000),
+        ("i + 0 / 0", 5_000),
     ] {
-        let code = format!(
-            "\
-fn same(v) = v
-input n = 4 \"N\"
-let held = n + 2
-let changed = 1
-changed = 2
-let src = close + 1
-let t = 0
-for i in 0..10 {{
-    for j in n..=12 {{
-        for k in i..12 {{
-            for half in 0.5..3 {{
-                for up_to in 0..changed {{
-                    let far = i + 1
-                    t += src[{index}]
-                }}
-            }}
-        }}
-    }}
-}}"
-        );
+        let code = LOOPS.replace("INDEX", index);
         assert_eq!(bars_kept(&code), [bars], "`src[{index}]`");
     }
 }
@@ -327,7 +506,11 @@ fn back(src, count) = src[count]
 let changed = 3
 changed = 5
 let a = back(close, 7) + back(open, 9) + back(high, changed)";
-    assert_eq!(bars_kept(copies), [7, 9, 5_000], "one series for each call");
+    assert_eq!(
+        bars_kept(copies),
+        [7, 9, 5_000],
+        "one history for each call"
+    );
 }
 
 // LANGUAGE.md §10: a parameter used as an index needn't be a constant, and a loop's variable isn't
@@ -343,7 +526,7 @@ for i in 1..=1 { a += close[i - 3] }";
     assert_eq!(bars_kept(code), [5_000], "for the call");
 }
 
-// ADR 0023, "Keeping state": 1, and 1 for every 8 values of `state` and of the series read.
+// ADR 0023, "Keeping state": 1, and 1 for every 8 values of `state` and of the histories read.
 #[test]
 fn a_run_pays_for_what_it_keeps() {
     let states = |count: usize| {
@@ -361,7 +544,7 @@ fn a_run_pays_for_what_it_keeps() {
             .collect();
         compile_code(&lines.join("\n")).units_for_keeping()
     };
-    assert_eq!([7, 8].map(series), [1, 2], "a series counts once");
+    assert_eq!([7, 8].map(series), [1, 2], "a history counts once");
     // Four `state`s with history count as both.
     let both: Vec<String> = (0..4)
         .map(|index| format!("state s{index} = 0\nlet a{index} = s{index}[1]"))
@@ -440,27 +623,51 @@ fn what_is_kept_fits_in_32_mib() {
     let state = "state s = 0\nlet a = close + 1\nlet b = a[4_194_304]";
     assert!(error_of(state).starts_with("Line 5, column 9: this script needs 33 MiB"));
     let huge = "let a = close + 1\nlet b = a[1e300]";
-    assert!(
-        error_of(huge).starts_with("Line 4, column 9: this script needs 32,768 MiB")
-            || error_of(huge).starts_with("Line 4, column 9: this script needs 32768 MiB"),
-        "{}",
-        error_of(huge)
-    );
+    assert!(error_of(huge).starts_with("Line 4, column 9: this script needs 32,768 MiB"));
 }
 
-// ADR 0014: a script whose `state` is the largest part says so, with the call it's in.
+// ADR 0014, "Limits checked before the first bar": a script whose `state` is the largest part says
+// so, with the call it's in. What a `state` keeps counts twice.
 #[test]
 fn a_state_can_be_the_largest_part() {
     let fields: Vec<String> = (0..64).map(|index| format!("f{index}: 0")).collect();
-    // 64 numbers twice, 1,024 bytes, in each of 40,000 calls.
-    let mut code = format!(
-        "fn keep() {{\n    state s = record({})\n    return 0\n}}\nfn many() = ",
+    let back = vec!["back(close)"; 100].join(" + ");
+    // The `state` takes 1,024 bytes, and so does each of the 33,100 histories. It's the first of the
+    // largest.
+    let code = format!(
+        "\
+fn kept() {{
+    state s = record({})
+    return s.f0
+}}
+fn back(x) = x[128]
+let t = kept()
+for i in 0..331 {{ t += {back} }}",
         fields.join(", ")
     );
-    code.push_str(&vec!["keep()"; 20].join(" + "));
-    code.push_str("\nlet x = 0\n");
-    code.push_str(&"x = many()\n".repeat(2));
-    let program = compile_code(&code);
+    assert_eq!(
+        error_of(&code),
+        "Line 4, column 5 (in kept, called on line 8): this script needs 33 MiB for its state, \
+         history, lists and indicators, and a script may use 32 MiB; this `state` is the largest \
+         part"
+    );
+}
+
+// Each call of a function has `state` of its own, and pays for keeping it.
+#[test]
+fn each_call_pays_for_its_state() {
+    let fields: Vec<String> = (0..64).map(|index| format!("f{index}: 0")).collect();
+    let calls = vec!["kept()"; 20].join(" + ");
+    let code = format!(
+        "\
+fn kept() {{
+    state s = record({})
+    return 0
+}}
+fn many() = {calls}
+let x = many() + many()",
+        fields.join(", ")
+    );
     // 40 calls of 64 values: 1 and 2,560 / 8.
-    assert_eq!(program.units_for_keeping(), 321, "each call's own");
+    assert_eq!(compile_code(&code).units_for_keeping(), 321);
 }

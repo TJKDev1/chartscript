@@ -5,11 +5,12 @@ use chartscript_maths::{
     range_passes, range_value, remainder, round, sqrt, subtract, whole_index,
 };
 
-use super::memory::Reach;
+use super::memory::Read;
 use super::{Machine, Pass, RunError, UNITS_PER_RUN};
 use crate::bars::Bars;
 use crate::instruction::{BinaryOp, Comparison, Equality, Final, Instruction, UnaryOp};
 use crate::program::Ring;
+use crate::registers::Num;
 
 /// What a run does after an instruction.
 enum Next {
@@ -86,28 +87,28 @@ impl Machine {
                 }
             }
             Instruction::RangeStart {
-                state,
+                counter,
                 from,
                 last,
                 range_end,
             } => {
                 let passes = range_passes(self.nums.get(from.0), self.nums.get(last.0), range_end);
-                self.words.set(state.0, 0);
-                self.words.set(state.0.saturating_add(1), passes);
+                self.words.set(counter.0, 0);
+                self.words.set(counter.0.saturating_add(1), passes);
             }
             Instruction::RangeNext {
-                state,
+                counter,
                 variable,
                 from,
                 done,
             } => {
-                let pass = self.words.get(state.0);
-                if pass == self.words.get(state.0.saturating_add(1)) {
+                let pass = self.words.get(counter.0);
+                if pass == self.words.get(counter.0.saturating_add(1)) {
                     return Next::At(done);
                 }
                 let value = range_value(self.nums.get(from.0), pass);
                 self.nums.set(variable.0, value);
-                self.words.set(state.0, pass.saturating_add(1));
+                self.words.set(counter.0, pass.saturating_add(1));
             }
             Instruction::StartNums {
                 to,
@@ -115,12 +116,8 @@ impl Machine {
                 slot,
                 count,
             } => {
-                let is_first_bar = self.closed == 0;
-                for by in 0..count {
-                    let [target, from, place] =
-                        [to.0, first.0, slot].map(|at| at.saturating_add(by));
-                    self.nums.start(target, from, place, is_first_bar);
-                }
+                let initial = self.is_first_bar().then_some(first.0);
+                self.nums.start(to.0, initial, slot, count);
             }
             Instruction::StartWords {
                 to,
@@ -128,84 +125,61 @@ impl Machine {
                 slot,
                 count,
             } => {
-                let is_first_bar = self.closed == 0;
-                for by in 0..count {
-                    let [target, from, place] =
-                        [to.0, first.0, slot].map(|at| at.saturating_add(by));
-                    self.words.start(target, from, place, is_first_bar);
-                }
+                let initial = self.is_first_bar().then_some(first.0);
+                self.words.start(to.0, initial, slot, count);
             }
             Instruction::SaveNums { slot, from, count } => {
-                for by in 0..self.if_closing(count) {
-                    self.nums
-                        .save(slot.saturating_add(by), from.0.saturating_add(by));
+                if self.pass == Pass::Close {
+                    self.nums.save(slot, from.0, count);
                 }
             }
             Instruction::SaveWords { slot, from, count } => {
-                for by in 0..self.if_closing(count) {
-                    self.words
-                        .save(slot.saturating_add(by), from.0.saturating_add(by));
+                if self.pass == Pass::Close {
+                    self.words.save(slot, from.0, count);
                 }
             }
             Instruction::NumHistory {
                 to,
                 now,
-                series,
-                back,
+                ring,
+                value,
                 count,
+                back,
+                keep,
             } => {
-                let bars_ago = whole_index(self.nums.get(back.0));
-                for by in 0..count {
-                    let value = match bars_ago {
-                        Some(0) => self.nums.get(now.0.saturating_add(by)),
-                        Some(bars_back) => {
-                            let ring = ring_at(&self.program.num_rings, series.saturating_add(by));
-                            self.nums.history(ring, self.reach(bars_back))
-                        }
-                        None => chartscript_maths::NA,
-                    };
-                    self.nums.set(to.0.saturating_add(by), value);
+                let found = ring_at(&self.program.num_rings, ring);
+                let read = self.reading((to.0, now.0), (value, count), back);
+                self.nums.read(found, read);
+                if keep && self.pass == Pass::Close {
+                    self.nums.keep(found, now.0, self.closed);
                 }
             }
             Instruction::WordHistory {
                 to,
                 now,
-                series,
+                ring,
+                value,
+                count,
                 back,
-                count,
+                keep,
             } => {
-                let bars_ago = whole_index(self.nums.get(back.0));
-                for by in 0..count {
-                    let value = match bars_ago {
-                        Some(0) => self.words.get(now.0.saturating_add(by)),
-                        Some(bars_back) => {
-                            let ring = ring_at(&self.program.word_rings, series.saturating_add(by));
-                            self.words.history(ring, self.reach(bars_back))
-                        }
-                        None => 0,
-                    };
-                    self.words.set(to.0.saturating_add(by), value);
+                let found = ring_at(&self.program.word_rings, ring);
+                let read = self.reading((to.0, now.0), (value, count), back);
+                self.words.read(found, read);
+                if keep && self.pass == Pass::Close {
+                    self.words.keep(found, now.0, self.closed);
                 }
             }
-            Instruction::KeepNums {
-                series,
-                from,
-                count,
-            } => {
-                for by in 0..self.if_closing(count) {
-                    let ring = ring_at(&self.program.num_rings, series.saturating_add(by));
-                    self.nums.keep(ring, from.0.saturating_add(by), self.closed);
+            Instruction::KeepNums { ring, from, .. } => {
+                if self.pass == Pass::Close {
+                    let found = ring_at(&self.program.num_rings, ring);
+                    self.nums.keep(found, from.0, self.closed);
                 }
             }
-            Instruction::KeepWords {
-                series,
-                from,
-                count,
-            } => {
-                for by in 0..self.if_closing(count) {
-                    let ring = ring_at(&self.program.word_rings, series.saturating_add(by));
-                    self.words
-                        .keep(ring, from.0.saturating_add(by), self.closed);
+            Instruction::KeepWords { ring, from, .. } => {
+                if self.pass == Pass::Close {
+                    let found = ring_at(&self.program.word_rings, ring);
+                    self.words.keep(found, from.0, self.closed);
                 }
             }
             Instruction::BarNum { to, field, back } => {
@@ -227,18 +201,20 @@ impl Machine {
         Next::Onward
     }
 
-    /// `count` in a run that closes its bar, and 0 in a tick, which leaves nothing for a later run.
-    const fn if_closing(&self, count: u32) -> u32 {
-        match self.pass {
-            Pass::Close => count,
-            Pass::Tick => 0,
-        }
+    const fn is_first_bar(&self) -> bool {
+        self.closed == 0
     }
 
-    const fn reach(&self, back: u32) -> Reach {
-        Reach {
+    /// A read of history into `to` of what's in `now` on this bar, of the ring's values from
+    /// `values.0` on, `values.1` of them, as many bars back as `back` holds.
+    fn reading(&self, (to, now): (u32, u32), values: (u8, u8), back: Num<u32>) -> Read {
+        Read {
+            to,
+            now,
+            value: values.0.into(),
+            count: values.1.into(),
             bar: self.closed,
-            back,
+            back: whole_index(self.nums.get(back.0)),
         }
     }
 
@@ -248,12 +224,13 @@ impl Machine {
     }
 }
 
-/// The ring of `series`. One that isn't there keeps nothing.
-fn ring_at(rings: &[Ring], series: u32) -> Ring {
-    let found = usize::try_from(series).ok().and_then(|at| rings.get(at));
+/// The ring at `index`. One that isn't there keeps nothing.
+fn ring_at(rings: &[Ring], index: u32) -> Ring {
+    let found = usize::try_from(index).ok().and_then(|at| rings.get(at));
     found.copied().unwrap_or(Ring {
         start: 0,
         bars: 0,
+        count: 0,
         state: None,
     })
 }

@@ -13,6 +13,11 @@ use crate::instruction::Final;
 use crate::registers::Size;
 
 /// A script compiled for one set of settings. It doesn't change once it's made.
+///
+/// A run pays for what the script keeps, fills the first registers of each file, and goes from the
+/// first instruction to past the last. It meets each `state`'s start and save, and each ring's keep,
+/// once. The keeps and then the saves stand at the end of the body that declares the names, because
+/// later code uses its registers again.
 #[derive(Clone, Debug)]
 pub struct Program {
     pub(crate) instructions: Vec<Final>,
@@ -28,12 +33,13 @@ pub struct Program {
     pub(crate) names: Vec<Name>,
     /// The registers of each file, those filled included.
     pub(crate) registers: Size,
-    /// The slots of each file that `state` takes. The VM has two of each: what the last closed bar
-    /// left, and what the run has so far.
+    /// The slots of each file, which hold what the last closed bar left of each `state`. A run works
+    /// on its `state` in registers, and only one that closes the bar writes the slots, apart from the
+    /// first bar's runs, which put the initial values there. So a tick leaves nothing to undo.
     pub(crate) slots: Size,
-    /// Where each series of numbers is kept.
+    /// The rings of numbers.
     pub(crate) num_rings: Vec<Ring>,
-    /// Where each series of words is kept.
+    /// The rings of words.
     pub(crate) word_rings: Vec<Ring>,
     /// What each run pays first, for what the script keeps from bar to bar.
     pub(crate) keeping: u32,
@@ -65,13 +71,19 @@ pub(crate) enum NameKind {
     Side,
 }
 
-/// Where a series keeps its values of earlier bars, among those of its file.
+/// Where values that are read and kept together have those of earlier bars. All the rings of a file
+/// share one array, one after another. In it, the ring's value `v` of the bar `t` is at
+/// `start + v * bars + t mod bars`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Ring {
+    /// Its first place in that array.
     pub(crate) start: u32,
-    /// How many bars it keeps, 0 for a `state` that's only read one bar back.
+    /// How many bars it holds. 0 if nothing reads an earlier bar, or if it's a `state` read at most
+    /// one bar back, whose slot has that value.
     pub(crate) bars: u32,
-    /// The slot of the `state` it's the history of, whose value of the bar before is there.
+    /// How many values it holds of each.
+    pub(crate) count: u32,
+    /// The slot of its first value, if this is the history of a `state`.
     pub(crate) state: Option<u32>,
 }
 
@@ -231,9 +243,9 @@ impl Program {
     }
 
     /// The program as text, for tests and for reading: a line for each register that's filled
-    /// before a run, one for each series with the bars it keeps, and then one for each
+    /// before a run, one for each ring with the bars it keeps, and then one for each
     /// instruction, with its index. `n0` is a register of the `num` file, `sn0` a slot of `state` in
-    /// it and `hn0` a series, and `w0`, `sw0` and `hw0` are those of the `word` file.
+    /// it and `hn0` a ring, and `w0`, `sw0` and `hw0` are those of the `word` file.
     #[must_use]
     pub fn listing(&self) -> impl fmt::Display + '_ {
         fmt::from_fn(move |f| {
@@ -274,10 +286,14 @@ impl Program {
     }
 }
 
-/// Writes a line of the listing for each series of the file `file`: `hn0: 3 bars of sn1`.
+/// Writes a line of the listing for each ring of the file `file`: `hn0: 3 bars`, with how many values
+/// it holds of each if it's more than one, and its slot if it's a `state`'s.
 fn write_rings(f: &mut fmt::Formatter<'_>, file: char, rings: &[Ring]) -> fmt::Result {
     for (index, ring) in rings.iter().enumerate() {
         write!(f, "h{file}{index}: {} bars", ring.bars)?;
+        if ring.count > 1 {
+            write!(f, ", {} values", ring.count)?;
+        }
         if let Some(slot) = ring.state {
             write!(f, " of s{file}{slot}")?;
         }

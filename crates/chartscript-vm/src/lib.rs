@@ -51,7 +51,7 @@ use chartscript_check::{Checked, ScriptError};
 use chartscript_syntax::Span;
 
 pub use bars::Bars;
-pub use error::{Caller, CompileError, CompileErrorKind, LimitPassed, SettingError, Storage};
+pub use error::{Caller, CompileError, CompileErrorKind, LimitPassed, SettingError, StoragePart};
 pub use machine::{Machine, Pass, RunError, RunErrorKind, UNITS_PER_RUN, Value};
 pub use missing::Missing;
 pub use program::{BarField, Program};
@@ -68,7 +68,7 @@ pub const MAX_CALL_DEPTH: usize = 32;
 /// bar").
 pub const MAX_STORAGE: u64 = 33_554_432;
 
-/// The bars a series keeps when the compiler can't bound how far back it's read (ADR 0006).
+/// The bars a script keeps of a value when nothing bounds how far back it's read (ADR 0006).
 pub const FALLBACK_BARS: u32 = 5_000;
 
 /// Compiles `checked`, with the values `settings` gives its inputs.
