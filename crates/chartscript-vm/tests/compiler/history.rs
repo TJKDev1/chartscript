@@ -494,6 +494,20 @@ fn a_history_keeps_what_its_indexes_reach() {
     }
 }
 
+// ADR 0024: a statement that comes after a read assigns the index the next pass reads with, so
+// nothing bounds it.
+#[test]
+fn an_index_that_is_assigned_after_its_read_is_not_bounded() {
+    let code = |assigned| {
+        format!(
+            "let src = close + 1\nlet back = 1\nlet t = 0\nfor i in 0..3 {{\n    \
+             t += src[back]\n    {assigned} = 2\n}}"
+        )
+    };
+    assert_eq!(bars_kept(&code("back")), [5_000], "the index itself");
+    assert_eq!(bars_kept(&code("t")), [1], "another name");
+}
+
 // ADR 0024: the furthest read decides, and each copy of a function has its own arguments.
 #[test]
 fn the_furthest_read_decides_in_each_copy() {
@@ -612,6 +626,11 @@ fn what_is_kept_fits_in_32_mib() {
         "Line 4, column 16: this script needs 33 MiB for its state, history, lists and indicators, \
          and a script may use 32 MiB; this history is the largest part",
         "at the furthest read"
+    );
+    let twice = "let a = close + 1\nlet b = a[4_194_305] + a[4_194_305]";
+    assert!(
+        error_of(twice).starts_with("Line 4, column 9: "),
+        "at the first of the furthest reads"
     );
     // A bool counts 4 bytes, so twice as many bars fit.
     let bools = "let a = close > open\nlet b = a[8_388_608]";
