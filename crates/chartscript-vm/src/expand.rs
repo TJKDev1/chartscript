@@ -10,6 +10,7 @@
 //! [`MAX_OPERATIONS`].
 
 mod constants;
+mod filled;
 mod history;
 mod storage;
 mod writer;
@@ -20,13 +21,14 @@ use chartscript_maths::{range_passes, range_value};
 use chartscript_syntax::Span;
 
 use crate::error::{CompileError, CompileErrorKind, LimitPassed};
-use crate::instruction::Instruction;
+use crate::instruction::{File, Instruction};
 use crate::ir::{Address, Body, Call, Named, Op, Script, Step, Target, UnrolledLoop};
 use crate::program::{CallSite, Name, NameKind, Origin, Program, callers};
 use crate::registers::{Num, Registers, Size, Word};
 use crate::settings::{InputValue, Settings};
 use crate::{MAX_CALL_DEPTH, MAX_OPERATIONS, prices};
-use constants::{Constants, fills};
+use constants::Constants;
+use filled::Filled;
 use storage::{CopyStart, Layout, Storage};
 use writer::Writer;
 
@@ -114,10 +116,7 @@ impl<'a> Expander<'a> {
             .bodies
             .first()
             .ok_or_else(|| internal(Span::new(0, 0)))?;
-        let globals = Size {
-            nums: u32::try_from(script.nums.len()).unwrap_or(u32::MAX),
-            words: u32::try_from(script.words.len()).unwrap_or(u32::MAX),
-        };
+        let globals = globals_of(script);
         let mut storage = Storage::default();
         for history in &script.input_histories {
             storage.add(history, Size::default());
@@ -463,34 +462,47 @@ impl<'a> Expander<'a> {
 
     /// The program, once every step is expanded. `None` if something in it doesn't add up, which
     /// is a bug.
-    fn into_program(self, layout: Layout) -> Option<Program> {
-        let inputs = self.inputs;
-        let nums = fills(&self.script.nums, inputs, |value| match value {
-            InputValue::Number(number) => Some(number),
-            InputValue::Bool(_) | InputValue::Side(_) | InputValue::Column(_) => None,
-        })?;
-        let words = fills(&self.script.words, inputs, |value| match value {
-            InputValue::Bool(on) => Some(u32::from(on)),
-            InputValue::Side(side) => Some(side.word()),
-            InputValue::Number(_) | InputValue::Column(_) => None,
-        })?;
-        let globals = Size {
-            nums: u32::try_from(nums.len()).ok()?,
-            words: u32::try_from(words.len()).ok()?,
-        };
-        let names = names_of(self.script, globals);
+    fn into_program(mut self, layout: Layout) -> Option<Program> {
+        let code = self.writer.instructions.as_slice();
+        let nums =
+            Filled::new(
+                &self.script.nums,
+                (File::Num, code),
+                self.inputs,
+                |value| match value {
+                    InputValue::Number(number) => Some(number),
+                    InputValue::Bool(_) | InputValue::Side(_) | InputValue::Column(_) => None,
+                },
+            )?;
+        let words = Filled::new(
+            &self.script.words,
+            (File::Word, code),
+            self.inputs,
+            |value| match value {
+                InputValue::Bool(on) => Some(u32::from(on)),
+                InputValue::Side(side) => Some(side.word()),
+                InputValue::Number(_) | InputValue::Column(_) => None,
+            },
+        )?;
         let storage = self.storage;
-        let written = self
-            .writer
-            .finish(|file, history, register| storage.ring_of(file, history, register))?;
+        self.writer.finish(
+            |file, history, register| storage.ring_of(file, history, register),
+            |register| nums.register(register),
+            |register| words.register(register),
+        )?;
+        let globals = globals_of(self.script);
+        let used = self.writer.registers.max(globals);
         Some(Program {
-            instructions: written.instructions,
-            costs: written.costs,
-            calls: written.calls,
-            nums,
-            words,
-            registers: written.registers.max(globals),
-            names,
+            instructions: self.writer.instructions,
+            costs: self.writer.costs,
+            calls: self.writer.calls,
+            names: names_of(self.script, globals, (&nums, &words)),
+            registers: Size {
+                nums: nums.register(used.nums),
+                words: words.register(used.words),
+            },
+            nums: nums.fills,
+            words: words.fills,
             slots: layout.slots,
             num_rings: layout.num_rings,
             word_rings: layout.word_rings,
@@ -500,19 +512,32 @@ impl<'a> Expander<'a> {
     }
 }
 
-/// The script's own names, whose registers come right after those that are filled, `globals`.
-fn names_of(script: &Script, globals: Size) -> Vec<Name> {
+/// The globals of `script`, which are the first registers of each file while it expands.
+fn globals_of(script: &Script) -> Size {
+    Size {
+        nums: u32::try_from(script.nums.len()).unwrap_or(u32::MAX),
+        words: u32::try_from(script.words.len()).unwrap_or(u32::MAX),
+    }
+}
+
+/// The script's own names. Its own registers come right after `globals` while it expands, and end up
+/// where `filled` says.
+fn names_of(script: &Script, globals: Size, filled: (&Filled<f64>, &Filled<u32>)) -> Vec<Name> {
     let register = |address: Address, base: u32| match address {
         Address::Local(index) => base.saturating_add(index),
         Address::Global(index) => index,
+        // The script's own code has no parameters or result, so no name is at one.
         Address::Param { .. } | Address::Result(_) => u32::MAX,
     };
+    let (nums, words) = filled;
     let place = |name: &Named| Name {
         at: name.at,
         kind: name.kind,
         register: match name.kind {
-            NameKind::Number => register(name.value.num.0, globals.nums),
-            NameKind::Bool | NameKind::Side => register(name.value.word.0, globals.words),
+            NameKind::Number => nums.register(register(name.value.num.0, globals.nums)),
+            NameKind::Bool | NameKind::Side => {
+                words.register(register(name.value.word.0, globals.words))
+            }
         },
     };
     script.names.iter().map(place).collect()
@@ -587,21 +612,20 @@ mod tests {
         let expected = "\
 n0 = 0
 n1 = 1
-n2 = 2
 0: charge 5
-1: copy n3, n0
-2: copy n5, n1
-3: set n4, 1
-4: less w0, n3, n4
+1: copy n2, n0
+2: copy n4, n1
+3: set n3, 1
+4: less w0, n2, n3
 5: jump_if_false w0, 8
 6: charge 1
-7: add n3, n3, n4
+7: add n2, n2, n3
 8: charge 3
-9: set n4, 2
-10: less w0, n3, n4
+9: set n3, 2
+10: less w0, n2, n3
 11: jump_if_false w0, 14
 12: charge 1
-13: add n3, n3, n4
+13: add n2, n2, n3
 ";
         assert_eq!(listing(code), expected, "two passes");
     }
@@ -643,26 +667,25 @@ fn first_above(level, length) {
 let a = first_above(close, 2)";
         let expected = "\
 n0 = close
-n1 = 2
-n2 = 0
-n3 = na
+n1 = 0
+n2 = na
 0: charge 7
-1: copy n6, n2
-2: set n5, 0
-3: less w0, n0, n5
+1: copy n5, n1
+2: set n4, 0
+3: less w0, n0, n4
 4: jump_if_false w0, 8
 5: charge 1
-6: copy n4, n5
+6: copy n3, n4
 7: jump 17
 8: charge 3
-9: set n5, 1
-10: less w0, n0, n5
+9: set n4, 1
+10: less w0, n0, n4
 11: jump_if_false w0, 15
 12: charge 1
-13: copy n4, n5
+13: copy n3, n4
 14: jump 17
 15: charge 1
-16: copy n4, n3
+16: copy n3, n2
 17: charge 1
 ";
         assert_eq!(listing(code), expected, "two passes, and one end");
@@ -680,27 +703,25 @@ for i in 0..2 {
 }";
         let expected = "\
 n0 = 0
-n1 = 2
-n2 = 5
-n3 = 6
+n1 = 5
 0: charge 7
-1: copy n4, n0
-2: copy n6, n0
-3: set n5, 0
-4: copy n8, n2
-5: set n7, 5
-6: less w0, n7, n4
+1: copy n2, n0
+2: copy n4, n0
+3: set n3, 0
+4: copy n6, n1
+5: set n5, 5
+6: less w0, n5, n2
 7: jump_if_false w0, 10
 8: charge 1
-9: copy n4, n5
+9: copy n2, n3
 10: charge 5
-11: set n5, 1
-12: copy n8, n2
-13: set n7, 5
-14: less w0, n7, n4
+11: set n3, 1
+12: copy n6, n1
+13: set n5, 5
+14: less w0, n5, n2
 15: jump_if_false w0, 18
 16: charge 1
-17: copy n4, n5
+17: copy n2, n3
 ";
         assert_eq!(listing(code), expected, "two passes of one pass each");
     }
