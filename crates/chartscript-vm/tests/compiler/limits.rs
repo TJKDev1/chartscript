@@ -202,6 +202,7 @@ fn an_operation_takes_at_most_192_bytes() {
         let operations = usize::try_from(program.operations()).unwrap();
         assert!(operations > 200_000, "near the limit: {operations}");
         let bytes = program.size_in_bytes().div_ceil(operations);
+        assert!(bytes >= 16, "a cost alone takes 16 bytes: {bytes}");
         assert!(
             bytes <= 192,
             "`{statement}` takes {bytes} bytes for each operation"

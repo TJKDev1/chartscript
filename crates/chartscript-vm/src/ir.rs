@@ -57,7 +57,9 @@ pub(crate) enum Op {
     Pay,
     /// Runs an instruction.
     Run(Instruction<Address, Target>),
-    /// Marks where jumps to this label go.
+    /// Marks the start of a loop, where the jump at its end goes back to.
+    LoopStart(u32),
+    /// Marks where the jumps before it to this label go. If there are none, it does nothing.
     Label(u32),
     /// Runs the body of a function.
     Call(Call),

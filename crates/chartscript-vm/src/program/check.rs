@@ -375,5 +375,12 @@ mod tests {
         };
         assert!(looped(vec![charge(1, 1)], &[1, 1]).is_sound());
         assert!(!looped(vec![copy(2, 1)], &[1]).is_sound(), "a free pass");
+        // The way from the head straight to the jump back passes the charge by.
+        let mut around = looped(vec![charge(1, 1)], &[1, 1]);
+        let Final::RangeNext { done, .. } = &mut around.instructions[2] else {
+            panic!("the head of the loop");
+        };
+        *done = 4;
+        assert!(!around.is_sound(), "a way around the charge");
     }
 }

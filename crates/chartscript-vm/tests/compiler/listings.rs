@@ -1,6 +1,8 @@
 //! The program of each construct, instruction by instruction (ADR 0014, "Instructions").
 
-use crate::scripts::compile_code;
+use chartscript_vm::{BarField, InputValue, Side};
+
+use crate::scripts::{compile_code, compile_source, script};
 
 /// Checks the listing of `code`. What stands after a `#` in `expected` is a note for the reader.
 fn check_listing(code: &str, expected: &str) {
@@ -232,6 +234,37 @@ n4 = 1
     check_listing(code, expected);
 }
 
+// ADR 0014, "Fuel": an `else` after a branch that returns goes on to what follows the `if`, in one
+// stretch, because nothing jumps to its end.
+#[test]
+fn an_else_after_a_return() {
+    let code = "\
+fn f(a) {
+    let x = 0
+    if a > 1 { return 1 } else { x = 2 }
+    return x
+}
+let y = f(close)";
+    let expected = "\
+n0 = close
+n1 = 0
+n2 = 1
+n3 = 2
+0: charge 5
+1: copy n5, n1
+2: less w0, n2, n0
+3: jump_if_false w0, 7
+4: charge 1
+5: copy n4, n2
+6: jump 10
+7: charge 2               # `x = 2` and `return x`
+8: copy n5, n3
+9: copy n4, n5
+10: charge 1
+";
+    check_listing(code, expected);
+}
+
 // ADR 0014, "Compiling": a parameter is the argument's own register, through nested calls too.
 #[test]
 fn nested_calls() {
@@ -403,4 +436,55 @@ w0 = 1
 13: jump 10
 ";
     check_listing(code, expected);
+}
+
+/// The values that fill the registers of `code`'s program, with the settings `values`.
+fn fills(code: &str, values: &[(&str, InputValue)]) -> Vec<String> {
+    let program = compile_source(&script(code), values).unwrap();
+    let listing = program.listing().to_string();
+    listing
+        .lines()
+        .filter(|line| line.contains(" = "))
+        .map(str::to_owned)
+        .collect()
+}
+
+// LANGUAGE.md §6: a default is written out, with a `-` or without.
+#[test]
+fn defaults_of_inputs() {
+    for (default, filled) in [
+        ("5", "n0 = 5"),
+        ("-5", "n0 = -5"),
+        ("25%", "n0 = 0.25"),
+        ("volume", "n0 = volume"),
+        ("true", "w0 = 1"),
+        ("false", "w0 = 0"),
+        ("flat", "w0 = 0"),
+        ("long", "w0 = 1"),
+        ("short", "w0 = 2"),
+    ] {
+        let code = format!("input i = {default} \"I\"\nlet x = i");
+        assert_eq!(fills(&code, &[]), [filled], "`input i = {default}`");
+    }
+}
+
+// The same inputs with settings.
+#[test]
+fn settings_of_inputs() {
+    for (default, value, filled) in [
+        ("5", InputValue::Number(-1.5), "n0 = -1.5"),
+        ("true", InputValue::Bool(false), "w0 = 0"),
+        ("false", InputValue::Bool(true), "w0 = 1"),
+        ("flat", InputValue::Side(Side::Long), "w0 = 1"),
+        ("flat", InputValue::Side(Side::Short), "w0 = 2"),
+        ("long", InputValue::Side(Side::Flat), "w0 = 0"),
+        ("close", InputValue::Column(BarField::Low), "n0 = low"),
+    ] {
+        let code = format!("input i = {default} \"I\"\nlet x = i");
+        assert_eq!(
+            fills(&code, &[("i", value)]),
+            [filled],
+            "{value:?} for {default}"
+        );
+    }
 }

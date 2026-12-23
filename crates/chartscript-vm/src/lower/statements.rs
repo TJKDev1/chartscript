@@ -187,7 +187,7 @@ impl<'a> Lowerer<'a> {
         };
         self.emit(prices::OPERATION, span, start);
         let (next, done) = (self.new_label(), self.new_label());
-        self.step(0, span, Op::Label(next));
+        self.step(0, span, Op::LoopStart(next));
         let pass = Instruction::RangeNext {
             state,
             variable: range.variable,

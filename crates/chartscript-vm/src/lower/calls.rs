@@ -7,8 +7,8 @@ use alloc::vec::Vec;
 
 use chartscript_check::builtins::{Builtin, Constancy};
 use chartscript_check::{BuiltinParam, DeclarationId, Folded, Resolution, Type, TypeKind};
-use chartscript_syntax::Span;
 use chartscript_syntax::ast::{Arg, AstNode, CallSuffix, Expr, FieldSuffix, PostfixExpr, Suffix};
+use chartscript_syntax::{Span, SyntaxToken};
 
 use super::expressions::Goal;
 use super::inputs::without_brackets;
@@ -240,8 +240,25 @@ impl<'a> Lowerer<'a> {
     ) -> Lowered<Registers<Address>> {
         let mark = self.mark();
         let args = self.arguments(call.arguments)?;
+        let result = self.call_with(id, args, call.at, hint)?;
+        // With a hint, the arguments are free after the call. Without one they lie below the
+        // result, so they stay in use.
+        if hint.is_some() {
+            self.release(mark);
+        }
+        Ok(result)
+    }
+
+    /// Calls the function `id` with `args`, and says where the result is.
+    fn call_with(
+        &mut self,
+        id: DeclarationId,
+        args: Vec<Registers<Address>>,
+        at: Span,
+        hint: Option<Registers<Address>>,
+    ) -> Lowered<Registers<Address>> {
         let returned = self.checked.types().of_declaration(id);
-        let size = self.size_of(returned.ok_or(Stop::Bug(call.at))?, call.at)?;
+        let size = self.size_of(returned.ok_or(Stop::Bug(at))?, at)?;
         // The result goes after the arguments, not over them: a body can write one field of it and
         // then read an argument, as in `record(a: p.b, b: p.a)`.
         let result = self.hint_or_fresh(hint, size);
@@ -252,13 +269,8 @@ impl<'a> Lowerer<'a> {
             result,
             in_use: self.mark(),
         });
-        self.step(prices::call(count(&args)), call.at, step);
+        self.step(prices::call(count(&args)), at, step);
         self.body.current.args.extend(args);
-        // With a hint, the arguments are free after the call. Without one they lie below the
-        // result, so they stay in use.
-        if hint.is_some() {
-            self.release(mark);
-        }
         Ok(result)
     }
 
@@ -321,41 +333,29 @@ impl<'a> Lowerer<'a> {
         call: &Called<'a>,
         hint: Option<Registers<Address>>,
     ) -> Lowered<Registers<Address>> {
-        let at = call.at;
         let layout = self.made_layout(call.arguments)?;
-        let size = layout
-            .iter()
-            .fold(Size::default(), |size, place| size.plus(place.size));
-        let result = self.hint_or_fresh(hint, size);
+        let result = self.hint_or_fresh(hint, size_of_all(&layout));
         let mark = self.mark();
-        let mut args = 0_u32;
-        let mut copied = 0_u32;
         for arg in call.arguments.args() {
-            let span = arg.syntax().span();
-            let name = arg.name().ok_or(Stop::Bug(span))?.text();
-            let place = layout
-                .binary_search_by_key(&name, |place| place.name)
-                .ok()
-                .and_then(|index| layout.get(index))
-                .ok_or(Stop::Bug(span))?;
-            let goal = Goal::part(moved(result, place.offset), place.size);
-            self.value_into(arg.value(), span, goal)?;
+            let goal = field_goal(&layout, arg, result)?;
+            self.value_into(arg.value(), arg.syntax().span(), goal)?;
             self.release(mark);
-            args = args.saturating_add(1);
-            if self.is_record(arg.value()) {
-                copied = copied.saturating_add(place.size.values());
-            }
         }
-        let units = prices::call(args).saturating_add(prices::copying(copied));
-        self.pay(units, at);
+        self.pay(self.record_price(call.arguments, &layout), call.at);
         Ok(result)
     }
 
-    fn is_record(&self, value: Option<Expr<'a>>) -> bool {
+    /// What `record(…)` costs: a call, and the copies of the records given to it (ADR 0023).
+    fn record_price(&self, call: CallSuffix<'a>, layout: &[FieldPlace<'a>]) -> u32 {
         let types = self.checked.types();
-        value
-            .and_then(|expr| types.of_expression(expr.syntax().id()))
-            .is_some_and(|ty| matches!(types.kind(ty), TypeKind::Record(_)))
+        let is_record =
+            |place: &&FieldPlace<'a>| matches!(types.kind(place.ty), TypeKind::Record(_));
+        let copied = layout
+            .iter()
+            .filter(is_record)
+            .map(|place| place.size.values());
+        let args = u32::try_from(call.args().count()).unwrap_or(u32::MAX);
+        prices::call(args).saturating_add(prices::copying(copied.sum()))
     }
 
     /// A call of a built-in of BUILTINS.md §5 that `chartscript-maths` has.
@@ -422,6 +422,29 @@ impl<'a> Lowerer<'a> {
         }
         self.missing(Missing::Builtin(builtin), call.name)
     }
+}
+
+/// The size of a record with the fields `layout`.
+fn size_of_all(layout: &[FieldPlace<'_>]) -> Size {
+    let sizes = layout.iter().map(|place| place.size);
+    sizes.fold(Size::default(), Size::plus)
+}
+
+/// Where the value of the field `arg` goes in the record at `result`, whose fields are `layout`.
+fn field_goal(
+    layout: &[FieldPlace<'_>],
+    arg: Arg<'_>,
+    result: Registers<Address>,
+) -> Lowered<Goal> {
+    let name = arg.name().map(SyntaxToken::text);
+    let index = name.and_then(|found| {
+        let place = layout.binary_search_by_key(&found, |place| place.name);
+        place.ok()
+    });
+    let place = index.and_then(|found| layout.get(found));
+    place
+        .map(|found| Goal::part(moved(result, found.offset), found.size))
+        .ok_or_else(|| Stop::Bug(arg.syntax().span()))
 }
 
 /// How many arguments a call has.

@@ -33,8 +33,8 @@ enum Compared {
 pub(super) struct Goal {
     pub(super) into: Registers<Address>,
     pub(super) size: Size,
-    /// What putting it there costs.
-    pub(super) units: u32,
+    /// What putting it there costs, unless that's paid for elsewhere.
+    pub(super) units: Option<u32>,
 }
 
 impl Goal {
@@ -43,7 +43,7 @@ impl Goal {
         Self {
             into,
             size,
-            units: 0,
+            units: None,
         }
     }
 
@@ -52,7 +52,7 @@ impl Goal {
         Self {
             into,
             size,
-            units: prices::giving(size.values()),
+            units: Some(prices::giving(size.values())),
         }
     }
 }
@@ -76,8 +76,8 @@ impl<'a> Lowerer<'a> {
         goal: Goal,
     ) -> Lowered<()> {
         let found = self.evaluate(expr, span, Some(goal.into))?;
-        if goal.units > 0 {
-            self.pay(goal.units, span);
+        if let Some(units) = goal.units {
+            self.pay(units, span);
         }
         self.copy(goal.into, found, goal.size, span);
         Ok(())

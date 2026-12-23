@@ -27,6 +27,10 @@ use crate::{MAX_CALL_DEPTH, MAX_OPERATIONS, prices};
 use constants::{Constants, fills};
 use writer::Writer;
 
+/// The most steps to go through. The operations stop the work far earlier: each makes a few steps. This
+/// ends it if a bug in the compiler ever loses count of them.
+const MOST_STEPS: u32 = MAX_OPERATIONS * 16;
+
 /// Expands `script` into a program, with its inputs as `settings` has them.
 pub(crate) fn expand(script: &Script, settings: &Settings) -> Result<Program, CompileError> {
     let inputs = settings.values_of(&script.inputs)?;
@@ -131,9 +135,12 @@ impl<'a> Expander<'a> {
     }
 
     fn run(&mut self) -> Result<(), CompileError> {
-        while let Some(mut frame) = self.frames.last().copied() {
+        for _ in 0..MOST_STEPS {
+            let Some(mut frame) = self.frames.last().copied() else {
+                return Ok(());
+            };
             let Some(step) = frame.body.steps.get(frame.next).copied() else {
-                self.writer.place_end(frame.exit);
+                self.writer.place_label(frame.exit);
                 self.args.truncate(frame.first_arg);
                 self.frames.pop();
                 self.forget_outermost();
@@ -142,7 +149,7 @@ impl<'a> Expander<'a> {
             frame.next = frame.next.saturating_add(1);
             self.expand_step(&mut frame, step)?;
         }
-        Ok(())
+        Err(internal(Span::new(0, 0)))
     }
 
     /// Expands one step of the innermost body, `frame`, and puts `frame` back, below the frame of
@@ -161,9 +168,14 @@ impl<'a> Expander<'a> {
                 self.constants.note(relocated);
                 self.writer.push(relocated);
             }
-            Op::Label(label) => self
-                .writer
-                .place_label(frame.first_label.saturating_add(label)),
+            Op::LoopStart(label) => {
+                self.writer
+                    .place_start(frame.first_label.saturating_add(label));
+            }
+            Op::Label(label) => {
+                self.writer
+                    .place_label(frame.first_label.saturating_add(label));
+            }
             Op::Call(call) => callee = Some(self.call(frame, origin, call)?),
             Op::Unrolled(unrolled) => {
                 self.unroll(frame, unrolled, step.at)?;
@@ -205,6 +217,7 @@ impl<'a> Expander<'a> {
                     Op::Unrolled(_) => LimitPassed::InLoop,
                     Op::Pay
                     | Op::Run(_)
+                    | Op::LoopStart(_)
                     | Op::Label(_)
                     | Op::UnrolledEnd
                     | Op::CheckConstant { .. }
