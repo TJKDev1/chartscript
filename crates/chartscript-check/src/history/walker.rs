@@ -32,6 +32,14 @@ pub(super) struct Walker<'a> {
     history_bases: BTreeSet<NodeId>,
     /// The first statement that assigns each `state`, by the declaration's index.
     first_assignments: Vec<Option<Assignment>>,
+    /// The function the walk is in. Functions are only declared at the top level.
+    function: Option<NodeId>,
+    /// Each `state` by its name and the function it's declared in, to find the ones a skipped
+    /// statement assigns, whose names were never resolved.
+    states: BTreeMap<(Option<NodeId>, &'a str), DeclarationId>,
+    /// Each `state` a skipped statement may assign. That may be its first assignment, so no read
+    /// is reported as coming before it (GRAMMAR.md §7, "No knock-on errors").
+    maybe_assigned: BTreeSet<DeclarationId>,
     /// The bare reads of a `state` the walk met before its first assignment was known, or inside
     /// it. `finish` reports those before a first assignment.
     early_reads: Vec<EarlyRead>,
@@ -130,6 +138,9 @@ impl<'a> Walker<'a> {
             declared_in: core::iter::repeat_n(None, count).collect(),
             history_bases: BTreeSet::new(),
             first_assignments: core::iter::repeat_n(None, count).collect(),
+            function: None,
+            states: BTreeMap::new(),
+            maybe_assigned: BTreeSet::new(),
             early_reads: Vec::new(),
             reads: Vec::new(),
             depths: core::iter::repeat_n(None, count).collect(),
@@ -166,9 +177,12 @@ impl<'a> Walker<'a> {
             .binary_search(&node.id())
             .is_ok();
         if kind == SyntaxKind::Error || broken {
+            self.note_skipped_assignments(node);
             return false;
         }
-        if kind == SyntaxKind::Block {
+        if kind == SyntaxKind::FnDecl {
+            self.function = Some(node.id());
+        } else if kind == SyntaxKind::Block {
             self.open_block(node, parent);
         } else if kind == SyntaxKind::LetDecl || kind == SyntaxKind::StateDecl {
             self.note_declared_in(node);
@@ -185,8 +199,11 @@ impl<'a> Walker<'a> {
         true
     }
 
-    /// Handles `node` after its children: closes the block it is.
+    /// Handles `node` after its children: closes the function or the block it is.
     fn leave(&mut self, node: SyntaxNode<'a>) {
+        if node.kind() == SyntaxKind::FnDecl {
+            self.function = None;
+        }
         if self.blocks.last().is_some_and(|(id, _)| *id == node.id()) {
             self.blocks.pop();
         }
@@ -199,12 +216,38 @@ impl<'a> Walker<'a> {
         }
     }
 
-    /// Notes the block, if any, that the `let` or `state` `node` is declared in.
+    /// Notes the block, if any, that the `let` or `state` `node` is declared in, and the name of a
+    /// `state`.
     fn note_declared_in(&mut self, node: SyntaxNode<'a>) {
         let block = self.blocks.last().map(|(_, keyword)| *keyword);
-        let declared = self.names.declared_by(node.id());
-        if let Some(slot) = declared.and_then(|id| self.declared_in.get_mut(id.index())) {
+        let Some(id) = self.names.declared_by(node.id()) else {
+            return;
+        };
+        if let Some(slot) = self.declared_in.get_mut(id.index()) {
             *slot = block;
+        }
+        if let Some(declaration) = self.names.declaration(id)
+            && declaration.kind == DeclarationKind::State
+        {
+            let name = declaration.name.text(self.tree.source());
+            self.states.insert((self.function, name), id);
+        }
+    }
+
+    /// Notes each `state` that `node`, which the walk skips, may assign: one whose name comes
+    /// before `=`, `+=` or the like, or before the `:=` of other languages.
+    fn note_skipped_assignments(&mut self, node: SyntaxNode<'a>) {
+        let mut name = None;
+        for token in node.tokens().filter(|token| !token.kind().is_trivia()) {
+            let kind = token.kind();
+            if kind == SyntaxKind::Ident {
+                name = Some(token.text());
+            } else if is_assign_op(kind) {
+                let state = name.and_then(|found| self.states.get(&(self.function, found)));
+                self.maybe_assigned.extend(state);
+            } else if kind != SyntaxKind::Colon {
+                name = None;
+            }
         }
     }
 
@@ -574,6 +617,9 @@ impl<'a> Walker<'a> {
     /// the walk found.
     fn finish(mut self) -> History {
         for read in core::mem::take(&mut self.early_reads) {
+            if self.maybe_assigned.contains(&read.id) {
+                continue;
+            }
             let first = self
                 .first_assignments
                 .get(read.id.index())
@@ -614,6 +660,18 @@ impl<'a> Walker<'a> {
             more_errors,
         }
     }
+}
+
+/// Whether `kind` is one of the assignment operators (GRAMMAR.md §4, `assign_op`).
+const fn is_assign_op(kind: SyntaxKind) -> bool {
+    matches!(
+        kind,
+        SyntaxKind::Equals
+            | SyntaxKind::PlusEquals
+            | SyntaxKind::MinusEquals
+            | SyntaxKind::StarEquals
+            | SyntaxKind::SlashEquals
+    )
 }
 
 /// Pushes the fields of `record`, if it's a record, onto `stack` so they pop in order, each with

@@ -1303,6 +1303,27 @@ impl core::marker::Unpin for chartscript_check::Assigned
 impl core::marker::UnsafeUnpin for chartscript_check::Assigned
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::Assigned
 impl core::panic::unwind_safe::UnwindSafe for chartscript_check::Assigned
+#[non_exhaustive] pub struct chartscript_check::BuiltinParam
+pub chartscript_check::BuiltinParam::builtin: &'static chartscript_check::builtins::Builtin
+pub chartscript_check::BuiltinParam::param: &'static chartscript_check::builtins::Param
+impl core::clone::Clone for chartscript_check::BuiltinParam
+pub fn chartscript_check::BuiltinParam::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_check::BuiltinParam
+impl core::cmp::PartialEq for chartscript_check::BuiltinParam
+pub fn chartscript_check::BuiltinParam::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_check::BuiltinParam
+pub fn chartscript_check::BuiltinParam::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for chartscript_check::BuiltinParam
+impl core::marker::StructuralPartialEq for chartscript_check::BuiltinParam
+impl core::marker::Forget for chartscript_check::BuiltinParam
+impl core::marker::Freeze for chartscript_check::BuiltinParam
+impl core::marker::Move for chartscript_check::BuiltinParam
+impl core::marker::Send for chartscript_check::BuiltinParam
+impl core::marker::Sync for chartscript_check::BuiltinParam
+impl core::marker::Unpin for chartscript_check::BuiltinParam
+impl core::marker::UnsafeUnpin for chartscript_check::BuiltinParam
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::BuiltinParam
+impl core::panic::unwind_safe::UnwindSafe for chartscript_check::BuiltinParam
 #[non_exhaustive] pub struct chartscript_check::CheckError
 pub chartscript_check::CheckError::kind: chartscript_check::CheckErrorKind
 pub chartscript_check::CheckError::span: chartscript_syntax::span::Span
@@ -1325,28 +1346,31 @@ impl core::marker::Unpin for chartscript_check::CheckError
 impl core::marker::UnsafeUnpin for chartscript_check::CheckError
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::CheckError
 impl core::panic::unwind_safe::UnwindSafe for chartscript_check::CheckError
-pub struct chartscript_check::Checked
-impl chartscript_check::Checked
-pub const fn chartscript_check::Checked::constants(&self) -> &chartscript_check::Constants
-pub fn chartscript_check::Checked::errors(&self) -> &[chartscript_check::ScriptError]
-pub const fn chartscript_check::Checked::history(&self) -> &chartscript_check::History
-pub const fn chartscript_check::Checked::more_errors(&self) -> usize
-pub const fn chartscript_check::Checked::names(&self) -> &chartscript_check::Names
-pub const fn chartscript_check::Checked::placement(&self) -> &chartscript_check::Placement
-pub const fn chartscript_check::Checked::types(&self) -> &chartscript_check::Types
-impl core::clone::Clone for chartscript_check::Checked
-pub fn chartscript_check::Checked::clone(&self) -> Self
-impl core::fmt::Debug for chartscript_check::Checked
-pub fn chartscript_check::Checked::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Forget for chartscript_check::Checked
-impl core::marker::Freeze for chartscript_check::Checked
-impl core::marker::Move for chartscript_check::Checked
-impl core::marker::Send for chartscript_check::Checked
-impl core::marker::Sync for chartscript_check::Checked
-impl core::marker::Unpin for chartscript_check::Checked
-impl core::marker::UnsafeUnpin for chartscript_check::Checked
-impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::Checked
-impl core::panic::unwind_safe::UnwindSafe for chartscript_check::Checked
+pub struct chartscript_check::Checked<'t>
+impl<'t> chartscript_check::Checked<'t>
+pub const fn chartscript_check::Checked<'t>::constants(&self) -> &chartscript_check::Constants
+pub fn chartscript_check::Checked<'t>::errors(&self) -> &[chartscript_check::ScriptError]
+pub const fn chartscript_check::Checked<'t>::has_errors(&self) -> bool
+pub const fn chartscript_check::Checked<'t>::history(&self) -> &chartscript_check::History
+pub fn chartscript_check::Checked<'t>::meaning(&self, chartscript_syntax::tree::NodeId) -> core::option::Option<chartscript_check::Resolution>
+pub const fn chartscript_check::Checked<'t>::more_errors(&self) -> usize
+pub const fn chartscript_check::Checked<'t>::names(&self) -> &chartscript_check::Names
+pub const fn chartscript_check::Checked<'t>::placement(&self) -> &chartscript_check::Placement
+pub const fn chartscript_check::Checked<'t>::tree(&self) -> &'t chartscript_syntax::tree::SyntaxTree
+pub const fn chartscript_check::Checked<'t>::types(&self) -> &chartscript_check::Types
+impl<'t> core::clone::Clone for chartscript_check::Checked<'t>
+pub fn chartscript_check::Checked<'t>::clone(&self) -> Self
+impl<'t> core::fmt::Debug for chartscript_check::Checked<'t>
+pub fn chartscript_check::Checked<'t>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'t> core::marker::Forget for chartscript_check::Checked<'t>
+impl<'t> core::marker::Freeze for chartscript_check::Checked<'t>
+impl<'t> core::marker::Move for chartscript_check::Checked<'t>
+impl<'t> core::marker::Send for chartscript_check::Checked<'t>
+impl<'t> core::marker::Sync for chartscript_check::Checked<'t>
+impl<'t> core::marker::Unpin for chartscript_check::Checked<'t>
+impl<'t> core::marker::UnsafeUnpin for chartscript_check::Checked<'t>
+impl<'t> core::panic::unwind_safe::RefUnwindSafe for chartscript_check::Checked<'t>
+impl<'t> core::panic::unwind_safe::UnwindSafe for chartscript_check::Checked<'t>
 pub struct chartscript_check::Constants
 impl chartscript_check::Constants
 pub fn chartscript_check::Constants::errors(&self) -> &[chartscript_check::CheckError]
@@ -1656,6 +1680,7 @@ pub fn chartscript_check::Types::kind(&self, chartscript_check::Type) -> chartsc
 pub const fn chartscript_check::Types::more_errors(&self) -> usize
 pub fn chartscript_check::Types::of_declaration(&self, chartscript_check::DeclarationId) -> core::option::Option<chartscript_check::Type>
 pub fn chartscript_check::Types::of_expression(&self, chartscript_syntax::tree::NodeId) -> core::option::Option<chartscript_check::Type>
+pub fn chartscript_check::Types::parameter(&self, chartscript_syntax::tree::NodeId) -> core::option::Option<chartscript_check::BuiltinParam>
 impl core::clone::Clone for chartscript_check::Types
 pub fn chartscript_check::Types::clone(&self) -> Self
 impl core::fmt::Debug for chartscript_check::Types
@@ -1669,7 +1694,7 @@ impl core::marker::Unpin for chartscript_check::Types
 impl core::marker::UnsafeUnpin for chartscript_check::Types
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::Types
 impl core::panic::unwind_safe::UnwindSafe for chartscript_check::Types
-pub fn chartscript_check::check(&chartscript_syntax::tree::SyntaxTree) -> chartscript_check::Checked
+pub fn chartscript_check::check(&chartscript_syntax::tree::SyntaxTree) -> chartscript_check::Checked<'_>
 pub fn chartscript_check::check_constants(&chartscript_syntax::tree::SyntaxTree, &chartscript_check::Names, &chartscript_check::Types, &chartscript_check::History, &chartscript_check::Placement) -> chartscript_check::Constants
 pub fn chartscript_check::check_history(&chartscript_syntax::tree::SyntaxTree, &chartscript_check::Names, &chartscript_check::Types) -> chartscript_check::History
 pub fn chartscript_check::check_placement(&chartscript_syntax::tree::SyntaxTree, &chartscript_check::Names, &chartscript_check::History) -> chartscript_check::Placement

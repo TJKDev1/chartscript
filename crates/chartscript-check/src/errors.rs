@@ -72,10 +72,13 @@ impl KeptErrors {
         }
         self.more = self.more.saturating_add(1);
         if let Some(latest) = self.latest()
-            && let Some(kept) = self.kept.get_mut(latest)
+            && let Some(kept) = self.kept.get(latest)
             && error.span.start < kept.span.start
         {
-            *kept = error;
+            // Not put in its slot: `kept` stays in the order found, which `into_sorted` keeps for
+            // errors that start together.
+            self.kept.remove(latest);
+            self.kept.push(error);
         }
     }
 
