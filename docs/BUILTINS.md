@@ -134,7 +134,8 @@ correctly rounded: each gives the number nearest the exact result. A result too 
 is `na`, and so is a maths function with an `na` argument: `pow(na, 0)` and `pow(1, na)` are `na`
 ([ADR 0013](adr/0013-bit-identical-numbers.md)).
 
-**Fuel.** A call costs 1 unit of the run's fuel (LANGUAGE.md §8). A Window built-in, and `rising`,
+**Fuel.** A call costs 1 unit of the run's fuel, and `min` and `max` cost 1 for each argument after
+the first (LANGUAGE.md §8). A Window built-in, and `rising`,
 `falling`, `pivot_high` and `pivot_low`, cost 1 plus the sum of their arguments that count bars:
 `length`, `left`, `right`, `k`, `d`, `conversion`, `base` and `span_b`. `sma(close, 50)` costs 51.
 `intrabar_delta` and `intrabar_high_time` cost 1 plus the number of inner bars. These prices are an
@@ -399,10 +400,11 @@ value is `na` for numbers, and each field's empty value for a record (LANGUAGE.m
 `push`, `set`, `remove` and `clear` give no value, so each is a statement of its own. They only
 change a list declared with `let` or `state`, and not inside a `for` over that same list. A list
 can't be assigned after its declaration. `let copy = xs` copies the items into a new list with the
-same capacity. Each call costs 1 unit of fuel. On a list of records, `push`, `at`, `set` and each
-pass of a `for` cost 1 more for each field, and on any list `remove` and a copy cost 1 more for each
-value they move, items times fields. A `state` list that a tick changed is copied back at the start
-of the next run, for 1 unit per value ([ADR 0014](adr/0014-the-vm.md)). To remove several items,
+same capacity. Each call costs 1 unit of fuel, and 1 more for every 8 values it copies, rounded
+down: the fields of a record in `push`, `at`, `set` and each pass of a `for`, and items times fields
+for a copy of a list and for the items `remove` moves. `xs.at(0).price` copies one field, so it
+costs 1. A `state` list that a tick changed is copied back at the start of the next run, at the same
+price ([ADR 0023](adr/0023-what-an-operation-costs.md)). To remove several items,
 loop over the places from the oldest, so a removal doesn't move the items still to check
 ([ADR 0017](adr/0017-removing-and-replacing-list-items.md)):
 

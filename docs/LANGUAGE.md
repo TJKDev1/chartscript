@@ -594,10 +594,24 @@ for i in 0..length {
 ```
 
 `for` loops over a range, whose bounds are fixed before the loop starts, or over a list. Each run of
-a bar gets 1,000,000 units of fuel: one for each operator, call, assignment, history read and loop
-that runs and each pass of a loop, and more for a built-in that looks back over a window
-(BUILTINS.md §2), for list operations that copy records or move items (BUILTINS.md §12), and for
-each 16 bytes of text that a join or `{…}` makes. A script that runs out of fuel in a bar's final
+a bar gets 1,000,000 units of fuel. What runs costs
+([ADR 0023](adr/0023-what-an-operation-costs.md)):
+
+| What runs | Units |
+|---|---|
+| An operator, an `if` expression or a history read | 1 |
+| The condition of an `if`, an `else if` or a `when` | 1, besides the operations in it |
+| An assignment, or a `return` with a value | 1 |
+| A call of a built-in or a list method | 1, and more for one that looks back over a window (BUILTINS.md §2) |
+| A call of a function | 1, and 1 for each argument |
+| `record(…)` | 1, and 1 for each field written in it |
+| `min(…)` and `max(…)` | 1 for each argument after the first |
+| A `for` loop | 1 to start, and 1 for each pass |
+| A text with `{…}` in it | 1 for each `{…}` |
+| Copying a record or a list | 1 more for every 8 values, rounded down (BUILTINS.md §12) |
+| Making a text with `+` or `{…}` | 1 more for every 16 bytes, rounded up |
+
+A one-line function's `= …` counts as its `return`. A script that runs out of fuel in a bar's final
 pass stops, and the error names the line it was on. A tick that runs out is skipped, and the open
 bar keeps what the last tick gave ([ADR 0014](adr/0014-the-vm.md)).
 

@@ -1,6 +1,7 @@
 # 0014: The VM
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0023](0023-what-an-operation-costs.md) (what each operation
+  costs, and so what the 250,000 operations count)
 - Date: 2026-12-14
 - Issue: #7
 
