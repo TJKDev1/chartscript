@@ -4,7 +4,7 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use crate::ir::{Global, Place};
+use crate::ir::{Address, Global};
 use crate::program::BarField;
 use crate::registers::{Num, Word};
 
@@ -27,13 +27,13 @@ enum Key {
 
 impl Globals {
     /// The register of the number `global`.
-    pub(super) fn num(&mut self, global: Global<f64>) -> Num<Place> {
+    pub(super) fn num(&mut self, global: Global<f64>) -> Num<Address> {
         let key = key_of(global, f64::to_bits);
         Num(register(&mut self.nums, &mut self.num_at, global, key))
     }
 
     /// The register of the word `global`.
-    pub(super) fn word(&mut self, global: Global<u32>) -> Word<Place> {
+    pub(super) fn word(&mut self, global: Global<u32>) -> Word<Address> {
         let key = key_of(global, u64::from);
         Word(register(&mut self.words, &mut self.word_at, global, key))
     }
@@ -53,12 +53,12 @@ fn register<V>(
     places: &mut BTreeMap<Key, u32>,
     global: Global<V>,
     key: Key,
-) -> Place {
+) -> Address {
     // A script of 1 MiB has far fewer constants than a `u32` counts.
     let next = u32::try_from(file.len()).unwrap_or(u32::MAX);
     let index = *places.entry(key).or_insert(next);
     if index == next {
         file.push(global);
     }
-    Place::Global(index)
+    Address::Global(index)
 }

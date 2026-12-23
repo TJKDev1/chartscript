@@ -47,7 +47,7 @@ mod settings;
 use chartscript_check::{Checked, ScriptError};
 use chartscript_syntax::Span;
 
-pub use error::{Caller, CompileError, CompileErrorKind, Passes, SettingError, Storage};
+pub use error::{Caller, CompileError, CompileErrorKind, LimitPassed, SettingError, Storage};
 pub use missing::Missing;
 pub use program::{BarField, Program};
 pub use settings::{InputValue, Settings};

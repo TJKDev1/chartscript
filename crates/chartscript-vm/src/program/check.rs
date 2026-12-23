@@ -144,8 +144,8 @@ mod tests {
             (save(0, 2), false),
             (keep(0), true),
             (keep(1), false),
-            (Final::Jump { to: 1 }, true),
-            (Final::Jump { to: 2 }, false),
+            (Final::Jump { target: 1 }, true),
+            (Final::Jump { target: 2 }, false),
             (Final::Charge { units: 1, costs: 0 }, true),
             (Final::Charge { units: 1, costs: 1 }, false),
         ] {

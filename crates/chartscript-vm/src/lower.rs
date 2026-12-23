@@ -31,7 +31,7 @@ use chartscript_syntax::{NodeId, Span};
 
 use crate::error::{CompileError, CompileErrorKind};
 use crate::instruction::Instruction;
-use crate::ir::{Body, Lasting, Op, Place, Script, Series, State, Step, Target};
+use crate::ir::{Address, Body, Lasting, Op, Script, Series, State, Step, Target};
 use crate::missing::Missing;
 use crate::registers::{Num, Registers, Size, Word};
 use globals::Globals;
@@ -80,8 +80,8 @@ pub(crate) fn lower_unrolling(
 enum Stop {
     /// It wrote an [`Op::Missing`], so nothing after that in the same body or unrolled loop runs.
     Missing,
-    /// A checked script can't have what's at this span, so it's a bug.
-    Unreadable(Span),
+    /// A checked script can't have what's at this span, so ChartScript has a bug.
+    Bug(Span),
 }
 
 /// A part of the script the walk can't make sense of, which is a bug in ChartScript.
@@ -114,7 +114,7 @@ struct Lowerer<'a> {
 struct BodyWriter {
     body: Body,
     /// Where each `let`, parameter and loop variable is.
-    names: BTreeMap<DeclarationId, Registers<Place>>,
+    names: BTreeMap<DeclarationId, Registers<Address>>,
     /// The `state`s declared so far.
     states: Vec<State>,
     /// The name each of the body's series is of, in the same order.
@@ -142,7 +142,7 @@ impl Lowerer<'_> {
     /// Writes the script's own code.
     fn script(&mut self) -> Lowered<()> {
         let root = self.checked.tree().root();
-        let script = ScriptView::cast(root).ok_or(Stop::Unreadable(root.span()))?;
+        let script = ScriptView::cast(root).ok_or(Stop::Bug(root.span()))?;
         match script.header() {
             Some(Header::Library(header)) => {
                 return self.missing(Missing::Libraries, header.syntax().span());
@@ -171,46 +171,48 @@ impl Lowerer<'_> {
     /// Writes the body of the function `id`.
     fn function(&mut self, id: DeclarationId) -> Lowered<()> {
         let checked = self.checked;
-        let unreadable = Stop::Unreadable(Span::new(0, 0));
-        let declaration = checked.names().declaration(id).ok_or(unreadable)?;
-        self.body.body.name = Some(declaration.name);
+        let bug = Stop::Bug(Span::new(0, 0));
+        let declaration = checked.names().declaration(id).ok_or(bug)?;
+        self.body.current.name = Some(declaration.name);
         let function = checked
             .tree()
             .node(declaration.node)
             .and_then(FnDecl::cast)
-            .ok_or(Stop::Unreadable(declaration.name))?;
+            .ok_or(Stop::Bug(declaration.name))?;
         for (index, param) in (0_u32..).zip(function.params()) {
             if let Some(declared) = checked.names().declared_by(param.syntax().id()) {
-                let place = Place::Param { index, offset: 0 };
+                let place = Address::Param { index, offset: 0 };
                 self.body.names.insert(declared, all_at(place));
             }
         }
         match function.body() {
             Some(FnBody::Expr(value)) => self.give_result(value, value.syntax().span()),
             Some(FnBody::Block(block)) => self.block(block),
-            Some(_) | None => Err(Stop::Unreadable(declaration.name)),
+            Some(_) | None => Err(Stop::Bug(declaration.name)),
         }
     }
 
     /// Ends the body being written and adds it to the others.
     fn close_body(&mut self, written: Lowered<()>) -> Result<(), Unreadable> {
-        if let Err(Stop::Unreadable(span)) = written {
+        if let Err(Stop::Bug(span)) = written {
             return Err(Unreadable(span));
         }
         // A `return` at the very end needn't jump there.
         if let Some(Step {
-            op: Op::Run(Instruction::Jump { to: Target::Exit }),
+            op: Op::Run(Instruction::Jump {
+                target: Target::Exit,
+            }),
             ..
-        }) = self.body.body.steps.last()
+        }) = self.body.current.steps.last()
         {
-            self.body.body.steps.pop();
+            self.body.current.steps.pop();
         }
         let end = Span::new(0, 0);
         self.step(0, end, Op::Exit);
         for state in mem::take(&mut self.body.states) {
             self.step(0, end, Op::Lasting(Lasting::Save(state)));
         }
-        for index in 0..self.body.body.series.len() {
+        for index in 0..self.body.current.series.len() {
             self.step(0, end, Op::Lasting(Lasting::Keep(index)));
         }
         let BodyWriter {
@@ -223,11 +225,11 @@ impl Lowerer<'_> {
 
     /// Writes a step.
     fn step(&mut self, units: u32, at: Span, op: Op) {
-        self.body.body.steps.push(Step { units, at, op });
+        self.body.current.steps.push(Step { units, at, op });
     }
 
     /// Writes an instruction that costs `units`.
-    fn emit(&mut self, units: u32, at: Span, instruction: Instruction<Place, Target>) {
+    fn emit(&mut self, units: u32, at: Span, instruction: Instruction<Address, Target>) {
         self.step(units, at, Op::Run(instruction));
     }
 
@@ -250,18 +252,18 @@ impl Lowerer<'_> {
     }
 
     /// Takes the next free registers.
-    fn fresh(&mut self, size: Size) -> Registers<Place> {
+    fn fresh(&mut self, size: Size) -> Registers<Address> {
         let used = self.body.used;
         self.body.used = used.plus(size);
-        self.body.body.size = self.body.body.size.max(self.body.used);
+        self.body.current.size = self.body.current.size.max(self.body.used);
         Registers {
-            num: Num(Place::Local(used.nums)),
-            word: Word(Place::Local(used.words)),
+            num: Num(Address::Local(used.nums)),
+            word: Word(Address::Local(used.words)),
         }
     }
 
     /// Copies a value of `size` from `from` to `to`, unless it's there already.
-    fn copy(&mut self, to: Registers<Place>, from: Registers<Place>, size: Size, at: Span) {
+    fn copy(&mut self, to: Registers<Address>, from: Registers<Address>, size: Size, at: Span) {
         if size.nums > 0 && to.num != from.num {
             let copy = Instruction::CopyNums {
                 to: to.num,
@@ -295,7 +297,7 @@ impl Lowerer<'_> {
             }),
             TypeKind::List(_) => self.missing(Missing::Lists, at),
             TypeKind::Nothing => Ok(Size::default()),
-            _ => Err(Stop::Unreadable(at)),
+            _ => Err(Stop::Bug(at)),
         }
     }
 }
@@ -316,7 +318,7 @@ fn assigned_names(checked: &Checked<'_>) -> BTreeSet<DeclarationId> {
 }
 
 /// The value that starts at `place` in both files.
-const fn all_at(place: Place) -> Registers<Place> {
+const fn all_at(place: Address) -> Registers<Address> {
     Registers {
         num: Num(place),
         word: Word(place),

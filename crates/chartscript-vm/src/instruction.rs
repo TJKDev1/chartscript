@@ -62,16 +62,20 @@ pub(crate) enum Instruction<P, T> {
     /// Sets the variable of one pass of an unrolled loop.
     SetNum { to: Num<P>, value: f64 },
     /// Goes on at `to`.
-    Jump { to: T },
+    Jump { target: T },
     /// Goes on at `to` if `condition` is `is`.
-    JumpIf { condition: Word<P>, is: bool, to: T },
+    JumpIf {
+        condition: Word<P>,
+        is: bool,
+        target: T,
+    },
     /// Works out how many passes a loop over a range makes, before its first. `state` is two
     /// words: the passes made, set to 0, and that count.
     RangeStart {
         state: Word<P>,
         from: Num<P>,
-        to: Num<P>,
-        end: RangeEnd,
+        last: Num<P>,
+        range_end: RangeEnd,
     },
     /// Sets `variable` for the next pass of the loop, or goes on at `done` when there is none.
     RangeNext {
@@ -241,7 +245,7 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
         self,
         num_at: impl Fn(P) -> Q,
         word_at: impl Fn(P) -> Q,
-        target: impl Fn(T) -> U,
+        target_at: impl Fn(T) -> U,
     ) -> Instruction<Q, U> {
         let num = |place: Num<P>| Num(num_at(place.0));
         let word = |place: Word<P>| Word(word_at(place.0));
@@ -289,22 +293,28 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
                 count,
             },
             Self::SetNum { to, value } => Instruction::SetNum { to: num(to), value },
-            Self::Jump { to } => Instruction::Jump { to: target(to) },
-            Self::JumpIf { condition, is, to } => Instruction::JumpIf {
+            Self::Jump { target } => Instruction::Jump {
+                target: target_at(target),
+            },
+            Self::JumpIf {
+                condition,
+                is,
+                target,
+            } => Instruction::JumpIf {
                 condition: word(condition),
                 is,
-                to: target(to),
+                target: target_at(target),
             },
             Self::RangeStart {
                 state,
                 from,
-                to,
-                end,
+                last,
+                range_end,
             } => Instruction::RangeStart {
                 state: word(state),
                 from: num(from),
-                to: num(to),
-                end,
+                last: num(last),
+                range_end,
             },
             Self::RangeNext {
                 state,
@@ -315,7 +325,7 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
                 state: word(state),
                 variable: num(variable),
                 from: num(from),
-                done: target(done),
+                done: target_at(done),
             },
             Self::StartNums {
                 to,
@@ -409,7 +419,7 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
     /// Where the instruction may jump to.
     pub(crate) const fn target(self) -> Option<T> {
         match self {
-            Self::Jump { to } | Self::JumpIf { to, .. } => Some(to),
+            Self::Jump { target } | Self::JumpIf { target, .. } => Some(target),
             Self::RangeNext { done, .. } => Some(done),
             Self::Charge { .. }
             | Self::Unary { .. }
@@ -517,10 +527,10 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
             Self::SetNum { to, .. } => [nums(Write, to, 1), None, None, None],
             Self::JumpIf { condition, .. } => [words(Read, condition, 1), None, None, None],
             Self::RangeStart {
-                state, from, to, ..
+                state, from, last, ..
             } => {
                 let written = words(Write, state, RANGE_STATE_WORDS);
-                [nums(Read, from, 1), nums(Read, to, 1), written, None]
+                [nums(Read, from, 1), nums(Read, last, 1), written, None]
             }
             Self::RangeNext {
                 state,
@@ -617,20 +627,24 @@ impl fmt::Display for Final {
                 write_counted(f, format_args!("copy {to}, {from}"), count)
             }
             Self::SetNum { to, value } => write!(f, "set {to}, {}", Shortest::new(value)),
-            Self::Jump { to } => write!(f, "jump {to}"),
-            Self::JumpIf { condition, is, to } => write!(f, "jump_if_{is} {condition}, {to}"),
+            Self::Jump { target } => write!(f, "jump {target}"),
+            Self::JumpIf {
+                condition,
+                is,
+                target,
+            } => write!(f, "jump_if_{is} {condition}, {target}"),
             Self::RangeStart {
                 state,
                 from,
-                to,
-                end,
+                last,
+                range_end,
             } => {
-                let dots = if end == RangeEnd::Included {
+                let dots = if range_end == RangeEnd::Included {
                     "..="
                 } else {
                     ".."
                 };
-                write!(f, "range_start {state}, {from}{dots}{to}")
+                write!(f, "range_start {state}, {from}{dots}{last}")
             }
             Self::RangeNext {
                 state,

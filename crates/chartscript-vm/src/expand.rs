@@ -18,9 +18,9 @@ use alloc::vec::Vec;
 use chartscript_maths::{range_passes, range_value};
 use chartscript_syntax::Span;
 
-use crate::error::{CompileError, CompileErrorKind, Passes};
+use crate::error::{CompileError, CompileErrorKind, LimitPassed};
 use crate::instruction::Instruction;
-use crate::ir::{Body, Call, Op, Place, Script, Step, Target, UnrolledLoop};
+use crate::ir::{Address, Body, Call, Op, Script, Step, Target, UnrolledLoop};
 use crate::program::{CallSite, Origin, Program, callers};
 use crate::registers::{Num, Registers, Size, Word};
 use crate::settings::{InputValue, Settings};
@@ -60,7 +60,7 @@ struct Expander<'a> {
     args: Vec<Registers<u32>>,
     constants: Constants,
     /// The call or unrolled loop in the script's own code that's being expanded.
-    outermost: Option<(Span, Passes)>,
+    outermost: Option<(Span, LimitPassed)>,
     operations: u32,
     /// The most registers in use at once.
     registers: Size,
@@ -83,7 +83,7 @@ struct Frame<'a> {
     /// Where what it keeps from bar to bar starts.
     kept: Kepts,
     /// Its label 0 among all labels.
-    labels: u32,
+    first_label: u32,
     /// The label at its end.
     exit: u32,
 }
@@ -101,7 +101,7 @@ struct Loop {
     /// How many labels each pass has.
     labels: u32,
     /// Label 0 of the body or loop around it.
-    outer_labels: u32,
+    outer_first_label: u32,
 }
 
 impl<'a> Expander<'a> {
@@ -120,7 +120,7 @@ impl<'a> Expander<'a> {
         }
         let kept = storage.open(body);
         let mut writer = Writer::default();
-        let labels = writer.new_labels(body.labels);
+        let first_label = writer.new_labels(body.labels);
         let exit = writer.new_labels(1);
         let frame = Frame {
             body,
@@ -130,7 +130,7 @@ impl<'a> Expander<'a> {
             result: registers_at(globals),
             call: None,
             kept,
-            labels,
+            first_label,
             exit,
         };
         Ok(Self {
@@ -178,11 +178,13 @@ impl<'a> Expander<'a> {
                 self.constants.note(relocated);
                 self.writer.push(relocated, origin);
             }
-            Op::Label(label) => self.writer.place_label(frame.labels.saturating_add(label)),
+            Op::Label(label) => self
+                .writer
+                .place_label(frame.first_label.saturating_add(label)),
             Op::Call(call) => callee = Some(self.call(frame, origin, call)?),
             Op::Unrolled(unrolled) => {
                 self.unroll(frame, unrolled, step.at)?;
-                self.next_pass(frame, step.at, unrolled.end)?;
+                self.next_pass(frame, step.at, unrolled.end_step)?;
             }
             Op::UnrolledEnd => {
                 let end = frame.next.saturating_sub(1);
@@ -237,8 +239,8 @@ impl<'a> Expander<'a> {
             let (span, passes) = self.outermost.unwrap_or((
                 step.at,
                 match step.op {
-                    Op::Call(_) => Passes::InCall,
-                    Op::Unrolled(_) => Passes::InLoop,
+                    Op::Call(_) => LimitPassed::InCall,
+                    Op::Unrolled(_) => LimitPassed::InLoop,
                     Op::Pay
                     | Op::Run(_)
                     | Op::Label(_)
@@ -248,7 +250,7 @@ impl<'a> Expander<'a> {
                     | Op::Forget(..)
                     | Op::Lasting(_)
                     | Op::Exit
-                    | Op::Missing(_) => Passes::Here,
+                    | Op::Missing(_) => LimitPassed::Here,
                 },
             ));
             let kind = CompileErrorKind::TooManyOperations(passes);
@@ -280,7 +282,8 @@ impl<'a> Expander<'a> {
             let kind = CompileErrorKind::CallsTooDeep;
             return Err(CompileError::new(origin.span, kind));
         }
-        self.outermost.get_or_insert((origin.span, Passes::InCall));
+        self.outermost
+            .get_or_insert((origin.span, LimitPassed::InCall));
         let first_arg = self.args.len();
         let written = call.first_arg..call.first_arg.saturating_add(call.args);
         for arg in caller.body.args.get(written).unwrap_or_default() {
@@ -297,7 +300,7 @@ impl<'a> Expander<'a> {
             result: self.registers_of(caller, call.result),
             call: Some(self.writer.add_call(CallSite { function, origin })),
             kept: self.storage.open(body),
-            labels: self.writer.new_labels(body.labels),
+            first_label: self.writer.new_labels(body.labels),
             exit: self.writer.new_labels(1),
         })
     }
@@ -310,10 +313,10 @@ impl<'a> Expander<'a> {
         at: Span,
     ) -> Result<(), CompileError> {
         let bound = |num| self.constants.value(self.num(frame, num).0);
-        let (Some(from), Some(to)) = (bound(unrolled.from), bound(unrolled.to)) else {
+        let (Some(from), Some(to)) = (bound(unrolled.from), bound(unrolled.last)) else {
             return Err(internal(at));
         };
-        self.outermost.get_or_insert((at, Passes::InLoop));
+        self.outermost.get_or_insert((at, LimitPassed::InLoop));
         self.loops.push(Loop {
             start: frame.next,
             variable: self.num(frame, unrolled.variable).0,
@@ -321,7 +324,7 @@ impl<'a> Expander<'a> {
             pass: 0,
             passes: range_passes(from, to, unrolled.range_end),
             labels: unrolled.labels,
-            outer_labels: frame.labels,
+            outer_first_label: frame.first_label,
         });
         Ok(())
     }
@@ -339,7 +342,7 @@ impl<'a> Expander<'a> {
         };
         if unrolled.pass == unrolled.passes {
             frame.next = end.saturating_add(1);
-            frame.labels = unrolled.outer_labels;
+            frame.first_label = unrolled.outer_first_label;
             self.forget_outermost();
             return Ok(());
         }
@@ -360,7 +363,7 @@ impl<'a> Expander<'a> {
         };
         self.writer.push(set, origin);
         frame.next = unrolled.start;
-        frame.labels = self.writer.new_labels(unrolled.labels);
+        frame.first_label = self.writer.new_labels(unrolled.labels);
         unrolled.pass = unrolled.pass.saturating_add(1);
         self.loops.push(unrolled);
         Ok(())
@@ -403,19 +406,19 @@ impl<'a> Expander<'a> {
     fn relocated(
         &self,
         frame: &Frame<'a>,
-        instruction: Instruction<Place, Target>,
+        instruction: Instruction<Address, Target>,
     ) -> Instruction<u32, u32> {
         instruction.relocated(
             |place| self.num(frame, Num(place)).0,
             |place| self.word(frame, Word(place)).0,
             |target| match target {
-                Target::Label(label) => frame.labels.saturating_add(label),
+                Target::Label(label) => frame.first_label.saturating_add(label),
                 Target::Exit => frame.exit,
             },
         )
     }
 
-    fn registers_of(&self, frame: &Frame<'a>, value: Registers<Place>) -> Registers<u32> {
+    fn registers_of(&self, frame: &Frame<'a>, value: Registers<Address>) -> Registers<u32> {
         Registers {
             num: self.num(frame, value.num),
             word: self.word(frame, value.word),
@@ -423,12 +426,12 @@ impl<'a> Expander<'a> {
     }
 
     /// The register of the `num` file that `num` is in `frame`.
-    fn num(&self, frame: &Frame<'a>, num: Num<Place>) -> Num<u32> {
+    fn num(&self, frame: &Frame<'a>, num: Num<Address>) -> Num<u32> {
         Num(self.place(frame, num.0, frame.base.nums, |registers| registers.num.0))
     }
 
     /// The register of the `word` file that `word` is in `frame`.
-    fn word(&self, frame: &Frame<'a>, word: Word<Place>) -> Word<u32> {
+    fn word(&self, frame: &Frame<'a>, word: Word<Address>) -> Word<u32> {
         Word(self.place(frame, word.0, frame.base.words, |registers| {
             registers.word.0
         }))
@@ -440,18 +443,18 @@ impl<'a> Expander<'a> {
     fn place(
         &self,
         frame: &Frame<'a>,
-        place: Place,
+        place: Address,
         base: u32,
         file: impl Fn(Registers<u32>) -> u32,
     ) -> u32 {
         match place {
-            Place::Global(index) => index,
-            Place::Local(index) => base.saturating_add(index),
-            Place::Param { index, offset } => usize::try_from(index)
+            Address::Global(index) => index,
+            Address::Local(index) => base.saturating_add(index),
+            Address::Param { index, offset } => usize::try_from(index)
                 .ok()
                 .and_then(|at| self.args.get(frame.first_arg.saturating_add(at)))
                 .map_or(u32::MAX, |arg| file(*arg).saturating_add(offset)),
-            Place::Result(offset) => file(frame.result).saturating_add(offset),
+            Address::Result(offset) => file(frame.result).saturating_add(offset),
         }
     }
 

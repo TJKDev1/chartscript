@@ -151,9 +151,15 @@ impl Constants {
             }
             return;
         }
-        if let Instruction::RangeStart { from, to, end, .. } = instruction {
-            let bounds = self.at(from.0).zip(self.at(to.0));
-            self.variable = bounds.and_then(|(first, last)| variable_of(first, last, end));
+        if let Instruction::RangeStart {
+            from,
+            last,
+            range_end,
+            ..
+        } = instruction
+        {
+            let bounds = self.at(from.0).zip(self.at(last.0));
+            self.variable = bounds.and_then(|(start, stop)| variable_of(start, stop, range_end));
         }
         let result = self.result_of(instruction);
         let written = instruction

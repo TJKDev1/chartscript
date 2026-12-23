@@ -8,7 +8,7 @@ use chartscript_syntax::ast::{AstNode, Expr, IndexSuffix};
 
 use super::inputs::without_brackets;
 use super::{Lowered, Lowerer, Stop};
-use crate::ir::{HistoryRead, InputKind, Lasting, Op, Place, ReadOf, Series};
+use crate::ir::{Address, HistoryRead, InputKind, Lasting, Op, ReadOf, Series};
 use crate::prices;
 use crate::program::BarField;
 use crate::registers::{Registers, Size};
@@ -28,7 +28,7 @@ pub(super) enum Of {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Read {
     pub(super) of: Of,
-    pub(super) now: Registers<Place>,
+    pub(super) now: Registers<Address>,
     /// Where it starts in the value of the name, for a field.
     pub(super) offset: Size,
     pub(super) size: Size,
@@ -61,10 +61,10 @@ impl<'a> Lowerer<'a> {
         read: &Read,
         index: IndexSuffix<'a>,
         at: Span,
-    ) -> Lowered<Registers<Place>> {
+    ) -> Lowered<Registers<Address>> {
         let to = self.fresh(read.size);
         let used = self.body.used;
-        let expr = index.index().ok_or(Stop::Unreadable(at))?;
+        let expr = index.index().ok_or(Stop::Bug(at))?;
         let span = expr.syntax().span();
         let back = self.value(Some(expr), span)?.num;
         self.body.used = used;
@@ -91,29 +91,29 @@ impl<'a> Lowerer<'a> {
 
     /// The body's series of the name `id`, which `read` reads.
     fn series_of(&mut self, id: DeclarationId, read: &Read, at: Span) -> Lowered<usize> {
-        let now = *self.body.names.get(&id).ok_or(Stop::Unreadable(at))?;
+        let now = *self.body.names.get(&id).ok_or(Stop::Bug(at))?;
         let known = self.body.series_of.iter().position(|found| *found == id);
         let index = known.unwrap_or_else(|| {
             let state = self.body.states.iter().find(|state| state.variable == now);
             self.body.series_of.push(id);
-            self.body.body.series.push(Series {
+            self.body.current.series.push(Series {
                 now,
                 nums: Vec::new(),
                 words: Vec::new(),
                 state: state.map(|found| found.slot),
             });
-            self.body.body.series.len().saturating_sub(1)
+            self.body.current.series.len().saturating_sub(1)
         });
-        let series = self.body.body.series.get_mut(index);
-        note_read(series.ok_or(Stop::Unreadable(at))?, read);
+        let series = self.body.current.series.get_mut(index);
+        note_read(series.ok_or(Stop::Bug(at))?, read);
         Ok(index)
     }
 
     /// The history of the input `id`: a column's is the bar's, and any other value is the same on
     /// every bar, and empty before the first.
     fn input_read(&mut self, id: DeclarationId, at: Span) -> Lowered<ReadOf> {
-        let index = *self.input_at.get(&id).ok_or(Stop::Unreadable(at))?;
-        let input = self.inputs.get(index).ok_or(Stop::Unreadable(at))?;
+        let index = *self.input_at.get(&id).ok_or(Stop::Bug(at))?;
+        let input = self.inputs.get(index).ok_or(Stop::Bug(at))?;
         if matches!(input.kind, InputKind::Column { .. }) {
             return Ok(ReadOf::Column(index));
         }

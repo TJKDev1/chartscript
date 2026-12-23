@@ -52,7 +52,7 @@ pub enum CompileErrorKind {
     /// it's used (BUILTINS.md §2).
     Constant(Box<CheckError>),
     /// The script has more than [`MAX_OPERATIONS`](crate::MAX_OPERATIONS) operations.
-    TooManyOperations(Passes),
+    TooManyOperations(LimitPassed),
     /// Functions call each other more than [`MAX_CALL_DEPTH`](crate::MAX_CALL_DEPTH) deep.
     CallsTooDeep,
     /// What the script keeps from bar to bar takes more than [`MAX_STORAGE`](crate::MAX_STORAGE).
@@ -71,7 +71,7 @@ pub enum CompileErrorKind {
 /// Where in the script's own code the 250,000 operations are passed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
-pub enum Passes {
+pub enum LimitPassed {
     /// In a call the compiler was expanding.
     InCall,
     /// In a loop the compiler was unrolling.
@@ -135,7 +135,7 @@ impl CompileError {
     #[must_use]
     pub fn located<'a>(&'a self, source: &'a str) -> impl fmt::Display + 'a {
         fmt::from_fn(move |f| {
-            write_place(f, source, self.span, self.calls.iter().copied())?;
+            write_position(f, source, self.span, self.calls.iter().copied())?;
             f.write_str(": ")?;
             self.write_message(f, source)
         })
@@ -157,9 +157,9 @@ impl CompileError {
                      operations; it passes the limit ",
                 )?;
                 f.write_str(match passes {
-                    Passes::InCall => "in the call here",
-                    Passes::InLoop => "in the loop here",
-                    Passes::Here => "here",
+                    LimitPassed::InCall => "in the call here",
+                    LimitPassed::InLoop => "in the loop here",
+                    LimitPassed::Here => "here",
                 })
             }
             CompileErrorKind::CallsTooDeep => write!(
@@ -191,7 +191,7 @@ impl CompileError {
 
 /// Writes where something is: `Line 5, column 9`, or `Line 5, column 9 (in rate, called on line 12)`
 /// in a function, with `calls` the calls that led there, the innermost first.
-pub(crate) fn write_place(
+pub(crate) fn write_position(
     f: &mut fmt::Formatter<'_>,
     source: &str,
     span: Span,

@@ -8,7 +8,7 @@ use core::{fmt, iter};
 use chartscript_maths::Shortest;
 use chartscript_syntax::Span;
 
-use crate::error::{Caller, write_place};
+use crate::error::{Caller, write_position};
 use crate::instruction::Final;
 use crate::registers::Size;
 
@@ -231,7 +231,7 @@ impl Program {
         fmt::from_fn(move |f| {
             for cost in &self.costs {
                 let calls = callers(&self.calls, cost.origin.call);
-                write_place(f, source, cost.origin.span, calls)?;
+                write_position(f, source, cost.origin.span, calls)?;
                 writeln!(f, ": {}", cost.units)?;
             }
             Ok(())

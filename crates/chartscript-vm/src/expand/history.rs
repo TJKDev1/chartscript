@@ -3,7 +3,7 @@
 use super::{Expander, Frame};
 use crate::FALLBACK_BARS;
 use crate::instruction::{Final, Instruction};
-use crate::ir::{HistoryRead, Lasting, Place, ReadOf, Series, State};
+use crate::ir::{Address, HistoryRead, Lasting, ReadOf, Series, State};
 use crate::program::{BarField, Origin};
 use crate::registers::{Num, Registers, Size, Word};
 use crate::settings::InputValue;
@@ -40,7 +40,7 @@ impl<'a> Expander<'a> {
         &mut self,
         frame: &Frame<'a>,
         state: State,
-        first: Registers<Place>,
+        first: Registers<Address>,
         origin: Origin,
     ) {
         self.storage.note_state(state.size, origin);
@@ -264,7 +264,7 @@ struct SeriesRead {
 }
 
 /// `value`, from the registers `by` further in each file on.
-const fn moved(value: Registers<Place>, by: Size) -> Registers<Place> {
+const fn moved(value: Registers<Address>, by: Size) -> Registers<Address> {
     Registers {
         num: Num(value.num.0.after(by.nums)),
         word: Word(value.word.0.after(by.words)),

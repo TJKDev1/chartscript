@@ -1,7 +1,7 @@
 //! A script as flat code: what [`lower`](crate::lower) makes from the checked tree, once for each
 //! function, and [`expand`](crate::expand) copies for each call.
 //!
-//! The code is a list of steps in the order they run, and addresses registers by [`Place`]. It's
+//! The code is a list of steps in the order they run, and addresses registers by [`Address`]. It's
 //! flat because calls go 32 deep and a tree 773, so walking trees through nested calls would need
 //! more native stack than the plugin has.
 
@@ -39,7 +39,7 @@ pub(crate) struct Body {
     pub(crate) name: Option<Span>,
     pub(crate) steps: Vec<Step>,
     /// The arguments of the calls in it, one after another.
-    pub(crate) args: Vec<Registers<Place>>,
+    pub(crate) args: Vec<Registers<Address>>,
     /// How many registers it uses of its own.
     pub(crate) size: Size,
     /// How many labels it has outside unrolled loops.
@@ -55,7 +55,7 @@ pub(crate) struct Body {
 #[derive(Clone, Debug)]
 pub(crate) struct Series {
     /// Where its value of this bar is.
-    pub(crate) now: Registers<Place>,
+    pub(crate) now: Registers<Address>,
     /// Which of its registers of each file are read, sorted.
     pub(crate) nums: Vec<u32>,
     pub(crate) words: Vec<u32>,
@@ -69,8 +69,8 @@ pub(crate) struct HistoryRead {
     pub(crate) of: ReadOf,
     pub(crate) offset: Size,
     pub(crate) size: Size,
-    pub(crate) back: Num<Place>,
-    pub(crate) to: Registers<Place>,
+    pub(crate) back: Num<Address>,
+    pub(crate) to: Registers<Address>,
 }
 
 /// What a read of history reads.
@@ -85,14 +85,14 @@ pub(crate) enum ReadOf {
     /// A value of the bar.
     Bar(BarField),
     /// A value worked out just before, which each copy of the read keeps for itself.
-    Computed(Registers<Place>),
+    Computed(Registers<Address>),
 }
 
 /// What a step does with what lasts from bar to bar.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Lasting {
     /// Starts a `state` with this value, or with what the bar before left.
-    Start(State, Registers<Place>),
+    Start(State, Registers<Address>),
     /// Leaves the value of a `state` for the next bar.
     Save(State),
     /// Reads history.
@@ -107,7 +107,7 @@ pub(crate) struct State {
     /// Its first slot in each file, among the body's.
     pub(crate) slot: Size,
     pub(crate) size: Size,
-    pub(crate) variable: Registers<Place>,
+    pub(crate) variable: Registers<Address>,
 }
 
 /// One step of a [`Body`]: what it costs, where it comes from, and what it does after paying.
@@ -124,7 +124,7 @@ pub(crate) enum Op {
     /// Nothing but cost its units, such as a `let` whose value was worked out in place.
     Pay,
     /// Runs an instruction.
-    Run(Instruction<Place, Target>),
+    Run(Instruction<Address, Target>),
     /// Marks where jumps to this label go.
     Label(u32),
     /// Runs the body of a function.
@@ -136,15 +136,15 @@ pub(crate) enum Op {
     /// Checks a constant that depends on the settings or on a function's arguments
     /// (BUILTINS.md §2).
     CheckConstant {
-        value: Num<Place>,
+        value: Num<Address>,
         builtin: &'static Builtin,
         param: &'static Param,
     },
     /// Checks a constant index, `n` in `x[n]`, that depends on them.
-    CheckIndex(Num<Place>),
+    CheckIndex(Num<Address>),
     /// Forgets which numbers are in these registers: a name that a statement assigns again, or a
     /// value that an `if` or a call chose.
-    Forget(Num<Place>, u32),
+    Forget(Num<Address>, u32),
     /// Starts, reads or keeps what lasts from bar to bar.
     Lasting(Lasting),
     /// The end of the body, where a `return` goes. What it keeps from bar to bar is saved after it.
@@ -163,25 +163,25 @@ pub(crate) struct Call {
     /// How many arguments it has.
     pub(crate) args: usize,
     /// Where what it returns goes.
-    pub(crate) result: Registers<Place>,
+    pub(crate) result: Registers<Address>,
 }
 
 /// A loop that gets a copy of its body for each pass.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct UnrolledLoop {
-    pub(crate) variable: Num<Place>,
-    pub(crate) from: Num<Place>,
-    pub(crate) to: Num<Place>,
+    pub(crate) variable: Num<Address>,
+    pub(crate) from: Num<Address>,
+    pub(crate) last: Num<Address>,
     pub(crate) range_end: RangeEnd,
     /// The step of its [`Op::UnrolledEnd`].
-    pub(crate) end: usize,
+    pub(crate) end_step: usize,
     /// How many labels its body has, counted from 0 for the loop itself.
     pub(crate) labels: u32,
 }
 
 /// A register, as a body's own code addresses it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Place {
+pub(crate) enum Address {
     /// A register that holds the same value for the whole run: a constant, an input or a value of
     /// the bar.
     Global(u32),
@@ -194,7 +194,7 @@ pub(crate) enum Place {
     Result(u32),
 }
 
-impl Place {
+impl Address {
     /// The register `by` places after this one.
     pub(crate) const fn after(self, by: u32) -> Self {
         match self {

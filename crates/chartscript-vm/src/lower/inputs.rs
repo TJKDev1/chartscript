@@ -12,7 +12,7 @@ use chartscript_syntax::ast::{
 };
 
 use super::{Lowered, Lowerer, Stop, all_at};
-use crate::ir::{Global, Input, InputKind, Place, Unit};
+use crate::ir::{Address, Global, Input, InputKind, Unit};
 use crate::missing::Missing;
 use crate::program::BarField;
 use crate::registers::Registers;
@@ -25,10 +25,10 @@ impl<'a> Lowerer<'a> {
         let (id, declaration) = names
             .declared_by(input.syntax().id())
             .and_then(|found| Some((found, names.declaration(found)?)))
-            .ok_or(Stop::Unreadable(span))?;
+            .ok_or(Stop::Bug(span))?;
         let kind = self
             .input_kind(input, id)
-            .ok_or(Stop::Unreadable(declaration.name))?;
+            .ok_or(Stop::Bug(declaration.name))?;
         self.input_at.insert(id, self.inputs.len());
         self.inputs.push(Input {
             id,
@@ -98,9 +98,13 @@ impl<'a> Lowerer<'a> {
     }
 
     /// Where the value of the input `id`, read at `at`, is.
-    pub(super) fn input_value(&mut self, id: DeclarationId, at: Span) -> Lowered<Registers<Place>> {
-        let index = *self.input_at.get(&id).ok_or(Stop::Unreadable(at))?;
-        let input = self.inputs.get(index).ok_or(Stop::Unreadable(at))?;
+    pub(super) fn input_value(
+        &mut self,
+        id: DeclarationId,
+        at: Span,
+    ) -> Lowered<Registers<Address>> {
+        let index = *self.input_at.get(&id).ok_or(Stop::Bug(at))?;
+        let input = self.inputs.get(index).ok_or(Stop::Bug(at))?;
         match input.kind {
             InputKind::Number { .. } | InputKind::Column { .. } => {
                 Ok(all_at(self.globals.num(Global::Input(index)).0))

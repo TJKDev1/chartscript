@@ -13,7 +13,7 @@ use super::history::{Of, Read};
 use super::inputs::without_brackets;
 use super::{Lowered, Lowerer, Stop};
 use crate::instruction::{BinaryOp, Instruction, UnaryOp};
-use crate::ir::{Call, Op, Place};
+use crate::ir::{Address, Call, Op};
 use crate::missing::Missing;
 use crate::prices;
 use crate::registers::{Num, Registers, Size, Word};
@@ -74,8 +74,8 @@ impl<'a> Lowerer<'a> {
     pub(super) fn postfix(
         &mut self,
         postfix: PostfixExpr<'a>,
-        into: Option<Registers<Place>>,
-    ) -> Lowered<Registers<Place>> {
+        into: Option<Registers<Address>>,
+    ) -> Lowered<Registers<Address>> {
         let (start, others) = self.start(postfix)?;
         // Only the last value goes to the target. One that a field is read of is larger.
         let target = if others == 0 { into } else { None };
@@ -96,7 +96,7 @@ impl<'a> Lowerer<'a> {
     /// What `postfix` starts with, and how many suffixes come after that.
     fn start(&self, postfix: PostfixExpr<'a>) -> Lowered<(Start<'a>, usize)> {
         let span = postfix.syntax().span();
-        let base = postfix.base().ok_or(Stop::Unreadable(span))?;
+        let base = postfix.base().ok_or(Stop::Bug(span))?;
         let count = postfix.suffixes().count();
         let Some(Suffix::Call(arguments)) = postfix.suffixes().next() else {
             return Ok((Start::Value(base), count));
@@ -117,7 +117,7 @@ impl<'a> Lowerer<'a> {
             Some(Resolution::Builtin(builtin)) => {
                 maths(builtin.name).map_or(Callee::Missing(builtin), Callee::Maths)
             }
-            Some(Resolution::Unresolved | _) | None => return Err(Stop::Unreadable(span)),
+            Some(Resolution::Unresolved | _) | None => return Err(Stop::Bug(span)),
         };
         Ok((Start::Call(callee, call), count.saturating_sub(1)))
     }
@@ -125,10 +125,10 @@ impl<'a> Lowerer<'a> {
     /// What the suffixes of `postfix` give after `value`, which is what it starts with.
     fn suffixes(
         &mut self,
-        value: Registers<Place>,
+        value: Registers<Address>,
         start: &Start<'a>,
         postfix: PostfixExpr<'a>,
-    ) -> Lowered<Registers<Place>> {
+    ) -> Lowered<Registers<Address>> {
         let types = self.checked.types();
         let of_type = |ty: Option<Type>| ty.map_or(Shape::Scalar, Shape::Type);
         let (mut shape, done) = match start {
@@ -199,7 +199,7 @@ impl<'a> Lowerer<'a> {
     /// Where the field `field` is in a record of `shape`, and its type. Reading it costs nothing.
     fn field(&mut self, shape: Shape<'a>, field: FieldSuffix<'a>) -> Lowered<(Size, Type)> {
         let span = field.syntax().span();
-        let name = field.name().ok_or(Stop::Unreadable(span))?.text();
+        let name = field.name().ok_or(Stop::Bug(span))?.text();
         let types = self.checked.types();
         let fields: Vec<(String, Type)> = match shape {
             Shape::Type(ty) => match types.kind(ty) {
@@ -210,11 +210,11 @@ impl<'a> Lowerer<'a> {
                 // The only thing after a list's `.` is a method.
                 TypeKind::List(_) => return self.missing(Missing::Lists, span),
                 TypeKind::Value(_) | TypeKind::Nothing | TypeKind::Unknown | _ => {
-                    return Err(Stop::Unreadable(span));
+                    return Err(Stop::Bug(span));
                 }
             },
             Shape::Made(call) => self.made_fields(call)?,
-            Shape::Scalar => return Err(Stop::Unreadable(span)),
+            Shape::Scalar => return Err(Stop::Bug(span)),
         };
         let mut offset = Size::default();
         for (found, ty) in fields {
@@ -223,7 +223,7 @@ impl<'a> Lowerer<'a> {
             }
             offset = offset.plus(self.size_of(ty, span)?);
         }
-        Err(Stop::Unreadable(span))
+        Err(Stop::Bug(span))
     }
 
     /// The names and types of the fields `record(…)` makes, sorted by name as a record's type has
@@ -239,7 +239,7 @@ impl<'a> Lowerer<'a> {
                     let ty = types.of_expression(value.syntax().id())?;
                     Some((String::from(name.text()), ty))
                 })
-                .ok_or(Stop::Unreadable(arg.syntax().span()))?;
+                .ok_or(Stop::Bug(arg.syntax().span()))?;
             fields.push(field);
         }
         fields.sort_by(|(a, _), (b, _)| a.cmp(b));
@@ -251,23 +251,23 @@ impl<'a> Lowerer<'a> {
         &mut self,
         id: DeclarationId,
         call: &Called<'a>,
-        into: Option<Registers<Place>>,
-    ) -> Lowered<Registers<Place>> {
+        into: Option<Registers<Address>>,
+    ) -> Lowered<Registers<Address>> {
         let used = self.body.used;
         let args = self.arguments(call.arguments)?;
         let returned = self.checked.types().of_declaration(id);
-        let size = self.size_of(returned.ok_or(Stop::Unreadable(call.at))?, call.at)?;
+        let size = self.size_of(returned.ok_or(Stop::Bug(call.at))?, call.at)?;
         // The result comes after the arguments, because the function may still read them after a
         // `return` in a branch has written it.
-        let result = self.target_or_fresh(into, size);
+        let result = self.hint_or_fresh(into, size);
         let step = Op::Call(Call {
             body: self.body_index(id),
-            first_arg: self.body.body.args.len(),
+            first_arg: self.body.current.args.len(),
             args: args.len(),
             result,
         });
         self.step(prices::call(count(&args)), call.at, step);
-        self.body.body.args.extend(args);
+        self.body.current.args.extend(args);
         self.step(0, call.at, Op::Forget(result.num, size.nums));
         if into.is_some() {
             self.body.used = used;
@@ -286,7 +286,7 @@ impl<'a> Lowerer<'a> {
 
     /// Works out each argument of `call`, in order. A loop and not an iterator chain, because each
     /// call nested in another's arguments takes this much more native stack.
-    fn arguments(&mut self, call: CallSuffix<'a>) -> Lowered<Vec<Registers<Place>>> {
+    fn arguments(&mut self, call: CallSuffix<'a>) -> Lowered<Vec<Registers<Address>>> {
         let mut args = Vec::new();
         for arg in call.args() {
             let value = self.value(arg.value(), arg.syntax().span())?;
@@ -299,8 +299,8 @@ impl<'a> Lowerer<'a> {
     fn record(
         &mut self,
         call: &Called<'a>,
-        into: Option<Registers<Place>>,
-    ) -> Lowered<Registers<Place>> {
+        into: Option<Registers<Address>>,
+    ) -> Lowered<Registers<Address>> {
         let at = call.at;
         let fields = self.made_fields(call.arguments)?;
         let mut offsets = Vec::new();
@@ -310,18 +310,18 @@ impl<'a> Lowerer<'a> {
             offsets.push((name, size, field_size));
             size = size.plus(field_size);
         }
-        let result = self.target_or_fresh(into, size);
+        let result = self.hint_or_fresh(into, size);
         let used = self.body.used;
         let mut args = 0_u32;
         let mut copied = 0_u32;
         for arg in call.arguments.args() {
             let span = arg.syntax().span();
-            let name = arg.name().ok_or(Stop::Unreadable(span))?.text();
+            let name = arg.name().ok_or(Stop::Bug(span))?.text();
             let place = offsets
                 .binary_search_by(|(field, _, _)| field.as_str().cmp(name))
                 .ok()
                 .and_then(|index| offsets.get(index))
-                .ok_or(Stop::Unreadable(span))?;
+                .ok_or(Stop::Bug(span))?;
             let (offset, field_size) = (place.1, place.2);
             let goal = Goal::part(moved(result, offset), field_size);
             self.value_into(arg.value(), span, goal)?;
@@ -348,9 +348,9 @@ impl<'a> Lowerer<'a> {
         &mut self,
         function: Maths,
         call: &Called<'a>,
-        into: Option<Registers<Place>>,
-    ) -> Lowered<Registers<Place>> {
-        let result = self.target_or_fresh(into, Size::NUM);
+        into: Option<Registers<Address>>,
+    ) -> Lowered<Registers<Address>> {
+        let result = self.hint_or_fresh(into, Size::NUM);
         let used = self.body.used;
         let args = self.arguments(call.arguments)?;
         self.body.used = used;
@@ -362,15 +362,15 @@ impl<'a> Lowerer<'a> {
     fn maths_on(
         &mut self,
         function: Maths,
-        args: &[Registers<Place>],
+        args: &[Registers<Address>],
         at: Span,
-        to: Num<Place>,
+        to: Num<Address>,
     ) -> Lowered<()> {
         let units = prices::call(count(args));
         let mut nums = args.iter().map(|arg| arg.num);
-        let x = nums.next().ok_or(Stop::Unreadable(at))?;
+        let x = nums.next().ok_or(Stop::Bug(at))?;
         // Each step after the first belongs to the same call, which is paid for once.
-        let steps: Vec<(BinaryOp, Num<Place>)> = match function {
+        let steps: Vec<(BinaryOp, Num<Address>)> = match function {
             Maths::Unary(op) => {
                 self.emit(units, at, Instruction::Unary { op, to, x });
                 return Ok(());
@@ -430,12 +430,12 @@ impl<'a> Lowerer<'a> {
 }
 
 /// How many arguments a call has.
-fn count(args: &[Registers<Place>]) -> u32 {
+fn count(args: &[Registers<Address>]) -> u32 {
     u32::try_from(args.len()).unwrap_or(u32::MAX)
 }
 
 /// `at`, moved `by` registers in each file.
-const fn moved(at: Registers<Place>, by: Size) -> Registers<Place> {
+const fn moved(at: Registers<Address>, by: Size) -> Registers<Address> {
     Registers {
         num: Num(at.num.0.after(by.nums)),
         word: Word(at.word.0.after(by.words)),
