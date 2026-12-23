@@ -681,6 +681,8 @@ mod tests {
             "return ema(x, 5)",
             "for i in 0..3 {\nlet t = ema(close, 5)\n}\nif c { return 0 }\nreturn x",
             "let a = x[1]\nif c { return 0 }\nreturn a + x[2]",
+            // A loop's range is read before its first pass, so no `return` in it comes first.
+            "for i in 0..ema(x, 5) {\nif c { return 0 }\n}\nreturn x",
         ] {
             checks(&with_body(body));
         }
