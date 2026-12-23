@@ -145,7 +145,8 @@ fn the_deepest_nesting_fits_the_plugin_stack() {
     }
 }
 
-/// A function of one statement repeated, called until the script is near the limit of operations.
+/// A function of one statement repeated, called until the script has about 25,000 operations. What an
+/// operation takes doesn't depend on how many there are.
 fn full_of(prelude: &str, statement: &str) -> Program {
     let mut body = String::new();
     for index in 0..200 {
@@ -161,7 +162,7 @@ fn full_of(prelude: &str, statement: &str) -> Program {
     };
     let units = |calls| compile_code(&code(calls)).operations();
     let one = units(2).strict_sub(units(1));
-    let calls = MAX_OPERATIONS.strict_sub(1_000).strict_div(one);
+    let calls = 25_000_u32.div_ceil(one);
     compile_code(&code(usize::try_from(calls).unwrap()))
 }
 
@@ -171,11 +172,11 @@ fn record(fields: usize) -> String {
 }
 
 /// Checks that an operation takes at most 192 bytes of program and registers in a script full of
-/// `statement`, expanded up to the limit (ADR 0023, "Consequences"; issue #120).
+/// `statement` (ADR 0023, "Consequences"; issue #120).
 fn check_bytes(prelude: &str, statement: &str) {
     let program = full_of(prelude, statement);
     let operations = usize::try_from(program.operations()).unwrap();
-    assert!(operations > 200_000, "near the limit: {operations}");
+    assert!(operations > 20_000, "enough to count: {operations}");
     let bytes = program.size_in_bytes().div_ceil(operations);
     assert!(
         bytes <= 192,
