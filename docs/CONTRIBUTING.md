@@ -149,8 +149,8 @@ Code that does something the docs don't describe is a bug, even when the behavio
 ### Fuzzing
 
 The targets live in [`fuzz/`](../fuzz/README.md). CI builds them and runs each for a fixed number
-of inputs, about a minute's worth, on a change to the parser, the checker, the targets or the docs
-the seeds come from. To run them for longer:
+of inputs, about a minute's worth, on a change to the parser, the checker, the maths, the VM, the
+targets or the docs the seeds come from. To run them for longer:
 
 ```sh
 cargo install --locked cargo-fuzz@0.13.2   # the version CI uses

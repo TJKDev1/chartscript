@@ -124,7 +124,8 @@ let up = close > 2
 let was_up = up[2]
 let doubled = (close * 2)[1]
 let chain = x[1][1]
-let now = x[0]";
+let now = x[0]
+let same = x[2]";
     check_bars(
         code,
         &[1.0, 2.0, 3.0, 4.0, 5.0],
@@ -134,6 +135,8 @@ let now = x[0]";
             ("doubled", "na 2 4 6 8"),
             ("chain", "na na 2 3 4"),
             ("now", "2 3 4 5 6"),
+            // The reads before it leave the ring alone.
+            ("same", "na na 2 3 4"),
         ],
     );
 }
@@ -251,6 +254,43 @@ for i in 3..=2 { none = i }";
     );
 }
 
+// LANGUAGE.md §5 and §12: the first bars of a `state`, with runs while they're open.
+#[test]
+fn the_first_bars_of_a_state() {
+    for (code, expected) in [
+        // On the second bar, 3 bars back is before the first. On the fourth, it's the first.
+        ("state s = 5\ns = close\nlet a = s[3]", "5 5 5 1 2"),
+        ("state s = 0\ns = s[1] + 1\nlet a = s", "1 2 3 4 5"),
+        (
+            "state s = record(a: 8, b: 9)\ns = record(a: 0, b: close)\nlet a = s[2].b",
+            "9 9 1 2 3",
+        ),
+    ] {
+        let source = script(code);
+        let mut machine = Machine::new(program_of(&source));
+        let closes = [1.0, 2.0, 3.0, 4.0, 5.0];
+        let mut found = Vec::new();
+        for _ in 0..closes.len() {
+            for pass in [Pass::Tick, Pass::Tick, Pass::Close] {
+                let bars = Bars {
+                    close: &closes,
+                    ..Bars::default()
+                };
+                assert_eq!(machine.run(&bars, pass), Ok(()), "{code}");
+                found.push(written(value_of(&machine, &source, "a")));
+            }
+        }
+        let each: Vec<String> = found.chunks(3).map(|runs| runs[0].clone()).collect();
+        assert!(
+            found
+                .chunks(3)
+                .all(|runs| runs.iter().all(|run| *run == runs[0])),
+            "every run of a bar gives the same: {found:?}"
+        );
+        assert_eq!(each.join(" "), expected, "{code}");
+    }
+}
+
 // ADR 0024: this loop ends on 2.5 when `i` is 1, so it reads 5 bars back.
 #[test]
 fn a_loop_with_a_fraction_for_a_start_reads_what_it_needs() {
@@ -278,7 +318,13 @@ let two = total[2]
 let computed = (close + 1)[1]
 let done = is_closed
 let was_done = is_closed[1]
-let index = bar_index";
+let index = bar_index
+state begun = close > 45
+state seen = false
+if close > 45 { seen = true }
+let up = close > 45
+let was_up = up[1]
+let was_high = (close > 45)[1]";
     let source = script(code);
     let mut machine = Machine::new(program_of(&source));
     let mut closes = Vec::new();
@@ -304,15 +350,15 @@ let index = bar_index";
         found,
         [
             // On the first bar, a `state` starts from this run's own first value.
-            "50 50 50 na 0 na false false 0",
-            "51 51 51 na 0 na false false 0",
-            "1 1 1 na 0 na true false 0",
-            "1 61 60 1 0 2 false true 1",
-            "1 62 61 1 0 2 false true 1",
-            "1 3 2 1 0 2 true true 1",
-            "1 73 70 2 1 3 false true 2",
-            "1 74 71 2 1 3 false true 2",
-            "1 7 4 2 1 3 true true 2",
+            "50 50 50 na 0 na false false 0 true true true false false",
+            "51 51 51 na 0 na false false 0 true true true false false",
+            "1 1 1 na 0 na true false 0 false false false false false",
+            "1 61 60 1 0 2 false true 1 false true true false false",
+            "1 62 61 1 0 2 false true 1 false true true false false",
+            "1 3 2 1 0 2 true true 1 false false false false false",
+            "1 73 70 2 1 3 false true 2 false true true false false",
+            "1 74 71 2 1 3 false true 2 false true true false false",
+            "1 7 4 2 1 3 true true 2 false false false false false",
         ]
     );
 }
@@ -473,5 +519,31 @@ let t = slow(close)",
     for pass in [Pass::Tick, Pass::Close] {
         let again = run(&mut machine, 1.0, pass);
         assert_eq!(again, Err(last.clone()), "every later run");
+    }
+}
+
+// The fuzz target `vm` starts from these, because few scripts that it makes up from the docs' run.
+#[test]
+fn the_seeds_of_the_fuzz_target_run() {
+    let closes = [1.0, 2.0, 1.5, f64::NAN, 4.0];
+    let bars = Bars {
+        open: &closes,
+        high: &closes,
+        low: &closes,
+        close: &closes,
+        ..Bars::default()
+    };
+    for source in [
+        include_str!("../../../../fuzz/seeds/vm/functions.cs"),
+        include_str!("../../../../fuzz/seeds/vm/history.cs"),
+        include_str!("../../../../fuzz/seeds/vm/loops.cs"),
+        include_str!("../../../../fuzz/seeds/vm/records.cs"),
+        include_str!("../../../../fuzz/seeds/vm/state.cs"),
+        include_str!("../../../../fuzz/seeds/vm/values.cs"),
+    ] {
+        let mut machine = Machine::new(program_of(source));
+        for bar in 0..closes.len() {
+            assert_eq!(machine.run(&bars, Pass::Close), Ok(()), "{bar} of {source}");
+        }
     }
 }
