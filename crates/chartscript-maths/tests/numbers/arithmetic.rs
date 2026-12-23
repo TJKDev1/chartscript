@@ -22,7 +22,8 @@ fn finite_pairs() -> Vec<(f64, f64)> {
 fn exact_remainder(a: f64, b: f64) -> f64 {
     let ((mut rest, a_power), (divisor, b_power)) = (parts(a), parts(b));
     if a_power < b_power {
-        // Both in units of `a`'s last bit. A divisor too large for a `u128` is above `a`.
+        // Both in units of `a`'s last bit. Above a shift of 64, `b` is larger than `a`, so `a` is
+        // the remainder.
         let shift = b_power.strict_sub(a_power).unsigned_abs();
         if shift <= 64 {
             let remainder = u128::from(rest).strict_rem(u128::from(divisor) << shift);
@@ -30,6 +31,7 @@ fn exact_remainder(a: f64, b: f64) -> f64 {
         }
         return from_parts(rest, a_power).copysign(a);
     }
+    // Multiplies by 2^(a_power - b_power) one doubling at a time, so `rest` stays small.
     rest = rest.strict_rem(divisor);
     for _ in b_power..a_power {
         rest = rest.strict_mul(2).strict_rem(divisor);

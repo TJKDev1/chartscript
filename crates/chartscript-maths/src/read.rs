@@ -4,7 +4,7 @@ use alloc::string::String;
 use core::error::Error;
 use core::fmt::{self, Write as _};
 
-/// Why a text isn't a literal's number.
+/// Why [`read_literal`] can't read a text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum LiteralError {
@@ -27,7 +27,7 @@ impl Error for LiteralError {}
 
 /// The value of a `NUMBER` such as `10_000` or `1.5e3`, or of a `PERCENT` such as `25%`: the
 /// number nearest it, or nearest a hundredth of it for a `PERCENT`, rounded once with ties to
-/// even.
+/// even. For a `RISK` such as `3R`, pass the number before the `R`.
 ///
 /// # Errors
 ///
@@ -42,11 +42,12 @@ pub fn read_literal(text: &str) -> Result<f64, LiteralError> {
         None => (number, 0),
     };
     let (whole, fraction) = match mantissa.split_once('.') {
-        Some((whole, fraction)) => (whole, digits(fraction)?),
+        Some((whole, fraction)) => (whole, checked_digits(fraction)?),
         None => (mantissa, ""),
     };
-    let point = exponent.saturating_sub(percent_shift);
-    let value = nearest(digits(whole)?, fraction, point).ok_or(LiteralError::Malformed)?;
+    let decimal_exponent = exponent.saturating_sub(percent_shift);
+    let value = nearest(checked_digits(whole)?, fraction, decimal_exponent)
+        .ok_or(LiteralError::Malformed)?;
     if value.is_finite() {
         Ok(value)
     } else {
@@ -55,7 +56,7 @@ pub fn read_literal(text: &str) -> Result<f64, LiteralError> {
 }
 
 /// `run` if it's a `digits` of GRAMMAR.md §2: digits, with single `_`s between them.
-fn digits(run: &str) -> Result<&str, LiteralError> {
+fn checked_digits(run: &str) -> Result<&str, LiteralError> {
     let valid = run
         .split('_')
         .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()));
@@ -69,16 +70,16 @@ fn read_exponent(text: &str) -> Result<i64, LiteralError> {
         Some(run) => (true, run),
         None => (false, text.strip_prefix('+').unwrap_or(text)),
     };
-    let size = digits(run)?
+    let magnitude = checked_digits(run)?
         .chars()
         .filter_map(|digit| digit.to_digit(10))
         .fold(0_i64, |value, digit| {
             value.saturating_mul(10).saturating_add(i64::from(digit))
         });
     Ok(if negative {
-        size.saturating_neg()
+        magnitude.saturating_neg()
     } else {
-        size
+        magnitude
     })
 }
 
@@ -88,6 +89,8 @@ fn read_exponent(text: &str) -> Result<i64, LiteralError> {
 /// passes 65,536, and a long run of zeros can bring such a number back into range. So `core` gets
 /// the digits from the first that isn't zero, as `0.digits`, whose exponent is then the size of
 /// the number.
+///
+/// `None` never happens for checked digits; it's here because library code can't panic.
 fn nearest(whole: &str, fraction: &str, exponent: i64) -> Option<f64> {
     /// Past the largest number, and as a negative exponent below the smallest, both by far.
     const FAR: i64 = 1_000;
@@ -96,13 +99,13 @@ fn nearest(whole: &str, fraction: &str, exponent: i64) -> Option<f64> {
     let all_digits = whole.chars().chain(fraction.chars()).filter(is_digit);
     let whole_digits = whole.chars().filter(is_digit).count();
     let zeros = all_digits.clone().take_while(|digit| *digit == '0').count();
-    let size = exponent
+    let leading_exponent = exponent
         .saturating_add(i64::try_from(whole_digits).ok()?)
         .saturating_sub(i64::try_from(zeros).ok()?);
 
     let mut decimal = String::with_capacity(whole.len().saturating_add(fraction.len()));
     decimal.push_str("0.");
     decimal.extend(all_digits.skip(zeros));
-    write!(decimal, "e{}", size.clamp(-FAR, FAR)).ok()?;
+    write!(decimal, "e{}", leading_exponent.clamp(-FAR, FAR)).ok()?;
     decimal.parse().ok()
 }

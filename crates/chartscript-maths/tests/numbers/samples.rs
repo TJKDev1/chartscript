@@ -78,8 +78,9 @@ impl Random {
     /// quarters and so on, which are the numbers that can lie halfway between two decimals.
     pub(crate) fn number(&mut self) -> f64 {
         let size = match self.below(4) {
-            0 => self.any(),
-            1 => self.of_size(1023 - 30, 90),
+            0 => self.any_size(),
+            // From 2^-30 up to 2^60.
+            1 => self.with_exponent_field(1023 - 30, 90),
             2 => f64::from(self.below(100_000_000)) / 100.0,
             _ => {
                 let halvings = self.below(24);
@@ -90,12 +91,12 @@ impl Random {
     }
 
     /// A finite number of any size, 0 or more.
-    pub(crate) fn any(&mut self) -> f64 {
-        self.of_size(0, 0x7FF)
+    pub(crate) fn any_size(&mut self) -> f64 {
+        self.with_exponent_field(0, 0x7FF)
     }
 
     /// A number whose exponent field is one of the `count` from `first`.
-    pub(crate) fn of_size(&mut self, first: u32, count: u32) -> f64 {
+    pub(crate) fn with_exponent_field(&mut self, first: u32, count: u32) -> f64 {
         let field = u64::from(first.strict_add(self.below(count)));
         f64::from_bits((field << 52) | (self.bits() >> 12))
     }

@@ -219,7 +219,7 @@ impl Exact {
         }
     }
 
-    pub(crate) fn size(self) -> Self {
+    pub(crate) fn abs(self) -> Self {
         Self {
             negative: false,
             ..self
@@ -285,10 +285,10 @@ impl Exact {
     }
 }
 
-/// The halves between `|x|` and the numbers below and above it. Below 0 there's a half too, which
-/// no size is under. Above the largest number comes 2^1024, as if the exponent had no end.
-pub(crate) fn halves_around(x: f64) -> (Exact, Exact) {
-    let size = Exact::of(x).size();
+/// The midpoints between `|x|` and the numbers just below and above it. For 0 the lower one is
+/// negative, so every size is above it. The number above the largest counts as 2^1024.
+pub(crate) fn midpoints_around(x: f64) -> (Exact, Exact) {
+    let size = Exact::of(x).abs();
     let half = Exact::of(0.5);
     let above = if x.abs().to_bits() == f64::MAX.to_bits() {
         Exact::scaled(Big::power_of_two(1024), 0, &Big::new(1))
@@ -305,12 +305,12 @@ pub(crate) fn halves_around(x: f64) -> (Exact, Exact) {
 /// Whether `result` is `exact` rounded once: the nearest number, with ties to even, or `na` when
 /// that's past the largest number.
 pub(crate) fn is_nearest(exact: &Exact, result: f64) -> bool {
-    let size = exact.clone().size();
+    let size = exact.clone().abs();
     if result.is_nan() {
-        return size.compare(&halves_around(f64::MAX).1) != Ordering::Less;
+        return size.compare(&midpoints_around(f64::MAX).1) != Ordering::Less;
     }
     let same_sign = result == 0.0 || exact.is_zero() || (result < 0.0) == exact.negative;
-    let (low, high) = halves_around(result);
+    let (low, high) = midpoints_around(result);
     let even = result.to_bits() & 1 == 0;
     let within = |order: Ordering, side: Ordering| order == side || (order.is_eq() && even);
     same_sign
@@ -324,9 +324,9 @@ pub(crate) fn digits_of(x: f64) -> (String, String) {
     digits_of_binary(significand, exponent)
 }
 
-/// Every decimal digit of the half between `|x|` and the number above it, as [`digits_of`] gives
-/// them.
-pub(crate) fn digits_of_half_above(x: f64) -> (String, String) {
+/// Every decimal digit of the midpoint between `|x|` and the number above it, as [`digits_of`]
+/// gives them.
+pub(crate) fn digits_of_midpoint_above(x: f64) -> (String, String) {
     let (significand, exponent) = parts(x);
     digits_of_binary(
         significand.strict_mul(2).strict_add(1),

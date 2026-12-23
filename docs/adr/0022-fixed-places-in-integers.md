@@ -27,8 +27,9 @@ For `{x:n}` and `round`:
    then exact and ends in 5, so rounding away from zero is a carry over its digits. It needs a test
    for a tie and a carry over text.
 3. **Integers.** Below 2^53, `x` is `s / 2^p` with a whole `s` below 2^53. `s × 10^n` is below 2^120
-   for 20 places, so it fits a `u128`, and dividing by 2^p is a shift. Adding a half before the
-   shift rounds halves up. From 2^53 up, every number is whole and there's nothing to round.
+   for 20 places, so it fits a `u128`, and dividing by 2^p is a shift. Shifting `2 × s × 10^n`
+   instead counts whole halves, and adding one and halving rounds halves up. From 2^53 up, every
+   number is whole and there's nothing to round.
 
 For `{x}`:
 
@@ -39,11 +40,13 @@ For `{x}`:
 
 ## Decision
 
-`{x:n}` and `round` use integers. The rounding is one multiplication, one shift and one addition,
-all exact, and a tie needs no case of its own. It gave the same text as option 2 on 3,000,000 random numbers, 14,746 of them ties that `core`
-rounds the other way, so both are correct, and option 3 is less code. `core` still prints whole
-numbers from 2^53 up, whose digits are exact. `round` reads its decimal back with `core`'s
-`f64::from_str`, as ADR 0013 has it.
+`{x:n}` and `round` use integers. Every step is exact except the shift, which drops less than a half
+and can't change the result, and a tie needs no case of its own. The tests compare the result with
+exact arithmetic on big integers. It also gave the same text as option 2 on 3,000,000 random
+numbers, 14,746 of them ties that `core` rounds the other way. Option 3 is less code.
+
+`core` still prints whole numbers from 2^53 up, whose digits are exact. `round` reads its decimal
+back with `core`'s `f64::from_str`, as ADR 0013 has it.
 
 `{x}` asks `core` twice. 1,000,000 random numbers and every power of two from the smallest normal
 number up print as they do in Node.js.
@@ -56,6 +59,10 @@ change.
 - There's no port of Ryū printf to write or keep.
 - More than 20 places would need another method: with 23, twice `s × 10^n` no longer fits in a
   `u128`.
-- That `core` takes the even one of two equally near decimals in `{:.ke}` isn't in its
-  documentation. The tests compare `{x}` with exact arithmetic and pin 2^-25, so a toolchain that
-  changes it fails them.
+- `{x}` relies on `core` taking the even one of two equally near decimals in `{:.ke}`, which the
+  `std::fmt` docs promise ("round half-to-even"). The tests pin it too, with 2^-25 and against exact
+  arithmetic.
+- `mod` relies on `core` for more than it documents. ADR 0013 needs the exact remainder, and Rust's
+  `%` on `f64` gives it, but its docs describe `x - (x / y).trunc() * y`, which isn't exact: by that
+  formula `1 mod 0.1` would be 0, not 0.09999999999999995. A test compares `mod` with exact
+  arithmetic on every platform CI runs. If `%` ever changes, `libm`'s `fmod` is exact too.

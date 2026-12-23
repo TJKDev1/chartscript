@@ -2,7 +2,7 @@ use core::cmp::Ordering;
 
 use chartscript_maths::{Fixed, MAX_PLACES, NA, ceil, floor, round, sqrt, whole_index};
 
-use crate::exact::{Exact, digits_of, halves_around, is_nearest};
+use crate::exact::{Exact, digits_of, is_nearest, midpoints_around};
 use crate::samples::{FOREIGN, Random, TWO_53, edges};
 
 /// The decimal with `places` places nearest the exact value of `x`, halves away from zero, worked
@@ -35,7 +35,7 @@ fn rounded_by_hand(x: f64, places: usize) -> String {
 }
 
 /// Checks `{x:places}` and `round(x, places)` against the exact decimal.
-fn check(x: f64, places: u8) {
+fn check_rounding(x: f64, places: u8) {
     let size = rounded_by_hand(x, usize::from(places));
     let is_zero = size.bytes().all(|byte| matches!(byte, b'0' | b'.'));
     let sign = if x < 0.0 && !is_zero { "-" } else { "" };
@@ -60,13 +60,13 @@ fn check(x: f64, places: u8) {
 fn round_and_fixed_places_agree_with_the_exact_decimal() {
     for x in edges().into_iter().filter(|x| x.is_finite()) {
         for places in 0..=MAX_PLACES {
-            check(x, places);
+            check_rounding(x, places);
         }
     }
     let mut random = Random::new(2);
     for _ in 0..6_000 {
         let places = u8::try_from(random.below(21)).unwrap();
-        check(random.number(), places);
+        check_rounding(random.number(), places);
     }
 }
 
@@ -76,17 +76,17 @@ fn round_and_fixed_places_agree_with_the_exact_decimal() {
 fn exact_halves_round_away_from_zero() {
     let mut random = Random::new(3);
     for places in 0..=MAX_PLACES {
-        let unit = 2.0 * f64::from(1_u32 << places);
+        let denominator = 2.0 * f64::from(1_u32 << places);
         for _ in 0..50 {
-            let halfway = f64::from(random.below(u32::MAX) | 1) / unit;
+            let halfway = f64::from(random.below(u32::MAX) | 1) / denominator;
             for x in [halfway, -halfway, halfway.next_up(), halfway.next_down()] {
-                check(x, places);
+                check_rounding(x, places);
             }
         }
         // The largest, whose last bit is the half itself.
-        let largest = (TWO_53 - 1.0) / unit;
-        check(largest, places);
-        check(-largest, places);
+        let largest = (TWO_53 - 1.0) / denominator;
+        check_rounding(largest, places);
+        check_rounding(-largest, places);
     }
 }
 
@@ -154,7 +154,7 @@ fn floor_and_ceil_are_the_whole_numbers_around() {
         let (below, above) = (floor(x), ceil(x));
         for whole in [below, above] {
             assert!(
-                digits_of(whole).1.is_empty() || whole % 1.0 == 0.0,
+                digits_of(whole).1.bytes().all(|digit| digit == b'0'),
                 "{whole:e} is whole"
             );
         }
@@ -183,16 +183,16 @@ fn sqrt_is_correctly_rounded() {
         }
         // A square root is never halfway between two numbers: its square would need more bits than
         // a number has.
-        let (low, high) = halves_around(root);
+        let (low, high) = midpoints_around(root);
         let exact = Exact::of(x);
         assert!(
             root == 0.0 || low.times(&low).compare(&exact) == Ordering::Less,
-            "sqrt({x:e}) isn't below {root:e}"
+            "sqrt({x:e}) is nearer the number below {root:e}"
         );
         assert_eq!(
             high.times(&high).compare(&exact),
             Ordering::Greater,
-            "sqrt({x:e}) isn't above {root:e}"
+            "sqrt({x:e}) is nearer the number above {root:e}"
         );
     }
     assert_eq!(sqrt(0.0).to_bits(), 0.0_f64.to_bits(), "sqrt(0)");

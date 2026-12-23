@@ -7,7 +7,8 @@ use crate::buffer::Buffer;
 use crate::round::{MAX_PLACES, scaled_to_places};
 
 /// `{x}`: the shortest decimal that reads back as the same number, in the format of ECMAScript's
-/// `Number::toString`. `na` prints as `na`, and `-0` as `0`.
+/// `Number::toString`. Plain digits from 10^-6 up to 10^21, and an exponent such as `1e-7` or
+/// `1e+21` outside that. `na` prints as `na`, and `-0` as `0`.
 ///
 /// A formatter's width and precision don't change it.
 #[derive(Clone, Copy, Debug)]
@@ -55,7 +56,7 @@ impl fmt::Display for Shortest {
 
 /// A number in scientific form, such as `1.25e-7`: at most 17 digits, a point, and an exponent as
 /// long as `e-308`.
-type Scientific = Buffer<24>;
+type Scientific = Buffer<23>;
 
 /// The shortest decimal that reads back as `size`, which is finite and not below 0. Of several
 /// with as many digits it's the one nearest `size`, and of two as near, the even one, as
@@ -66,14 +67,15 @@ fn shortest_scientific(size: f64) -> Result<Scientific, fmt::Error> {
     // `core` finds the fewest digits, but of two as near it takes the larger: 2^-25 would end in
     // 3, not 2. Asked for that many digits, it gives the nearest decimal and takes the even one of
     // two. That's the answer unless it reads back as another number, which can happen at a power
-    // of two, where the numbers below are closer together than those above.
-    let digits = shortest
+    // of two, where the numbers below are closer together than those above. Then `shortest` is the
+    // nearest one that does read back.
+    let decimals = shortest
         .text()
-        .split('e')
-        .next()
-        .map_or(0, |mantissa| mantissa.len().saturating_sub(2));
+        .split_once('e')
+        .and_then(|(mantissa, _)| mantissa.split_once('.'))
+        .map_or(0, |(_, fraction)| fraction.len());
     let mut nearest = Scientific::new();
-    write!(nearest, "{size:.digits$e}")?;
+    write!(nearest, "{size:.decimals$e}")?;
     let reads_back = nearest
         .text()
         .parse()
@@ -113,7 +115,7 @@ impl fmt::Display for Fixed {
             // Whole already, and `core` prints every digit of a whole number.
             return write!(f, "{:.places$}", self.x);
         };
-        if self.x < 0.0 && scaled > 0 {
+        if self.x.is_sign_negative() && scaled > 0 {
             f.write_str("-")?;
         }
         let one = 10_u128

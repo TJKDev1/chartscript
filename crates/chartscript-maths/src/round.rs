@@ -23,6 +23,22 @@ pub fn ceil(x: f64) -> f64 {
     finite_or_na(libm::ceil(x))
 }
 
+/// The whole number a computed index `x[n]` or a list's place means: `n` rounded down. `None` if
+/// `n` is `na`, below 0, or 2^32 or more, which is further back than any script keeps
+/// (LANGUAGE.md §5).
+#[must_use]
+pub fn whole_index(n: f64) -> Option<u32> {
+    if n < 0.0 {
+        return None;
+    }
+    let Binary {
+        significand,
+        binary_places,
+    } = Binary::of(n)?;
+    // A shift by 64 or more leaves nothing of the significand: `n` is below 1.
+    u32::try_from(significand.checked_shr(binary_places).unwrap_or(0)).ok()
+}
+
 /// `sqrt(x)`: the number nearest the exact square root, and `na` below 0.
 #[inline]
 #[must_use]
@@ -66,8 +82,10 @@ pub(crate) fn scaled_to_places(x: f64, places: u8) -> Option<u128> {
     let doubled = u128::from(exact.significand)
         .checked_mul(power)?
         .checked_mul(2)?;
-    // Rounding halves up is adding a half and rounding down. Twice the value keeps the half whole.
+    // `halves` is how many whole halves `|x| × 10^places` holds. The shift drops less than one
+    // half, which can't decide the rounding, so adding a half and rounding down is
+    // `(halves + 1) / 2`.
     // A shift by 128 or more leaves nothing, because `doubled` is below 2^121.
-    let halves = doubled.checked_shr(exact.places).unwrap_or(0);
+    let halves = doubled.checked_shr(exact.binary_places).unwrap_or(0);
     Some(halves.saturating_add(1) >> 1)
 }

@@ -13,7 +13,7 @@ fn runs(from: f64, to: f64, end: RangeEnd, pass: u32) -> bool {
 
 /// Checks the count against the exact rule: its last pass runs, and the pass after it doesn't.
 /// Passes only get further from the start, so that fixes the count.
-fn check(from: f64, to: f64) {
+fn check_passes(from: f64, to: f64) {
     for end in [RangeEnd::Excluded, RangeEnd::Included] {
         let passes = range_passes(from, to, end);
         if let Some(last) = passes.checked_sub(1) {
@@ -35,17 +35,17 @@ fn passes_are_counted_exactly() {
     let finite: Vec<f64> = edges().into_iter().filter(|x| x.is_finite()).collect();
     for from in &finite {
         for to in &finite {
-            check(*from, *to);
+            check_passes(*from, *to);
         }
     }
     let mut random = Random::new(10);
     for _ in 0..2_000 {
         let from = random.number();
-        check(from, random.number());
+        check_passes(from, random.number());
         // Ends a whole number of steps away, or next to one, where rounding could miscount.
         let to = from + f64::from(random.below(1_000));
         for end in [to, to.next_up(), to.next_down()] {
-            check(from, end);
+            check_passes(from, end);
         }
     }
 }

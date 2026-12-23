@@ -1,6 +1,6 @@
 use chartscript_maths::{LiteralError, read_literal};
 
-use crate::exact::{Exact, digits_of_half_above, is_nearest};
+use crate::exact::{Exact, digits_of_midpoint_above, is_nearest};
 use crate::samples::Random;
 
 fn assert_reads(text: &str, expected: f64) {
@@ -96,13 +96,13 @@ fn random_decimals_are_rounded_once() {
 fn halves_read_as_the_even_number() {
     let mut random = Random::new(9);
     for _ in 0..500 {
-        let low = random.any();
+        let low = random.any_size();
         let high = low.next_up();
         if high.is_infinite() {
             continue;
         }
         let even = if low.to_bits() & 1 == 0 { low } else { high };
-        let (whole, fraction) = digits_of_half_above(low);
+        let (whole, fraction) = digits_of_midpoint_above(low);
         let point = if fraction.is_empty() { ".0" } else { "." };
         assert_reads(&format!("{whole}{point}{fraction}"), even);
         assert_reads(&format!("{whole}{point}{fraction}1"), high);
@@ -113,7 +113,7 @@ fn halves_read_as_the_even_number() {
 // halfway between the largest number and 2^1024.
 #[test]
 fn literals_past_the_largest_number_are_too_large() {
-    let (limit, _) = digits_of_half_above(f64::MAX);
+    let (limit, _) = digits_of_midpoint_above(f64::MAX);
     let below = subtract_one(&limit);
     assert_reads(&below, f64::MAX);
     for text in [
