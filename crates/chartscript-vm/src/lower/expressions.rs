@@ -145,7 +145,7 @@ impl<'a> Lowerer<'a> {
         all_at(self.globals.num(Global::Constant(value)).0)
     }
 
-    fn constant_word(&mut self, value: u32) -> Registers<Address> {
+    pub(super) fn constant_word(&mut self, value: u32) -> Registers<Address> {
         all_at(self.globals.word(Global::Constant(value)).0)
     }
 

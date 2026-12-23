@@ -620,8 +620,8 @@ Some of these cost more when they handle a lot of data:
 
 A run also starts by paying for what the script keeps from bar to bar: 1, and 1 for every 8 values
 of its `state` (lists aside), its `when` conditions and the series of its own that it reads with
-history. Bar fields such as `close` are free here. Each `state` list that the last run changed adds 1
-for every 8 values it held when the last bar closed.
+history. Bar fields such as `close` and constants such as `long` are free here. Each `state` list
+that the last run changed adds 1 for every 8 values it held when the last bar closed.
 
 Inputs, names, literals, brackets and reading a field cost nothing. A one-line function's `= …` counts as
 its `return`. Code on a `bars(…)` timeframe pays again for each of that timeframe's bars that arrived
