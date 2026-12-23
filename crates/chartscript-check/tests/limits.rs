@@ -1238,4 +1238,176 @@ mod tests {
         assert_eq!(errors, 0, "no errors");
         assert_eq!(warnings, ["up"], "once, for the whole call");
     }
+
+    /// A construct that adds levels of nesting around a number and gives a number again: what goes
+    /// before it, what goes after it, and how many levels it adds (GRAMMAR.md §7, "Limits").
+    type Nesting = (&'static str, &'static str, usize);
+
+    /// Every kind of expression that adds a level, in a form that nests in every other: an `if` goes
+    /// in brackets beside an operator. A text isn't here, because its `{…}` can't hold another one
+    /// (GRAMMAR.md §2).
+    const NESTINGS: [Nesting; 12] = [
+        ("(", ")", 1),
+        ("-(", ")", 2),
+        ("(1 + (", "))", 3),
+        ("max(", ", 1)", 1),
+        ("f(", ")", 1),
+        ("xs.at(", ")", 1),
+        ("record(a: ", ").a", 1),
+        ("close[", "]", 1),
+        ("if true then ", " else 1", 1),
+        ("if (", ") is na then 1 else 1", 3),
+        ("if 1 == (", ") then 1 else 1", 3),
+        ("if not (1 > (", ") and true) then 1 else 1", 6),
+    ];
+
+    /// The history of a computed value, which can't go in an `if` (LANGUAGE.md §9).
+    const COMPUTED_HISTORY: Nesting = ("f(close)[", "]", 1);
+
+    /// `count` of `nestings`, one inside the other and over again, around `close`.
+    fn nested(nestings: &[Nesting], count: usize) -> String {
+        let around = || nestings.iter().cycle().take(count);
+        let before: String = around().map(|(open, _, _)| *open).collect();
+        let mut after: Vec<&str> = around().map(|(_, close, _)| *close).collect();
+        after.reverse();
+        format!("{before}close{}", after.concat())
+    }
+
+    /// How many of the constructs that add `levels`, over again, fit in `limit` levels.
+    fn most_nested(levels: &[usize], limit: usize) -> usize {
+        levels
+            .iter()
+            .cycle()
+            .take(limit)
+            .scan(0_usize, |sum, added| {
+                *sum = sum.saturating_add(*added);
+                Some(*sum)
+            })
+            .take_while(|sum| *sum <= limit)
+            .count()
+    }
+
+    /// Parses `code` and runs every pass over it, in a stack of the plugin's size. Gives the
+    /// messages of its errors.
+    fn check_nested(code: String) -> Vec<String> {
+        in_plugin_stack(move || {
+            let source = format!(
+                "chartscript 1\nindicator \"deep\"\nfn f(a) = a\nstate xs = list(capacity: 5)\n\
+                 xs.push(close)\n{code}\n"
+            );
+            let tree = parse(&source).unwrap();
+            check(&tree)
+                .errors()
+                .iter()
+                .map(|error| error.message(&source).to_string())
+                .collect()
+        })
+    }
+
+    // ADR 0015, "Limits": every pass handles a script at the nesting limit in the plugin's stack,
+    // whatever nests in it: each kind of expression alone, each inside each other one, and all of
+    // them in turn. One more is past the limit, which shows these are at it.
+    #[test]
+    fn every_kind_of_expression_nested_to_the_limit() {
+        let mut cases: Vec<Vec<Nesting>> = vec![NESTINGS.to_vec(), vec![COMPUTED_HISTORY]];
+        for outer in NESTINGS {
+            for inner in NESTINGS {
+                cases.push(vec![outer, inner]);
+            }
+        }
+        for nestings in cases {
+            let levels: Vec<usize> = nestings.iter().map(|(_, _, added)| *added).collect();
+            let most = most_nested(&levels, MAX_NESTING);
+            let kinds: Vec<&str> = nestings.iter().map(|(open, _, _)| *open).collect();
+            let at_the_limit = format!("let y = {}", nested(&nestings, most));
+            assert_eq!(
+                check_nested(at_the_limit),
+                Vec::<String>::new(),
+                "{most} of {kinds:?}"
+            );
+            let past_it = format!("let y = {}", nested(&nestings, most + 5));
+            let messages = check_nested(past_it);
+            assert!(
+                messages[0].contains("256"),
+                "past the limit with {kinds:?}: {messages:?}"
+            );
+        }
+    }
+
+    // ADR 0015, "Limits": the same in a text, whose `{…}` is the first level.
+    #[test]
+    fn expressions_in_a_text_nested_to_the_limit() {
+        for nesting @ (open, _, added) in NESTINGS {
+            let most = most_nested(&[added], MAX_NESTING - 1);
+            let code = format!("let t = \"{{{}}}\"", nested(&[nesting], most));
+            assert_eq!(check_nested(code), Vec::<String>::new(), "{most} of {open}");
+        }
+    }
+
+    // ADR 0015, "Limits": the same for calls that are errors, which the checker reads all the same.
+    #[test]
+    fn calls_with_errors_nested_to_the_limit() {
+        for (open, close) in [
+            ("nz(", ")"),
+            ("na(", ")"),
+            ("zz(", ")"),
+            ("close(", ")"),
+            ("max(1, 2, zz: ", ")"),
+            ("record(", ")"),
+            ("sma(", ")"),
+        ] {
+            let code = format!(
+                "let y = {}close{}",
+                open.repeat(MAX_NESTING),
+                close.repeat(MAX_NESTING)
+            );
+            let messages = check_nested(code);
+            assert!(!messages.is_empty(), "{open} is an error");
+            assert!(
+                messages.iter().all(|message| !message.contains("256")),
+                "{open} is at the limit: {messages:?}"
+            );
+        }
+    }
+
+    // ADR 0015, "Limits": the same for each kind of block, alone and in turn, with an expression
+    // nested to the rest of the limit at the bottom.
+    #[test]
+    fn every_kind_of_block_nested_to_the_limit() {
+        // What opens the block, and how many levels the statement and its block add.
+        let blocks: [(&str, usize); 4] = [
+            ("if true {\n", 2),
+            ("if false {\n} else if true {\n", 2),
+            ("for NAME in 0..1 {\n", 1),
+            ("if false {\n} else {\n", 2),
+        ];
+        let mut cases: Vec<Vec<(&str, usize)>> = vec![blocks.to_vec()];
+        cases.extend(blocks.iter().map(|block| vec![*block]));
+        for (case, limit) in cases
+            .iter()
+            .flat_map(|case| [(case, MAX_NESTING), (case, MAX_NESTING.midpoint(0))])
+        {
+            let each_adds: Vec<usize> = case.iter().map(|(_, added)| *added).collect();
+            let blocks_open = most_nested(&each_adds, limit);
+            let levels: usize = each_adds.iter().cycle().take(blocks_open).sum();
+            let opened: String = case
+                .iter()
+                .cycle()
+                .take(blocks_open)
+                .enumerate()
+                .map(|(at, (block, _))| block.replace("NAME", &format!("i{at}")))
+                .collect();
+            let calls = MAX_NESTING - levels;
+            let code = format!(
+                "{opened}let y = {}\n{}",
+                nested(&[("max(", ", 1)", 1)], calls),
+                "}\n".repeat(blocks_open)
+            );
+            assert_eq!(
+                check_nested(code),
+                Vec::<String>::new(),
+                "{blocks_open} of {case:?}, then {calls} calls"
+            );
+        }
+    }
 }

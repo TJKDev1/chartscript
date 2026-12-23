@@ -12,7 +12,7 @@ use chartscript_syntax::ast::{
 };
 use chartscript_syntax::{LanguageVersion, NodeId, Span, SyntaxKind, SyntaxToken, SyntaxTree};
 
-use super::calls::Callee;
+use super::calls::{Callee, Values};
 use super::expressions::{BinaryOperator, Spanned};
 use super::table::{Mismatch, Slot, TypeTable};
 use super::{BuiltinParam, Type, Types};
@@ -616,7 +616,9 @@ impl<'a> Checker<'a> {
 
     fn arguments_of_header(&mut self, options: Vec<Arg<'a>>) {
         let callee = Callee::options("strategy", &STRATEGY_OPTIONS);
-        self.arguments(&callee, options, None, None);
+        let mut values = Values::options(callee, options);
+        self.values(&mut values);
+        self.after_values(values);
     }
 
     /// Gives the declaration `node` makes its type.
