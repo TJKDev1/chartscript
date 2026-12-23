@@ -642,6 +642,7 @@ mod tests {
             Constancy::Length { from } => Some(format!("A whole number from {from} to 10,000")),
             Constancy::Offset => Some(String::from("A whole number")),
             Constancy::Constant => Some(String::from("A constant, not `na`")),
+            Constancy::Share => Some(String::from("A constant from 0% to 100%")),
             Constancy::LiteralOrInput => Some(String::from(
                 "A literal or an input, nothing worked out from it (§11)",
             )),

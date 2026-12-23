@@ -640,10 +640,8 @@ impl<'a> Checker<'a> {
     /// Keeps `error` at `span` if it's among the first `MAX_ERRORS` in source order so far, and
     /// counts it otherwise.
     pub(super) fn type_error(&mut self, span: Span, kind: TypeError) {
-        self.errors.push(CheckError {
-            span,
-            kind: CheckErrorKind::Type(kind),
-        });
+        self.errors
+            .push(CheckError::new(span, CheckErrorKind::Type(kind)));
     }
 
     /// Reports a mismatch from unifying two types where a record grew too large.

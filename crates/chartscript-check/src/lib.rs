@@ -63,11 +63,14 @@ mod types;
 mod written;
 
 pub use checked::{Checked, ScriptError, check};
-pub use constants::{Constants, Folded, FoldedConstant, InputLimits, check_constants};
+pub use constants::{
+    Constants, Folded, FoldedConstant, InputLimits, check_argument_value, check_constants,
+    check_index_value,
+};
 pub use errors::{
-    Arity, Assigned, Brackets, CheckError, CheckErrorKind, ConstantError, ConstantUse, Enclosing,
-    HistoryError, InputPart, Keyword, NameKind, NeedsConstant, Operator, Passed, PlacementError,
-    ScriptValue, Skipped, TypeError, TypeName, ValueFrom, WrittenAs,
+    Arity, Assigned, Bound, Brackets, CheckError, CheckErrorKind, ConstantError, ConstantUse,
+    Enclosing, HistoryError, InputPart, Keyword, NameKind, NeedsConstant, Operator, Passed,
+    PlacementError, ScriptValue, Skipped, TypeError, TypeName, ValueFrom, WrittenAs,
 };
 pub use history::{Depth, History, HistoryOf, HistoryRead, check_history};
 pub use names::{Declaration, DeclarationId, DeclarationKind, Names, Resolution, resolve_names};

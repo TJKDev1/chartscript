@@ -8,15 +8,15 @@
 //!   literal or an input (BUILTINS.md §11);
 //! - each such constant's value, worked out with the inputs' defaults: a length is a whole number
 //!   in its range, an offset a whole number, a constant list place or index `x[n]` a whole number,
-//!   0 or more, and none of them, nor the other constant arguments, `na` where that's no value
-//!   (LANGUAGE.md §3, BUILTINS.md §12);
-//! - each input passed as a length, an offset, an index or a place: its default and its
-//!   `from … to` fit the range, and its default, `from`, `to` and `step` are whole numbers
-//!   (BUILTINS.md §2);
+//!   0 or more, `mix`'s share from 0% to 100%, and none of them, nor the other constant arguments,
+//!   `na` where that's no value (LANGUAGE.md §3, BUILTINS.md §12);
+//! - each input passed as a length, an offset, an index, a place or a share: its default and its
+//!   `from … to` fit the range, and unless it's a share its default, `from`, `to` and `step` are
+//!   whole numbers (BUILTINS.md §2);
 //! - that every call passes a constant to a function's parameter that needs one: one that bounds a
 //!   `for` the compiler unrolls, or sets a built-in's constant argument, directly or through the
 //!   functions it calls, and that a constant passed on unchanged, or through a `let` that holds
-//!   it, suits each length and offset it sets (ADR 0006).
+//!   it, suits each argument it sets (ADR 0006).
 //!
 //! What counts as a constant is BUILTINS.md §2. [`fold`] is the evaluator, which
 //! [`check_placement`] shares for loop bounds, and [`fold::Rule`] has the stricter rule for `tf`
@@ -28,7 +28,8 @@
 //!
 //! A parameter used as an index or a list place, and one passed on as a length through
 //! arithmetic, as in `f(n * 2)`, is checked here only for being a constant. The compiler
-//! evaluates each such value in each copy of the function it makes (ADR 0006, ADR 0014).
+//! evaluates each such value in each copy of the function it makes (ADR 0006, ADR 0014), and
+//! checks it with [`check_argument_value`] or [`check_index_value`], as this pass does.
 //!
 //! The walk keeps an explicit stack, one entry per node open, so a script at the nesting limit
 //! needs no deep native stack.
@@ -36,6 +37,7 @@
 //! [`check_placement`]: crate::check_placement
 
 pub(crate) mod fold;
+mod value;
 mod walker;
 
 use alloc::vec::Vec;
@@ -47,6 +49,9 @@ use crate::history::History;
 use crate::names::{DeclarationId, Names};
 use crate::placement::Placement;
 use crate::types::Types;
+
+pub(crate) use value::Range;
+pub use value::{check_argument_value, check_index_value};
 
 /// Checks the constants in `tree`, given what the earlier passes found: its names `names`, its
 /// types `types`, its reads of history `history` and the loops `placement` unrolls.
@@ -98,7 +103,8 @@ impl Constants {
 
     /// The whole numbers the input `id` takes because it's passed as a length, an offset, an
     /// index or a place, or `None` if it's passed as none (BUILTINS.md §2). The settings window
-    /// gives it this range, or its own `from … to` within it.
+    /// gives it this range, or its own `from … to` within it. An input passed as a share has none
+    /// here (#34).
     #[must_use]
     pub fn input_limits(&self, id: DeclarationId) -> Option<InputLimits> {
         let found = self

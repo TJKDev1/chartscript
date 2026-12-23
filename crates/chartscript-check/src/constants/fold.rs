@@ -466,10 +466,13 @@ pub(crate) fn is_whole(value: f64) -> bool {
     value.is_finite() && value % 1.0 == 0.0
 }
 
-/// Whether `value`, which isn't whole, is within rounding of a whole number, as `0.1 * 3 * 10` is,
-/// so a message says so in place of digits such as `3.0000000000000004`.
+/// How far a constant's value may be from one a place takes for a message to say it's off by
+/// rounding, in place of its digits, such as `3.0000000000000004`. The value is still refused.
+pub(crate) const ROUNDING: f64 = 1e-9;
+
+/// Whether `value`, which isn't whole, is within [`ROUNDING`] of a whole number, as `0.1 * 3 * 10`
+/// is.
 pub(crate) fn is_nearly_whole(value: f64) -> bool {
-    const ROUNDING: f64 = 1e-9;
     let fraction = (value % 1.0).abs();
     value.is_finite() && !(ROUNDING..=1.0 - ROUNDING).contains(&fraction)
 }

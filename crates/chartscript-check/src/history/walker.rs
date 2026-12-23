@@ -607,10 +607,8 @@ impl<'a> Walker<'a> {
     }
 
     fn push_error(&mut self, span: Span, error: HistoryError) {
-        self.errors.push(CheckError {
-            span,
-            kind: CheckErrorKind::History(error),
-        });
+        self.errors
+            .push(CheckError::new(span, CheckErrorKind::History(error)));
     }
 
     /// Reports the bare reads of each `state` before its first assignment, then gives back what

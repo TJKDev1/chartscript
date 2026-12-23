@@ -9,17 +9,18 @@ use chartscript_syntax::ast::{
 };
 use chartscript_syntax::{Children, Span, SyntaxKind, SyntaxNode, SyntaxToken, SyntaxTree};
 
-use super::fold::{Constness, FoldedValue, Folder, Rule, Value, is_nearly_whole, is_whole};
-use super::{Constants, FoldedConstant, InputLimits};
+use super::fold::{Constness, FoldedValue, Folder, Rule, Value};
+use super::value::{Range, check_argument_value, check_index_value};
+use super::{Constants, FoldedConstant};
 use crate::builtins::{Builtin, Constancy, Param, ParamType, ValueType};
 use crate::errors::{
-    CheckError, CheckErrorKind, ConstantError, ConstantUse, HistoryError, InputPart, KeptErrors,
-    NeedsConstant, Passed, shown,
+    CheckError, CheckErrorKind, ConstantError, ConstantUse, InputPart, KeptErrors, NeedsConstant,
+    Passed,
 };
 use crate::history::{Depth, History};
 use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
 use crate::placement::Placement;
-use crate::types::{BuiltinParam, TypeKind, Types};
+use crate::types::{BuiltinParam, Type, TypeKind, Types};
 
 pub(super) struct Walker<'a> {
     tree: &'a SyntaxTree,
@@ -33,8 +34,8 @@ pub(super) struct Walker<'a> {
     /// The function whose body the walk is in, and what it found there so far.
     current: Option<Function>,
     values: Vec<FoldedConstant>,
-    /// Each input passed as something that counts, and what the walk found about it.
-    inputs: BTreeMap<DeclarationId, CountedInput>,
+    /// Each input passed as a constant that has a range, and what the walk found about it.
+    inputs: BTreeMap<DeclarationId, PassedInput>,
     errors: KeptErrors,
 }
 
@@ -67,21 +68,17 @@ struct Need {
 impl Need {
     /// Adds `used` to the uses, unless one with the same range is there already.
     fn add(&mut self, used: ConstantUse) {
-        if !self
-            .uses
-            .iter()
-            .any(|found| found.limits() == used.limits())
-        {
+        if !self.uses.iter().any(|found| found.range() == used.range()) {
             self.uses.push(used);
         }
     }
 }
 
-/// An input passed as a length, an offset, an index or a place.
+/// An input passed as a length, an offset, an index, a place or a share.
 #[derive(Clone, Copy, Debug)]
-struct CountedInput {
+struct PassedInput {
     /// What every use takes.
-    limits: InputLimits,
+    range: Range,
     /// Whether it has an error already, so each input gets one at most.
     reported: Reported,
 }
@@ -256,6 +253,7 @@ impl<'a> Walker<'a> {
             Constancy::Length { .. }
             | Constancy::Offset
             | Constancy::Constant
+            | Constancy::Share
             | Constancy::Place => Rule::Constant,
         };
         let folded = match self.folder.fold(value, rule) {
@@ -323,8 +321,8 @@ impl<'a> Walker<'a> {
     }
 
     /// Checks a call of the declaration `id`, if it's a function: that it passes a constant to
-    /// each parameter that needs one, and one that suits each length or offset a parameter is
-    /// passed on as unchanged (ADR 0006).
+    /// each parameter that needs one, and one that suits each constant argument the parameter is
+    /// passed on to unchanged (ADR 0006).
     fn check_function_call(&mut self, id: DeclarationId, call: CallSuffix<'a>) {
         let Some(function) = self.functions.get(&id) else {
             return;
@@ -346,7 +344,8 @@ impl<'a> Walker<'a> {
     }
 
     /// Checks `value`, passed to the parameter `param` of the function `function`, which needs a
-    /// constant for `need`.
+    /// constant for `need`. A value of another type than the parameter takes has its error from the
+    /// type checker, so it gets none here.
     fn check_passed(
         &mut self,
         value: Expr<'a>,
@@ -358,6 +357,10 @@ impl<'a> Walker<'a> {
         let (Some(function_name), Some(parameter)) = (name(function), name(param)) else {
             return;
         };
+        let given = self.types.of_expression(value.syntax().id());
+        if self.differ(given, self.types.of_declaration(param)) {
+            return;
+        }
         let folded = match self.folder.fold(value, Rule::Constant) {
             Constness::Constant(folded) => folded,
             Constness::NotConstant { .. } => {
@@ -378,11 +381,7 @@ impl<'a> Walker<'a> {
             return;
         }
         for used in &need.uses {
-            let through = Passed {
-                function: function_name,
-                parameter,
-                at: used.at(),
-            };
+            let through = Passed::new(function_name, parameter, used.at());
             if self.check_constant(value, &folded, *used, Some(through)) == Reported::Yes {
                 return;
             }
@@ -431,8 +430,7 @@ impl<'a> Walker<'a> {
         used: ConstantUse,
         through: Option<Passed>,
     ) -> Reported {
-        if used.limits().is_some()
-            && let Some(input) = self.plain_input(value)
+        if let Some(input) = self.plain_input(value)
             && self.check_input(input, used) == Reported::Yes
         {
             return Reported::Yes;
@@ -442,129 +440,120 @@ impl<'a> Walker<'a> {
         };
         let error = match used {
             ConstantUse::Argument { builtin, param, .. } => {
-                let Some(error) = argument_error(builtin, param, number, folded, through) else {
-                    return Reported::No;
-                };
-                CheckErrorKind::Constant(error)
+                check_argument_value(builtin, param, number, folded.from, through)
+                    .map(CheckErrorKind::Constant)
             }
-            ConstantUse::Index { .. } => {
-                let Some(error) = index_error(number) else {
-                    return Reported::No;
-                };
-                CheckErrorKind::History(error)
-            }
+            ConstantUse::Index { .. } => check_index_value(number).map(CheckErrorKind::History),
         };
-        self.errors.push(CheckError {
-            span: value.syntax().span(),
-            kind: error,
-        });
+        let Some(kind) = error else {
+            return Reported::No;
+        };
+        self.errors
+            .push(CheckError::new(value.syntax().span(), kind));
         Reported::Yes
     }
 
-    /// Checks the input `id`, passed as `used`: its `from … to` fits, its default, `from`, `to`
-    /// and `step` are whole numbers, and its default fits if it has no `from` or `to` there
-    /// (BUILTINS.md §2). Each input gets one error at most.
+    /// Checks the input `id`, passed as `used`: its `from … to` and its default fit, and what must
+    /// be a whole number is one (BUILTINS.md §2). Each input gets one error at most.
     fn check_input(&mut self, id: DeclarationId, used: ConstantUse) -> Reported {
-        let Some(limits) = used.limits() else {
+        let (Some(range), Some(declaration)) = (used.range(), self.names.declaration(id)) else {
             return Reported::No;
         };
-        let entry = self.inputs.entry(id).or_insert(CountedInput {
-            limits,
+        // An input of another type has its error from the type checker, or from its default.
+        let ty = self.types.of_declaration(id).map(|ty| self.types.kind(ty));
+        let node = self.tree.node(declaration.node).and_then(InputDecl::cast);
+        let Some(input) = node.filter(|_| ty == Some(TypeKind::Value(range.value_type()))) else {
+            return Reported::No;
+        };
+        let name = declaration.name;
+        let entry = self.inputs.entry(id).or_insert(PassedInput {
+            range,
             reported: Reported::No,
         });
-        entry.limits = InputLimits {
-            from: entry.limits.from.max(limits.from),
-            to: match (entry.limits.to, limits.to) {
-                (Some(a), Some(b)) => Some(a.min(b)),
-                (a, b) => a.or(b),
-            },
-        };
+        entry.range = entry.range.and(range);
         if entry.reported == Reported::Yes {
             return Reported::Yes;
         }
-        let number_input = self
-            .types
-            .of_declaration(id)
-            .is_some_and(|ty| self.types.kind(ty) == TypeKind::Value(ValueType::Number));
-        let Some(declaration) = self.names.declaration(id) else {
+        let Some(error) = self.input_error(input, range, used) else {
             return Reported::No;
         };
-        let node = self.tree.node(declaration.node).and_then(InputDecl::cast);
-        let Some(input) = node.filter(|_| number_input) else {
-            return Reported::No;
-        };
-        let Some(error) = self.input_error(input, limits, used) else {
-            return Reported::No;
-        };
-        self.push_error(declaration.name, error);
+        self.push_error(name, error);
         if let Some(found) = self.inputs.get_mut(&id) {
             found.reported = Reported::Yes;
         }
         Reported::Yes
     }
 
-    /// The error in the input `input`, passed as `used`, which takes `limits`, if it has one.
-    fn input_error(
-        &self,
-        input: InputDecl<'a>,
-        limits: InputLimits,
-        used: ConstantUse,
-    ) -> Option<ConstantError> {
-        // A default, a bound and a step are written out, so none is `na` (LANGUAGE.md §6).
-        let number_in = |part: Option<Expr<'a>>| match self.folder.fold(part?, Rule::Constant) {
+    /// The number `part` of an input is, if it's one. A default, a bound and a step are written
+    /// out, so none is `na` (LANGUAGE.md §6).
+    fn number_in(&self, part: Option<Expr<'a>>) -> Option<f64> {
+        match self.folder.fold(part?, Rule::Constant) {
             Constness::Constant(FoldedValue {
                 value: Value::Number(number),
                 ..
             }) => Some(number),
             Constness::Constant(_) | Constness::NotConstant { .. } => None,
-        };
-        let default = number_in(input.default().and_then(InputDefault::value));
-        let from = number_in(input.from().and_then(InputFrom::value));
-        let to = number_in(input.to().and_then(InputTo::value));
-        let step = number_in(input.step().and_then(InputStep::value));
-        let parts = [
-            (InputPart::Default, default),
-            (InputPart::From, from),
-            (InputPart::To, to),
-            (InputPart::Step, step),
-        ];
-        let not_whole = parts.into_iter().find_map(|(part, written)| {
-            let number = written?;
-            (!is_whole(number)).then(|| ConstantError::InputNotWholeNumber {
+        }
+    }
+
+    /// The error in the input `input`, passed as `used`, which takes `range`, if it has one.
+    fn input_error(
+        &self,
+        input: InputDecl<'a>,
+        range: Range,
+        used: ConstantUse,
+    ) -> Option<ConstantError> {
+        let default = self.number_in(input.default().and_then(InputDefault::value));
+        let from = self.number_in(input.from().and_then(InputFrom::value));
+        let to = self.number_in(input.to().and_then(InputTo::value));
+        let step = self.number_in(input.step().and_then(InputStep::value));
+        let too_low = |part, written: Option<f64>| {
+            let (number, least) = written.zip(range.least())?;
+            (number < least.value()).then(|| ConstantError::InputTooLow {
                 used,
                 part,
-                value: shown(number),
+                value: range.shown(number),
+                least,
             })
-        });
-        // The settings window keeps the value between `from` and `to`, and the default is the
-        // value without them.
-        let least = from.map_or((InputPart::Default, default), |found| {
-            (InputPart::From, Some(found))
-        });
-        let most = to.map_or((InputPart::Default, default), |found| {
-            (InputPart::To, Some(found))
-        });
-        if let (Some(bound), (part, Some(written))) = (limits.from, least)
-            && written < f64::from(bound)
-        {
-            return Some(ConstantError::InputTooLow {
+        };
+        let too_high = |part, written: Option<f64>| {
+            let (number, most) = written.zip(range.most())?;
+            (number > most.value()).then(|| ConstantError::InputTooHigh {
                 used,
                 part,
-                value: shown(written),
-                least: bound,
-            });
-        }
-        if let (Some(bound), (part, Some(written))) = (limits.to, most)
-            && written > f64::from(bound)
-        {
-            return Some(ConstantError::InputTooHigh {
+                value: range.shown(number),
+                most,
+            })
+        };
+        let not_whole = |part, written: Option<f64>| {
+            let number = written.filter(|number| range.misses_whole(*number))?;
+            Some(ConstantError::InputNotWholeNumber {
                 used,
                 part,
-                value: shown(written),
-                most: bound,
-            });
-        }
-        not_whole
+                value: range.shown(number),
+            })
+        };
+        // The settings window keeps the value between `from` and `to`, so a bound that doesn't fit
+        // comes first. Moving it may be the whole fix.
+        too_low(InputPart::From, from)
+            .or_else(|| too_high(InputPart::To, to))
+            .or_else(|| too_low(InputPart::Default, default))
+            .or_else(|| too_high(InputPart::Default, default))
+            .or_else(|| not_whole(InputPart::Default, default))
+            .or_else(|| not_whole(InputPart::From, from))
+            .or_else(|| not_whole(InputPart::To, to))
+            .or_else(|| not_whole(InputPart::Step, step))
+    }
+
+    /// Whether `a` and `b` are both known and aren't the same type.
+    fn differ(&self, a: Option<Type>, b: Option<Type>) -> bool {
+        let known = |ty: Option<Type>| {
+            ty.map(|found| self.types.kind(found))
+                .filter(|kind| *kind != TypeKind::Unknown)
+        };
+        known(a)
+            .zip(known(b))
+            .is_some_and(|(left, right)| left != right)
     }
 
     /// Whether `value` has the type `ty` takes, as the type checker found it. One of another
@@ -606,10 +595,8 @@ impl<'a> Walker<'a> {
     }
 
     fn push_error(&mut self, span: Span, error: ConstantError) {
-        self.errors.push(CheckError {
-            span,
-            kind: CheckErrorKind::Constant(error),
-        });
+        self.errors
+            .push(CheckError::new(span, CheckErrorKind::Constant(error)));
     }
 
     /// Gives back what the walk found.
@@ -622,74 +609,13 @@ impl<'a> Walker<'a> {
             input_limits: self
                 .inputs
                 .into_iter()
-                .map(|(id, input)| (id, input.limits))
+                .filter_map(|(id, input)| match input.range {
+                    Range::Whole(limits) => Some((id, limits)),
+                    Range::Share => None,
+                })
                 .collect(),
             errors,
             more_errors,
         }
     }
-}
-
-/// The error in `value`, the constant `folded` passed to `builtin`'s `param`, passed `through` a
-/// function's parameter or not, if it has one.
-fn argument_error(
-    builtin: &'static Builtin,
-    param: &'static Param,
-    value: f64,
-    folded: &FoldedValue,
-    through: Option<Passed>,
-) -> Option<ConstantError> {
-    let from = folded.from;
-    let Some(limits) = param.constancy.limits() else {
-        return value.is_nan().then_some(ConstantError::IsNa {
-            builtin,
-            param,
-            from,
-            through,
-        });
-    };
-    if out_of_range(value, limits) {
-        return Some(ConstantError::OutOfRange {
-            builtin,
-            param,
-            value: shown(value),
-            from,
-            through,
-        });
-    }
-    // A place's `na` gives the type's empty value (BUILTINS.md §12).
-    let not_whole = if value.is_nan() {
-        param.constancy == Constancy::Offset
-    } else {
-        !is_whole(value)
-    };
-    not_whole.then(|| ConstantError::NotWholeNumber {
-        builtin,
-        param,
-        value: (!is_nearly_whole(value)).then(|| shown(value)),
-        from,
-        through,
-    })
-}
-
-/// The error in the constant index `value`, if it has one: it's a whole number, 0 or more, and
-/// not `na` (LANGUAGE.md §3).
-fn index_error(value: f64) -> Option<HistoryError> {
-    if value.is_nan() {
-        Some(HistoryError::NaIndex)
-    } else if value < 0.0 {
-        Some(HistoryError::NegativeIndex)
-    } else if !is_whole(value) {
-        Some(HistoryError::FractionalIndex)
-    } else {
-        None
-    }
-}
-
-/// Whether `value` is below or past `limits`. A length's `na` counts no bars, so it's out of its
-/// range.
-fn out_of_range(value: f64, limits: InputLimits) -> bool {
-    let below = limits.from.is_some_and(|least| value < f64::from(least));
-    let above = limits.to.is_some_and(|most| value > f64::from(most));
-    below || above || (value.is_nan() && limits.to.is_some())
 }
