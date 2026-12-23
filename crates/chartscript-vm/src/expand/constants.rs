@@ -6,10 +6,11 @@
 //! what was noted last wherever it's asked for. For any other register the note can be wrong, and
 //! nothing asks for it.
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use chartscript_check::ValueFrom;
 use chartscript_check::builtins::{Builtin, Param};
+use chartscript_check::{CheckError, CheckErrorKind, ValueFrom, check_argument_value};
 use chartscript_maths::{add, divide, multiply, negate, remainder, subtract};
 use chartscript_syntax::Span;
 
@@ -117,13 +118,15 @@ impl Constants {
             | Instruction::Jump { .. }
             | Instruction::JumpIf { .. }
             | Instruction::RangeStart { .. }
-            | Instruction::RangeNext { .. } => instruction.each_use(|used| {
-                if used.file == File::Num && used.access == Access::Write {
-                    for offset in 0..used.count {
-                        self.set(used.first.saturating_add(offset), None);
-                    }
+            | Instruction::RangeNext { .. } => {
+                let written = instruction
+                    .uses()
+                    .filter(|used| used.file == File::Num && used.access == Access::Write)
+                    .flat_map(|used| (0..used.count).map(move |by| used.first.saturating_add(by)));
+                for register in written {
+                    self.set(register, None);
                 }
-            }),
+            }
         }
     }
 
@@ -136,10 +139,13 @@ impl Constants {
         param: &'static Param,
         span: Span,
     ) -> Option<CompileErrorKind> {
-        let _ = (builtin, param, span);
-        self.at(register)
-            .is_none()
-            .then_some(CompileErrorKind::Internal)
+        let Some(Known { value, from }) = self.at(register) else {
+            return Some(CompileErrorKind::Internal);
+        };
+        // The calls that led here say which argument it comes from, so the message doesn't.
+        let error = check_argument_value(builtin, param, value, from, None)?;
+        let refused = CheckError::new(span, CheckErrorKind::Constant(error));
+        Some(CompileErrorKind::Constant(Box::new(refused)))
     }
 }
 

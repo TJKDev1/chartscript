@@ -143,6 +143,31 @@ impl Program {
         self.operations
     }
 
+    /// The bytes the program and its registers take, at most 192 for each operation (ADR 0023).
+    #[must_use]
+    pub fn size_in_bytes(&self) -> usize {
+        let files = [
+            (self.registers.nums, size_of::<f64>()),
+            (self.registers.words, size_of::<u32>()),
+        ];
+        let registers = files.map(|(count, size)| {
+            usize::try_from(count)
+                .unwrap_or(usize::MAX)
+                .saturating_mul(size)
+        });
+        [
+            size_of_val(self.instructions.as_slice()),
+            size_of_val(self.origins.as_slice()),
+            size_of_val(self.costs.as_slice()),
+            size_of_val(self.calls.as_slice()),
+            size_of_val(self.nums.as_slice()),
+            size_of_val(self.words.as_slice()),
+        ]
+        .into_iter()
+        .chain(registers)
+        .fold(0, usize::saturating_add)
+    }
+
     /// The program as text, for tests and for reading: a line for each register that's filled
     /// before a run, and then one for each instruction, with its index. `n0` is a register of the
     /// `num` file and `w0` one of the `word` file.

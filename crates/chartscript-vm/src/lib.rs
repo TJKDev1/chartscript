@@ -24,7 +24,7 @@
 //! assert_eq!(
 //!     program.listing().to_string(),
 //!     "n0 = close\nn1 = 3\nn2 = 1\n\
-//!      0: charge 3\n1: multiply n3, n0, n1\n2: add n3, n3, n2\n"
+//!      0: charge 3\n1: multiply n4, n0, n1\n2: add n3, n4, n2\n"
 //! );
 //! ```
 //!
@@ -44,7 +44,8 @@ mod program;
 mod registers;
 mod settings;
 
-use chartscript_check::Checked;
+use chartscript_check::{Checked, ScriptError};
+use chartscript_syntax::Span;
 
 pub use error::{Caller, CompileError, CompileErrorKind, Passes, SettingError};
 pub use missing::Missing;
@@ -71,7 +72,7 @@ pub fn compile(checked: &Checked<'_>, settings: &Settings) -> Result<Program, Co
         let span = checked
             .errors()
             .first()
-            .map_or(chartscript_syntax::Span::new(0, 0), |error| error.span());
+            .map_or(Span::new(0, 0), ScriptError::span);
         return Err(CompileError::new(span, CompileErrorKind::ScriptHasErrors));
     }
     let script = lower::lower(checked)?;

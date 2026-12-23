@@ -151,8 +151,8 @@ impl CompileError {
                 write!(f, "ChartScript can't run {missing} yet")
             }
             CompileErrorKind::Internal => f.write_str(
-                "ChartScript couldn't compile this, which is a bug in ChartScript and not in the \
-                 script; please report it",
+                "this script doesn't compile because of a bug in ChartScript; please report it with \
+                 this script",
             ),
         }
     }
@@ -203,6 +203,53 @@ impl fmt::Display for SettingError {
                     Shortest::new(value)
                 )
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::string::{String, ToString as _};
+    use alloc::{format, vec};
+
+    use chartscript_syntax::Span;
+
+    use super::{Caller, CompileError, CompileErrorKind};
+
+    // GRAMMAR.md §7, "Messages": a bug in ChartScript.
+    #[test]
+    fn a_compiler_bug_asks_for_a_report() {
+        let error = CompileError::new(Span::new(0, 0), CompileErrorKind::Internal);
+        assert_eq!(
+            error.located("chartscript 1").to_string(),
+            "Line 1, column 1: this script doesn't compile because of a bug in ChartScript; please \
+             report it with this script",
+            "at the start when nothing says where"
+        );
+    }
+
+    // LANGUAGE.md §5: a message quotes at most 40 bytes of the script, and writes `x` for more.
+    #[test]
+    fn a_place_quotes_names_of_at_most_40_bytes() {
+        for (length, shown) in [(40, "a".repeat(40)), (41, String::from("x"))] {
+            let source = "a".repeat(length);
+            let end = u32::try_from(length).unwrap();
+            let error = CompileError {
+                calls: vec![Caller {
+                    function: Span::new(0, end),
+                    at: Span::new(0, 1),
+                }],
+                ..CompileError::new(Span::new(0, 1), CompileErrorKind::ScriptHasErrors)
+            };
+            let expected = format!(
+                "Line 1, column 1 (in {shown}, called on line 1): this script has errors; fix them \
+                 before running it"
+            );
+            assert_eq!(
+                error.located(&source).to_string(),
+                expected,
+                "{length} bytes"
+            );
         }
     }
 }

@@ -363,12 +363,16 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
   of a computed expression, of a parameter, or of its own `let` or `state`.
 
 **Limits** ([ADR 0014](adr/0014-the-vm.md))
-- Functions call each other at most 32 deep.
+- Functions call each other at most 32 deep. The error is at the call that goes deeper:
+  `functions call each other 33 deep here; the limit is 32`.
 - Once every function call is expanded in place, and every loop that holds a stateful call is
   unrolled, the script has at most 250,000 operations. Each counts its price in fuel (LANGUAGE.md
   §8), whether or not it runs. A loop that isn't unrolled counts one pass. Window lengths, inner
   bars, bytes of text, the number of items in a list, drawings taken back and the price of keeping
-  state add nothing ([ADR 0023](adr/0023-what-an-operation-costs.md)).
+  state add nothing ([ADR 0023](adr/0023-what-an-operation-costs.md)). The error is at the call or
+  the unrolled loop in the script's own code that passes the limit, or at the operation when it's in
+  neither: `once its functions and loops are expanded, this script has more than 250,000 operations;
+  it passes the limit in the call here`, or `in the loop here`, or `here`.
 - The script's state, history, lists and indicators fit in 32 MiB, counting each text value at
   1,024 bytes.
 - A record has at most 64 fields, counting those of the records inside it.
@@ -566,6 +570,7 @@ The messages for the common syntax errors, which tests check in full:
 | 300 nested blocks | this nests more than 256 levels deep; move part of it into a function |
 | A 2 MB script | this script is 2000000 bytes, and a script can be at most 1048576 (1 MiB) |
 | A parser bug | the parser stopped here because of a bug in ChartScript; please report it with this script |
+| A compiler bug | this script doesn't compile because of a bug in ChartScript; please report it with this script |
 
 Anything else the grammar needs and doesn't find gets an error like `let = 1`'s: `expected`, what
 goes there, the token before it and what's there instead. The token before is left out where a

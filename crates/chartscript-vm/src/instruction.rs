@@ -157,12 +157,12 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
     )]
     pub(crate) fn relocated<Q, U>(
         self,
-        num: impl Fn(P) -> Q,
-        word: impl Fn(P) -> Q,
+        num_at: impl Fn(P) -> Q,
+        word_at: impl Fn(P) -> Q,
         target: impl Fn(T) -> U,
     ) -> Instruction<Q, U> {
-        let num = |place: Num<P>| Num(num(place.0));
-        let word = |place: Word<P>| Word(word(place.0));
+        let num = |place: Num<P>| Num(num_at(place.0));
+        let word = |place: Word<P>| Word(word_at(place.0));
         match self {
             Self::Charge { units, costs } => Instruction::Charge { units, costs },
             Self::Unary { op, to, x } => Instruction::Unary {
@@ -257,77 +257,72 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
         }
     }
 
-    /// Calls `visit` with the registers the instruction reads and writes, the ones it writes last.
-    pub(crate) fn each_use(self, mut visit: impl FnMut(Use<P>)) {
-        let nums = |place: Num<P>, count, access| Use {
-            file: File::Num,
-            first: place.0,
-            count,
-            access,
-        };
-        let words = |place: Word<P>, count, access| Use {
-            file: File::Word,
-            first: place.0,
-            count,
-            access,
-        };
-        match self {
-            Self::Charge { .. } | Self::Jump { .. } => {}
-            Self::Unary { to, x, .. } => {
-                visit(nums(x, 1, Access::Read));
-                visit(nums(to, 1, Access::Write));
-            }
+    /// The registers the instruction reads and writes.
+    pub(crate) fn uses(self) -> impl Iterator<Item = Use<P>> {
+        use Access::{Read, Write};
+        let nums = |access, first: Num<P>, count| Some(Use::new(File::Num, first.0, count, access));
+        let words =
+            |access, first: Word<P>, count| Some(Use::new(File::Word, first.0, count, access));
+        let uses = match self {
+            Self::Charge { .. } | Self::Jump { .. } => [None, None, None, None],
+            Self::Unary { to, x, .. } => [nums(Read, x, 1), nums(Write, to, 1), None, None],
             Self::Binary { to, a, b, .. } => {
-                visit(nums(a, 1, Access::Read));
-                visit(nums(b, 1, Access::Read));
-                visit(nums(to, 1, Access::Write));
+                [nums(Read, a, 1), nums(Read, b, 1), nums(Write, to, 1), None]
             }
-            Self::Compare { to, a, b, .. } => {
-                visit(nums(a, 1, Access::Read));
-                visit(nums(b, 1, Access::Read));
-                visit(words(to, 1, Access::Write));
-            }
-            Self::CompareWords { to, a, b, .. } => {
-                visit(words(a, 1, Access::Read));
-                visit(words(b, 1, Access::Read));
-                visit(words(to, 1, Access::Write));
-            }
-            Self::IsNa { to, x } => {
-                visit(nums(x, 1, Access::Read));
-                visit(words(to, 1, Access::Write));
-            }
-            Self::Not { to, x } => {
-                visit(words(x, 1, Access::Read));
-                visit(words(to, 1, Access::Write));
-            }
+            Self::Compare { to, a, b, .. } => [
+                nums(Read, a, 1),
+                nums(Read, b, 1),
+                words(Write, to, 1),
+                None,
+            ],
+            Self::CompareWords { to, a, b, .. } => [
+                words(Read, a, 1),
+                words(Read, b, 1),
+                words(Write, to, 1),
+                None,
+            ],
+            Self::IsNa { to, x } => [nums(Read, x, 1), words(Write, to, 1), None, None],
+            Self::Not { to, x } => [words(Read, x, 1), words(Write, to, 1), None, None],
             Self::CopyNums { to, from, count } => {
-                visit(nums(from, count, Access::Read));
-                visit(nums(to, count, Access::Write));
+                [nums(Read, from, count), nums(Write, to, count), None, None]
             }
-            Self::CopyWords { to, from, count } => {
-                visit(words(from, count, Access::Read));
-                visit(words(to, count, Access::Write));
-            }
-            Self::SetNum { to, .. } => visit(nums(to, 1, Access::Write)),
-            Self::JumpIf { condition, .. } => visit(words(condition, 1, Access::Read)),
+            Self::CopyWords { to, from, count } => [
+                words(Read, from, count),
+                words(Write, to, count),
+                None,
+                None,
+            ],
+            Self::SetNum { to, .. } => [nums(Write, to, 1), None, None, None],
+            Self::JumpIf { condition, .. } => [words(Read, condition, 1), None, None, None],
             Self::RangeStart {
                 state, from, to, ..
             } => {
-                visit(nums(from, 1, Access::Read));
-                visit(nums(to, 1, Access::Read));
-                visit(words(state, RANGE_STATE_WORDS, Access::Write));
+                let written = words(Write, state, RANGE_STATE_WORDS);
+                [nums(Read, from, 1), nums(Read, to, 1), written, None]
             }
             Self::RangeNext {
                 state,
                 variable,
                 from,
                 ..
-            } => {
-                visit(nums(from, 1, Access::Read));
-                visit(words(state, RANGE_STATE_WORDS, Access::Read));
-                visit(words(state, RANGE_STATE_WORDS, Access::Write));
-                visit(nums(variable, 1, Access::Write));
-            }
+            } => [
+                nums(Read, from, 1),
+                words(Read, state, RANGE_STATE_WORDS),
+                words(Write, state, RANGE_STATE_WORDS),
+                nums(Write, variable, 1),
+            ],
+        };
+        uses.into_iter().flatten()
+    }
+}
+
+impl<P> Use<P> {
+    const fn new(file: File, first: P, count: u32, access: Access) -> Self {
+        Self {
+            file,
+            first,
+            count,
+            access,
         }
     }
 }

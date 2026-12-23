@@ -9,6 +9,9 @@ use crate::program::{CallSite, Cost, Origin};
 /// Where a label is before it's placed. No program is that long.
 const UNPLACED: u32 = u32::MAX;
 
+/// The same, once a jump goes to it.
+const AWAITED: u32 = u32::MAX - 1;
+
 #[derive(Debug, Default)]
 pub(super) struct Writer {
     pub(super) instructions: Vec<Final>,
@@ -42,8 +45,11 @@ impl Writer {
     pub(super) fn push(&mut self, instruction: Final, origin: Origin) {
         self.instructions.push(instruction);
         self.origins.push(origin);
-        if instruction.target().is_some() {
+        if let Some(label) = instruction.target() {
             self.charge = None;
+            if let Some(place) = self.label_mut(label).filter(|place| **place == UNPLACED) {
+                *place = AWAITED;
+            }
         }
     }
 
@@ -57,13 +63,22 @@ impl Writer {
     /// Puts `label` before the next instruction.
     pub(super) fn place_label(&mut self, label: u32) {
         let next = length(&self.instructions);
-        if let Some(place) = usize::try_from(label)
-            .ok()
-            .and_then(|index| self.labels.get_mut(index))
-        {
+        if let Some(place) = self.label_mut(label) {
             *place = next;
         }
         self.charge = None;
+    }
+
+    /// Puts `label`, which only jumps before it go to, before the next instruction. If there are
+    /// none, the code before and after it always runs together, under one charge.
+    pub(super) fn place_end(&mut self, label: u32) {
+        if self.label_mut(label).is_some_and(|place| *place == AWAITED) {
+            self.place_label(label);
+        }
+    }
+
+    fn label_mut(&mut self, label: u32) -> Option<&mut u32> {
+        self.labels.get_mut(usize::try_from(label).ok()?)
     }
 
     /// Adds a call and gives its index.
@@ -78,7 +93,7 @@ impl Writer {
         for instruction in &mut self.instructions {
             if let Some(label) = instruction.target() {
                 let target = *self.labels.get(usize::try_from(label).ok()?)?;
-                if target == UNPLACED {
+                if target >= AWAITED {
                     return None;
                 }
                 *instruction = instruction.relocated(|num| num, |word| word, |_| target);

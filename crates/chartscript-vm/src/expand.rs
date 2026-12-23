@@ -134,7 +134,7 @@ impl<'a> Expander<'a> {
     fn run(&mut self) -> Result<(), CompileError> {
         while let Some(mut frame) = self.frames.last().copied() {
             let Some(step) = frame.body.steps.get(frame.next).copied() else {
-                self.writer.place_label(frame.exit);
+                self.writer.place_end(frame.exit);
                 self.args.truncate(frame.first_arg);
                 self.frames.pop();
                 self.forget_outermost();
@@ -232,8 +232,10 @@ impl<'a> Expander<'a> {
         call: Call,
     ) -> Result<Frame<'a>, CompileError> {
         let script = self.script;
-        let body = script.bodies.get(call.body);
-        let body = body.ok_or_else(|| internal(origin.span))?;
+        let body = script
+            .bodies
+            .get(call.body)
+            .ok_or_else(|| internal(origin.span))?;
         let function = body.name.ok_or_else(|| internal(origin.span))?;
         // The script's own frame isn't a call.
         if self.frames.len() > MAX_CALL_DEPTH {
@@ -426,5 +428,228 @@ const fn registers_at(at: Size) -> Registers<u32> {
     Registers {
         num: Num(at.nums),
         word: Word(at.words),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::borrow::ToOwned as _;
+    use alloc::string::{String, ToString as _};
+    use alloc::vec::Vec;
+    use alloc::{format, vec};
+    use core::fmt::Write as _;
+
+    use chartscript_check::check;
+    use chartscript_syntax::{NodeId, SyntaxKind, SyntaxNode, SyntaxTree, parse};
+
+    use super::{Expander, expand};
+    use crate::ir::Script;
+    use crate::lower::lower_unrolling;
+    use crate::{MAX_OPERATIONS, Settings};
+
+    /// `code` as an indicator, lowered with every `for` over a range unrolled, and its source.
+    /// Only a loop that keeps state is, and nothing that keeps state compiles yet.
+    fn unrolled(code: &str) -> (Script, String) {
+        let source = format!("chartscript 1\nindicator \"t\"\n{code}\n");
+        let tree = parse(&source).unwrap();
+        let checked = check(&tree);
+        assert!(!checked.has_errors(), "the checker takes {code}");
+        let script = lower_unrolling(&checked, &loops(&tree)).unwrap();
+        (script, source)
+    }
+
+    /// Every `for` of `tree`, in node order.
+    fn loops(tree: &SyntaxTree) -> Vec<NodeId> {
+        let mut found = Vec::new();
+        let mut open: Vec<SyntaxNode<'_>> = vec![tree.root()];
+        while let Some(node) = open.pop() {
+            if node.kind() == SyntaxKind::ForStmt {
+                found.push(node.id());
+            }
+            open.extend(node.children());
+        }
+        found.sort();
+        found
+    }
+
+    fn listing(code: &str) -> String {
+        let (script, _) = unrolled(code);
+        let program = expand(&script, &Settings::new()).unwrap();
+        program.listing().to_string()
+    }
+
+    fn error(code: &str) -> String {
+        let (script, source) = unrolled(code);
+        let failed = expand(&script, &Settings::new()).unwrap_err();
+        failed.located(&source).to_string()
+    }
+
+    // ADR 0014, "Compiling": one copy of the body per pass. ADR 0023: 1 to start, and 1 and its
+    // body for each pass.
+    #[test]
+    fn a_loop_unrolls_to_a_copy_of_its_body_for_each_pass() {
+        let code = "input n = 2 \"N\"\nlet t = 0\nfor i in 1..=n {\n    if t < i { t += i }\n}";
+        let expected = "\
+n0 = 0
+n1 = 1
+n2 = 2
+0: charge 5
+1: copy n3, n0
+2: copy n5, n1
+3: set n4, 1
+4: less w0, n3, n4
+5: jump_if_false w0, 9
+6: charge 1
+7: add n3, n3, n4
+8: jump 9
+9: charge 3
+10: set n4, 2
+11: less w0, n3, n4
+12: jump_if_false w0, 16
+13: charge 1
+14: add n3, n3, n4
+15: jump 16
+";
+        assert_eq!(listing(code), expected, "two passes");
+    }
+
+    // ADR 0014, "Instructions": a range whose bound is `na`, or that ends before it starts, has no
+    // passes, and what's in its body is never expanded.
+    #[test]
+    fn a_loop_without_passes_leaves_its_body_out() {
+        for range in ["1..1", "3..=2", "0..0 / 0"] {
+            let code = format!("let t = 0\nfor i in {range} {{ t = ema(close, 5) }}\nt = 7");
+            let text = listing(&code);
+            assert!(!text.contains("set"), "no pass in {range}: {text}");
+            assert!(
+                text.ends_with("copy n1, n0\n") || text.contains("= 7"),
+                "{text}"
+            );
+        }
+        assert_eq!(
+            error("for i in 0..1 { let x = ema(close, 5) }"),
+            "Line 3, column 25: ChartScript can't run `ema` yet",
+            "with a pass"
+        );
+    }
+
+    // ADR 0006: a parameter bounds a loop, and each copy has its own bound. A `return` in the loop
+    // leaves the function.
+    #[test]
+    fn loops_unroll_in_each_copy_of_a_function() {
+        let code = "\
+fn first_above(level, length) {
+    for i in 0..length {
+        if i > level { return i }
+    }
+    return na
+}
+let a = first_above(close, 1)
+let b = first_above(open, 2)";
+        let text = listing(code);
+        assert_eq!(text.matches("set ").count(), 3, "1 and 2 passes: {text}");
+        assert_eq!(text.matches("jump_if_false").count(), 3, "a test in each");
+    }
+
+    // ADR 0014, "Compiling": loops in loops, each copy with jumps of its own.
+    #[test]
+    fn loops_unroll_in_loops() {
+        let code = "\
+let t = 0
+for i in 0..3 {
+    for j in 0..2 {
+        if t > j { t -= j } else { t += i }
+    }
+    if t > 5 { t = 0 }
+}";
+        let text = listing(code);
+        // 6 inner passes and 3 outer ones.
+        assert_eq!(text.matches("set ").count(), 9, "{text}");
+        assert_eq!(text.matches("jump_if_false").count(), 9, "{text}");
+    }
+
+    // ADR 0014, "Compiling": the error points at the loop in the script's own code.
+    #[test]
+    fn an_unrolled_loop_past_the_limit_is_an_error() {
+        let limit = "once its functions and loops are expanded, this script has more than 250,000 \
+                     operations; it passes the limit in the loop here";
+        for code in [
+            "let t = 0\nfor i in 0..250_000 { }",
+            "let t = 0\nfor i in 0..1e300 { }",
+            "let t = 0\nfor i in 0..1_000 { for j in 0..1_000 { t += j } }",
+            "fn f(a) = a\nfor i in 0..100_000 { let x = f(i) }",
+        ] {
+            assert_eq!(error(code), format!("Line 4, column 1: {limit}"), "{code}");
+        }
+        // 1 for the `for` and 1 for each pass.
+        let (script, _) = unrolled("for i in 0..249_999 { }");
+        let program = expand(&script, &Settings::new()).unwrap();
+        assert_eq!(program.operations(), MAX_OPERATIONS, "exactly the limit");
+    }
+
+    // Issue #120 and ADR 0023: what a script costs bounds the work, also when it's refused. Each
+    // statement here once cost nothing, or less than its work.
+    #[test]
+    fn the_work_stops_soon_after_the_limit() {
+        let fields: Vec<String> = (0..7).map(|index| format!("f{index}: a")).collect();
+        let record = format!("record({})", fields.join(", "));
+        for statement in [
+            "if b { }".to_owned(),
+            "if b { } else if b { } else { }".to_owned(),
+            "x = a".to_owned(),
+            "x = min(a, a, a, a, a, a, a, a)".to_owned(),
+            "x = many(a, a, a, a, a, a, a, a)".to_owned(),
+            "x = none()".to_owned(),
+            "for i in 0..0 { }".to_owned(),
+            "let r = b and b or b and b".to_owned(),
+            "let r = if b then a else if b then a else a".to_owned(),
+            format!("let r = {record}"),
+            format!("let r = {record}\nlet s = r\nlet t = if b then r else s"),
+            "if b { return a }".to_owned(),
+        ] {
+            let mut code = String::from(
+                "fn none() = 1\nfn many(a, c, d, e, f, g, h, i) = a\nfn f0(a, b) {\n    let x = a\n",
+            );
+            for index in 0..100 {
+                let own_names = statement
+                    .replace("let r ", &format!("let r{index} "))
+                    .replace("let s = r", &format!("let s{index} = r{index}"))
+                    .replace("let t ", &format!("let t{index} "))
+                    .replace("then r else s", &format!("then r{index} else s{index}"));
+                code.push_str(&own_names);
+                code.push('\n');
+            }
+            code.push_str("    return x\n}\n");
+            // Each function calls the one before 8 times, so the last would run 8^10 copies.
+            for level in 1..=10 {
+                let before = level - 1;
+                let call = format!("f{before}(a, b)");
+                let calls = vec![call; 8].join(" + ");
+                writeln!(code, "fn f{level}(a, b) = {calls}").unwrap();
+            }
+            code.push_str("let all_of_it = f10(close, true)");
+
+            let (script, _) = unrolled(&code);
+            for body in &script.bodies {
+                let units: usize = body
+                    .steps
+                    .iter()
+                    .map(|step| usize::try_from(step.units).unwrap())
+                    .sum();
+                assert!(
+                    body.steps.len() <= 8 * units,
+                    "{} steps for {units} units of {statement}",
+                    body.steps.len()
+                );
+            }
+            let mut expander = Expander::new(&script, &[]).unwrap();
+            expander.run().unwrap_err();
+            let written = expander.writer.instructions.len();
+            let limit = usize::try_from(MAX_OPERATIONS).unwrap();
+            assert!(
+                written <= 4 * limit,
+                "{written} instructions for {statement}"
+            );
+        }
     }
 }

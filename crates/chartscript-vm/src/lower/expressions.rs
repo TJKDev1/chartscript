@@ -7,10 +7,10 @@ use chartscript_check::builtins::{Builtin, BuiltinKind, ConstantType, ValueType}
 use chartscript_check::{DeclarationKind, Resolution, TypeKind};
 use chartscript_maths::NA;
 use chartscript_syntax::ast::{
-    AstNode, BinaryExpr, BinaryOp as Written, Expr, IfExpr, IsNaExpr, Literal, NameExpr, UnaryExpr,
-    UnaryOp as WrittenUnary,
+    AstNode, BinaryExpr, BinaryOp as Written, ElseExprBranch, Expr, IfExpr, IsNaExpr, Literal,
+    NameExpr, UnaryExpr, UnaryOp as WrittenUnary,
 };
-use chartscript_syntax::{Span, SyntaxKind};
+use chartscript_syntax::{Span, SyntaxKind, SyntaxToken};
 
 use super::inputs::without_brackets;
 use super::{Lowered, Lowerer, Stop, all_at};
@@ -28,6 +28,36 @@ enum Compared {
     Missing(Missing),
 }
 
+/// Where a value goes. The expression that gives it may not read that place, because part of the
+/// value can get there before the rest is worked out.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Goal {
+    pub(super) into: Registers<Place>,
+    pub(super) size: Size,
+    /// What putting it there costs.
+    pub(super) units: u32,
+}
+
+impl Goal {
+    /// The place `into` of a value of `size` that's part of another, which pays for it.
+    pub(super) const fn part(into: Registers<Place>, size: Size) -> Self {
+        Self {
+            into,
+            size,
+            units: 0,
+        }
+    }
+
+    /// The place `into` of a value of `size` that an assignment or a `return` gives.
+    pub(super) const fn given(into: Registers<Place>, size: Size) -> Self {
+        Self {
+            into,
+            size,
+            units: prices::giving(size.values()),
+        }
+    }
+}
+
 impl<'a> Lowerer<'a> {
     /// Works out `expr` and says where its value is: where a name's value already is, or in fresh
     /// registers. `span` is where the expression would be if it's missing, which is a bug.
@@ -39,17 +69,18 @@ impl<'a> Lowerer<'a> {
         self.evaluate(expr, span, None)
     }
 
-    /// Works out `expr`, of `size`, and puts its value in `into`. Nothing in `expr` may read
-    /// `into`, because part of a value can get there before the rest is worked out.
+    /// Works out `expr`, pays for what's done with it, and puts it where `goal` says.
     pub(super) fn value_into(
         &mut self,
         expr: Option<Expr<'a>>,
         span: Span,
-        into: Registers<Place>,
-        size: Size,
+        goal: Goal,
     ) -> Lowered<()> {
-        let found = self.evaluate(expr, span, Some(into))?;
-        self.copy(into, found, size, span);
+        let found = self.evaluate(expr, span, Some(goal.into))?;
+        if goal.units > 0 {
+            self.pay(goal.units, span);
+        }
+        self.copy(goal.into, found, goal.size, span);
         Ok(())
     }
 
@@ -76,7 +107,7 @@ impl<'a> Lowerer<'a> {
     }
 
     /// `into`, or fresh registers of `size`.
-    pub(super) fn into_or_fresh(
+    pub(super) fn target_or_fresh(
         &mut self,
         into: Option<Registers<Place>>,
         size: Size,
@@ -164,12 +195,12 @@ impl<'a> Lowerer<'a> {
     ) -> Lowered<Registers<Place>> {
         let span = unary.syntax().span();
         let op = unary.op().ok_or(Stop::Unreadable(span))?;
-        let at = unary.operator().map_or(span, |token| token.span());
+        let at = unary.operator().map_or(span, SyntaxToken::span);
         let size = match op {
             WrittenUnary::Not => Size::WORD,
             WrittenUnary::Negate | _ => Size::NUM,
         };
-        let result = self.into_or_fresh(into, size);
+        let result = self.target_or_fresh(into, size);
         let used = self.body.used;
         let x = self.value(unary.operand(), span)?;
         self.body.used = used;
@@ -199,7 +230,7 @@ impl<'a> Lowerer<'a> {
         if operand.and_then(|found| self.type_of(found)) == Some(ValueType::Color) {
             return self.missing(Missing::Colors, span);
         }
-        let result = self.into_or_fresh(into, Size::WORD);
+        let result = self.target_or_fresh(into, Size::WORD);
         let used = self.body.used;
         let x = self.value(operand, span)?;
         self.body.used = used;
@@ -226,8 +257,8 @@ impl<'a> Lowerer<'a> {
     ) -> Lowered<Registers<Place>> {
         let span = binary.syntax().span();
         let first = binary.first();
-        let op = binary.steps().next().and_then(|step| step.op());
-        match op.ok_or(Stop::Unreadable(span))? {
+        let first_op = binary.steps().next().and_then(|step| step.op());
+        match first_op.ok_or(Stop::Unreadable(span))? {
             Written::Or | Written::And => self.logic(binary, into),
             Written::Equal
             | Written::NotEqual
@@ -247,7 +278,7 @@ impl<'a> Lowerer<'a> {
                     Some(ValueType::Color) => return self.missing(Missing::Colors, span),
                     _ => {}
                 }
-                let result = self.into_or_fresh(into, Size::NUM);
+                let result = self.target_or_fresh(into, Size::NUM);
                 let used = self.body.used;
                 let mut left = self.value(first, span)?.num;
                 for step in binary.steps() {
@@ -279,9 +310,9 @@ impl<'a> Lowerer<'a> {
         into: Option<Registers<Place>>,
     ) -> Lowered<Registers<Place>> {
         let span = binary.syntax().span();
-        let result = self.into_or_fresh(into, Size::WORD);
+        let result = self.target_or_fresh(into, Size::WORD);
         let used = self.body.used;
-        self.value_into(binary.first(), span, result, Size::WORD)?;
+        self.value_into(binary.first(), span, Goal::part(result, Size::WORD))?;
         self.body.used = used;
         for step in binary.steps() {
             let decided = self.new_label();
@@ -291,7 +322,7 @@ impl<'a> Lowerer<'a> {
                 to: Target::Label(decided),
             };
             self.emit(prices::OPERATION, step.operator.span(), skip);
-            self.value_into(step.operand, span, result, Size::WORD)?;
+            self.value_into(step.operand, span, Goal::part(result, Size::WORD))?;
             self.body.used = used;
             self.step(0, span, Op::Label(decided));
         }
@@ -318,7 +349,7 @@ impl<'a> Lowerer<'a> {
         if let Compared::Missing(what) = file {
             return self.missing(what, span);
         }
-        let result = self.into_or_fresh(into, Size::WORD);
+        let result = self.target_or_fresh(into, Size::WORD);
         let used = self.body.used;
         let a = self.value(first, span)?;
         let b = self.value(step.operand, span)?;
@@ -352,7 +383,7 @@ impl<'a> Lowerer<'a> {
         let span = choice.syntax().span();
         let ty = self.checked.types().of_expression(choice.syntax().id());
         let size = self.size_of(ty.ok_or(Stop::Unreadable(span))?, span)?;
-        let result = self.into_or_fresh(into, size);
+        let result = self.target_or_fresh(into, size);
         let used = self.body.used;
         let end = self.new_label();
         for branch in choice.branches() {
@@ -366,14 +397,14 @@ impl<'a> Lowerer<'a> {
                 to: Target::Label(next),
             };
             self.emit(prices::giving(size.values()), at, skip);
-            self.value_into(branch.value(), at, result, size)?;
+            self.value_into(branch.value(), at, Goal::part(result, size))?;
             self.body.used = used;
             let to = Target::Label(end);
             self.emit(0, at, Instruction::Jump { to });
             self.step(0, at, Op::Label(next));
         }
-        let otherwise = choice.else_branch().and_then(|branch| branch.value());
-        self.value_into(otherwise, span, result, size)?;
+        let otherwise = choice.else_branch().and_then(ElseExprBranch::value);
+        self.value_into(otherwise, span, Goal::part(result, size))?;
         self.body.used = used;
         self.step(0, span, Op::Label(end));
         Ok(result)

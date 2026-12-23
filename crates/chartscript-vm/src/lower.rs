@@ -30,7 +30,6 @@ use crate::error::{CompileError, CompileErrorKind};
 use crate::instruction::Instruction;
 use crate::ir::{Body, Op, Place, Script, Step, Target};
 use crate::missing::Missing;
-use crate::prices;
 use crate::registers::{Num, Registers, Size, Word};
 use globals::Globals;
 
@@ -169,11 +168,7 @@ impl Lowerer<'_> {
             }
         }
         match function.body() {
-            Some(FnBody::Expr(value)) => {
-                let values = self.give_result(value)?;
-                self.pay(prices::giving(values), value.syntax().span());
-                Ok(())
-            }
+            Some(FnBody::Expr(value)) => self.give_result(value, value.syntax().span()),
             Some(FnBody::Block(block)) => self.block(block),
             Some(_) | None => Err(Stop::Unreadable(declaration.name)),
         }

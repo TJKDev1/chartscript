@@ -8,12 +8,13 @@ use chartscript_syntax::ast::{
 };
 use chartscript_syntax::{Span, SyntaxKind};
 
+use super::expressions::Goal;
 use super::{Lowered, Lowerer, Stop, all_at};
 use crate::instruction::{BinaryOp, Instruction, RANGE_STATE_WORDS};
 use crate::ir::{Op, Place, Target, UnrolledLoop};
 use crate::missing::Missing;
 use crate::prices;
-use crate::registers::{Num, Registers, Size};
+use crate::registers::{Num, Size};
 
 impl<'a> Lowerer<'a> {
     /// The statements of `block`. The registers of its names are free after it.
@@ -52,14 +53,15 @@ impl<'a> Lowerer<'a> {
         let checked = self.checked;
         let id = checked.names().declared_by(node.id()).ok_or(unreadable)?;
         let ty = checked.types().of_declaration(id).ok_or(unreadable)?;
-        let size = self.size_of(ty, node.span())?;
+        let value = declaration.value().ok_or(unreadable)?;
+        let size = self.size_of(ty, value.syntax().span())?;
         let variable = self.fresh(size);
         let used = self.body.used;
         // A `let` can't read itself, so its value can be worked out in place.
-        self.value_into(declaration.value(), node.span(), variable, size)?;
+        let goal = Goal::given(variable, size);
+        self.value_into(Some(value), node.span(), goal)?;
         self.body.used = used;
         self.body.names.insert(id, variable);
-        self.pay(prices::giving(size.values()), node.span());
         Ok(())
     }
 
@@ -142,7 +144,7 @@ impl<'a> Lowerer<'a> {
         self.body.names.insert(id.ok_or(unreadable)?, variable);
         // The bounds are fixed before the loop starts, and its body may assign what they read.
         let from = self.fresh(Size::NUM);
-        self.value_into(repeated.range_start(), span, from, Size::NUM)?;
+        self.value_into(repeated.range_start(), span, Goal::part(from, Size::NUM))?;
         let to = self.value(repeated.range_end(), span)?;
         let range = Range {
             variable: variable.num,
@@ -219,23 +221,21 @@ impl<'a> Lowerer<'a> {
     fn return_statement(&mut self, returned: ReturnStmt<'a>) -> Lowered<()> {
         let span = returned.syntax().span();
         let value = returned.value().ok_or(Stop::Unreadable(span))?;
-        let values = self.give_result(value)?;
-        self.pay(prices::giving(values), span);
+        self.give_result(value, span)?;
         self.emit(0, span, Instruction::Jump { to: Target::Exit });
         Ok(())
     }
 
-    /// Puts `value` where the function's result goes, and says how many values it is. Nothing in
-    /// the function can read that place.
-    pub(super) fn give_result(&mut self, value: Expr<'a>) -> Lowered<u32> {
-        let span = value.syntax().span();
+    /// Puts `value` where the function's result goes, and pays for that at `at`, a `return` or the
+    /// value of a one-line function. Nothing in the function can read that place.
+    pub(super) fn give_result(&mut self, value: Expr<'a>, at: Span) -> Lowered<()> {
         let ty = self.checked.types().of_expression(value.syntax().id());
-        let size = self.size_of(ty.ok_or(Stop::Unreadable(span))?, span)?;
-        let result: Registers<Place> = all_at(Place::Result(0));
+        let size = self.size_of(ty.ok_or(Stop::Unreadable(at))?, at)?;
         let used = self.body.used;
-        self.value_into(Some(value), span, result, size)?;
+        let goal = Goal::given(all_at(Place::Result(0)), size);
+        self.value_into(Some(value), at, goal)?;
         self.body.used = used;
-        Ok(size.values())
+        Ok(())
     }
 }
 

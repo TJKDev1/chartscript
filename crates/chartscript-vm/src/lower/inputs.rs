@@ -22,8 +22,8 @@ impl<'a> Lowerer<'a> {
     pub(super) fn input(&mut self, input: InputDecl<'a>) -> Lowered<()> {
         let span = input.syntax().span();
         let names = self.checked.names();
-        let id = names.declared_by(input.syntax().id());
-        let (id, declaration) = id
+        let (id, declaration) = names
+            .declared_by(input.syntax().id())
             .and_then(|found| Some((found, names.declaration(found)?)))
             .ok_or(Stop::Unreadable(span))?;
         let kind = self
@@ -65,7 +65,12 @@ impl<'a> Lowerer<'a> {
             TypeKind::Value(ValueType::Bool) => InputKind::Bool {
                 default: written_bool(default)?,
             },
-            _ => InputKind::Missing,
+            TypeKind::Value(_)
+            | TypeKind::Record(_)
+            | TypeKind::List(_)
+            | TypeKind::Nothing
+            | TypeKind::Unknown
+            | _ => InputKind::Missing,
         };
         Some(kind)
     }
@@ -136,9 +141,7 @@ fn written_bool(expr: Expr<'_>) -> Option<bool> {
     let Expr::Literal(literal) = without_brackets(expr)? else {
         return None;
     };
-    match literal.token()?.kind() {
-        SyntaxKind::TrueKw => Some(true),
-        SyntaxKind::FalseKw => Some(false),
-        _ => None,
-    }
+    let kind = literal.token()?.kind();
+    let is_bool = kind == SyntaxKind::TrueKw || kind == SyntaxKind::FalseKw;
+    is_bool.then_some(kind == SyntaxKind::TrueKw)
 }

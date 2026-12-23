@@ -118,6 +118,22 @@ Line 3, column 19: `sma` needs `length` from 1 to 10,000; these settings make it
 Line 3, column 19: `sma` needs a whole number for `length`; these settings make it 7.5
 ```
 
+So is a setting that doesn't suit its input, such as one an app saved before the script changed:
+
+```
+Line 1, column 7: the setting for `length` is 300, and it goes from 2 to 200
+Line 1, column 7: the setting for `length` is 7, which isn't one of its choices
+Line 1, column 7: the setting for `length` has another type than the input's default
+Line 1, column 7: the setting for `length` is `na`, and an input always has a value
+```
+
+In a function, a length can depend on what a call passes. The compiler checks it in each call's copy
+of the function, and the error names the calls that led there, the innermost first:
+
+```
+Line 3, column 22 (in f, called on line 4): `ema` needs `length` from 1 to 10,000; this one is 12,000
+```
+
 `mix`'s `share` goes from 0% to 100%. An input passed as a share must stay in that range too: its
 default, its `from` and its `to` are checked, and the error is at the input:
 

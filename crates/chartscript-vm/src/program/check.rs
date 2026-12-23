@@ -16,8 +16,7 @@ impl Program {
     }
 
     fn has_all_of(&self, instruction: Final) -> bool {
-        let mut registers_exist = true;
-        instruction.each_use(|used| {
+        let registers_exist = instruction.uses().all(|used| {
             let (filled, total) = match used.file {
                 File::Num => (self.nums.len(), self.registers.nums),
                 File::Word => (self.words.len(), self.registers.words),
@@ -30,7 +29,7 @@ impl Program {
                 Access::Read => true,
                 Access::Write => usize::try_from(used.first).is_ok_and(|first| first >= filled),
             };
-            registers_exist = registers_exist && exists && writable;
+            exists && writable
         });
         let target_exists = instruction
             .target()
