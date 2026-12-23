@@ -8,7 +8,7 @@ use chartscript_syntax::ast::{
     AssignOp, AssignStmt, AstNode, Block, Expr, ForStmt, IfStmt, LetDecl, ReturnStmt, StateDecl,
     Stmt,
 };
-use chartscript_syntax::{Span, SyntaxKind};
+use chartscript_syntax::{Span, SyntaxKind, SyntaxToken};
 
 use super::expressions::Goal;
 use super::{Lowered, Lowerer, Stop, all_at};
@@ -22,9 +22,12 @@ impl<'a> Lowerer<'a> {
     /// The statements of `block`. The registers of its names are free after it.
     pub(super) fn block(&mut self, block: Block<'a>) -> Lowered<()> {
         let mark = self.mark();
-        for statement in block.statements() {
-            self.statement(statement)?;
-        }
+        self.depth = self.depth.saturating_add(1);
+        let written = block
+            .statements()
+            .try_for_each(|statement| self.statement(statement));
+        self.depth = self.depth.saturating_sub(1);
+        written?;
         self.release(mark);
         Ok(())
     }
@@ -64,6 +67,7 @@ impl<'a> Lowerer<'a> {
         self.value_into(Some(value), node.span(), goal)?;
         self.release(mark);
         self.body.names.insert(id, variable);
+        self.note_name(name_of(declaration.name(), node.span()), ty, variable);
         self.forget_if_assigned(id, variable, size, node.span());
         Ok(())
     }
@@ -92,6 +96,7 @@ impl<'a> Lowerer<'a> {
         let units = prices::giving(size.values());
         self.step(units, span, Op::Lasting(Lasting::Start(state, first)));
         self.body.names.insert(id, variable);
+        self.note_name(name_of(declaration.name(), span), ty, variable);
         self.body.states.push(state);
         Ok(())
     }
@@ -311,4 +316,9 @@ struct LoopRange {
     from: Num<Address>,
     last: Num<Address>,
     range_end: RangeEnd,
+}
+
+/// Where the name `token` of a declaration at `span` is.
+fn name_of(token: Option<SyntaxToken<'_>>, span: Span) -> Span {
+    token.map_or(span, SyntaxToken::span)
 }

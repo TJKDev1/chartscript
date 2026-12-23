@@ -148,12 +148,8 @@ pub(crate) enum Instruction<P, T> {
         field: BarField,
         back: Num<P>,
     },
-    /// A bool of the bar `back` bars ago.
-    BarWord {
-        to: Word<P>,
-        field: BarField,
-        back: Num<P>,
-    },
+    /// Whether the bar `back` bars ago has closed.
+    IsClosed { to: Word<P>, back: Num<P> },
 }
 
 /// The slots of `state` or the series an instruction names, side by side from `first`.
@@ -413,9 +409,8 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
                 field,
                 back: num(back),
             },
-            Self::BarWord { to, field, back } => Instruction::BarWord {
+            Self::IsClosed { to, back } => Instruction::IsClosed {
                 to: word(to),
-                field,
                 back: num(back),
             },
         }
@@ -446,7 +441,7 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
             | Self::KeepNums { .. }
             | Self::KeepWords { .. }
             | Self::BarNum { .. }
-            | Self::BarWord { .. } => None,
+            | Self::IsClosed { .. } => None,
         }
     }
 
@@ -480,7 +475,7 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
             | Self::RangeStart { .. }
             | Self::RangeNext { .. }
             | Self::BarNum { .. }
-            | Self::BarWord { .. } => return None,
+            | Self::IsClosed { .. } => return None,
         };
         Some(Stored {
             kind,
@@ -590,7 +585,7 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
                 None,
             ],
             Self::BarNum { to, back, .. } => [nums(Read, back, 1), nums(Write, to, 1), None, None],
-            Self::BarWord { to, back, .. } => {
+            Self::IsClosed { to, back, .. } => {
                 [nums(Read, back, 1), words(Write, to, 1), None, None]
             }
         };
@@ -626,7 +621,7 @@ impl<P, T> Instruction<P, T> {
             | Self::NumHistory { .. }
             | Self::WordHistory { .. }
             | Self::BarNum { .. }
-            | Self::BarWord { .. } => true,
+            | Self::IsClosed { .. } => true,
         }
     }
 }
@@ -743,9 +738,7 @@ impl fmt::Display for Final {
             Self::BarNum { to, field, back } => {
                 write!(f, "bar_field {to}, {}, {back}", field.name())
             }
-            Self::BarWord { to, field, back } => {
-                write!(f, "bar_field {to}, {}, {back}", field.name())
-            }
+            Self::IsClosed { to, back } => write!(f, "bar_field {to}, is_closed, {back}"),
         }
     }
 }

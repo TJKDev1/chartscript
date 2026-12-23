@@ -21,8 +21,8 @@ use chartscript_syntax::Span;
 
 use crate::error::{CompileError, CompileErrorKind, LimitPassed};
 use crate::instruction::Instruction;
-use crate::ir::{Address, Body, Call, Op, Script, Step, Target, UnrolledLoop};
-use crate::program::{CallSite, Origin, Program, callers};
+use crate::ir::{Address, Body, Call, Named, Op, Script, Step, Target, UnrolledLoop};
+use crate::program::{CallSite, Name, NameKind, Origin, Program, callers};
 use crate::registers::{Num, Registers, Size, Word};
 use crate::settings::{InputValue, Settings};
 use crate::{MAX_CALL_DEPTH, MAX_OPERATIONS, prices};
@@ -461,6 +461,7 @@ impl<'a> Expander<'a> {
             nums: u32::try_from(nums.len()).ok()?,
             words: u32::try_from(words.len()).ok()?,
         };
+        let names = names_of(self.script, globals);
         let written = self.writer.finish()?;
         Some(Program {
             instructions: written.instructions,
@@ -469,6 +470,7 @@ impl<'a> Expander<'a> {
             nums,
             words,
             registers: written.registers.max(globals),
+            names,
             slots: rings.slots,
             num_rings: rings.nums,
             word_rings: rings.words,
@@ -476,6 +478,24 @@ impl<'a> Expander<'a> {
             operations: self.operations,
         })
     }
+}
+
+/// The script's own names, whose registers come right after those that are filled, `globals`.
+fn names_of(script: &Script, globals: Size) -> Vec<Name> {
+    let register = |address: Address, base: u32| match address {
+        Address::Local(index) => base.saturating_add(index),
+        Address::Global(index) => index,
+        Address::Param { .. } | Address::Result(_) => u32::MAX,
+    };
+    let place = |name: &Named| Name {
+        at: name.at,
+        kind: name.kind,
+        register: match name.kind {
+            NameKind::Number => register(name.value.num.0, globals.nums),
+            NameKind::Bool | NameKind::Side => register(name.value.word.0, globals.words),
+        },
+    };
+    script.names.iter().map(place).collect()
 }
 
 /// The registers from `at` on.

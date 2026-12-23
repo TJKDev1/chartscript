@@ -185,11 +185,7 @@ impl<'a> Expander<'a> {
 
     fn read_bar(&mut self, to: Registers<u32>, field: BarField, back: Num<u32>) {
         let read = if field == BarField::IsClosed {
-            Instruction::BarWord {
-                to: to.word,
-                field,
-                back,
-            }
+            Instruction::IsClosed { to: to.word, back }
         } else {
             Instruction::BarNum {
                 to: to.num,

@@ -209,6 +209,7 @@ mod tests {
             nums: vec![Fill::Constant(1.0)],
             words: vec![Fill::Constant(1)],
             registers: Size { nums: 4, words: 4 },
+            names: vec![],
             slots: Size { nums: 1, words: 0 },
             num_rings: vec![],
             word_rings: vec![Ring {

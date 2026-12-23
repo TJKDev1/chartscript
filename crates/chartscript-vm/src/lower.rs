@@ -38,8 +38,9 @@ use chartscript_syntax::{NodeId, Span};
 
 use crate::error::{CompileError, CompileErrorKind};
 use crate::instruction::Instruction;
-use crate::ir::{Address, Body, Lasting, Op, Script, Series, State, Step, Target};
+use crate::ir::{Address, Body, Lasting, Named, Op, Script, Series, State, Step, Target};
 use crate::missing::Missing;
+use crate::program::NameKind;
 use crate::registers::{Num, Registers, Size, Word};
 use globals::Globals;
 
@@ -64,6 +65,8 @@ pub(crate) fn lower_unrolling(
         input_at: BTreeMap::new(),
         globals: Globals::default(),
         assigned: assigned_names(checked),
+        names: Vec::new(),
+        depth: 0,
         series: Vec::new(),
         body: BodyWriter::default(),
     };
@@ -73,6 +76,7 @@ pub(crate) fn lower_unrolling(
         inputs: lowerer.inputs,
         nums: lowerer.globals.nums,
         words: lowerer.globals.words,
+        names: lowerer.names,
         series: lowerer
             .series
             .into_iter()
@@ -109,6 +113,10 @@ struct Lowerer<'a> {
     assigned: BTreeSet<DeclarationId>,
     /// The inputs whose history something reads.
     series: Vec<(DeclarationId, Series)>,
+    /// The names that a machine can say the value of.
+    names: Vec<Named>,
+    /// How many blocks the walk is in, a function's body included.
+    depth: u32,
     body: BodyWriter,
 }
 
@@ -195,6 +203,26 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Notes the name `at`, whose value of type `ty` is at `value`, if it's the script's own and holds
+    /// one value.
+    fn note_name(&mut self, at: Span, ty: Type, value: Registers<Address>) {
+        let kind = match self.checked.types().kind(ty) {
+            TypeKind::Value(ValueType::Number | ValueType::Fraction | ValueType::Risk)
+            | TypeKind::Unknown => NameKind::Number,
+            TypeKind::Value(ValueType::Bool) => NameKind::Bool,
+            TypeKind::Value(ValueType::Side) => NameKind::Side,
+            TypeKind::Value(_)
+            | TypeKind::Record(_)
+            | TypeKind::List(_)
+            | TypeKind::Nothing
+            | _ => return,
+        };
+        // The script's own body is the first, and is still being written.
+        if self.depth == 0 && self.bodies.is_empty() {
+            self.names.push(Named { at, kind, value });
+        }
+    }
+
     /// Ends the body being written and adds it to the others.
     fn close_body(&mut self, written: Lowered<()>) -> Result<(), CompileError> {
         if let Err(Stop::Bug(span)) = written {
@@ -212,11 +240,13 @@ impl Lowerer<'_> {
         }
         let end = Span::new(0, 0);
         self.step(0, end, Op::Exit);
-        for state in mem::take(&mut self.body.states) {
-            self.step(0, end, Op::Lasting(Lasting::Save(state)));
-        }
+        // Each series before the slots: on the first bar, a `state`'s series starts from what's in its
+        // slot.
         for index in 0..self.body.current.series.len() {
             self.step(0, end, Op::Lasting(Lasting::Keep(index)));
+        }
+        for state in mem::take(&mut self.body.states) {
+            self.step(0, end, Op::Lasting(Lasting::Save(state)));
         }
         let BodyWriter {
             current: mut body,

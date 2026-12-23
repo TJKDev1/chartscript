@@ -7,6 +7,8 @@ mod corpus;
 #[cfg(test)]
 mod errors;
 #[cfg(test)]
+mod generator;
+#[cfg(test)]
 mod history;
 #[cfg(test)]
 mod limits;

@@ -7,8 +7,10 @@
 //! the script costs and writes the [`Program`]. So the work after the first stage is at most a fixed
 //! multiple of the operations counted (ADR 0023), and those stop at [`MAX_OPERATIONS`].
 //!
-//! The VM isn't here yet (#20), and neither is all of the language: what the compiler can't
-//! translate gives [`CompileErrorKind::Missing`].
+//! A [`Machine`] runs the program, once for each bar and for each tick of the open one.
+//!
+//! Not all of the language is here yet: what the compiler can't translate gives
+//! [`CompileErrorKind::Missing`].
 //!
 //! ```
 //! use chartscript_check::check;
@@ -32,11 +34,13 @@
 
 extern crate alloc;
 
+mod bars;
 mod error;
 mod expand;
 mod instruction;
 mod ir;
 mod lower;
+mod machine;
 mod missing;
 mod prices;
 mod program;
@@ -46,7 +50,9 @@ mod settings;
 use chartscript_check::{Checked, ScriptError};
 use chartscript_syntax::Span;
 
+pub use bars::Bars;
 pub use error::{Caller, CompileError, CompileErrorKind, LimitPassed, SettingError, Storage};
+pub use machine::{Machine, Pass, RunError, RunErrorKind, UNITS_PER_RUN, Value};
 pub use missing::Missing;
 pub use program::{BarField, Program};
 pub use settings::{InputType, InputValue, Settings, Side};

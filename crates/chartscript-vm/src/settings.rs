@@ -73,7 +73,7 @@ impl Side {
     }
 
     /// The side the word `word` is.
-    const fn of_word(word: u32) -> Self {
+    pub(crate) const fn of_word(word: u32) -> Self {
         match word {
             1 => Self::Long,
             2 => Self::Short,

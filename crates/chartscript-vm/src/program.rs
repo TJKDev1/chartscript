@@ -24,6 +24,8 @@ pub struct Program {
     pub(crate) nums: Vec<Fill<f64>>,
     /// What fills the first registers of the `word` file. No instruction writes them.
     pub(crate) words: Vec<Fill<u32>>,
+    /// The script's own names that hold one value, in source order.
+    pub(crate) names: Vec<Name>,
     /// The registers of each file, those filled included.
     pub(crate) registers: Size,
     /// The slots of each file that `state` takes. The VM has two of each: what the last closed bar
@@ -43,6 +45,24 @@ pub struct Program {
 pub(crate) enum Fill<V> {
     Constant(V),
     Bar(BarField),
+}
+
+/// A `let` or a `state` of the script's own code that holds one value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Name {
+    /// The name in its declaration.
+    pub(crate) at: Span,
+    pub(crate) kind: NameKind,
+    /// Its register, in the `num` file for a number and the `word` file for the rest.
+    pub(crate) register: u32,
+}
+
+/// What a [`Name`] holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NameKind {
+    Number,
+    Bool,
+    Side,
 }
 
 /// Where a series keeps its values of earlier bars, among those of its file.
@@ -201,6 +221,7 @@ impl Program {
             size_of_val(self.calls.as_slice()),
             size_of_val(self.nums.as_slice()),
             size_of_val(self.words.as_slice()),
+            size_of_val(self.names.as_slice()),
             size_of_val(self.num_rings.as_slice()),
             size_of_val(self.word_rings.as_slice()),
         ]
