@@ -16,6 +16,8 @@ set -euo pipefail
 declare -A allowed=(
   # The crate embedders use. The other crates and their lists are in ADR 0011.
   [chartscript]=""
+  # The number rules, shared by the checker and the VM; nothing from this repository (ADR 0013).
+  [chartscript-maths]=""
   # Tokens, the lexer, the parser and the syntax tree: the bottom layer (ADR 0011).
   [chartscript-syntax]=""
   # Names, types and the rules after parsing; never the VM (ADR 0011).
@@ -28,6 +30,7 @@ library_forbidden="wgpu* winit* wasmtime* wasmi* extism* pyo3* tokio* async-std*
 library_forbidden+=" wasm-bindgen* js-sys web-sys"
 declare -A forbidden=(
   [chartscript]="$library_forbidden"
+  [chartscript-maths]="$library_forbidden"
   [chartscript-syntax]="$library_forbidden"
   [chartscript-check]="$library_forbidden"
 )

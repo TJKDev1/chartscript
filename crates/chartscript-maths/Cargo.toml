@@ -1,0 +1,20 @@
+[package]
+name = "chartscript-maths"
+description = "ChartScript's number rules: arithmetic, rounding, printing and reading, the same bits everywhere"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# `floor`, `ceil` and `sqrt`, which `core` doesn't have without `std` (ADR 0013). Clippy bans the
+# maths in it that isn't exact or correctly rounded.
+libm = { version = "0.2.16", default-features = false }
