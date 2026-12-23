@@ -52,6 +52,12 @@ pub enum HistoryError {
         /// The block's keyword.
         keyword: Keyword,
     },
+    /// History on a name declared after a `return` inside an `if` or `for` block, which may end the
+    /// function first (ADR 0026).
+    HistoryOfNameAfterReturn {
+        /// The keyword of the outermost block the `return` is in.
+        block: Keyword,
+    },
     /// History on a `for` loop's variable (GRAMMAR.md §5).
     HistoryOfLoopVariable,
     /// A bare read of a `state` before the first statement that assigns it (ADR 0003).
@@ -163,6 +169,12 @@ impl HistoryError {
                 "`{text}` is declared inside `{block}`, so it has no history; declare it above \
                  the `{block}` with `let`, and assign it in the block",
                 block = keyword.text()
+            ),
+            Self::HistoryOfNameAfterReturn { block } => write!(
+                f,
+                "`{text}` is declared after a `return` inside `{block}`, which ends the function \
+                 on some bars, so it has no history; declare it above the `{block}`",
+                block = block.text()
             ),
             Self::HistoryOfLoopVariable => write!(
                 f,

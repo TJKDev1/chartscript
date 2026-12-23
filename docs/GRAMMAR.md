@@ -328,8 +328,8 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
 - In `x[n]`, an `n` that's a constant must be a whole number, 0 or more: `x[-1]`, `x[1.5]` and
   `x[na]` are errors. A computed `n` is rounded down when the script runs, and one that is `na` or
   below 0 gives the type's empty value.
-- `x[n]` isn't allowed on a list, on a name declared inside an `if`, `when` or `for` block, on a
-  loop's variable, or on a type with no history: `dash`, `kind`, `shape`, `place`, `timeframe`,
+- `x[n]` isn't allowed on a list, on a name declared inside an `if`, `when` or `for` block or after
+  an early `return` (below), on a loop's variable, or on a type with no history: `dash`, `kind`, `shape`, `place`, `timeframe`,
   `fraction`, `risk`, `symbol` ([ADR 0005](adr/0005-values-of-every-type.md)), or on a record with
   such a field (§5).
 - `==`, `!=`, `<`, `<=`, `>` and `>=` don't take a bare `na`, in brackets or after `-`, beside a
@@ -361,6 +361,9 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
   that history anyway. History on a function's parameter, or on its own `let` or `state`, isn't a
   stateful call either, but it makes the function stateful, because each call keeps its own copy of
   that history.
+- After a `return` inside an `if` or `for` block, the rest of the function holds no stateful call and
+  declares no `state`. A `for` with a `return` in it holds no stateful call
+  ([ADR 0026](adr/0026-stateful-calls-after-an-early-return.md)).
 - A function is stateful when it declares `state`, calls something stateful, or reads the history
   of a computed expression, of a parameter, or of its own `let` or `state`.
 

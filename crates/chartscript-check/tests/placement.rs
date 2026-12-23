@@ -604,6 +604,10 @@ mod tests {
             "let n = bar_index\nfor i in 0..n {\n    let a = ema(close, 3)\n}",
             "state xs = list(capacity: 5)\nfor x in xs {\n    let a = ema(x, 3)\n}",
             "if close > open {\n    let a = (close + open)[1]\n}",
+            "fn f(x, c) {\n    if c {\n        return 0\n    }\n    return ema(x, 5)\n}",
+            "fn f(x, c) {\n    for i in 0..3 {\n        let a = ema(x, 5)\n        if c {\n            \
+             return a\n        }\n    }\n    return x\n}",
+            "fn f(x, c) {\n    if c {\n        return 0\n    }\n    state s = 0\n    return s\n}",
             "let a = all",
             "plot(close, \"Close\", color: live)",
         ];
@@ -616,6 +620,122 @@ mod tests {
                 "LANGUAGE.md has `{message}`"
             );
         }
+    }
+
+    /// The function `f(x, c)` with `body`, and a call of it.
+    fn with_body(body: &str) -> String {
+        format!("fn f(x, c) {{\n{body}\n}}\nlet y = f(close, close > open)")
+    }
+
+    // LANGUAGE.md §9, ADR 0026: a `return` in a block may end the function early, so nothing after
+    // it keeps state, wherever in the function the block is.
+    #[test]
+    fn no_stateful_calls_after_an_early_return() {
+        let after = |keyword: &str| {
+            format!(
+                "`ema` keeps state, so it can't be called after a `return` inside `{keyword}`, which \
+                 ends the function on some bars; put it in a `let` above the `{keyword}`"
+            )
+        };
+        for body in [
+            "if c { return 0 }\nreturn ema(x, 5)",
+            "if c { return 0 }\nlet a = ema(x, 5)\nreturn a",
+            "if c {\nlet b = 1\n} else { return 0 }\nreturn ema(x, 5)",
+            "if c {\nfor i in 0..3 { return 0 }\n}\nreturn ema(x, 5)",
+            // After the `return`, a block changes nothing: above the first `if` is what helps.
+            "if c { return 0 }\nif x > 1 {\nlet a = ema(x, 5)\n}\nreturn 1",
+            "if c { return 0 }\nlet a = if x > 1 then ema(x, 5) else 0\nreturn a",
+        ] {
+            fails(&with_body(body), "ema", &after("if"));
+        }
+        fails(
+            &with_body("for i in 0..3 {\nif c { return 0 }\n}\nreturn ema(x, 5)"),
+            "ema",
+            &after("for"),
+        );
+        fails(
+            &with_body("if c { return 0 }\nreturn (x + 1)[1]"),
+            "(x + 1)[1]",
+            "`(x + 1)[1]` reads the history of a computed value, which is kept from bar to bar, so \
+             it can't be read after a `return` inside `if`, which ends the function on some bars; \
+             put the value in a `let` above the `if`, and read that name's history",
+        );
+        fails(
+            &format!(
+                "fn age() {{\nstate n = 0\nn = n[1] + 1\nreturn n\n}}\n{}",
+                with_body("if c { return 0 }\nreturn age()")
+            ),
+            "age",
+            &after("if").replace("`ema`", "`age`"),
+        );
+    }
+
+    // ADR 0026: what comes before the `return`, or after one that ends the function on every bar,
+    // or in another function, may keep state.
+    #[test]
+    fn stateful_calls_beside_an_early_return() {
+        for body in [
+            "let a = ema(x, 5)\nif c { return 0 }\nreturn a",
+            "if ema(x, 5) > 1 { return 0 }\nreturn 1",
+            "if c {\nlet b = 1\n}\nreturn ema(x, 5)",
+            "return ema(x, 5)",
+            "for i in 0..3 {\nlet t = ema(close, 5)\n}\nif c { return 0 }\nreturn x",
+            "let a = x[1]\nif c { return 0 }\nreturn a + x[2]",
+        ] {
+            checks(&with_body(body));
+        }
+        checks(&format!(
+            "{}\nfn g(x) = ema(x, 5)\nlet z = g(close) + ema(close, 3)",
+            with_body("if c { return 0 }\nreturn 1")
+        ));
+    }
+
+    // ADR 0026: any pass of a loop with a `return` in it may be the last, so a call above the
+    // `return` misses bars too.
+    #[test]
+    fn no_stateful_calls_in_a_loop_with_a_return() {
+        let message = "`ema` keeps state, so it can't be called inside a `for` with a `return` in \
+                       it, which ends the loop early on some bars; put it in a `let` above the \
+                       `for`, or move the `return` below the `for`";
+        for body in [
+            "for i in 0..3 {\nlet a = ema(x, 5)\nif a > 1 { return a }\n}\nreturn 0",
+            "for i in 0..3 {\nif c { return 0 }\nlet a = ema(x, 5)\n}\nreturn 0",
+            "for i in 0..3 {\nreturn ema(x, 5)\n}\nreturn 0",
+            "for i in 0..3 {\nfor j in 0..3 {\nlet a = ema(x, 5)\n}\nif c { return 0 }\n}\nreturn 0",
+        ] {
+            fails(&with_body(body), "ema", message);
+        }
+        // A `return` in one loop doesn't end the one before it.
+        checks(&with_body(
+            "for i in 0..3 {\nlet a = ema(x, 5)\n}\nfor i in 0..3 {\nif c { return 0 }\n}\nreturn 0",
+        ));
+    }
+
+    // ADR 0026: a `state` declared after an early `return` would start late, but one declared above
+    // it may be assigned after it.
+    #[test]
+    fn state_and_an_early_return() {
+        fails(
+            &with_body("if c { return 0 }\nstate s = 0\ns = s[1] + 1\nreturn s"),
+            "state",
+            "`state` goes above a `return` inside `if`, because it would start on whichever bar \
+             first gets past the `return`; declare it above the `if`",
+        );
+        checks(&with_body(
+            "state s = 0\nif c { return 0 }\ns = s[1] + 1\nreturn s",
+        ));
+        checks(&with_body("return 1\nstate s = 0"));
+    }
+
+    // GRAMMAR.md §7, "No knock-on errors": a `return` that couldn't be read ends nothing.
+    #[test]
+    fn a_skipped_return_is_no_early_return() {
+        let source = format!(
+            "chartscript 1\nindicator \"x\"\n{}\n",
+            with_body("if c { return 1_ }\nreturn ema(x, 5)")
+        );
+        let tree = parse(&source).unwrap();
+        assert_eq!(check(&tree).placement().errors(), [], "only the `1_`");
     }
 
     /// Every error of the whole script `source`, as the text each points at and its message.

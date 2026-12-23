@@ -605,7 +605,10 @@ fn grouped(count: u64, separator: char) -> String {
 const WITH_EXPONENT: f64 = 1e16;
 
 /// A constant's value as a message writes it: `na`, `20,000`, `-1`, `2.5` or `1e30`.
-pub(crate) fn shown(value: f64) -> String {
+///
+/// The compiler's messages write their values with it, so a number looks the same in both.
+#[must_use]
+pub fn shown(value: f64) -> String {
     if value.is_nan() {
         return String::from("na");
     }
@@ -621,7 +624,8 @@ pub(crate) fn shown(value: f64) -> String {
 /// A share as a message writes it, in percent: `na`, `150%`, `-10%` or `12.5%`.
 ///
 /// It moves the decimal point in the text, because `0.07 * 100.0` isn't exactly 7.
-pub(crate) fn shown_percent(value: f64) -> String {
+#[must_use]
+pub fn shown_percent(value: f64) -> String {
     if value.is_nan() {
         return String::from("na");
     }

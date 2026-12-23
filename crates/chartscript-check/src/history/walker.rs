@@ -15,8 +15,9 @@ use crate::errors::{
     Brackets, CheckError, CheckErrorKind, HistoryError, KeptErrors, Keyword, Operator,
 };
 use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
+use crate::returns::EarlyReturns;
 use crate::types::{Type, TypeKind, Types};
-use crate::walk::{Visitor, is_skipped, walk};
+use crate::walk::{Visitor, block_keyword, is_skipped, walk};
 use crate::written::{bare_na, plain_name};
 
 pub(super) struct Walker<'a> {
@@ -25,8 +26,10 @@ pub(super) struct Walker<'a> {
     types: &'a Types,
     /// The `if`, `when` and `for` blocks open now, innermost last, by their `Block` node.
     blocks: Vec<(NodeId, Keyword)>,
-    /// The block each `let` and `state` is declared in, by the declaration's index.
-    declared_in: Vec<Option<Keyword>>,
+    /// Why each `let` and `state` doesn't get a value on every bar, if it doesn't, by the
+    /// declaration's index.
+    skipped_on: Vec<Option<SkippedBy>>,
+    returns: EarlyReturns<'a>,
     /// The names the walk will meet as the base of a history read, `x` in `x[1]`, `(x)[1]` or
     /// `x.a[1]`, which aren't bare reads.
     history_bases: BTreeSet<NodeId>,
@@ -49,6 +52,15 @@ pub(super) struct Walker<'a> {
     /// type, so reading one record on every line costs one walk of its fields.
     record_settings: BTreeMap<Type, Option<RecordSetting<'a>>>,
     errors: KeptErrors,
+}
+
+/// Why a declaration doesn't run on every bar.
+#[derive(Clone, Copy, Debug)]
+enum SkippedBy {
+    /// It's in a block.
+    Block(Keyword),
+    /// It comes after a `return` inside this block, which may end the function first (ADR 0026).
+    Return(Keyword),
 }
 
 /// A statement that assigns a `state`.
@@ -138,7 +150,8 @@ impl<'a> Walker<'a> {
             names,
             types,
             blocks: Vec::new(),
-            declared_in: core::iter::repeat_n(None, count).collect(),
+            skipped_on: core::iter::repeat_n(None, count).collect(),
+            returns: EarlyReturns::of(tree),
             history_bases: BTreeSet::new(),
             first_assignments: core::iter::repeat_n(None, count).collect(),
             function: None,
@@ -204,15 +217,20 @@ impl<'a> Walker<'a> {
         }
     }
 
-    /// Notes the block, if any, that the `let` or `state` `node` is declared in, and the name of a
-    /// `state`.
+    /// Notes the block that the `let` or `state` `node` is declared in, or the early `return` it's
+    /// declared after, if any, and the name of a `state`.
     fn note_declared_in(&mut self, node: SyntaxNode<'a>) {
+        let after_return = || {
+            let returned = self.returns.before(self.function?, node.id());
+            returned.map(SkippedBy::Return)
+        };
         let block = self.blocks.last().map(|(_, keyword)| *keyword);
+        let skipped_by = block.map(SkippedBy::Block).or_else(after_return);
         let Some(id) = self.names.declared_by(node.id()) else {
             return;
         };
-        if let Some(slot) = self.declared_in.get_mut(id.index()) {
-            *slot = block;
+        if let Some(slot) = self.skipped_on.get_mut(id.index()) {
+            *slot = skipped_by;
         }
         if let Some(declaration) = self.names.declaration(id)
             && declaration.kind == DeclarationKind::State
@@ -536,7 +554,7 @@ impl<'a> Walker<'a> {
     }
 
     /// The error for history on the declaration `of`, if it has none: a loop variable, or a name
-    /// declared inside a block (GRAMMAR.md §5).
+    /// declared inside a block or after an early `return` (GRAMMAR.md §5).
     fn declaration_error(&self, of: HistoryOf) -> Option<HistoryError> {
         let HistoryOf::Declaration(id) = of else {
             return None;
@@ -548,8 +566,13 @@ impl<'a> Walker<'a> {
         if declaration.kind == DeclarationKind::LoopVariable {
             return Some(HistoryError::HistoryOfLoopVariable);
         }
-        let keyword = self.declared_in.get(id.index()).copied().flatten()?;
-        Some(HistoryError::HistoryOfBlockName { keyword })
+        let error = match self.skipped_on.get(id.index()).copied().flatten()? {
+            SkippedBy::Block(keyword) => HistoryError::HistoryOfBlockName { keyword },
+            // The placement pass refuses the `state` itself.
+            SkippedBy::Return(_) if declaration.kind == DeclarationKind::State => return None,
+            SkippedBy::Return(block) => HistoryError::HistoryOfNameAfterReturn { block },
+        };
+        Some(error)
     }
 
     /// Checks the comparisons in `node` for a bare `na` on one side (LANGUAGE.md §5).
@@ -704,25 +727,6 @@ fn field_path<'t>(met: &[(&'t str, Option<usize>)], place: usize) -> Vec<&'t str
     }
     names.reverse();
     names
-}
-
-/// The kinds of node whose `Block` child is an `if`, `when` or `for` block, and its keyword. A
-/// function's body is no such block. A table, because clippy wants every kind of the syntax
-/// crate's `SyntaxKind` named in a `match`.
-const BLOCK_KEYWORDS: [(SyntaxKind, Keyword); 4] = [
-    (SyntaxKind::IfBranch, Keyword::If),
-    (SyntaxKind::ElseBranch, Keyword::If),
-    (SyntaxKind::WhenStmt, Keyword::When),
-    (SyntaxKind::ForStmt, Keyword::For),
-];
-
-/// The keyword of a block whose parent is of kind `parent`, if it's an `if`, `when` or `for`
-/// block.
-fn block_keyword(parent: SyntaxKind) -> Option<Keyword> {
-    BLOCK_KEYWORDS
-        .iter()
-        .find(|(kind, _)| *kind == parent)
-        .map(|(_, keyword)| *keyword)
 }
 
 /// Whether the name `node` is what `statement` assigns.

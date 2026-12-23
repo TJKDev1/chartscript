@@ -7,14 +7,15 @@
 //! - that effects, such as `alert` and `enter`, are inside `when`, and outputs, such as `plot`, at
 //!   the top level, outside every block, and that a function calls neither (BUILTINS.md §13 and
 //!   §14);
-//! - that `when` is at the top level, and `state` outside `if`, `when` and `for` blocks
-//!   (GRAMMAR.md §5);
+//! - that `when` is at the top level, and `state` outside `if`, `when` and `for` blocks and not
+//!   after an early `return` (GRAMMAR.md §5, ADR 0026);
 //! - that no function calls itself. A function's name is visible from its `fn` on, so it can only
 //!   call those declared above it, and [`resolve_names`] already reports a call of one below: two
 //!   functions can't call each other;
 //! - that every stateful call runs on every bar: not inside an `if` or `when` block, a branch of an
-//!   `if` expression, an `else if` condition (ADR 0021), the right side of `and` or `or`, or a
-//!   `for` whose bounds aren't constants (LANGUAGE.md §9). A read of a computed value's history,
+//!   `if` expression, an `else if` condition (ADR 0021), the right side of `and` or `or`, a `for`
+//!   whose bounds aren't constants or that has a `return` in it, and not after a `return` inside a
+//!   block (LANGUAGE.md §9, ADR 0026). A read of a computed value's history,
 //!   such as `(a + b)[1]`, counts as a stateful call, and so does a call of a stateful function:
 //!   one that declares `state`, calls something stateful, or reads the history of a parameter, of
 //!   its own `let` or `state`, or of a computed value (ADR 0003, ADR 0006);
