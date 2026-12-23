@@ -1,7 +1,9 @@
 //! The first errors or warnings in source order, with the rest counted (GRAMMAR.md §7, "How many
 //! errors").
 
+use alloc::string::String;
 use alloc::vec::Vec;
+use core::fmt;
 
 use chartscript_syntax::Span;
 
@@ -35,38 +37,75 @@ impl<T> Default for KeptFirst<T> {
     }
 }
 
+/// Proof that an error is among those kept so far, which [`KeptFirst::push_with`] gives to what
+/// makes the error.
+///
+/// Naming a type, or copying a name from the script into an error, takes one. Either may be as long
+/// as the script, and a script can hold an error on every line, so doing it for an error that's
+/// only counted would take time that grows with the square of the script. Nothing else can make a
+/// `Kept`, so such code doesn't compile.
+#[derive(Debug)]
+pub(crate) struct Kept(());
+
+impl Kept {
+    /// One for the tests of what an error needs.
+    #[cfg(test)]
+    pub(crate) const fn in_a_test() -> Self {
+        Self(())
+    }
+
+    /// Copies `text` from the script for an error.
+    #[expect(
+        clippy::unused_self,
+        reason = "having a `Kept` is what allows the copy, whatever it holds"
+    )]
+    pub(crate) fn copy(&self, text: &str) -> ScriptText {
+        ScriptText(String::from(text))
+    }
+}
+
+/// Text from the script that an error's message quotes: a name, or a function's parameters.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScriptText(String);
+
+impl ScriptText {
+    /// The text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for ScriptText {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 impl<T: Reported> KeptFirst<T> {
     /// Keeps `found` if it's among the first `MOST` in source order so far, in place of the kept
     /// one that starts last, and counts it or the one it replaces.
     pub(crate) fn push(&mut self, found: T) {
-        if self.kept.len() < T::MOST {
-            self.kept.push(found);
-            return;
+        self.push_with(found.span(), |_| found);
+    }
+
+    /// Keeps the one at `span` that `make` gives, as [`push`](Self::push) does, or counts it without
+    /// making it.
+    pub(crate) fn push_with(&mut self, span: Span, make: impl FnOnce(&Kept) -> T) {
+        let full = self.kept.len() >= T::MOST;
+        let last = self.latest().filter(|_| full);
+        if full {
+            self.more = self.more.saturating_add(1);
         }
-        self.more = self.more.saturating_add(1);
-        if let Some(latest) = self.latest()
-            && let Some(kept) = self.kept.get(latest)
-            && found.span().start < kept.span().start
-        {
-            // Not put in its slot: `kept` stays in the order found, which `into_sorted` keeps for
-            // those that start together.
+        if let Some((latest, start)) = last {
+            if span.start >= start {
+                return;
+            }
+            // The new one doesn't go in its slot: `kept` stays in the order found, which
+            // `into_sorted` keeps for those that start together.
             self.kept.remove(latest);
-            self.kept.push(found);
         }
-    }
-
-    /// Counts one that [`keeps`](Self::keeps) said no to, so it's never made.
-    pub(crate) const fn count(&mut self) {
-        self.more = self.more.saturating_add(1);
-    }
-
-    /// Whether one at `span` would be kept, for an error whose message takes work to make.
-    pub(crate) fn keeps(&self, span: Span) -> bool {
-        self.kept.len() < T::MOST
-            || self
-                .latest()
-                .and_then(|latest| self.kept.get(latest))
-                .is_some_and(|kept| span.start < kept.span().start)
+        self.kept.push(make(&Kept(())));
     }
 
     /// Those kept, in source order, and how many more were found.
@@ -75,12 +114,13 @@ impl<T: Reported> KeptFirst<T> {
         (self.kept, self.more)
     }
 
-    /// The place of the kept one that starts last, the later one of two that start together.
-    fn latest(&self) -> Option<usize> {
+    /// The place of the kept one that starts last, the later one of two that start together, and
+    /// where it starts.
+    fn latest(&self) -> Option<(usize, u32)> {
         self.kept
             .iter()
+            .map(|found| found.span().start)
             .enumerate()
-            .max_by_key(|(_, found)| found.span().start)
-            .map(|(index, _)| index)
+            .max_by_key(|(_, start)| *start)
     }
 }

@@ -13,7 +13,8 @@ mod tests {
     use core::fmt::Write as _;
 
     use chartscript_check::{
-        CheckErrorKind, Names, Placement, check, check_history, check_types, resolve_names,
+        CheckErrorKind, Names, Placement, ScriptText, check, check_history, check_types,
+        resolve_names,
     };
     use chartscript_syntax::{MAX_NESTING, MAX_SCRIPT_BYTES, PLUGIN_STACK_SIZE, parse};
 
@@ -46,6 +47,20 @@ mod tests {
         })
     }
 
+    /// What the error of each unknown name suggests.
+    fn suggestions(names: &Names) -> Vec<Option<&str>> {
+        names
+            .errors()
+            .iter()
+            .map(|error| {
+                let CheckErrorKind::UnknownName { suggestion } = &error.kind else {
+                    panic!("an unknown name, not {error:?}");
+                };
+                suggestion.as_ref().map(ScriptText::as_str)
+            })
+            .collect()
+    }
+
     /// The text each error points at.
     fn error_texts(names: &Names, source: &str) -> Vec<String> {
         names
@@ -76,13 +91,7 @@ mod tests {
             ["v100x"],
             "only the unknown name"
         );
-        assert_eq!(
-            names.errors()[0].kind,
-            CheckErrorKind::UnknownName {
-                suggestion: Some(String::from("v100"))
-            },
-            "found 154 scopes up"
-        );
+        assert_eq!(suggestions(&names), [Some("v100")], "found 154 scopes up");
         assert_eq!(
             names.declarations().len(),
             loops + 2,
@@ -189,15 +198,9 @@ mod tests {
             "the unknown names"
         );
         // `d1` is thousands of declarations above, past the nearest 500.
-        let kinds: Vec<&CheckErrorKind> = names.errors().iter().map(|error| &error.kind).collect();
         assert_eq!(
-            kinds,
-            [
-                &CheckErrorKind::UnknownName { suggestion: None },
-                &CheckErrorKind::UnknownName {
-                    suggestion: Some(format!("d{last}"))
-                },
-            ],
+            suggestions(&names),
+            [None, Some(format!("d{last}").as_str())],
             "only the near one"
         );
     }
@@ -219,13 +222,7 @@ mod tests {
             let source =
                 format!("chartscript 1\nindicator \"x\"\nlet anchor = 1\n{others}let y = ancohr\n");
             let names = resolve_names(&parse(&source).unwrap());
-            assert_eq!(
-                names.errors()[0].kind,
-                CheckErrorKind::UnknownName {
-                    suggestion: expected.map(String::from)
-                },
-                "with {between} between"
-            );
+            assert_eq!(suggestions(&names), [expected], "with {between} between");
         };
         check(499, Some("anchor"));
         check(500, None);
@@ -278,10 +275,8 @@ mod tests {
         assert_eq!(names.errors().len(), 100, "100 kept");
         assert_eq!(names.more_errors(), 100, "the rest counted");
         assert_eq!(
-            names.errors()[0].kind,
-            CheckErrorKind::UnknownName {
-                suggestion: Some(String::from("close"))
-            },
+            suggestions(&names)[0],
+            Some("close"),
             "the unknown name first, with its suggestion"
         );
     }
@@ -1264,6 +1259,9 @@ mod tests {
     /// The history of a computed value, which can't go in an `if` (LANGUAGE.md §9).
     const COMPUTED_HISTORY: Nesting = ("f(close)[", "]", 1);
 
+    /// A read of history as the value the next one reads, which goes through brackets.
+    const READ_IN_BRACKETS: Nesting = ("(", "[1])", 1);
+
     /// `count` of `nestings`, one inside the other and over again, around `close`.
     fn nested(nestings: &[Nesting], count: usize) -> String {
         let around = || nestings.iter().cycle().take(count);
@@ -1309,7 +1307,11 @@ mod tests {
     // them in turn. One more is past the limit, which shows these are at it.
     #[test]
     fn every_kind_of_expression_nested_to_the_limit() {
-        let mut cases: Vec<Vec<Nesting>> = vec![NESTINGS.to_vec(), vec![COMPUTED_HISTORY]];
+        let mut cases: Vec<Vec<Nesting>> = vec![
+            NESTINGS.to_vec(),
+            vec![COMPUTED_HISTORY],
+            vec![READ_IN_BRACKETS],
+        ];
         for outer in NESTINGS {
             for inner in NESTINGS {
                 cases.push(vec![outer, inner]);
@@ -1325,7 +1327,7 @@ mod tests {
                 Vec::<String>::new(),
                 "{most} of {kinds:?}"
             );
-            let past_it = format!("let y = {}", nested(&nestings, most + 5));
+            let past_it = format!("let y = {}", nested(&nestings, most + 1));
             let messages = check_nested(past_it);
             assert!(
                 messages[0].contains("256"),
@@ -1383,10 +1385,12 @@ mod tests {
         ];
         let mut cases: Vec<Vec<(&str, usize)>> = vec![blocks.to_vec()];
         cases.extend(blocks.iter().map(|block| vec![*block]));
-        for (case, limit) in cases
-            .iter()
-            .flat_map(|case| [(case, MAX_NESTING), (case, MAX_NESTING.midpoint(0))])
-        {
+        for (case, limit) in cases.iter().flat_map(|case| {
+            [
+                (case, MAX_NESTING),
+                (case, MAX_NESTING.checked_div(2).unwrap()),
+            ]
+        }) {
             let each_adds: Vec<usize> = case.iter().map(|(_, added)| *added).collect();
             let blocks_open = most_nested(&each_adds, limit);
             let levels: usize = each_adds.iter().cycle().take(blocks_open).sum();
@@ -1441,12 +1445,113 @@ mod tests {
     }
 
     // ADR 0001, "Hostile input": a parameter whose type isn't known yet keeps each field it's read
-    // for once, so comparing it takes no longer after many reads. If it did, these would take
-    // minutes.
+    // for once, so comparing it takes no longer after many reads. Keeping one for every read took
+    // about 90 s.
     #[test]
     fn a_mebibyte_of_fields_of_an_unknown_parameter() {
         let end = "return 1\n}\n";
         check_a_mebibyte_of("fn f(p, q) {\n", "let bN = q == p.a\n", end);
         check_a_mebibyte_of("fn f(p) {\n", "let bN = p.a\nlet cN = p is na\n", end);
+    }
+
+    // ADR 0015, "Limits": an `if` as the condition of an `if`, which nests only in itself, because
+    // each gives a bool.
+    #[test]
+    fn conditions_nested_to_the_limit() {
+        let code = format!(
+            "let y = {}true{}",
+            "if ".repeat(MAX_NESTING),
+            " then true else true".repeat(MAX_NESTING)
+        );
+        assert_eq!(check_nested(code), Vec::<String>::new());
+    }
+
+    // ADR 0015, "Limits": merging the types of two parameters read many fields deep, at the bottom
+    // of calls nested to the limit, takes a level of stack for each field on top of theirs.
+    #[test]
+    fn a_deep_type_in_the_deepest_call() {
+        let deep = ".a".repeat(60);
+        let calls = MAX_NESTING - 3;
+        let code = format!(
+            "fn g(p, q) {{\nlet x = p{deep}\nlet y = q{deep}\nlet z = {}if p == q then 1 else \
+             0{}\nreturn x == 1\n}}",
+            "f(".repeat(calls),
+            ")".repeat(calls)
+        );
+        let messages = check_nested(code);
+        assert!(
+            messages.iter().all(|message| !message.contains("256")),
+            "within the limit: {messages:?}"
+        );
+    }
+
+    /// A record of 64 fields, `a0` to `a63`, each `value`.
+    fn record_of_64(value: &str) -> String {
+        let fields: Vec<String> = (0..64).map(|at| format!("a{at}: {value}")).collect();
+        format!("record({})", fields.join(", "))
+    }
+
+    // ADR 0001, "Hostile input": a type is only described for an error that's kept, and never far
+    // into it. Records of records of records, which only a list's items can make this large, took a
+    // 16 KB script minutes.
+    #[test]
+    fn a_mebibyte_of_errors_about_a_large_type() {
+        let before = format!(
+            "state l1 = list(capacity: 1)\nstate l2 = list(capacity: 1)\nlet r3 = {}\nlet r2 = \
+             {}\nlet r1 = {}\nl2.push(r2)\nl1.push(r1)\nlet y = r3",
+            record_of_64("l2.at(0)"),
+            record_of_64("l1.at(0)"),
+            record_of_64("1")
+        );
+        check_a_mebibyte_of(&before, " and r3", "\n");
+        check_a_mebibyte_of(
+            &before.replace("let y = r3", "let r4 = r1"),
+            "\nr3 = r4",
+            "\n",
+        );
+    }
+
+    // ADR 0001, "Hostile input": two parameters that can't be merged, compared on every line. Each
+    // comparison stops once they have more fields in common than a record may have.
+    #[test]
+    fn a_mebibyte_of_merges_that_fail() {
+        let mut reads = String::from("fn f(p, q) {\n");
+        for (at, side) in ["p", "q"].iter().enumerate() {
+            for outer in 0..64 {
+                for inner in 0..64 {
+                    writeln!(
+                        reads,
+                        "let x{at}_{outer}_{inner} = {side}.a{outer}.b{inner}"
+                    )
+                    .unwrap();
+                }
+            }
+        }
+        reads.push_str("let z = p == q");
+        check_a_mebibyte_of(&reads, " and p == q", "\nreturn 1\n}\n");
+    }
+
+    // ADR 0001, "Hostile input": a record 60 deep that doesn't fit, passed on every line.
+    #[test]
+    fn a_mebibyte_of_deep_arguments_that_don_t_fit() {
+        let deep = |inside: &str| format!("{}{inside}{}", "record(a: ".repeat(60), ")".repeat(60));
+        let reads = format!(
+            "fn f(p) = p{} + 1\nlet r = {}\n",
+            ".a".repeat(60),
+            deep("\"x\"")
+        );
+        check_a_mebibyte_of(&reads, "f(r)\n", "");
+    }
+
+    // ADR 0001, "Hostile input": a long name in a call isn't copied for each suffix, argument or
+    // error after it.
+    #[test]
+    fn a_mebibyte_of_calls_with_a_long_name() {
+        let long = "n".repeat(500_000);
+        check_a_mebibyte_of(&format!("let y = {long}"), "()", "\n");
+        check_a_mebibyte_of(&format!("let y = max({long}: 1"), ", 1", ")\n");
+        let shorter = "n".repeat(300_000);
+        let declared = format!("fn {shorter}() = 1\nlet y = {shorter}(1");
+        check_a_mebibyte_of(&declared, ", 1", ")\n");
     }
 }

@@ -2,7 +2,6 @@
 
 use alloc::collections::BTreeMap;
 use alloc::rc::Rc;
-use alloc::string::String;
 use alloc::vec::Vec;
 
 use chartscript_syntax::ast::{
@@ -22,6 +21,7 @@ use crate::builtins::{
 use crate::errors::{
     CheckError, CheckErrorKind, InputPart, KeptErrors, Keyword, TypeError, WrittenAs,
 };
+use crate::kept::Kept;
 use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
 use crate::walk::is_broken;
 
@@ -70,6 +70,36 @@ struct Body {
     returned: bool,
 }
 
+/// A place that takes no list.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum NoListPlace {
+    /// A record's field.
+    Record,
+    /// An item of another list.
+    List,
+    /// The `parameter` of the built-in `function`, which keeps the value's history.
+    Series {
+        function: &'static str,
+        parameter: &'static str,
+    },
+}
+
+impl NoListPlace {
+    fn error(self, kept: &Kept) -> TypeError {
+        match self {
+            Self::Record => TypeError::ListInRecord,
+            Self::List => TypeError::ListInList,
+            Self::Series {
+                function,
+                parameter,
+            } => TypeError::ListAsSeries {
+                function: kept.copy(function),
+                parameter: kept.copy(parameter),
+            },
+        }
+    }
+}
+
 /// Where a call is: on its own line, where it may give no value, or where its value is used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Place {
@@ -92,9 +122,9 @@ pub(super) struct Checker<'a> {
     /// Each record the script builds, and the call that builds it. A variable in one, bound
     /// later, can make it larger, so `finish` checks each again.
     pub(super) records: Vec<(Type, Span)>,
-    /// Values whose type wasn't known yet where a list can't go, with the error a list there
-    /// gets. A call can make one a list later, so `finish` checks each again.
-    pub(super) no_lists: Vec<(Type, Span, TypeError)>,
+    /// Values whose type wasn't known yet where a list can't go. A call can make one a list later,
+    /// so `finish` checks each again.
+    no_lists: Vec<(Type, Span, NoListPlace)>,
     /// The argument that fixed the type of each parameter with no written type, by the
     /// parameter's type.
     pub(super) fixed_by: BTreeMap<Type, Span>,
@@ -217,9 +247,10 @@ impl<'a> Checker<'a> {
     pub(super) fn condition(&mut self, condition: Option<Expr<'a>>, keyword: Keyword) {
         let typed = self.expr(condition, Expect::default());
         if !self.accepts(typed.ty, ValueType::Bool) {
-            let found = self.table.describe(typed.ty);
-            let span = span_of(condition);
-            self.type_error(span, TypeError::ConditionNotBool { keyword, found });
+            self.type_error_with(span_of(condition), |table, kept| {
+                let found = table.describe(typed.ty, kept);
+                TypeError::ConditionNotBool { keyword, found }
+            });
         }
     }
 
@@ -233,19 +264,25 @@ impl<'a> Checker<'a> {
 
     fn for_statement(&mut self, statement: ForStmt<'a>) {
         let variable = if statement.range_operator().is_some() {
-            for end in [statement.range_start(), statement.range_end()] {
-                let typed = self.expr(end, Expect::default());
-                if !self.accepts(typed.ty, ValueType::Number) {
-                    let found = self.table.describe(typed.ty);
-                    self.type_error(span_of(end), TypeError::RangeEndNotNumber { found });
-                }
-            }
+            self.range_end(statement.range_start());
+            self.range_end(statement.range_end());
             TypeTable::value(ValueType::Number)
         } else {
             self.list_items(statement.list())
         };
         self.declare(statement.syntax().id(), Typed::of(variable));
         self.block(statement.block());
+    }
+
+    /// Checks an end of the range `for` goes over is a number.
+    fn range_end(&mut self, end: Option<Expr<'a>>) {
+        let typed = self.expr(end, Expect::default());
+        if !self.accepts(typed.ty, ValueType::Number) {
+            self.type_error_with(span_of(end), |table, kept| {
+                let found = table.describe(typed.ty, kept);
+                TypeError::RangeEndNotNumber { found }
+            });
+        }
     }
 
     /// The type of the items of the list `for` goes over.
@@ -255,8 +292,10 @@ impl<'a> Checker<'a> {
             return item;
         }
         if !self.table.is_unknown(typed.ty) {
-            let found = self.table.describe(typed.ty);
-            self.type_error(span_of(list), TypeError::ForOverNonList { found });
+            self.type_error_with(span_of(list), |table, kept| {
+                let found = table.describe(typed.ty, kept);
+                TypeError::ForOverNonList { found }
+            });
         }
         TypeTable::unknown()
     }
@@ -286,12 +325,10 @@ impl<'a> Checker<'a> {
         };
         let typed = self.expr(value, expect);
         if self.table.unify(body.result, typed.ty).is_err() {
-            let returns = self.table.describe(body.result);
-            let found = self.table.describe(typed.ty);
-            self.type_error(
-                span_of(value),
-                TypeError::ReturnTypeDiffers { returns, found },
-            );
+            self.type_error_with(span_of(value), |table, kept| TypeError::ReturnTypeDiffers {
+                returns: table.describe(body.result, kept),
+                found: table.describe(typed.ty, kept),
+            });
         }
         self.body = Some(Body {
             returned: true,
@@ -337,12 +374,11 @@ impl<'a> Checker<'a> {
             }
         };
         if self.table.unify(holds, found.ty).is_err() {
-            let error = TypeError::AssignedType {
-                name: String::from(target.name().map_or("", |token| token.text())),
-                holds: self.table.describe(holds),
-                found: self.table.describe(found.ty),
-            };
-            self.type_error(span_of(value), error);
+            self.type_error_with(span_of(value), |table, kept| TypeError::AssignedType {
+                name: kept.copy(target.name().map_or("", |token| token.text())),
+                holds: table.describe(holds, kept),
+                found: table.describe(found.ty, kept),
+            });
         }
     }
 
@@ -367,14 +403,15 @@ impl<'a> Checker<'a> {
         matches!(self.table.slot(ty), Slot::List(_))
     }
 
-    /// Reports `error` at `span` if `ty` is a list, now or once `finish` knows every type.
-    pub(super) fn no_list(&mut self, ty: Type, span: Span, error: TypeError) -> bool {
+    /// Reports the value at `span`, where `place` takes no list, if `ty` is one, now or once
+    /// `finish` knows every type.
+    pub(super) fn no_list(&mut self, ty: Type, span: Span, place: NoListPlace) -> bool {
         if self.is_list(ty) {
-            self.type_error(span, error);
+            self.type_error_with(span, |_, kept| place.error(kept));
             return true;
         }
         if self.table.is_var(ty) {
-            self.no_lists.push((ty, span, error));
+            self.no_lists.push((ty, span, place));
         }
         false
     }
@@ -582,13 +619,12 @@ impl<'a> Checker<'a> {
                     } else {
                         WrittenAs::Other
                     };
-                    let error = TypeError::InputLimitType {
+                    self.type_error_with(span_of(value), |table, kept| TypeError::InputLimitType {
                         part,
                         input: expected,
-                        found: self.table.describe(typed.ty),
+                        found: table.describe(typed.ty, kept),
                         written,
-                    };
-                    self.type_error(span_of(value), error);
+                    });
                 }
             }
             Some(_) | None if *reported => {}
@@ -617,8 +653,8 @@ impl<'a> Checker<'a> {
     fn arguments_of_header(&mut self, options: Vec<Arg<'a>>) {
         let callee = Callee::options("strategy", &STRATEGY_OPTIONS);
         let mut values = Values::options(callee, options);
-        self.values(&mut values);
-        self.after_values(values);
+        self.check_values(&mut values);
+        self.suffix_result(values);
     }
 
     /// Gives the declaration `node` makes its type.
@@ -647,16 +683,17 @@ impl<'a> Checker<'a> {
             .push(CheckError::new(span, CheckErrorKind::Type(kind)));
     }
 
-    /// Keeps the error `kind` makes at `span`, or counts it without making it, as
-    /// [`type_error`](Self::type_error) would. It's for an error that copies a name from the
-    /// script, which may be as long as the script and in an error on every line.
-    pub(super) fn type_error_with(&mut self, span: Span, kind: impl FnOnce(&Self) -> TypeError) {
-        if self.errors.keeps(span) {
-            let made = kind(self);
-            self.type_error(span, made);
-        } else {
-            self.errors.count();
-        }
+    /// Keeps the error `kind` makes at `span`, or counts it without making it. An error that names
+    /// a type or quotes the script needs this one, for the [`Kept`] it gives.
+    pub(super) fn type_error_with(
+        &mut self,
+        span: Span,
+        kind: impl FnOnce(&TypeTable, &Kept) -> TypeError,
+    ) {
+        let table = &self.table;
+        self.errors.push_with(span, |kept| {
+            CheckError::new(span, CheckErrorKind::Type(kind(table, kept)))
+        });
     }
 
     /// Reports a mismatch from unifying two types where a record grew too large.
@@ -678,23 +715,20 @@ impl<'a> Checker<'a> {
                 self.type_error(span, TypeError::RecordTooLarge);
             }
         }
-        for (ty, span, error) in core::mem::take(&mut self.no_lists) {
+        for (ty, span, place) in core::mem::take(&mut self.no_lists) {
             if self.is_list(ty) {
-                self.type_error(span, error);
+                self.type_error_with(span, |_, kept| place.error(kept));
             }
         }
         for (span, field, ty) in self.table.missing_fields() {
-            if self.errors.keeps(span) {
+            self.errors.push_with(span, |kept| {
                 let error = TypeError::NoField {
-                    field: String::from(field),
-                    found: self.table.describe(ty),
+                    field: kept.copy(field),
+                    found: self.table.describe(ty, kept),
                     suggestion: None,
                 };
-                self.errors
-                    .push(CheckError::new(span, CheckErrorKind::Type(error)));
-            } else {
-                self.errors.count();
-            }
+                CheckError::new(span, CheckErrorKind::Type(error))
+            });
         }
         self.table.settle();
         let (errors, more_errors) = self.errors.into_sorted();

@@ -1,7 +1,6 @@
 //! The walk that checks history, `state` reads and `na` comparisons, in source order.
 
 use alloc::collections::{BTreeMap, BTreeSet};
-use alloc::string::String;
 use alloc::vec::Vec;
 
 use chartscript_syntax::ast::{
@@ -121,11 +120,14 @@ struct Operand {
     value: Span,
 }
 
-/// Where an error about a read of history points: at the name read, or at the whole read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ErrorAt {
-    Name,
-    Read,
+/// Why the type of a value has no history.
+#[derive(Debug)]
+enum NoHistory<'a> {
+    /// The value has an error elsewhere, so this read gives none.
+    ErrorElsewhere,
+    Error(HistoryError),
+    /// It's a record with a field that's a setting.
+    RecordWithSetting(RecordSetting<'a>),
 }
 
 impl<'a> Walker<'a> {
@@ -376,17 +378,22 @@ impl<'a> Walker<'a> {
         };
         let read_span = Span::new(operand.base.start, suffix.syntax().span().end);
         let index_span = index.map_or(read_span, |found| found.syntax().span());
-        let found = match self.operand_error(ty, rest, operand.value, index_span) {
-            Ok(()) => self.declaration_error(of),
-            Err(found) => found,
-        };
-        if let Some((at, error)) = found {
-            let span = match at {
-                ErrorAt::Name => operand.name,
-                ErrorAt::Read => read_span,
-            };
-            self.push_error(span, error);
-            return IndexRead::NoHistory;
+        match self.no_history(ty, rest, operand.value, index_span) {
+            None => {
+                if let Some(error) = self.declaration_error(of) {
+                    self.push_error(operand.name, error);
+                    return IndexRead::NoHistory;
+                }
+            }
+            Some(NoHistory::ErrorElsewhere) => {}
+            Some(NoHistory::Error(error)) => {
+                self.push_error(read_span, error);
+                return IndexRead::NoHistory;
+            }
+            Some(NoHistory::RecordWithSetting(setting)) => {
+                self.report_setting(&setting, read_span, index_span);
+                return IndexRead::NoHistory;
+            }
         }
         let depth = match literal {
             Index::Bars(bars) => Depth::Bars(bars),
@@ -417,43 +424,50 @@ impl<'a> Walker<'a> {
         IndexRead::Earlier
     }
 
-    /// The error for history on a value of type `ty`, if its type has none: a list, a setting
-    /// such as a timeframe, or a record with a field that's a setting. The fields `rest` reads
-    /// after `[…]` pick the value whose type counts. `value` is the value before `[`, and `index`
-    /// the index between the brackets. `Err` holds the error, or `None` for a type with an error
-    /// elsewhere.
-    fn operand_error(
+    /// Why a value of type `ty` has no history, if its type has none: a list, a setting such as a
+    /// timeframe, or a record with a field that's a setting. The fields `rest` reads after `[…]`
+    /// pick the value whose type counts. `value` is the value before `[`, and `index` the index
+    /// between the brackets.
+    fn no_history(
         &mut self,
         ty: Type,
         rest: &[Suffix<'a>],
         value: Span,
         index: Span,
-    ) -> Result<(), Option<(ErrorAt, HistoryError)>> {
-        let read = self.type_after_fields(ty, rest).ok_or(None)?;
-        let error = match self.types.kind(read) {
-            TypeKind::Unknown | TypeKind::Nothing => return Err(None),
-            TypeKind::Value(found) if !has_history(found) => {
-                HistoryError::HistoryOfSetting { found, index }
-            }
-            TypeKind::Value(_) => return Ok(()),
-            TypeKind::List(_) => HistoryError::HistoryOfList { list: value, index },
-            TypeKind::Record(_) => {
-                let Some(setting) = self.record_setting(read) else {
-                    return Ok(());
-                };
-                // The error starts where `value` does. The names may be as long as the script, so
-                // they're only copied for one that's kept.
-                let kept = self.errors.keeps(value);
-                let written = |path: Vec<&str>| if kept { path.join(".") } else { String::new() };
-                HistoryError::HistoryOfRecordWithSetting {
-                    field: written(setting.path),
-                    found: setting.found,
-                    field_with_history: setting.path_with_history.map(written),
-                    index,
-                }
-            }
+    ) -> Option<NoHistory<'a>> {
+        let Some(read) = self.type_after_fields(ty, rest) else {
+            return Some(NoHistory::ErrorElsewhere);
         };
-        Err(Some((ErrorAt::Read, error)))
+        match self.types.kind(read) {
+            TypeKind::Unknown | TypeKind::Nothing => Some(NoHistory::ErrorElsewhere),
+            TypeKind::Value(found) if !has_history(found) => {
+                Some(NoHistory::Error(HistoryError::HistoryOfSetting {
+                    found,
+                    index,
+                }))
+            }
+            TypeKind::Value(_) => None,
+            TypeKind::List(_) => Some(NoHistory::Error(HistoryError::HistoryOfList {
+                list: value,
+                index,
+            })),
+            TypeKind::Record(_) => self.record_setting(read).map(NoHistory::RecordWithSetting),
+        }
+    }
+
+    /// Reports history on a record whose field `setting` has none, read at `read` with the index at
+    /// `index`.
+    fn report_setting(&mut self, setting: &RecordSetting<'a>, read: Span, index: Span) {
+        self.errors.push_with(read, |kept| {
+            let written = |path: &[&str]| kept.copy(&path.join("."));
+            let error = HistoryError::HistoryOfRecordWithSetting {
+                field: written(&setting.path),
+                found: setting.found,
+                field_with_history: setting.path_with_history.as_deref().map(written),
+                index,
+            };
+            CheckError::new(read, CheckErrorKind::History(error))
+        });
     }
 
     /// The type of the field the leading field suffixes of `rest` read from a value of type
@@ -523,7 +537,7 @@ impl<'a> Walker<'a> {
 
     /// The error for history on the declaration `of`, if it has none: a loop variable, or a name
     /// declared inside a block (GRAMMAR.md §5).
-    fn declaration_error(&self, of: HistoryOf) -> Option<(ErrorAt, HistoryError)> {
+    fn declaration_error(&self, of: HistoryOf) -> Option<HistoryError> {
         let HistoryOf::Declaration(id) = of else {
             return None;
         };
@@ -532,10 +546,10 @@ impl<'a> Walker<'a> {
             return None;
         }
         if declaration.kind == DeclarationKind::LoopVariable {
-            return Some((ErrorAt::Name, HistoryError::HistoryOfLoopVariable));
+            return Some(HistoryError::HistoryOfLoopVariable);
         }
         let keyword = self.declared_in.get(id.index()).copied().flatten()?;
-        Some((ErrorAt::Name, HistoryError::HistoryOfBlockName { keyword }))
+        Some(HistoryError::HistoryOfBlockName { keyword })
     }
 
     /// Checks the comparisons in `node` for a bare `na` on one side (LANGUAGE.md §5).
@@ -679,7 +693,8 @@ fn push_fields<'t>(
     }
 }
 
-/// The field at `place` in `met`, with the fields around it: `line.style`.
+/// The names of the fields around the one at `place` in `met`, outermost first, and then its own:
+/// `line`, `style`.
 fn field_path<'t>(met: &[(&'t str, Option<usize>)], place: usize) -> Vec<&'t str> {
     let mut names = Vec::new();
     let mut next = Some(place);
