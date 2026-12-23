@@ -24,7 +24,7 @@ use crate::errors::TypeName;
 use crate::kept::Kept;
 
 /// The most fields a record may have, counting those of the records inside it (ADR 0014).
-pub(super) const MAX_FIELDS: usize = 64;
+pub(crate) const MAX_FIELDS: usize = 64;
 
 /// How deep a walk over a type goes before it gives up: a record inside a record, 64 deep, with a
 /// list around it.
@@ -34,9 +34,10 @@ const MAX_DEPTH: usize = MAX_FIELDS.saturating_add(2);
 /// types of a record's fields, and the names of the fields of a record in one of them.
 const DESCRIBED_RECORDS: usize = 2;
 
-/// How many types one unification may visit. Two types of at most 64 fields each take a few hundred
-/// at most, so only a crafted script reaches it.
-const UNIFY_STEPS: usize = 1_024;
+/// How many types one unification may visit. Two types a script can have take at most 261: a list,
+/// its record and 64 fields to unify, then one more look at each variable bound and two at each
+/// field, to see that none holds itself. So only a crafted script reaches it.
+const UNIFY_STEPS: usize = 512;
 
 /// The slot of `Nothing`, after the 13 value types, which start the table in the order of
 /// [`TYPE_KEYWORDS`].
@@ -297,11 +298,12 @@ impl TypeTable {
     }
 
     fn unify_at(&mut self, first: Type, second: Type, depth: usize) -> Result<(), Mismatch> {
+        // Two equal types count too, so a step is a fixed amount of work.
+        self.steps = self.steps.checked_sub(1).ok_or(Mismatch::TooLarge)?;
         let (a, b) = (self.find(first), self.find(second));
         if a == b {
             return Ok(());
         }
-        self.steps = self.steps.checked_sub(1).ok_or(Mismatch::TooLarge)?;
         if depth > MAX_DEPTH {
             return Err(Mismatch::TooLarge);
         }
@@ -409,7 +411,7 @@ impl TypeTable {
             return self.unify_at(known, field.result, inner);
         }
         if fields.len() >= MAX_FIELDS {
-            return self.unify_at(field.result, UNKNOWN, inner);
+            return Err(Mismatch::TooLarge);
         }
         if let Some(Slot::Var { fields: added, .. }) = self.slots.get_mut(of.index()) {
             added.push(field);
@@ -963,7 +965,7 @@ mod tests {
     }
 
     // ADR 0014: a record has at most 64 fields, so a variable keeps no more however many names a
-    // script reads from it, and merging two keeps to that too.
+    // script reads from it, and two with more between them can't be one record.
     #[test]
     fn a_variable_keeps_64_fields() {
         let kept = |table: &TypeTable, var: Type| {
@@ -983,10 +985,14 @@ mod tests {
         assert!(table.is_unknown(past), "the 65th");
         let first = table.expect_field(a, "a0", Span::new(0, 1));
         assert!(table.is_var(first), "one it has");
-        let moved = table.expect_field(b, "moved", Span::new(0, 1));
-        assert_eq!(table.unify(b, a), Ok(()), "merged");
+        let shared = table.expect_field(b, "a0", Span::new(0, 1));
+        assert_eq!(table.unify(b, a), Ok(()), "64 between them");
+        assert_eq!(table.find(shared), table.find(first), "one field");
+        let c = table.var(false);
+        table.expect_field(c, "more", Span::new(0, 1));
+        assert_eq!(table.unify(c, a), Err(Mismatch::TooLarge), "65");
         assert_eq!(kept(&table, a), MAX_FIELDS, "still 64");
-        assert!(table.is_unknown(moved), "the one with no room");
+        assert_eq!(kept(&table, c), 1, "and one");
     }
 
     // A failed unification puts back every slot it bound, so no field counts as missing, the types

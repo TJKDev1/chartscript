@@ -20,7 +20,7 @@
 mod calls;
 mod checker;
 mod expressions;
-mod table;
+pub(crate) mod table;
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
