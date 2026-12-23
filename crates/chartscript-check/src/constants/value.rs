@@ -1,0 +1,161 @@
+//! What a constant argument or index takes, and the check of one value against it. The constants
+//! pass checks what it can work out with the inputs' defaults, and the compiler checks the rest,
+//! which depends on the settings or on a function's parameters (ADR 0014), by the same functions.
+
+use alloc::string::String;
+
+use super::InputLimits;
+use super::fold::{ROUNDING, is_nearly_whole, is_whole};
+use crate::builtins::{Builtin, Constancy, Param, ValueType};
+use crate::errors::{Bound, ConstantError, HistoryError, Passed, ValueFrom, shown, shown_percent};
+
+/// The values a constant argument or an index takes, if they have a range.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Range {
+    /// The whole numbers a length, an offset, an index or a place takes.
+    Whole(InputLimits),
+    /// A share, from 0% to 100%.
+    Share,
+}
+
+impl Range {
+    /// The least it takes, if there is one.
+    pub(crate) fn least(self) -> Option<Bound> {
+        match self {
+            Self::Whole(limits) => limits.from.map(Bound::Count),
+            Self::Share => Some(Bound::Percent(0)),
+        }
+    }
+
+    /// The most it takes, if there is one.
+    pub(crate) fn most(self) -> Option<Bound> {
+        match self {
+            Self::Whole(limits) => limits.to.map(Bound::Count),
+            Self::Share => Some(Bound::Percent(100)),
+        }
+    }
+
+    /// The type of the values in it.
+    pub(super) const fn value_type(self) -> ValueType {
+        match self {
+            Self::Whole(_) => ValueType::Number,
+            Self::Share => ValueType::Fraction,
+        }
+    }
+
+    /// Whether `value` has to be a whole number and isn't.
+    pub(super) fn misses_whole(self, value: f64) -> bool {
+        matches!(self, Self::Whole(_)) && !is_whole(value)
+    }
+
+    /// The values that both ranges take. Two of different types have none in common, and an input
+    /// has one type, so then this is the first.
+    pub(super) fn and(self, other: Self) -> Self {
+        let (Self::Whole(a), Self::Whole(b)) = (self, other) else {
+            return self;
+        };
+        Self::Whole(InputLimits {
+            from: a.from.max(b.from),
+            to: match (a.to, b.to) {
+                (Some(x), Some(y)) => Some(x.min(y)),
+                (x, y) => x.or(y),
+            },
+        })
+    }
+
+    /// `value` as a message writes it: `20,000`, or `150%` for a share.
+    pub(super) fn shown(self, value: f64) -> String {
+        match self {
+            Self::Whole(_) => shown(value),
+            Self::Share => shown_percent(value),
+        }
+    }
+
+    /// How far `value` is below the least or past the most, if it's outside.
+    fn distance_outside(self, value: f64) -> Option<f64> {
+        let below = self.least().map(|least| least.value() - value);
+        let past = self.most().map(|most| value - most.value());
+        [below, past]
+            .into_iter()
+            .flatten()
+            .find(|distance| *distance > 0.0)
+    }
+}
+
+/// The error in `value`, passed to `builtin`'s constant parameter `param`, if it has one: a length
+/// out of its range or not whole, a share outside 0% to 100%, `na` where that's no value
+/// (BUILTINS.md §2 and §12). A parameter whose value may vary, or that takes a literal or an input
+/// alone, takes any value.
+///
+/// `na` is NaN. `from` says what the value was worked out from, and `through` the function's
+/// parameter it was passed to, if it was, for the message.
+///
+/// [`check_constants`](crate::check_constants) checks what it can work out with the inputs'
+/// defaults. The compiler checks each value that depends on the settings or on a function's
+/// parameters with this function, so both refuse the same values in the same words.
+#[must_use]
+pub fn check_argument_value(
+    builtin: &'static Builtin,
+    param: &'static Param,
+    value: f64,
+    from: ValueFrom,
+    through: Option<Passed>,
+) -> Option<ConstantError> {
+    let out_of_range = |shown_value| ConstantError::OutOfRange {
+        builtin,
+        param,
+        value: shown_value,
+        from,
+        through,
+    };
+    let not_whole = |shown_value| ConstantError::NotWholeNumber {
+        builtin,
+        param,
+        value: shown_value,
+        from,
+        through,
+    };
+    if value.is_nan() {
+        let na = Some(shown(value));
+        return match param.constancy {
+            // A length's `na` counts no bars, so it's out of its range.
+            Constancy::Length { .. } => Some(out_of_range(na)),
+            Constancy::Offset => Some(not_whole(na)),
+            Constancy::Constant | Constancy::Share => Some(ConstantError::IsNa {
+                builtin,
+                param,
+                from,
+                through,
+            }),
+            // A place's `na` gives the type's empty value (BUILTINS.md §12).
+            Constancy::Place | Constancy::Varies | Constancy::LiteralOrInput => None,
+        };
+    }
+    let range = param.constancy.range()?;
+    if let Some(distance) = range.distance_outside(value) {
+        return Some(out_of_range(
+            (distance >= ROUNDING).then(|| range.shown(value)),
+        ));
+    }
+    range
+        .misses_whole(value)
+        .then(|| not_whole((!is_nearly_whole(value)).then(|| range.shown(value))))
+}
+
+/// The error in the constant index `value` of a read of history, `n` in `x[n]`, if it has one:
+/// it's a whole number, 0 or more, and not `na` (LANGUAGE.md §3). `na` is NaN.
+///
+/// The compiler checks an index that depends on the settings or on a function's parameters with
+/// it, as [`check_argument_value`] does an argument.
+#[must_use]
+pub fn check_index_value(value: f64) -> Option<HistoryError> {
+    if value.is_nan() {
+        Some(HistoryError::NaIndex)
+    } else if value < 0.0 {
+        Some(HistoryError::NegativeIndex)
+    } else if !is_whole(value) {
+        Some(HistoryError::FractionalIndex)
+    } else {
+        None
+    }
+}

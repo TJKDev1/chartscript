@@ -9,7 +9,7 @@ use core::fmt;
 
 use chartscript_syntax::LanguageVersion;
 
-use crate::constants::InputLimits;
+use crate::constants::{InputLimits, Range};
 
 use ParamType::{Item, Series};
 use ValueType::{
@@ -396,8 +396,10 @@ pub enum Constancy {
     },
     /// A constant whole number of bars, either way: `offset:`.
     Offset,
-    /// A constant that isn't `na`: `hline`'s price, `fade`'s opacity and `mix`'s share.
+    /// A constant that isn't `na`: `hline`'s price and `fade`'s opacity.
     Constant,
+    /// A constant share from 0% to 100%, which isn't `na`: `mix`'s share.
+    Share,
     /// A literal or an input, with nothing worked out from it, because the chart loads it before
     /// the first bar: `tf` and `symbol:` (BUILTINS.md §11).
     LiteralOrInput,
@@ -407,23 +409,16 @@ pub enum Constancy {
 }
 
 impl Constancy {
-    /// The whole numbers a constant of this kind takes, or `None` for one that counts nothing.
-    pub(crate) const fn limits(self) -> Option<InputLimits> {
-        match self {
-            Self::Length { from } => Some(InputLimits {
-                from: Some(from),
-                to: Some(MAX_LENGTH),
-            }),
-            Self::Offset => Some(InputLimits {
-                from: None,
-                to: None,
-            }),
-            Self::Place => Some(InputLimits {
-                from: Some(0),
-                to: None,
-            }),
-            Self::Varies | Self::Constant | Self::LiteralOrInput => None,
-        }
+    /// The range of a constant of this kind, or `None` for one that takes any value of its type.
+    pub(crate) const fn range(self) -> Option<Range> {
+        let (from, to) = match self {
+            Self::Length { from } => (Some(from), Some(MAX_LENGTH)),
+            Self::Offset => (None, None),
+            Self::Place => (Some(0), None),
+            Self::Share => return Some(Range::Share),
+            Self::Varies | Self::Constant | Self::LiteralOrInput => return None,
+        };
+        Some(Range::Whole(InputLimits { from, to }))
     }
 }
 
@@ -781,7 +776,7 @@ pub const BUILTINS: &[Builtin] = &[
         &[
             arg("a", COLOR),
             arg("b", COLOR),
-            arg("share", FRACTION).taking(Constancy::Constant),
+            arg("share", FRACTION).taking(Constancy::Share),
         ],
         GIVES_COLOR,
     ),

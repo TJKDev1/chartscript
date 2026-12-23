@@ -10,16 +10,17 @@
 // helpers may use `unwrap`, `panic!` and indexing, as clippy.toml allows in tests.
 #[cfg(test)]
 mod tests {
+    use chartscript_check::builtins::builtin;
     use chartscript_check::{
-        CheckErrorKind, Constants, DeclarationId, Folded, Names, check_constants, check_history,
-        check_placement, check_types, resolve_names,
+        CheckError, CheckErrorKind, Constants, DeclarationId, Folded, Names, Passed, ValueFrom,
+        check, check_argument_value, check_index_value,
     };
-    use chartscript_syntax::{SyntaxTree, parse};
+    use chartscript_syntax::{LanguageVersion, Span, SyntaxTree, parse};
 
     const LANGUAGE_MD: &str = include_str!("../../../docs/LANGUAGE.md");
 
     /// What the passes give for a case.
-    struct Checked {
+    struct Case {
         /// The case's code after a version line and a header.
         source: String,
         tree: SyntaxTree,
@@ -30,28 +31,22 @@ mod tests {
     }
 
     /// What the passes give for `code`, after a version line and a header. It must parse.
-    fn passes(code: &str) -> Checked {
+    fn passes(code: &str) -> Case {
         let source = format!("chartscript 1\nstrategy \"x\"\n{code}\n");
         let tree = parse(&source).unwrap();
         assert_eq!(tree.errors(), [], "{code} parses");
-        let names = resolve_names(&tree);
-        let types = check_types(&tree, &names);
-        let history = check_history(&tree, &names, &types);
-        let placement = check_placement(&tree, &names, &history);
-        let constants = check_constants(&tree, &names, &types, &history, &placement);
-        let errors = names
+        let checked = check(&tree);
+        let names = checked.names().clone();
+        let constants = checked.constants().clone();
+        let errors = checked
             .errors()
             .iter()
-            .chain(types.errors())
-            .chain(history.errors())
-            .chain(placement.errors())
-            .chain(constants.errors())
             .map(|error| {
-                let text = error.span.text(&source).to_owned();
+                let text = error.span().text(&source).to_owned();
                 (text, error.message(&source).to_string())
             })
             .collect();
-        Checked {
+        Case {
             source,
             tree,
             names,
@@ -354,11 +349,64 @@ mod tests {
             "`length` defaults to 20,000, but `sma` on line 4 takes at most 10,000; write \
              `= 10_000`",
         );
-        // A `from` in range keeps the default to the type checker.
+    }
+
+    // BUILTINS.md §2: a default the built-in doesn't take is one error at the input, though the
+    // input's own `from … to` fits and it's passed twice.
+    #[test]
+    fn a_default_is_checked_beside_a_from_and_to_that_fit() {
         fails(
-            "input length = 0 from 1 to 100 \"Length\"\nlet a = sma(close, length)",
+            "input length = 0 from 1 to 100 \"Length\"\nlet a = sma(close, length)\nlet b = \
+             ema(close, length)",
             "length",
-            &format!("{SMA_RANGE}; these settings make it 0"),
+            "`length` defaults to 0, but `sma` on line 4 needs at least 1; write `= 1`",
+        );
+        fails(
+            "input length = 20_000 from 1 to 100 \"Length\"\nlet a = sma(close, length)\nlet b = \
+             ema(close, length)",
+            "length",
+            "`length` defaults to 20,000, but `sma` on line 4 takes at most 10,000; write \
+             `= 10_000`",
+        );
+        fails(
+            "input s = 150% from 0% to 100% \"S\"\nlet c = mix(down, up, s)\nlet d = mix(up, \
+             down, s)",
+            "s",
+            "`s` defaults to 150%, but `mix` on line 4 takes at most 100%; write `= 100%`",
+        );
+        // A bound that doesn't fit comes first.
+        fails(
+            "input s = 150% from 0% to 200% \"S\"\nlet c = mix(down, up, s)",
+            "s",
+            "`s` goes to 200%, but `mix` on line 4 takes at most 100%; write `to 100%`",
+        );
+    }
+
+    // GRAMMAR.md §7, "No knock-on errors": a value of the wrong type for a function's parameter
+    // has the type checker's error alone, whatever the built-in it's passed on to takes.
+    #[test]
+    fn a_value_of_the_wrong_type_through_a_function_is_one_error() {
+        let not_a_fraction = "`blend`'s `p` takes a fraction; this is a number; write a fraction \
+                              with `%`, such as `10%`";
+        fails(
+            "fn blend(p) = mix(down, up, p)\nlet c = blend(50)",
+            "50",
+            not_a_fraction,
+        );
+        fails(
+            "fn blend(p) = mix(down, up, p)\ninput s = 50 \"S\"\nlet c = blend(s)",
+            "s",
+            not_a_fraction,
+        );
+        fails(
+            "fn blend(p) = mix(down, up, p)\nlet c = blend(bar_index)",
+            "bar_index",
+            not_a_fraction,
+        );
+        fails(
+            "fn f(n) = ema(close, n)\nlet c = f(50%)",
+            "50%",
+            "`f`'s `n` takes a number; this is a fraction; write it as the plain number `0.5`",
         );
     }
 
@@ -419,7 +467,9 @@ mod tests {
         let checked = passes(
             "input length = 14 \"Length\"\ninput back = 2 \"Back\"\ninput shift = 3 \"Shift\"\n\
              input other = 5 \"Other\"\nlet a = sma(close, length)\nlet b = hma(close, length)\n\
-             let c = close[back]\nplot(close, \"C\", offset: shift)",
+             let c = close[back]\nplot(close, \"C\", offset: shift)\ninput mixed = 5 \"M\"\n\
+             let d = close[mixed] + sma(close, mixed)\ninput share = 50% \"S\"\nlet e = mix(up, \
+             down, share)",
         );
         assert_eq!(checked.errors, [], "no errors");
         let limits = |name| {
@@ -430,6 +480,8 @@ mod tests {
                 .map(|limits| (limits.from, limits.to))
         };
         assert_eq!(limits("length"), Some((Some(2), Some(10_000))), "both");
+        assert_eq!(limits("mixed"), Some((Some(1), Some(10_000))), "both");
+        assert_eq!(limits("share"), None, "a share isn't a whole number");
         assert_eq!(limits("back"), Some((Some(0), None)), "an index");
         assert_eq!(limits("shift"), Some((None, None)), "an offset");
         assert_eq!(limits("other"), None, "used nowhere");
@@ -532,6 +584,234 @@ mod tests {
             "input big = 1e300 \"Big\"\nhline(big * big, \"H\")",
             "big * big",
             "`hline`'s `price` can't be `na`; these settings make it na",
+        );
+    }
+
+    const MIX_RANGE: &str = "`mix` needs `share` from 0% to 100%";
+
+    // BUILTINS.md §2 and §5: `mix`'s share is a constant from 0% to 100%.
+    #[test]
+    fn mix_takes_a_share_from_0_to_100_percent() {
+        checks("let a = mix(down, up, 0%)\nlet b = mix(down, up, 100%)");
+        checks("let a = mix(down, up, 12.5%)\nlet b = mix(down, up, 7%)");
+        fails(
+            "let c = mix(down, up, 150%)",
+            "150%",
+            &format!("{MIX_RANGE}; this one is 150%"),
+        );
+        fails(
+            "let c = mix(down, up, -10%)",
+            "-10%",
+            &format!("{MIX_RANGE}; this one is -10%"),
+        );
+        // Just past either end. The ends themselves pass, above.
+        fails(
+            "let c = mix(down, up, 100.5%)",
+            "100.5%",
+            &format!("{MIX_RANGE}; this one is 100.5%"),
+        );
+        fails(
+            "let c = mix(down, up, -0.5%)",
+            "-0.5%",
+            &format!("{MIX_RANGE}; this one is -0.5%"),
+        );
+        fails(
+            "let c = mix(down, up, 107%)",
+            "107%",
+            &format!("{MIX_RANGE}; this one is 107%"),
+        );
+        fails(
+            "input s = 60% \"S\"\nlet c = mix(down, up, s * 2)",
+            "s * 2",
+            &format!("{MIX_RANGE}; these settings make it 120%"),
+        );
+        fails(
+            "let c = mix(down, up, 0% / 0)",
+            "0% / 0",
+            "`mix`'s `share` can't be `na`; this one is na",
+        );
+        // Through a function's parameter, as a length's range goes (ADR 0006).
+        fails(
+            "fn blend(p) = mix(down, up, p)\nlet c = blend(150%)",
+            "150%",
+            "`blend`'s `p` sets `mix`'s `share` on line 3, which goes from 0% to 100%; this one is \
+             150%",
+        );
+        checks("fn blend(p) = mix(down, up, p)\nlet c = blend(50%)");
+        // A parameter that's both `fade`'s opacity and a share takes what both accept.
+        fails(
+            "fn both(p) = mix(fade(down, p), up, p)\nlet c = both(200%)",
+            "200%",
+            "`both`'s `p` sets `mix`'s `share` on line 3, which goes from 0% to 100%; this one is \
+             200%",
+        );
+    }
+
+    // BUILTINS.md §2: a share that rounding leaves just outside 0% to 100% is refused, and the
+    // message says so in place of its digits.
+    #[test]
+    fn a_share_just_outside_its_range_after_rounding() {
+        let rounded = format!("{MIX_RANGE}; this one falls just outside after rounding");
+        for share in ["100% - 90% - 10%", "5% + 55% + 30% + 10%"] {
+            fails(&format!("let c = mix(down, up, {share})"), share, &rounded);
+        }
+        fails(
+            "input a = 90% \"A\"\ninput b = 10% \"B\"\nlet c = mix(down, up, 100% - a - b)",
+            "100% - a - b",
+            &format!("{MIX_RANGE}; with these settings it falls just outside after rounding"),
+        );
+        fails(
+            "fn blend(p) = mix(down, up, p)\nlet c = blend(100% - 90% - 10%)",
+            "100% - 90% - 10%",
+            "`blend`'s `p` sets `mix`'s `share` on line 3, which goes from 0% to 100%; this one \
+             falls just outside after rounding",
+        );
+        // Further out, the digits say more.
+        fails(
+            "let c = mix(down, up, 400% / 3)",
+            "400% / 3",
+            &format!("{MIX_RANGE}; this one is 133.33333333333334%"),
+        );
+    }
+
+    /// The message `check_argument_value` gives for `value`, passed to `builtin`'s `param` as the
+    /// `n` in `sma(close, n)`, through the parameter of an `f(n)` or not.
+    fn message_for(
+        name: &str,
+        param: &str,
+        value: f64,
+        from: ValueFrom,
+        through: Option<Passed>,
+    ) -> Option<String> {
+        let found = builtin(name, LanguageVersion::V1).unwrap();
+        let params = found.signature.unwrap().params;
+        let taken = params.iter().find(|one| one.name == param).unwrap();
+        check_argument_value(found, taken, value, from, through).map(|error| {
+            CheckError::new(Span::new(16, 17), CheckErrorKind::Constant(error))
+                .message("f(n)\nsma(close, n)")
+                .to_string()
+        })
+    }
+
+    // ADR 0014, "Compiling": the compiler checks a value it works out from the settings or a
+    // parameter with the same function, so it refuses it in the same words.
+    #[test]
+    fn the_compiler_s_check_of_a_length_gives_the_pass_s_messages() {
+        let sma = |value| message_for("sma", "length", value, ValueFrom::Literals, None);
+        assert_eq!(sma(1.0), None, "the least");
+        assert_eq!(sma(10_000.0), None, "the most");
+        assert_eq!(
+            sma(0.0),
+            Some(format!("{SMA_RANGE}; this one is 0")),
+            "below its range"
+        );
+        assert_eq!(
+            sma(f64::NAN),
+            Some(format!("{SMA_RANGE}; this one is na")),
+            "`na`"
+        );
+        let through = Passed::new(Span::new(0, 1), Span::new(2, 3), Span::new(5, 8));
+        assert_eq!(
+            message_for(
+                "sma",
+                "length",
+                10_001.0,
+                ValueFrom::Settings,
+                Some(through)
+            ),
+            Some(String::from(
+                "`f`'s `n` sets `sma`'s `length` on line 2, which goes from 1 to 10,000; these \
+                 settings make it 10,001"
+            )),
+            "through a parameter, from the settings"
+        );
+    }
+
+    // BUILTINS.md §2 and §12: what each other kind of constant argument takes.
+    #[test]
+    fn the_compiler_s_check_of_the_other_arguments() {
+        let check_value =
+            |name, param, value| message_for(name, param, value, ValueFrom::Literals, None);
+        let share = |value| check_value("mix", "share", value);
+        assert_eq!((share(0.0), share(1.0)), (None, None), "the ends");
+        assert_eq!(
+            share(-1e-9),
+            Some(format!("{MIX_RANGE}; this one is -1e-7%")),
+            "too far out for rounding"
+        );
+        assert_eq!(
+            share(-9e-10),
+            Some(format!(
+                "{MIX_RANGE}; this one falls just outside after rounding"
+            )),
+            "within rounding"
+        );
+        assert_eq!(check_value("plot", "offset", -5.0), None, "an offset");
+        assert_eq!(check_value("at", "i", f64::NAN), None, "`na` as a place");
+        assert!(check_value("at", "i", -1.0).is_some(), "a place below 0");
+        assert!(
+            check_value("hline", "price", f64::NAN).is_some(),
+            "`na` as a price"
+        );
+        assert_eq!(check_value("hline", "price", -1.5), None, "any price");
+        for value in [f64::NAN, -1.5] {
+            assert_eq!(check_value("sma", "src", value), None, "a series");
+        }
+    }
+
+    // LANGUAGE.md §3: a constant index is a whole number, 0 or more, and not `na`.
+    #[test]
+    fn the_compiler_s_check_of_an_index_gives_the_pass_s_errors() {
+        assert_eq!(check_index_value(0.0), None, "this bar");
+        assert_eq!(check_index_value(5.0), None, "a whole number");
+        for (value, index) in [(-1.0, "0 - 1"), (1.5, "3 / 2"), (f64::NAN, "0 / 0")] {
+            let checked = passes(&format!("let a = close[{index}]"));
+            let error = check_index_value(value).unwrap();
+            assert_eq!(
+                checked.constants.errors()[0].kind,
+                CheckErrorKind::History(error),
+                "{index}"
+            );
+        }
+    }
+
+    // BUILTINS.md §2: an input passed as a share has its default, `from` and `to` from 0% to
+    // 100%, with the error at the input.
+    #[test]
+    fn inputs_passed_as_shares() {
+        checks("input s = 50% from 0% to 100% \"S\"\nlet c = mix(down, up, s)");
+        checks("input s = 50% \"S\"\nlet c = mix(down, up, s)");
+        fails(
+            "input s = 150% \"S\"\nlet c = mix(down, up, s)",
+            "s",
+            "`s` defaults to 150%, but `mix` on line 4 takes at most 100%; write `= 100%`",
+        );
+        fails(
+            "input s = -10% \"S\"\nlet c = mix(down, up, s)",
+            "s",
+            "`s` defaults to -10%, but `mix` on line 4 needs at least 0%; write `= 0%`",
+        );
+        fails(
+            "input s = 50% from 0% to 150% \"S\"\nlet c = mix(down, up, s)",
+            "s",
+            "`s` goes to 150%, but `mix` on line 4 takes at most 100%; write `to 100%`",
+        );
+        fails(
+            "input s = 50% from -10% to 100% \"S\"\nlet c = mix(down, up, s)",
+            "s",
+            "`s` starts at -10%, but `mix` on line 4 needs at least 0%; write `from 0%`",
+        );
+        // A `let` that holds the input counts as the input.
+        fails(
+            "input s = 150% \"S\"\nlet t = s\nlet c = mix(down, up, t)",
+            "s",
+            "`s` defaults to 150%, but `mix` on line 5 takes at most 100%; write `= 100%`",
+        );
+        // One error for the input, however often it's passed.
+        assert_eq!(
+            errors("input s = 150% \"S\"\nlet c = mix(down, up, s)\nlet d = mix(up, down, s)")
+                .len(),
+            1
         );
     }
 
@@ -944,12 +1224,7 @@ mod tests {
         let source = "chartscript 1\nstrategy \"x\"\nlet a = sma(close, bar_index) )\n";
         let tree = parse(source).unwrap();
         assert_eq!(tree.errors().len(), 1, "one syntax error");
-        let names = resolve_names(&tree);
-        let types = check_types(&tree, &names);
-        let history = check_history(&tree, &names, &types);
-        let placement = check_placement(&tree, &names, &history);
-        let constants = check_constants(&tree, &names, &types, &history, &placement);
-        assert_eq!(constants.errors(), [], "nothing else");
+        assert_eq!(check(&tree).constants().errors(), [], "nothing else");
     }
 
     // Each error of this pass is in LANGUAGE.md's tables, with its full text.
@@ -973,6 +1248,13 @@ mod tests {
             "let length = 14\nlength = 20\nlet a = ema(close, length)",
             "let a = sma(close, 0.1 * 3 * 10)",
             "hline(1e300 * 1e300, \"H\")",
+            "let c = mix(down, up, 150%)",
+            "let c = mix(down, up, 100% - 90% - 10%)",
+            "input s = 60% \"S\"\nlet c = mix(down, up, s * 2)",
+            "input s = 150% \"S\"\nlet c = mix(down, up, s)",
+            "input s = 50% from 0% to 150% \"S\"\nlet c = mix(down, up, s)",
+            "input s = 50% from -10% to 100% \"S\"\nlet c = mix(down, up, s)",
+            "fn blend(p) = mix(down, up, p)\nlet c = blend(150%)",
             "fn f(n) = ema(close, n)\nlet a = f(bar_index)",
             "fn f(n) = ema(close, n)\nlet a = f(2.5)",
             "fn f(n) = ema(close, n)\nlet a = f(0)",

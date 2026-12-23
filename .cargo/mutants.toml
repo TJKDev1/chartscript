@@ -19,11 +19,8 @@ exclude_re = [
   # Answering true always works out every message, kept or not, and `push` still keeps the same
   # errors. Only the time differs, which the limits tests bound far above one run's.
   'replace KeptErrors::keeps -> bool with true',
-  # The history pass skips statements with a syntax error and `Error` nodes. Walking into them
-  # finds nothing, because the earlier passes give nothing in them a name or a type, so skipping
-  # one or both only saves the work.
-  'history/walker\.rs:.*replace \|\| with && in Walker<.a>::enter',
-  # The constants pass skips them for the same reason: no name in them resolves and no argument
-  # in them has a parameter, so walking into one finds nothing to check.
+  # The constants pass skips statements with a syntax error and `Error` nodes. No name in them
+  # resolves and no argument in them has a parameter, so walking into one finds nothing to check,
+  # and skipping one or both only saves the work.
   'constants/walker\.rs:.*replace \|\| with && in Walker<.a>::enter',
 ]

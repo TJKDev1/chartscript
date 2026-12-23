@@ -13,8 +13,7 @@ mod tests {
     use core::fmt::Write as _;
 
     use chartscript_check::{
-        CheckErrorKind, Names, Placement, check_constants, check_history, check_placement,
-        check_types, resolve_names,
+        CheckErrorKind, Names, Placement, check, check_history, check_types, resolve_names,
     };
     use chartscript_syntax::{MAX_NESTING, MAX_SCRIPT_BYTES, PLUGIN_STACK_SIZE, parse};
 
@@ -746,7 +745,7 @@ mod tests {
         assert_eq!(history.reads().len(), count, "every read");
     }
 
-    /// The errors of every pass for `code`, after a version line and a strategy's header, which
+    /// The errors `check` gives for `code`, after a version line and a strategy's header, which
     /// must parse, and what the placement pass found.
     fn check_in_plugin_stack(code: String) -> (Vec<(String, String)>, Placement) {
         in_plugin_stack(move || {
@@ -754,24 +753,16 @@ mod tests {
             assert!(source.len() <= MAX_SCRIPT_BYTES, "within the limit");
             let tree = parse(&source).unwrap();
             assert_eq!(tree.errors(), [], "parses");
-            let names = resolve_names(&tree);
-            let types = check_types(&tree, &names);
-            let history = check_history(&tree, &names, &types);
-            let placement = check_placement(&tree, &names, &history);
-            let constants = check_constants(&tree, &names, &types, &history, &placement);
-            let errors = names
+            let checked = check(&tree);
+            let errors = checked
                 .errors()
                 .iter()
-                .chain(types.errors())
-                .chain(history.errors())
-                .chain(placement.errors())
-                .chain(constants.errors())
                 .map(|error| {
-                    let text = error.span.text(&source).to_owned();
+                    let text = error.span().text(&source).to_owned();
                     (text, error.message(&source).to_string())
                 })
                 .collect();
-            (errors, placement)
+            (errors, checked.placement().clone())
         })
     }
 
@@ -1121,17 +1112,79 @@ mod tests {
             writeln!(code, "let e{count} = equity").unwrap();
             count += 1;
         }
-        let placement = within(core::time::Duration::from_secs(30), || {
+        let (kept, more) = within(core::time::Duration::from_secs(30), || {
             in_plugin_stack(move || {
                 let source = format!("chartscript 1\nindicator \"x\"\n{code}\n");
                 let tree = parse(&source).unwrap();
-                let names = resolve_names(&tree);
-                let types = check_types(&tree, &names);
-                let history = check_history(&tree, &names, &types);
-                check_placement(&tree, &names, &history)
+                let checked = check(&tree);
+                (checked.errors().len(), checked.more_errors())
             })
         });
-        assert_eq!(placement.errors().len(), 100, "the first 100");
-        assert_eq!(placement.more_errors(), count - 100, "the rest counted");
+        assert_eq!(kept, 100, "the first 100");
+        assert_eq!(more, count - 100, "the rest counted");
+    }
+
+    // ADR 0001, "Hostile input": one input passed as a share on every line, out of range. It gets
+    // one error, checked once.
+    #[test]
+    fn one_input_passed_as_many_shares() {
+        let mut code = String::from("input s = 150% \"S\"\n");
+        while code.len() < MAX_SCRIPT_BYTES - 1_000 {
+            code.push_str("plot(1, \"P\", color: mix(down, up, s))\n");
+        }
+        let (errors, _) = within(core::time::Duration::from_secs(30), || {
+            check_in_plugin_stack(code)
+        });
+        assert_eq!(
+            errors,
+            [(
+                String::from("s"),
+                String::from(
+                    "`s` defaults to 150%, but `mix` on line 4 takes at most 100%; write `= 100%`"
+                )
+            )],
+            "one error, at the input"
+        );
+    }
+
+    // GRAMMAR.md §7, "How many errors", and ADR 0001, "Hostile input": a mebibyte of errors of
+    // one six-line block, repeated, that gives a syntax error and one error from each pass. The
+    // driver keeps the first 100 of them all and counts the rest, without the work growing with
+    // their number.
+    #[test]
+    fn a_mebibyte_of_every_kind_of_error() {
+        let mut code = String::new();
+        let mut count = 0_usize;
+        while code.len() < MAX_SCRIPT_BYTES - 1_000 {
+            writeln!(
+                code,
+                "let a{count} = 1_\nlet b{count} = zz\nlet c{count} = 1 + \"t\"\n\
+                 let d{count} = close[-1]\nalert(\"x\")\nlet e{count} = ema(close, 0)"
+            )
+            .unwrap();
+            count += 1;
+        }
+        let (more, first) = within(core::time::Duration::from_secs(30), || {
+            in_plugin_stack(move || {
+                let source = format!("chartscript 1\nindicator \"x\"\n{code}\n");
+                let tree = parse(&source).unwrap();
+                let checked = check(&tree);
+                let errors = checked.errors();
+                assert_eq!(errors.len(), 100, "the first 100");
+                assert!(errors.is_sorted_by_key(|error| error.span().start));
+                let first: Vec<String> = errors
+                    .iter()
+                    .take(6)
+                    .map(|error| error.span().text(&source).to_owned())
+                    .collect();
+                (checked.more_errors(), first)
+            })
+        });
+        assert_eq!(
+            first,
+            ["1_", "zz", "1", "-1", "alert", "0"],
+            "one of each, in order"
+        );
+        assert_eq!(more, count * 6 - 100, "every other error counted");
     }
 }

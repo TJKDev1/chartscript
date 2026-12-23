@@ -18,8 +18,10 @@ use chartscript_syntax::{LineColumn, MAX_ERRORS, Span};
 use crate::builtins::{Builtin, BuiltinKind};
 use crate::names::DeclarationKind;
 
-pub(crate) use constants::shown;
-pub use constants::{Assigned, ConstantError, ConstantUse, NeedsConstant, Passed, ValueFrom};
+pub use constants::{
+    Assigned, Bound, ConstantError, ConstantUse, NeedsConstant, Passed, ValueFrom,
+};
+pub(crate) use constants::{shown, shown_percent};
 pub use history::{Brackets, HistoryError};
 pub use placement::{Enclosing, PlacementError, Skipped};
 pub use type_names::TypeName;
@@ -39,6 +41,13 @@ pub struct CheckError {
 }
 
 impl CheckError {
+    /// An error of `kind` at `span`. The compiler makes them for what only it can check, such as a
+    /// constant worked out from the settings.
+    #[must_use]
+    pub const fn new(span: Span, kind: CheckErrorKind) -> Self {
+        Self { span, kind }
+    }
+
     /// The error's message, in the language's words. It quotes `source`, the script the error was
     /// found in, and gives the line of any other place it names.
     #[must_use]
@@ -72,10 +81,13 @@ impl KeptErrors {
         }
         self.more = self.more.saturating_add(1);
         if let Some(latest) = self.latest()
-            && let Some(kept) = self.kept.get_mut(latest)
+            && let Some(kept) = self.kept.get(latest)
             && error.span.start < kept.span.start
         {
-            *kept = error;
+            // Not put in its slot: `kept` stays in the order found, which `into_sorted` keeps for
+            // errors that start together.
+            self.kept.remove(latest);
+            self.kept.push(error);
         }
     }
 

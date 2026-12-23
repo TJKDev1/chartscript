@@ -436,9 +436,18 @@ impl<'a> Checker<'a> {
         });
         self.block(Some(body));
         let returned = self.body.is_some_and(|inner| inner.returned);
-        if !returned && let Err(mismatch) = self.table.unify(result, TypeTable::nothing()) {
-            // A function with no `return` gives no value, which can't fail to fit a new type.
-            self.report_if_too_large(mismatch, body.syntax().span());
+        if !returned {
+            // A function with no `return` gives no value. If a statement in it was skipped, that
+            // one may be the `return`, so its calls get no error (GRAMMAR.md §7).
+            let gives = if self.holds_skipped(body) {
+                TypeTable::unknown()
+            } else {
+                TypeTable::nothing()
+            };
+            // Neither can fail to fit a new type.
+            if let Err(mismatch) = self.table.unify(result, gives) {
+                self.report_if_too_large(mismatch, body.syntax().span());
+            }
         }
         // LANGUAGE.md §5: a function that returns a value returns one on every path.
         if returned && !self.always_returns(body) {
@@ -447,16 +456,33 @@ impl<'a> Checker<'a> {
         self.body = outer;
     }
 
+    /// Whether `block` holds a statement the walk skipped, at any depth: one with a syntax error,
+    /// or a line that reads as no statement.
+    fn holds_skipped(&self, block: Block<'a>) -> bool {
+        let id = block.syntax().id();
+        let end = usize::try_from(id.get())
+            .ok()
+            .and_then(|index| self.tree.nodes().get(index))
+            .map_or(0, |node| node.subtree_end);
+        // Both are in pre-order, so the first one after the block's own node is inside it or none
+        // is.
+        let broken = self.tree.broken_statements();
+        let next = broken.partition_point(|statement| *statement <= id);
+        broken
+            .get(next)
+            .is_some_and(|statement| statement.get() < end)
+    }
+
     /// Whether every path through `block` ends in a `return`: a `return`, or an `if` with an
-    /// `else` whose every branch always returns. A statement with a syntax error counts as one
-    /// that returns, so it gives no second error.
+    /// `else` whose every branch always returns. A statement with a syntax error, or a line that
+    /// reads as no statement, counts as one that returns, so it gives no second error.
     fn always_returns(&self, block: Block<'a>) -> bool {
-        block.statements().any(|statement| {
-            if self.is_broken(statement.syntax().id()) {
+        block.syntax().children().any(|child| {
+            if self.is_broken(child.id()) {
                 return true;
             }
-            let Stmt::If(choice) = statement else {
-                return matches!(statement, Stmt::Return(_));
+            let Some(Stmt::If(choice)) = Stmt::cast(child) else {
+                return child.kind() == SyntaxKind::ReturnStmt;
             };
             let returns = |inner: Option<Block<'a>>| inner.is_some_and(|b| self.always_returns(b));
             choice.branches().all(|branch| returns(branch.block()))
@@ -614,10 +640,8 @@ impl<'a> Checker<'a> {
     /// Keeps `error` at `span` if it's among the first `MAX_ERRORS` in source order so far, and
     /// counts it otherwise.
     pub(super) fn type_error(&mut self, span: Span, kind: TypeError) {
-        self.errors.push(CheckError {
-            span,
-            kind: CheckErrorKind::Type(kind),
-        });
+        self.errors
+            .push(CheckError::new(span, CheckErrorKind::Type(kind)));
     }
 
     /// Reports a mismatch from unifying two types where a record grew too large.

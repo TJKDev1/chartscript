@@ -12,16 +12,13 @@
 #[cfg(test)]
 mod tests {
     use chartscript_check::builtins::BUILTINS;
-    use chartscript_check::{
-        CheckErrorKind, DeclarationId, Names, Placement, StatefulKind, check_history,
-        check_placement, check_types, resolve_names,
-    };
+    use chartscript_check::{CheckErrorKind, DeclarationId, Names, Placement, StatefulKind, check};
     use chartscript_syntax::{NodeId, SyntaxKind, SyntaxTree, parse};
 
     const LANGUAGE_MD: &str = include_str!("../../../docs/LANGUAGE.md");
 
     /// What the passes give for a case.
-    struct Checked {
+    struct Case {
         /// The case's code after a version line and a header.
         source: String,
         tree: SyntaxTree,
@@ -32,26 +29,22 @@ mod tests {
     }
 
     /// What the passes give for `code`, after a version line and a header. It must parse.
-    fn passes(code: &str) -> Checked {
+    fn passes(code: &str) -> Case {
         let source = format!("chartscript 1\nstrategy \"x\"\n{code}\n");
         let tree = parse(&source).unwrap();
         assert_eq!(tree.errors(), [], "{code} parses");
-        let names = resolve_names(&tree);
-        let types = check_types(&tree, &names);
-        let history = check_history(&tree, &names, &types);
-        let placement = check_placement(&tree, &names, &history);
-        let errors = names
+        let checked = check(&tree);
+        let names = checked.names().clone();
+        let placement = checked.placement().clone();
+        let errors = checked
             .errors()
             .iter()
-            .chain(types.errors())
-            .chain(history.errors())
-            .chain(placement.errors())
             .map(|error| {
-                let text = error.span.text(&source).to_owned();
+                let text = error.span().text(&source).to_owned();
                 (text, error.message(&source).to_string())
             })
             .collect();
-        Checked {
+        Case {
             source,
             tree,
             names,
@@ -534,7 +527,7 @@ mod tests {
         let code = "fn plain(a) = a + 1\nfn kept(a) = ema(a, 5)\nlet a = kept(close) + \
                     plain(close) + (close + open)[1] + bars(1d).close[1]\nfor i in 0..3 {\n    \
                     let b = sma(close, 2)\n}\nfor i in 0..3 {\n    let c = close[i]\n}";
-        let Checked {
+        let Case {
             source,
             tree,
             names,
@@ -730,11 +723,7 @@ mod tests {
                       state s = 0 z\n}\n";
         let tree = parse(source).unwrap();
         assert_eq!(tree.errors().len(), 2, "two syntax errors");
-        let names = resolve_names(&tree);
-        let types = check_types(&tree, &names);
-        let history = check_history(&tree, &names, &types);
-        let placement = check_placement(&tree, &names, &history);
-        assert_eq!(placement.errors(), [], "nothing more");
+        assert_eq!(check(&tree).placement().errors(), [], "nothing more");
     }
 
     // LANGUAGE.md §9: history on a function's own `let` makes it stateful, because each call keeps

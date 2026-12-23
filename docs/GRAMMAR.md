@@ -337,8 +337,9 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
 - On the first bar, `x[n]` on a `state` is its initial value, for any `n`.
 - Lengths, `capacity`, `occurrence`, `offset:`, `hline`'s price, `fade`'s opacity and `mix`'s
   share are constants ([BUILTINS.md](BUILTINS.md) §2). Each length is a whole number in its range,
-  from 1 to 10,000 for most, an offset is a whole number, and an input passed as one can't have a
-  `from … to` outside that range (BUILTINS.md §2 lists them and their ranges).
+  from 1 to 10,000 for most, an offset is a whole number, and a share goes from 0% to 100%. An input
+  passed as one can't have a default or a `from … to` outside that range (BUILTINS.md §2 lists them
+  and their ranges).
 - The first argument of `bars`, `new_bar`, `intrabars`, `intrabar_delta` and `intrabar_high_time`,
   and the `symbol:` argument, must be a literal or an input.
 - History on a value counts the bars of its clock, the chart's or a `bars(…)` call's, and a stateful
@@ -364,13 +365,17 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
 **Limits** ([ADR 0014](adr/0014-the-vm.md))
 - Functions call each other at most 32 deep.
 - Once every function call is expanded in place, and every loop that holds a stateful call is
-  unrolled, the script has at most 250,000 operations: operators, history reads, calls,
-  assignments and loops.
+  unrolled, the script has at most 250,000 operations. Each counts its price in fuel (LANGUAGE.md
+  §8), whether or not it runs. A loop that isn't unrolled counts one pass. Window lengths, inner
+  bars, bytes of text, the number of items in a list, drawings taken back and the price of keeping
+  state add nothing ([ADR 0023](adr/0023-what-an-operation-costs.md)).
 - The script's state, history, lists and indicators fit in 32 MiB, counting each text value at
   1,024 bytes.
 - A record has at most 64 fields, counting those of the records inside it.
 - The colours a script can make, through `fade` and `mix`, number at most 4,096, and a colour can't
-  be mixed from its own history.
+  be mixed from its own history. Each output counts the different
+  colours its colour argument can give, a default included and `na` left out, and added up over all
+  outputs they number at most 4,096 too, which keeps the settings window bounded.
 
 **Units (§4)**
 - `RISK` is only allowed as the value of `take:` or `trail:`, and as the default, bounds, step and
@@ -481,12 +486,15 @@ statement instead of swallowing the rest of the file:
   they usually follow from the first. A statement inside a block is a statement of its own, so each
   statement in a block can report one. The header, the version line and each `use` count as
   statements.
-- **100 per script.** A script reports at most 100 errors, syntax and type errors together, in the
-  order they appear in the script. If there are more, a last line says how many: `and 37 more
-  errors`. The message for a bug in ChartScript is always reported, past the 100 too.
-- **No knock-on errors.** The type checker skips the smallest statement that holds a syntax error
-  and checks the rest. A name such a statement declares is still declared, and its uses give no
-  errors of their own.
+- **100 per script.** A script reports at most 100 errors, syntax errors and the checker's together,
+  in the order they appear in the script. Where several start at the same place, a syntax error
+  comes first, then the checker's in the order it finds them. If there are more than 100, a last
+  line says how many: `and 37 more errors`. The message for a bug in ChartScript is always reported,
+  past the 100 too.
+- **No knock-on errors.** The checker skips the smallest statement that holds a syntax error and
+  checks the rest. A name such a statement declares is still declared, and its uses give no errors
+  of their own. A skipped statement may also be the `return` a function needs, or the first to
+  assign a `state`, so nothing is reported for the lack of one.
 
 ### Messages
 
