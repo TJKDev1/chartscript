@@ -217,8 +217,9 @@ that only come from literals and inputs have no history
 ([ADR 0005](adr/0005-values-of-every-type.md)). A record has history field by field, so one with a
 field of those types is read a field at a time, as in `p[1].price`. A name declared inside an `if`,
 `when` or `for` block has no history, because it has no value on bars where the block doesn't run.
-Nor does a `let` declared after an early `return` (§9). A loop's variable has none either. A name in
-brackets is the name: `(x)[1]` is `x[1]`.
+A `let` declared after an early `return`, one inside an `if` or `for` block, has none either, because
+the function may end before it (§9). Nor has a loop's variable. A name in brackets is the name:
+`(x)[1]` is `x[1]`.
 
 An index written as a number, with or without `-` and brackets, is checked when the script
 compiles: `x[-1]`, `x[1.5]` and `x[na]` are errors.
@@ -272,7 +273,7 @@ The errors for history and `na`:
 | `tf[1]`, for `input tf = 1h` | a timeframe is a setting, which has no history; remove `[1]` |
 | `p[1]`, for `let p = record(price: high, style: dashed)` | this record's `style` is a dash, a setting with no history; read the history of a field that has it, as in `p[1].price` |
 | `y[1]`, for a `let y` inside an `if` block | `y` is declared inside `if`, so it has no history; declare it above the `if` with `let`, and assign it in the block |
-| `y[1]`, for a `let y` after `if c { return 0 }` | `y` is declared after a `return` inside `if`, which ends the function on some bars, so it has no history; declare it above the `if` |
+| `y[1]`, for a `let y` after `if c { return 0 }` | `y` is declared after an `if` with a `return` in it, which ends the function on some bars, so `y` has no history; declare it above that `if` |
 | `i[1]`, for `for i in 0..3` | `i` is a loop variable, which has no history; use it as an index instead, as in `close[i]` |
 | `close == na` | `==` with `na` is always false, because `na` equals nothing, not even `na`; write `close is na` |
 | `close != na` | `!=` with `na` is always true, because `na` equals nothing, not even `na`; write `close is not na` |
@@ -711,10 +712,11 @@ way. For that state to stay correct, a stateful call has to run on every bar:
   ([ADR 0021](adr/0021-stateful-calls-in-else-if.md)). The fix the error suggests is a `let` before
   the `if`.
 - Inside `for`, the loop's bounds must be constants, so the number of copies is fixed.
-- A `return` inside an `if` or a `for` may end the function early, so what comes after it doesn't
-  run on every bar. A stateful call there is an error, and so is a `state`, though one declared
-  above may be assigned there. A stateful call can't go in a `for` that has a `return` in it at all,
-  because any pass may be the last ([ADR 0026](adr/0026-stateful-calls-after-an-early-return.md)).
+- An early `return`, one inside an `if` or a `for`, may end the function, so what comes after it
+  doesn't run on every bar. A stateful call there is an error, and so is declaring a `state`.
+  Assigning a `state` declared above it is fine. A `for` with a `return` in it may stop after any
+  pass, and the later passes then miss that bar. So a stateful call anywhere in that loop's body is
+  an error, even above the `return` ([ADR 0026](adr/0026-stateful-calls-after-an-early-return.md)).
 
 A function is stateful when it declares `state`, calls something stateful, or reads the history of a
 parameter, of its own `let` or `state`, or of a computed expression, even with `[0]`, because each
@@ -768,17 +770,17 @@ The errors for where things go:
 | `when` in a function | `when` only goes at the top level of a script, because each one remembers its condition from the bar before; return a value, and use it in a `when` outside the function |
 | `state s = 0` in an `if` block | `state` only goes at the top level of a script or of a function, because a `state` in a block would start on whichever bar the block first runs; declare it above the `if`, and assign it in the block |
 | `fn f(a) = f(a)` | `f` can't call itself; loop with `for`, or keep a running value in a `state` |
-| `ema(close, 10)` in an `if` block | `ema` keeps state, so it can't be called inside `if`, which doesn't run on every bar; put it in a `let` above the `if` |
-| `atr(14)` in a `when` block | `atr` keeps state, so it can't be called inside `when`, which doesn't run on every bar; put it in a `let` above the `when` |
-| `else if crossunder(close, open) {` | `crossunder` keeps state, so it can't be called in an `else if` condition, which only runs when the conditions before it were false; put it in a `let` above the `if` |
-| `if c then ema(close, 5) else 0` | `ema` keeps state, so it can't be called in a branch of `if … then … else`, which only runs when it's chosen; put it in a `let` above this line |
-| `c and crossover(close, open)` | `crossover` keeps state, so it can't be called on the right of `and`, which only runs when the left side is true; put it in a `let` above this line |
-| `c or crossover(close, open)` | `crossover` keeps state, so it can't be called on the right of `or`, which only runs when the left side is false; put it in a `let` above this line |
-| `ema(close, 3)` in `for i in 0..n`, for `let n = bar_index` | `ema` keeps state, so it can't be called inside a `for` whose bounds aren't constants, which can't be unrolled; put it in a `let` above the `for`, or make the bounds constants |
-| `ema(x, 3)` in `for x in xs`, for a list `xs` | `ema` keeps state, so it can't be called inside a `for` over a list, whose number of items changes from bar to bar; put it in a `let` above the `for`, or loop over a range with constant bounds |
-| `ema(x, 5)` after `if c { return 0 }` | `ema` keeps state, so it can't be called after a `return` inside `if`, which ends the function on some bars; put it in a `let` above the `if` |
-| `ema(x, 5)` in `for i in 0..3`, with a `return` in the loop | `ema` keeps state, so it can't be called inside a `for` with a `return` in it, which ends the loop early on some bars; put it in a `let` above the `for`, or move the `return` below the `for` |
-| `state s = 0` after `if c { return 0 }` | `state` goes above a `return` inside `if`, because it would start on whichever bar first gets past the `return`; declare it above the `if` |
+| `ema(close, 10)` in an `if` block | `ema` has to run on every bar, so it can't be called inside `if`, which doesn't run on every bar; put it in a `let` above the `if` |
+| `atr(14)` in a `when` block | `atr` has to run on every bar, so it can't be called inside `when`, which doesn't run on every bar; put it in a `let` above the `when` |
+| `else if crossunder(close, open) {` | `crossunder` has to run on every bar, so it can't be called in an `else if` condition, which only runs when the conditions before it were false; put it in a `let` above the `if` |
+| `if c then ema(close, 5) else 0` | `ema` has to run on every bar, so it can't be called in a branch of `if … then … else`, which only runs when it's chosen; put it in a `let` above this line |
+| `c and crossover(close, open)` | `crossover` has to run on every bar, so it can't be called on the right of `and`, which only runs when the left side is true; put it in a `let` above this line |
+| `c or crossover(close, open)` | `crossover` has to run on every bar, so it can't be called on the right of `or`, which only runs when the left side is false; put it in a `let` above this line |
+| `ema(close, 3)` in `for i in 0..n`, for `let n = bar_index` | `ema` has to run on every bar, so it can't be called inside a `for` whose bounds aren't constants, which can't be unrolled; put it in a `let` above the `for`, or make the bounds constants |
+| `ema(x, 3)` in `for x in xs`, for a list `xs` | `ema` has to run on every bar, so it can't be called inside a `for` over a list, whose number of items changes from bar to bar; put it in a `let` above the `for`, or loop over a range with constant bounds |
+| `ema(x, 5)` after `if c { return 0 }` | `ema` has to run on every bar, so it can't be called after an `if` with a `return` in it, which ends the function on some bars; put it in a `let` above that `if` |
+| `ema(x, 5)` in `for i in 0..3`, with a `return` in the loop | `ema` has to run on every bar, so it can't be called inside a `for` with a `return` in it, which ends the loop early on some bars; put it in a `let` above the `for`, or assign the result to a `let` declared above the `for`, and `return` it below the loop |
+| `state s = 0` after `if c { return 0 }` | `state` can't be declared after an `if` with a `return` in it, because it would only start on the first bar that gets past the `return`; declare it above that `if` |
 | `(close + open)[1]` in an `if` block | `(close + open)[1]` reads the history of a computed value, which is kept from bar to bar, so it can't be read inside `if`, which doesn't run on every bar; put the value in a `let` above the `if`, and read that name's history |
 | `rate(close, bar_index)`, where `rate`'s loop holds `total += ema(src, 3)` | `rate`'s `length` sets the bounds of a `for` that keeps state, so every call must pass a constant for it, such as a literal or an input; `bar_index` isn't one |
 | `let a = all` | `all` only goes in `exit(all)`, where it means both sides |
@@ -999,7 +1001,7 @@ Errors look like this:
 ```
 Line 5, column 10: `ema` needs `length`; it takes `(src, length)`
 Line 9, column 5: `alert` can only be used inside `when`; put it in a `when` block, with the condition it should run on
-Line 12, column 9: `atr` keeps state, so it can't be called inside `when`, which doesn't run on every bar; put it in a `let` above the `when`
+Line 12, column 9: `atr` has to run on every bar, so it can't be called inside `when`, which doesn't run on every bar; put it in a `let` above the `when`
 Line 14, column 5: this `(` is never closed; add `)` after `"RSI"`
 ```
 

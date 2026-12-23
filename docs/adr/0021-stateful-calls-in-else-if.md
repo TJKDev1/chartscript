@@ -43,7 +43,7 @@ call wherever the `if` statement itself may, and every `else if` condition is in
 under the same ban as the rest of the branch. The error:
 
 ```
-Line 7, column 15: `crossunder` keeps state, so it can't be called in an `else if` condition, which only runs when the conditions before it were false; put it in a `let` above the `if`
+Line 7, column 15: `crossunder` has to run on every bar, so it can't be called in an `else if` condition, which only runs when the conditions before it were false; put it in a `let` above the `if`
 ```
 
 Options 2 and 3 break the rule that what's written is what runs, which the stateful-call rules

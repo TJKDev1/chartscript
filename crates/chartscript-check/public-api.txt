@@ -1830,5 +1830,5 @@ pub fn chartscript_check::check_index_value(f64) -> core::option::Option<chartsc
 pub fn chartscript_check::check_placement(&chartscript_syntax::tree::SyntaxTree, &chartscript_check::Names, &chartscript_check::History) -> chartscript_check::Placement
 pub fn chartscript_check::check_types(&chartscript_syntax::tree::SyntaxTree, &chartscript_check::Names) -> chartscript_check::Types
 pub fn chartscript_check::resolve_names(&chartscript_syntax::tree::SyntaxTree) -> chartscript_check::Names
-pub fn chartscript_check::shown(f64) -> alloc::string::String
+pub fn chartscript_check::shown_number(f64) -> alloc::string::String
 pub fn chartscript_check::shown_percent(f64) -> alloc::string::String

@@ -606,9 +606,9 @@ const WITH_EXPONENT: f64 = 1e16;
 
 /// A constant's value as a message writes it: `na`, `20,000`, `-1`, `2.5` or `1e30`.
 ///
-/// The compiler's messages write their values with it, so a number looks the same in both.
+/// Public so that the compiler's own messages can write numbers the way the checker's do.
 #[must_use]
-pub fn shown(value: f64) -> String {
+pub fn shown_number(value: f64) -> String {
     if value.is_nan() {
         return String::from("na");
     }
@@ -634,7 +634,7 @@ pub fn shown_percent(value: f64) -> String {
     let exponent = power.parse::<i32>().unwrap_or(0).saturating_add(2);
     let percent = alloc::format!("{mantissa}e{exponent}");
     match percent.parse::<f64>() {
-        Ok(number) if number.is_finite() => alloc::format!("{}%", shown(number)),
+        Ok(number) if number.is_finite() => alloc::format!("{}%", shown_number(number)),
         // Past the largest number once it's in percent.
         Ok(_) | Err(_) => alloc::format!("{percent}%"),
     }
