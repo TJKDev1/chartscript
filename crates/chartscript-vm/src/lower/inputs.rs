@@ -146,22 +146,23 @@ pub(super) fn without_brackets(expr: Expr<'_>) -> Option<Expr<'_>> {
     Some(inner)
 }
 
-/// The value of a number written out, with or without `-` and brackets.
+/// The value of a number written out, with a `-` before it or not, and with or without brackets.
 fn written_number(expr: Expr<'_>) -> Option<f64> {
-    let mut inner = without_brackets(expr)?;
-    let mut negated = false;
-    while let Expr::Unary(unary) = inner {
-        if unary.op() != Some(UnaryOp::Negate) {
-            return None;
-        }
-        negated = !negated;
-        inner = without_brackets(unary.operand()?)?;
+    let inner = without_brackets(expr)?;
+    if let Expr::Unary(unary) = inner {
+        let is_minus = unary.op() == Some(UnaryOp::Negate);
+        let operand = unary.operand().filter(|_| is_minus)?;
+        return literal_number(without_brackets(operand)?).map(negate);
     }
-    let Expr::Literal(literal) = inner else {
+    literal_number(inner)
+}
+
+/// The value of the literal `expr`, if it's a number.
+fn literal_number(expr: Expr<'_>) -> Option<f64> {
+    let Expr::Literal(literal) = expr else {
         return None;
     };
-    let number = literal.number()?;
-    Some(if negated { negate(number) } else { number })
+    literal.number()
 }
 
 /// The value of a bool written out.

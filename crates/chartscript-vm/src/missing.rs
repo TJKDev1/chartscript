@@ -41,19 +41,19 @@ impl fmt::Display for Missing {
 /// Values of type `ty`, in a trader's words.
 const fn values(ty: ValueType) -> &'static str {
     match ty {
-        ValueType::Number => "numbers",
-        ValueType::Bool => "bools",
         ValueType::Text => "text",
         ValueType::Color => "colours",
         ValueType::Dash => "line styles",
         ValueType::PlotKind => "plot kinds",
         ValueType::Shape => "marker shapes",
         ValueType::Place => "marker places",
-        ValueType::Side => "sides",
         ValueType::Timeframe => "timeframes",
-        ValueType::Fraction => "fractions",
-        ValueType::Risk => "multiples of the stop",
         ValueType::Symbol => "other markets",
-        _ => "values of this type",
+        ValueType::Number
+        | ValueType::Bool
+        | ValueType::Side
+        | ValueType::Fraction
+        | ValueType::Risk
+        | _ => "values of this type",
     }
 }

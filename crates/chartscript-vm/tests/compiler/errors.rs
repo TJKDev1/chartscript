@@ -336,6 +336,23 @@ fn a_missing_type_says_which() {
     }
 }
 
+// LANGUAGE.md §9 and §10: a library's function, and another market.
+#[test]
+fn libraries_and_markets_are_missing() {
+    let source = "chartscript 1\nindicator \"t\"\nuse \"levels\" 1.x as lv\nlet x = lv.mid(1, 2)\n";
+    let error = compile_source(source, &[]).unwrap_err();
+    assert_eq!(
+        error.located(source).to_string(),
+        "Line 4, column 9: ChartScript can't run libraries yet",
+        "at the library's name"
+    );
+    assert_eq!(
+        error_of("input m = symbol(\"ETH/USD\") \"M\"\nlet x = m"),
+        "Line 4, column 9: ChartScript can't run other markets yet",
+        "where the script reads it"
+    );
+}
+
 // ADR 0014: the same for a whole kind of script.
 #[test]
 fn a_missing_kind_of_script_says_so() {

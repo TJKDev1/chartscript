@@ -1,33 +1,31 @@
 //! Reads of history, `x[n]` (LANGUAGE.md §5, ADR 0006).
 
-use alloc::vec::Vec;
-
 use chartscript_check::{DeclarationId, DeclarationKind, Folded, Resolution};
 use chartscript_syntax::Span;
 use chartscript_syntax::ast::{AstNode, Expr, IndexSuffix};
 
 use super::inputs::without_brackets;
 use super::{Lowered, Lowerer, Stop};
-use crate::ir::{Address, HistoryRead, InputKind, Lasting, Op, ReadOf, Series};
+use crate::ir::{Address, History, HistoryRead, InputKind, Lasting, Op, ReadOf};
 use crate::prices;
 use crate::program::BarField;
 use crate::registers::{Registers, Size};
 
-/// What a read of history reads, when it's a name and not a value worked out for the read.
+/// What a read of history reads.
 #[derive(Clone, Copy, Debug)]
-pub(super) enum Of {
+pub(super) enum HistoryOf {
     /// A `let`, a `state` or a parameter.
     Name(DeclarationId),
     Input(DeclarationId),
     Bar(BarField),
-    /// Any other value, such as `(a + b)[1]`.
+    /// A value that's worked out for the read, such as `(a + b)[1]`.
     Computed,
 }
 
 /// The value a read of history reads, as it is on this bar.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Read {
-    pub(super) of: Of,
+    pub(super) of: HistoryOf,
     pub(super) now: Registers<Address>,
     /// Where it starts in the value of the name, for a field.
     pub(super) offset: Size,
@@ -36,7 +34,7 @@ pub(super) struct Read {
 
 impl<'a> Lowerer<'a> {
     /// What a read of the history of `base`, or of a field of it, reads if it's a name.
-    pub(super) fn name_read(&self, base: Expr<'a>) -> Option<Of> {
+    pub(super) fn name_read(&self, base: Expr<'a>) -> Option<HistoryOf> {
         let Expr::Name(name) = without_brackets(base)? else {
             return None;
         };
@@ -44,12 +42,12 @@ impl<'a> Lowerer<'a> {
             Resolution::Declared(id) => {
                 let declaration = self.checked.names().declaration(id)?;
                 Some(if declaration.kind == DeclarationKind::Input {
-                    Of::Input(id)
+                    HistoryOf::Input(id)
                 } else {
-                    Of::Name(id)
+                    HistoryOf::Name(id)
                 })
             }
-            Resolution::Builtin(builtin) => BarField::named(builtin.name).map(Of::Bar),
+            Resolution::Builtin(builtin) => BarField::named(builtin.name).map(HistoryOf::Bar),
             Resolution::Unresolved | _ => None,
         }
     }
@@ -73,10 +71,13 @@ impl<'a> Lowerer<'a> {
             self.step(0, span, Op::CheckIndex(back));
         }
         let of = match read.of {
-            Of::Name(id) => ReadOf::Name(self.series_of(id, read, at)?),
-            Of::Input(id) => self.input_read(id, at)?,
-            Of::Bar(field) => ReadOf::Bar(field),
-            Of::Computed => ReadOf::Computed(read.now),
+            HistoryOf::Name(id) => ReadOf::Name(self.history_of(id, at)?),
+            HistoryOf::Input(id) => self.input_read(id, at)?,
+            HistoryOf::Bar(field) => ReadOf::Bar(field),
+            HistoryOf::Computed => {
+                self.note_keeper(at)?;
+                ReadOf::Computed(read.now)
+            }
         };
         let step = Op::Lasting(Lasting::Read(HistoryRead {
             of,
@@ -89,23 +90,18 @@ impl<'a> Lowerer<'a> {
         Ok(to)
     }
 
-    /// The body's series of the name `id`, which `read` reads.
-    fn series_of(&mut self, id: DeclarationId, read: &Read, at: Span) -> Lowered<usize> {
-        let now = *self.body.names.get(&id).ok_or(Stop::Bug(at))?;
-        let known = self.body.series_of.iter().position(|found| *found == id);
-        let index = known.unwrap_or_else(|| {
-            let state = self.body.states.iter().find(|state| state.variable == now);
-            self.body.series_of.push(id);
-            self.body.current.series.push(Series {
-                now,
-                nums: Vec::new(),
-                words: Vec::new(),
-                state: state.map(|found| found.slot),
-            });
-            self.body.current.series.len().saturating_sub(1)
-        });
-        let series = self.body.current.series.get_mut(index);
-        note_read(series.ok_or(Stop::Bug(at))?, read);
+    /// Where the history of the name `id` is among the body's.
+    fn history_of(&mut self, id: DeclarationId, at: Span) -> Lowered<usize> {
+        if let Some(index) = self.body.history_at.get(&id) {
+            return Ok(*index);
+        }
+        let history = History {
+            now: *self.body.names.get(&id).ok_or(Stop::Bug(at))?,
+            state: self.body.slots.get(&id).copied(),
+        };
+        let index = self.body.current.histories.len();
+        self.body.current.histories.push(history);
+        self.body.history_at.insert(id, index);
         Ok(index)
     }
 
@@ -117,34 +113,13 @@ impl<'a> Lowerer<'a> {
         if matches!(input.kind, InputKind::Column { .. }) {
             return Ok(ReadOf::Column(index));
         }
-        let is_num = !matches!(input.kind, InputKind::Bool { .. } | InputKind::Side { .. });
-        let known = self.series.iter().position(|(found, _)| *found == id);
-        let now = self.input_value(id, at)?;
-        let position = known.unwrap_or_else(|| {
-            let series = Series {
-                now,
-                nums: if is_num { Vec::from([0]) } else { Vec::new() },
-                words: if is_num { Vec::new() } else { Vec::from([0]) },
-                state: None,
-            };
-            self.series.push((id, series));
-            self.series.len().saturating_sub(1)
-        });
-        Ok(ReadOf::Input(position))
-    }
-}
-
-/// Adds the values `read` reads to those `series` keeps.
-fn note_read(series: &mut Series, read: &Read) {
-    let end = read.offset.plus(read.size);
-    for (kept, range) in [
-        (&mut series.nums, read.offset.nums..end.nums),
-        (&mut series.words, read.offset.words..end.words),
-    ] {
-        for register in range {
-            if let Err(place) = kept.binary_search(&register) {
-                kept.insert(place, register);
-            }
+        if let Some(known) = self.input_history_at.get(&id) {
+            return Ok(ReadOf::Input(*known));
         }
+        let now = self.input_value(id, at)?;
+        let position = self.input_histories.len();
+        self.input_histories.push(History { now, state: None });
+        self.input_history_at.insert(id, position);
+        Ok(ReadOf::Input(position))
     }
 }

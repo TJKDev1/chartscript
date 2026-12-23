@@ -30,6 +30,8 @@ use crate::settings::InputValue;
 struct Known {
     least: f64,
     most: f64,
+    /// Whether it's a whole number, whichever it is.
+    is_whole: bool,
     made_from: MadeFrom,
 }
 
@@ -55,11 +57,17 @@ impl MadeFrom {
 
 impl Known {
     /// A constant, which may be `na`.
-    const fn constant(value: f64, from: ValueFrom) -> Self {
+    fn constant(value: f64, from: ValueFrom) -> Self {
+        Self::only(value, MadeFrom::Constants(from))
+    }
+
+    /// The number `value`, made from `made_from`.
+    fn only(value: f64, made_from: MadeFrom) -> Self {
         Self {
             least: value,
             most: value,
-            made_from: MadeFrom::Constants(from),
+            is_whole: equal(remainder(value, 1.0), 0.0),
+            made_from,
         }
     }
 
@@ -108,9 +116,9 @@ impl Constants {
 
     /// The most bars back an index in `register` reads, or `None` if nothing bounds it.
     pub(super) fn reach(&self, register: u32) -> Option<u32> {
-        let most = self.at(register)?.most;
-        if most.is_nan() || most < 0.0 {
-            // It never reads an earlier bar.
+        // Below 0, it never reads an earlier bar.
+        let most = max(self.at(register)?.most, 0.0);
+        if most.is_nan() {
             return Some(0);
         }
         // Past a `u32`, it's more than any script has memory for.
@@ -185,18 +193,14 @@ impl Constants {
             return self.at(x.0).map(|known| Known {
                 least: negate(known.most),
                 most: negate(known.least),
-                made_from: known.made_from,
+                ..known
             });
         }
         if let Instruction::Binary { op, a, b, .. } = instruction {
             return combined(op, self.at(a.0)?, self.at(b.0)?);
         }
         if let Instruction::SetNum { value, .. } = instruction {
-            return Some(Known {
-                least: value,
-                most: value,
-                made_from: MadeFrom::LoopVariable,
-            });
+            return Some(Known::only(value, MadeFrom::LoopVariable));
         }
         if let Instruction::RangeNext { .. } = instruction {
             return self.variable;
@@ -245,12 +249,7 @@ fn combined(op: BinaryOp, left: Known, right: Known) -> Option<Known> {
         BinaryOp::Min | BinaryOp::Max | BinaryOp::Round | BinaryOp::Coalesce => return None,
     };
     if let Some(((a, _), (b, _))) = left.value().zip(right.value()) {
-        let value = maths(a, b);
-        return Some(Known {
-            least: value,
-            most: value,
-            made_from,
-        });
+        return Some(Known::only(maths(a, b), made_from));
     }
     let (least, most) = match op {
         BinaryOp::Add => (add(left.least, right.least), add(left.most, right.most)),
@@ -278,31 +277,37 @@ fn combined(op: BinaryOp, left: Known, right: Known) -> Option<Known> {
         | BinaryOp::Round
         | BinaryOp::Coalesce => return None,
     };
-    bounded(least, most, made_from)
-}
-
-/// The number from `least` to `most`, unless one of them is `na`, as when a result is too large.
-fn bounded(least: f64, most: f64, made_from: MadeFrom) -> Option<Known> {
-    let known = Known {
+    // A sum, a difference and a product of whole numbers are whole, rounded or not.
+    bounded(Known {
         least,
         most,
+        is_whole: left.is_whole && right.is_whole,
         made_from,
-    };
-    (!least.is_nan() && !most.is_nan()).then_some(known)
+    })
 }
 
-/// What's known of the variable of a loop from `first` to `last`: from the least of its start to the
-/// most of its end, and one less for a `..` between whole numbers, which leaves its end out.
+/// `known`, unless one of its ends is `na`, as when a result is too large.
+fn bounded(known: Known) -> Option<Known> {
+    (!known.least.is_nan() && !known.most.is_nan()).then_some(known)
+}
+
+/// What's known of the variable of a loop from `first` to `last`. Its least is the least of its
+/// start, and its most the most of its end, or one less for a `..` between whole numbers, which
+/// leaves its end out. The start has to be whole whatever it is: a loop from 0.5 to 3 ends on 2.5.
 fn variable_of(first: Known, last: Known, end: RangeEnd) -> Option<Known> {
-    let is_whole = |number: f64| equal(remainder(number, 1.0), 0.0);
-    let ends = [first.least, first.most, last.least, last.most];
-    let most = if end == RangeEnd::Excluded && ends.into_iter().all(is_whole) {
+    let ends_whole = equal(remainder(last.most, 1.0), 0.0);
+    let most = if end == RangeEnd::Excluded && first.is_whole && ends_whole {
         subtract(last.most, 1.0)
     } else {
         last.most
     };
-    // A loop that never runs reads nothing, whatever its variable is.
-    bounded(first.least, max(first.least, most), MadeFrom::LoopVariable)
+    bounded(Known {
+        least: first.least,
+        // A loop that never runs reads nothing, whatever its variable is.
+        most: max(first.least, most),
+        is_whole: first.is_whole,
+        made_from: MadeFrom::LoopVariable,
+    })
 }
 
 /// What fills each register of `globals`, with the inputs at `inputs`, whose values `value_of`

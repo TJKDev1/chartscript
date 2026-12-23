@@ -38,7 +38,7 @@ use chartscript_syntax::{NodeId, Span};
 
 use crate::error::{CompileError, CompileErrorKind};
 use crate::instruction::Instruction;
-use crate::ir::{Address, Body, Lasting, Op, Script, Series, State, Step, Target};
+use crate::ir::{Address, Body, History, Lasting, Op, Script, State, Step, Target};
 use crate::missing::Missing;
 use crate::registers::{Num, Registers, Size, Word};
 use globals::Globals;
@@ -49,7 +49,7 @@ pub(crate) fn lower(checked: &Checked<'_>) -> Result<Script, CompileError> {
 }
 
 /// Writes `checked` as flat code that unrolls the `for` statements `unrolled`, sorted. It's a
-/// function of its own only for the tests, until something that keeps state compiles.
+/// function of its own only for the tests, which unroll ordinary loops too.
 pub(crate) fn lower_unrolling(
     checked: &Checked<'_>,
     unrolled: &[NodeId],
@@ -64,7 +64,8 @@ pub(crate) fn lower_unrolling(
         input_at: BTreeMap::new(),
         globals: Globals::default(),
         assigned: assigned_names(checked),
-        series: Vec::new(),
+        input_histories: Vec::new(),
+        input_history_at: BTreeMap::new(),
         body: BodyWriter::default(),
     };
     lowerer.run()?;
@@ -73,11 +74,7 @@ pub(crate) fn lower_unrolling(
         inputs: lowerer.inputs,
         nums: lowerer.globals.nums,
         words: lowerer.globals.words,
-        series: lowerer
-            .series
-            .into_iter()
-            .map(|(_, series)| series)
-            .collect(),
+        input_histories: lowerer.input_histories,
     })
 }
 
@@ -107,8 +104,9 @@ struct Lowerer<'a> {
     globals: Globals,
     /// Each name a statement assigns after its declaration.
     assigned: BTreeSet<DeclarationId>,
-    /// The inputs whose history something reads.
-    series: Vec<(DeclarationId, Series)>,
+    /// The inputs whose history something reads, and where each is among them.
+    input_histories: Vec<History>,
+    input_history_at: BTreeMap<DeclarationId, usize>,
     body: BodyWriter,
 }
 
@@ -118,10 +116,15 @@ struct BodyWriter {
     current: Body,
     /// Where each `let`, parameter and loop variable is.
     names: BTreeMap<DeclarationId, Registers<Address>>,
-    /// The `state`s declared so far.
+    /// The `state`s declared so far, and the slots of each.
     states: Vec<State>,
-    /// The name each of the body's series is of, in the same order.
-    series_of: Vec<DeclarationId>,
+    slots: BTreeMap<DeclarationId, Size>,
+    /// Where each name whose history is read is among the body's histories.
+    history_at: BTreeMap<DeclarationId, usize>,
+    /// How many `return`s it has so far, and how many things that keep something from bar to bar
+    /// and so have to run on every bar.
+    returns: u32,
+    keepers: u32,
     /// The registers in use. Later ones are free.
     used: Size,
     /// The labels made so far, in the body or in the unrolled loop the walk is in.
@@ -212,11 +215,13 @@ impl Lowerer<'_> {
         }
         let end = Span::new(0, 0);
         self.step(0, end, Op::Exit);
+        // The histories before the slots: on the first bar, a `state`'s ring gets the initial value,
+        // which is in its slot until the save.
+        for index in 0..self.body.current.histories.len() {
+            self.step(0, end, Op::Lasting(Lasting::Keep(index)));
+        }
         for state in mem::take(&mut self.body.states) {
             self.step(0, end, Op::Lasting(Lasting::Save(state)));
-        }
-        for index in 0..self.body.current.series.len() {
-            self.step(0, end, Op::Lasting(Lasting::Keep(index)));
         }
         let BodyWriter {
             current: mut body,
@@ -224,17 +229,18 @@ impl Lowerer<'_> {
             ..
         } = mem::take(&mut self.body);
         body.labels = labels;
-        // A `return` at the very end needn't jump there.
-        if let Some(Step {
-            op: Op::Run(Instruction::Jump {
-                target: Target::Exit,
-            }),
-            ..
-        }) = body.steps.last()
-        {
-            body.steps.pop();
-        }
         self.bodies.push(body);
+        Ok(())
+    }
+
+    /// Notes that what's at `at` keeps something from bar to bar, so it has to run on every bar. The
+    /// checker refuses one after an early `return` (LANGUAGE.md §9), and until it does (#124), this
+    /// stops there: the bars that return early would keep another value than the script's.
+    fn note_keeper(&mut self, at: Span) -> Lowered<()> {
+        self.body.keepers = self.body.keepers.saturating_add(1);
+        if self.body.returns > 0 {
+            return Err(Stop::Bug(at));
+        }
         Ok(())
     }
 

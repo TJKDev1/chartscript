@@ -1,6 +1,7 @@
 //! Why a script doesn't compile, in the language's words (ADR 0014, "Compiling").
 
 use alloc::boxed::Box;
+use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::{self, Display as _};
@@ -61,7 +62,7 @@ pub enum CompileErrorKind {
         /// The bytes it takes.
         bytes: u64,
         /// What the error points at, the largest part of it.
-        largest: Storage,
+        largest: StoragePart,
     },
     /// The compiler can't translate this yet.
     Missing(Missing),
@@ -84,7 +85,7 @@ pub enum LimitPassed {
 /// What takes the storage a script keeps from bar to bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
-pub enum Storage {
+pub enum StoragePart {
     /// A `state`.
     State,
     /// The history of a value.
@@ -178,11 +179,11 @@ impl CompileError {
                 f,
                 "this script needs {} MiB for its state, history, lists and indicators, and a \
                  script may use {} MiB; this {} is the largest part",
-                bytes.div_ceil(MEBIBYTE),
+                grouped(bytes.div_ceil(MEBIBYTE)),
                 MAX_STORAGE.div_ceil(MEBIBYTE),
                 match largest {
-                    Storage::State => "`state`",
-                    Storage::History => "history",
+                    StoragePart::State => "`state`",
+                    StoragePart::History => "history",
                 }
             ),
             CompileErrorKind::Missing(missing) => {
@@ -194,6 +195,19 @@ impl CompileError {
             ),
         }
     }
+}
+
+/// `number` with a comma between each group of three digits: `32,768`.
+fn grouped(number: u64) -> String {
+    let digits = format!("{number}");
+    let mut out = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && digits.len().saturating_sub(index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
 }
 
 /// Writes where something is: `Line 5, column 9`, or `Line 5, column 9 (in rate, called on line 12)`
@@ -262,7 +276,21 @@ mod tests {
 
     use chartscript_syntax::Span;
 
-    use super::{Caller, CompileError, CompileErrorKind};
+    use super::{Caller, CompileError, CompileErrorKind, grouped};
+
+    #[test]
+    fn long_numbers_have_commas() {
+        for (number, expected) in [
+            (0, "0"),
+            (999, "999"),
+            (1_000, "1,000"),
+            (32_768, "32,768"),
+            (123_456, "123,456"),
+            (1_048_576, "1,048,576"),
+        ] {
+            assert_eq!(grouped(number), expected);
+        }
+    }
 
     // GRAMMAR.md §7, "Messages": a bug in ChartScript.
     #[test]

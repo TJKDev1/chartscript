@@ -75,8 +75,8 @@ impl Writer {
         first
     }
 
-    /// Puts `label` before the next instruction.
-    pub(super) fn place_label(&mut self, label: u32) {
+    /// Puts `label`, the start of a loop, before the next instruction. A stretch starts there.
+    pub(super) fn place_start(&mut self, label: u32) {
         let next = length(&self.instructions);
         if let Some(place) = self.label_mut(label) {
             *place = Label::At(next);
@@ -84,14 +84,15 @@ impl Writer {
         self.charge = None;
     }
 
-    /// Places the label at the end of a body. If nothing jumps to it, the stretch goes on, so a
-    /// call without an early `return` shares its caller's charge.
-    pub(super) fn place_end(&mut self, label: u32) {
+    /// Puts `label`, which only jumps before it go to, before the next instruction. If there are
+    /// none, the stretch goes on: a call without an early `return` shares its caller's charge, and
+    /// so does what follows an `if` whose branches all return but the last.
+    pub(super) fn place_label(&mut self, label: u32) {
         if self
             .label_mut(label)
             .is_some_and(|place| *place == Label::Awaited)
         {
-            self.place_label(label);
+            self.place_start(label);
         }
     }
 
@@ -106,9 +107,19 @@ impl Writer {
         index
     }
 
-    /// Points every jump at its instruction. `None` if a label it uses was never placed.
-    pub(super) fn finish(mut self) -> Option<Self> {
+    /// Points every jump at its instruction, and every read of history at its ring, which `ring_of`
+    /// finds. `None` if a label or a ring it uses isn't there.
+    pub(super) fn finish(
+        mut self,
+        ring_of: impl Fn(File, u32, u8) -> Option<(u32, u8)>,
+    ) -> Option<Self> {
         for instruction in &mut self.instructions {
+            if let Instruction::NumHistory { ring, value, .. } = instruction {
+                (*ring, *value) = ring_of(File::Num, *ring, *value)?;
+            }
+            if let Instruction::WordHistory { ring, value, .. } = instruction {
+                (*ring, *value) = ring_of(File::Word, *ring, *value)?;
+            }
             if let Some(label) = instruction.target() {
                 let Label::At(target) = *self.labels.get(usize::try_from(label).ok()?)? else {
                     return None;

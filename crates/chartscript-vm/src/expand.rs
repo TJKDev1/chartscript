@@ -27,17 +27,21 @@ use crate::registers::{Num, Registers, Size, Word};
 use crate::settings::{InputValue, Settings};
 use crate::{MAX_CALL_DEPTH, MAX_OPERATIONS, prices};
 use constants::{Constants, fills};
-use storage::{Kepts, Rings, Storage};
+use storage::{CopyStart, Layout, Storage};
 use writer::Writer;
+
+/// The most steps to go through. The operations stop the work far earlier: each makes a few steps. This
+/// ends it if a bug in the compiler ever loses count of them.
+const MOST_STEPS: u32 = MAX_OPERATIONS * 16;
 
 /// Expands `script` into a program, with its inputs as `settings` has them.
 pub(crate) fn expand(script: &Script, settings: &Settings) -> Result<Program, CompileError> {
     let inputs = settings.values_of(&script.inputs)?;
     let mut expander = Expander::new(script, &inputs)?;
     expander.run()?;
-    let rings = expander.storage.finish(&expander.writer.calls)?;
+    let layout = expander.storage.finish(&expander.writer.calls)?;
     expander
-        .into_program(rings)
+        .into_program(layout)
         .filter(Program::is_sound)
         .ok_or_else(|| internal(Span::new(0, 0)))
 }
@@ -51,7 +55,7 @@ struct Expander<'a> {
     script: &'a Script,
     /// The value of each input, `None` for one the compiler can't translate yet.
     inputs: &'a [Option<InputValue>],
-    storage: Storage<'a>,
+    storage: Storage,
     writer: Writer,
     /// The bodies being expanded, the script's own at the bottom.
     frames: Vec<Frame<'a>>,
@@ -80,7 +84,7 @@ struct Frame<'a> {
     /// The call it was expanded from, an index of the program's calls.
     call: Option<u32>,
     /// Where what it keeps from bar to bar starts.
-    kept: Kepts,
+    start: CopyStart,
     /// Its label 0 among all labels.
     first_label: u32,
     /// The label at its end.
@@ -115,10 +119,10 @@ impl<'a> Expander<'a> {
             words: u32::try_from(script.words.len()).unwrap_or(u32::MAX),
         };
         let mut storage = Storage::default();
-        for series in &script.series {
-            storage.add_name(series, Size::default());
+        for history in &script.input_histories {
+            storage.add(history, Size::default());
         }
-        let kept = storage.open(body);
+        let start = storage.open(body);
         let mut writer = Writer::default();
         let first_label = writer.new_labels(body.labels);
         let exit = writer.new_labels(1);
@@ -129,7 +133,7 @@ impl<'a> Expander<'a> {
             first_arg: 0,
             result: registers_at(globals),
             call: None,
-            kept,
+            start,
             first_label,
             exit,
         };
@@ -148,7 +152,10 @@ impl<'a> Expander<'a> {
     }
 
     fn run(&mut self) -> Result<(), CompileError> {
-        while let Some(mut frame) = self.frames.last().copied() {
+        for _ in 0..MOST_STEPS {
+            let Some(mut frame) = self.frames.last().copied() else {
+                return Ok(());
+            };
             let Some(step) = frame.body.steps.get(frame.next).copied() else {
                 self.args.truncate(frame.first_arg);
                 self.frames.pop();
@@ -158,7 +165,7 @@ impl<'a> Expander<'a> {
             frame.next = frame.next.saturating_add(1);
             self.expand_step(&mut frame, step)?;
         }
-        Ok(())
+        Err(internal(Span::new(0, 0)))
     }
 
     /// Expands one step of the innermost body, `frame`, and puts `frame` back, below the frame of
@@ -177,9 +184,14 @@ impl<'a> Expander<'a> {
                 self.constants.note(relocated);
                 self.writer.push(relocated);
             }
-            Op::Label(label) => self
-                .writer
-                .place_label(frame.first_label.saturating_add(label)),
+            Op::LoopStart(label) => {
+                self.writer
+                    .place_start(frame.first_label.saturating_add(label));
+            }
+            Op::Label(label) => {
+                self.writer
+                    .place_label(frame.first_label.saturating_add(label));
+            }
             Op::Call(call) => callee = Some(self.call(frame, origin, call)?),
             Op::Unrolled(unrolled) => {
                 self.unroll(frame, unrolled, step.at)?;
@@ -207,13 +219,7 @@ impl<'a> Expander<'a> {
                 let done = self.lasting(frame, lasting, origin);
                 done.ok_or_else(|| internal(step.at))?;
             }
-            Op::Exit => {
-                self.writer.place_end(frame.exit);
-                if frame.call.is_none() {
-                    let done = self.keep_inputs(frame);
-                    done.ok_or_else(|| internal(step.at))?;
-                }
-            }
+            Op::Exit => self.exit(frame, step.at)?,
             Op::Missing(missing) => {
                 return Err(self.error(frame, step.at, CompileErrorKind::Missing(missing)));
             }
@@ -222,6 +228,16 @@ impl<'a> Expander<'a> {
             *current = *frame;
         }
         self.frames.extend(callee);
+        Ok(())
+    }
+
+    /// Ends the statements of `frame`'s body. The script's own then keeps the inputs, which every
+    /// function may read.
+    fn exit(&mut self, frame: &Frame<'a>, at: Span) -> Result<(), CompileError> {
+        self.writer.place_label(frame.exit);
+        if frame.call.is_none() {
+            self.keep_inputs(frame).ok_or_else(|| internal(at))?;
+        }
         Ok(())
     }
 
@@ -239,6 +255,7 @@ impl<'a> Expander<'a> {
                     Op::Unrolled(_) => LimitPassed::InLoop,
                     Op::Pay
                     | Op::Run(_)
+                    | Op::LoopStart(_)
                     | Op::Label(_)
                     | Op::UnrolledEnd
                     | Op::CheckConstant { .. }
@@ -293,7 +310,7 @@ impl<'a> Expander<'a> {
             first_arg,
             result: self.registers_of(caller, call.result),
             call: Some(self.writer.add_call(CallSite { function, origin })),
-            kept: self.storage.open(body),
+            start: self.storage.open(body),
             first_label: self.writer.new_labels(body.labels),
             exit: self.writer.new_labels(1),
         })
@@ -364,8 +381,8 @@ impl<'a> Expander<'a> {
 
     /// Keeps the inputs whose history something reads, at the end of the script's own code.
     fn keep_inputs(&mut self, frame: &Frame<'a>) -> Option<()> {
-        for (index, series) in self.script.series.iter().enumerate() {
-            self.keep_series(frame, series, index)?;
+        for (index, history) in self.script.input_histories.iter().enumerate() {
+            self.keep_history(frame, history, index)?;
         }
         Some(())
     }
@@ -446,7 +463,7 @@ impl<'a> Expander<'a> {
 
     /// The program, once every step is expanded. `None` if something in it doesn't add up, which
     /// is a bug.
-    fn into_program(self, rings: Rings) -> Option<Program> {
+    fn into_program(self, layout: Layout) -> Option<Program> {
         let inputs = self.inputs;
         let nums = fills(&self.script.nums, inputs, |value| match value {
             InputValue::Number(number) => Some(number),
@@ -461,7 +478,10 @@ impl<'a> Expander<'a> {
             nums: u32::try_from(nums.len()).ok()?,
             words: u32::try_from(words.len()).ok()?,
         };
-        let written = self.writer.finish()?;
+        let storage = self.storage;
+        let written = self
+            .writer
+            .finish(|file, history, register| storage.ring_of(file, history, register))?;
         Some(Program {
             instructions: written.instructions,
             costs: written.costs,
@@ -469,10 +489,10 @@ impl<'a> Expander<'a> {
             nums,
             words,
             registers: written.registers.max(globals),
-            slots: rings.slots,
-            num_rings: rings.nums,
-            word_rings: rings.words,
-            keeping: rings.keeping,
+            slots: layout.slots,
+            num_rings: layout.num_rings,
+            word_rings: layout.word_rings,
+            keeping: layout.keeping,
             operations: self.operations,
         })
     }
@@ -503,7 +523,7 @@ mod tests {
     use crate::{MAX_OPERATIONS, Settings};
 
     /// `code` as an indicator, lowered with every `for` over a range unrolled, and its source.
-    /// Only a loop that keeps state is, and nothing that keeps state compiles yet.
+    /// A script unrolls only the loops that keep state.
     fn unrolled(code: &str) -> (Script, String) {
         let source = format!("chartscript 1\nindicator \"t\"\n{code}\n");
         let tree = parse(&source).unwrap();
