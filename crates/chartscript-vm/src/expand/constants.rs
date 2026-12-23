@@ -46,7 +46,9 @@ impl Constants {
                     value,
                     from: ValueFrom::Settings,
                 }),
-                Some(InputValue::Bool(_) | InputValue::Column(_)) | None => None,
+                Some(InputValue::Bool(_) | InputValue::Side(_) | InputValue::Column(_)) | None => {
+                    None
+                }
             },
             Global::Bar(_) => None,
         });
@@ -107,6 +109,7 @@ impl Constants {
                     self.set(to.0.saturating_add(offset), known);
                 }
             }
+            // `SetNum` holds a known number, but a loop's variable isn't a constant (LANGUAGE.md §9).
             Instruction::Charge { .. }
             | Instruction::Unary { .. }
             | Instruction::Compare { .. }
@@ -179,7 +182,7 @@ pub(super) fn fills<V: Copy>(
             Global::Bar(field) => Some(Fill::Bar(*field)),
             Global::Input(index) => match inputs.get(*index).copied().flatten()? {
                 InputValue::Column(field) => Some(Fill::Bar(field)),
-                value @ (InputValue::Number(_) | InputValue::Bool(_)) => {
+                value @ (InputValue::Number(_) | InputValue::Bool(_) | InputValue::Side(_)) => {
                     value_of(value).map(Fill::Constant)
                 }
             },

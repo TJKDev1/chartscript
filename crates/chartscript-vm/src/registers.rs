@@ -5,7 +5,7 @@
 
 use core::fmt;
 
-/// A register of the `num` file. `P` says how it's addressed: by a [`Place`](crate::ir::Place) in
+/// A register of the `num` file. `P` says how it's addressed: by a [`Address`](crate::ir::Address) in
 /// a function's own code, and by its index in the program.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Num<P>(pub(crate) P);

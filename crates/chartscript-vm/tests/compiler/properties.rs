@@ -5,7 +5,7 @@ use core::fmt::Write as _;
 
 use chartscript_check::check;
 use chartscript_syntax::parse;
-use chartscript_vm::{CompileErrorKind, Settings, compile};
+use chartscript_vm::{CompileErrorKind, Program, Settings, compile};
 
 /// A small xorshift generator, so every run checks the same cases.
 struct Random(u64);
@@ -235,6 +235,24 @@ impl Writer {
     }
 }
 
+/// Checks that the costs of `program` add up to its operations, and so do its charges.
+fn check_prices(program: &Program, listing: &str, source: &str) {
+    let last_number = |line: &str| -> u32 { line.rsplit(' ').next().unwrap().parse().unwrap() };
+    let costs: u32 = program
+        .costs(source)
+        .to_string()
+        .lines()
+        .map(last_number)
+        .sum();
+    let charges: u32 = listing
+        .lines()
+        .filter(|line| line.contains(": charge "))
+        .map(last_number)
+        .sum();
+    assert_eq!(costs, program.operations(), "the costs of\n{source}");
+    assert_eq!(charges, costs, "the charges of\n{source}");
+}
+
 /// Compiles `count` scripts twice and says how many compiled and how many the checker refused.
 fn compile_scripts(seed: u64, missing: usize, count: u32) -> (u32, u32) {
     let mut writer = Writer {
@@ -262,6 +280,7 @@ fn compile_scripts(seed: u64, missing: usize, count: u32) -> (u32, u32) {
             (Ok(program), Ok(again)) => {
                 compiled = compiled.strict_add(1);
                 let listing = program.listing().to_string();
+                check_prices(&program, &listing, &source);
                 assert_eq!(listing, again.listing().to_string(), "twice the same");
             }
             (Err(error), Err(again)) => {

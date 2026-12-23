@@ -24,14 +24,7 @@ pub(crate) fn compile_source(
     assert_eq!(messages, Vec::<String>::new(), "the checker takes {source}");
     let mut settings = Settings::new();
     for (name, value) in values {
-        let declared = checked
-            .names()
-            .declarations()
-            .iter()
-            .find(|found| found.name.text(source) == *name)
-            .unwrap();
-        let id = checked.names().declared_by(declared.node).unwrap();
-        settings.set(id, *value);
+        settings.set(*name, *value);
     }
     compile(&checked, &settings)
 }

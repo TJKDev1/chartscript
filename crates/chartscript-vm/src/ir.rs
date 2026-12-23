@@ -1,14 +1,14 @@
 //! A script as flat code: what [`lower`](crate::lower) makes from the checked tree, once for each
 //! function, and [`expand`](crate::expand) copies for each call.
 //!
-//! The code is a list of steps in the order they run, and addresses registers by [`Place`]. It's
+//! The code is a list of steps in the order they run, and addresses registers by [`Address`]. It's
 //! flat because calls go 32 deep and a tree 773, so walking trees through nested calls would need
 //! more native stack than the plugin has.
 
+use alloc::string::String;
 use alloc::vec::Vec;
 
-use chartscript_check::DeclarationId;
-use chartscript_check::builtins::{Builtin, Param};
+use chartscript_check::builtins::{Builtin, Param, ValueType};
 use chartscript_maths::RangeEnd;
 use chartscript_syntax::Span;
 
@@ -37,9 +37,7 @@ pub(crate) struct Body {
     pub(crate) name: Option<Span>,
     pub(crate) steps: Vec<Step>,
     /// The arguments of the calls in it, one after another.
-    pub(crate) args: Vec<Registers<Place>>,
-    /// How many registers it uses of its own.
-    pub(crate) size: Size,
+    pub(crate) args: Vec<Registers<Address>>,
     /// How many labels it has outside unrolled loops.
     pub(crate) labels: u32,
 }
@@ -58,7 +56,7 @@ pub(crate) enum Op {
     /// Nothing but cost its units, such as a `let` whose value was worked out in place.
     Pay,
     /// Runs an instruction.
-    Run(Instruction<Place, Target>),
+    Run(Instruction<Address, Target>),
     /// Marks where jumps to this label go.
     Label(u32),
     /// Runs the body of a function.
@@ -70,7 +68,7 @@ pub(crate) enum Op {
     /// Checks a constant that depends on the settings or on a function's arguments
     /// (BUILTINS.md §2).
     CheckConstant {
-        value: Num<Place>,
+        value: Num<Address>,
         builtin: &'static Builtin,
         param: &'static Param,
     },
@@ -88,38 +86,40 @@ pub(crate) struct Call {
     /// How many arguments it has.
     pub(crate) args: usize,
     /// Where what it returns goes.
-    pub(crate) result: Registers<Place>,
+    pub(crate) result: Registers<Address>,
+    /// The caller's registers in use, which the function's own come after.
+    pub(crate) in_use: Size,
 }
 
 /// A loop that gets a copy of its body for each pass.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct UnrolledLoop {
-    pub(crate) variable: Num<Place>,
-    pub(crate) from: Num<Place>,
-    pub(crate) to: Num<Place>,
+    pub(crate) variable: Num<Address>,
+    pub(crate) from: Num<Address>,
+    pub(crate) last: Num<Address>,
     pub(crate) range_end: RangeEnd,
     /// The step of its [`Op::UnrolledEnd`].
-    pub(crate) end: usize,
+    pub(crate) end_step: usize,
     /// How many labels its body has, counted from 0 for the loop itself.
     pub(crate) labels: u32,
 }
 
 /// A register, as a body's own code addresses it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Place {
+pub(crate) enum Address {
     /// A register that holds the same value for the whole run: a constant, an input or a value of
     /// the bar.
     Global(u32),
     /// One of the body's own.
     Local(u32),
-    /// A register of the argument passed for a parameter. A parameter can't be assigned, so it
-    /// needs no copy.
+    /// A register of the argument passed for a parameter. A parameter can't be assigned, and the
+    /// function can't assign the caller's name either, so it needs no copy.
     Param { index: u32, offset: u32 },
     /// A register of where the body's result goes.
     Result(u32),
 }
 
-impl Place {
+impl Address {
     /// The register `by` places after this one.
     pub(crate) const fn after(self, by: u32) -> Self {
         match self {
@@ -155,9 +155,9 @@ pub(crate) enum Global<V> {
 /// An input, and what its declaration says about its value.
 #[derive(Clone, Debug)]
 pub(crate) struct Input {
-    pub(crate) id: DeclarationId,
-    /// Its name in the declaration.
-    pub(crate) name: Span,
+    /// Its name, and where the declaration has it.
+    pub(crate) name: String,
+    pub(crate) at: Span,
     pub(crate) kind: InputKind,
 }
 
@@ -166,6 +166,8 @@ pub(crate) struct Input {
 pub(crate) enum InputKind {
     /// A number, a fraction or a multiple of the stop.
     Number {
+        /// A number, a fraction or a multiple of the stop.
+        ty: ValueType,
         default: f64,
         /// Its `from … to`, both ends included.
         range: Option<(f64, f64)>,
@@ -175,10 +177,14 @@ pub(crate) enum InputKind {
     Bool {
         default: bool,
     },
+    /// `long`, `short` or `flat`, as the word it is.
+    Side {
+        default: u32,
+    },
     /// A bar field the user picks, for a default such as `close`.
     Column {
         default: BarField,
     },
     /// A type the compiler can't translate yet.
-    Missing,
+    Missing(ValueType),
 }

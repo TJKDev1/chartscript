@@ -1,15 +1,16 @@
 //! Why a script doesn't compile, in the language's words (ADR 0014, "Compiling").
 
 use alloc::boxed::Box;
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::{self, Display as _};
 
 use chartscript_check::CheckError;
-use chartscript_maths::Shortest;
-use chartscript_syntax::{LineColumn, Span};
+use chartscript_syntax::{LineIndex, Span};
 
 use crate::MAX_CALL_DEPTH;
 use crate::missing::Missing;
+use crate::settings::{InputType, InputValue};
 
 /// The longest function name a location writes. A longer one is written `x`, as the checker's
 /// messages do.
@@ -49,7 +50,7 @@ pub enum CompileErrorKind {
     /// it's used (BUILTINS.md §2).
     Constant(Box<CheckError>),
     /// The script has more than [`MAX_OPERATIONS`](crate::MAX_OPERATIONS) operations.
-    TooManyOperations(Passes),
+    TooManyOperations(LimitPassed),
     /// Functions call each other more than [`MAX_CALL_DEPTH`](crate::MAX_CALL_DEPTH) deep.
     CallsTooDeep,
     /// The compiler can't translate this yet.
@@ -61,7 +62,7 @@ pub enum CompileErrorKind {
 /// Where in the script's own code the 250,000 operations are passed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
-pub enum Passes {
+pub enum LimitPassed {
     /// In a call the compiler was expanding.
     InCall,
     /// In a loop the compiler was unrolling.
@@ -71,26 +72,31 @@ pub enum Passes {
 }
 
 /// Why an input doesn't take the setting it was given.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum SettingError {
-    /// It's of another type than the input's default.
-    WrongType,
+    /// It's of another type than the input takes.
+    WrongType {
+        /// The setting.
+        given: InputValue,
+        /// What the input takes.
+        takes: InputType,
+    },
     /// It's `na` or infinite.
     NotFinite,
     /// It's outside the input's `from … to`.
     OutOfRange {
-        /// The setting.
-        value: f64,
-        /// The input's `from`.
-        from: f64,
+        /// The setting, as a script writes it: `300` or `50%`.
+        value: String,
+        /// The input's `from`, written the same way.
+        from: String,
         /// The input's `to`.
-        to: f64,
+        to: String,
     },
     /// It isn't one of the input's choices.
     NotAChoice {
-        /// The setting.
-        value: f64,
+        /// The setting, as a script writes it.
+        value: String,
     },
 }
 
@@ -115,7 +121,8 @@ impl CompileError {
     #[must_use]
     pub fn located<'a>(&'a self, source: &'a str) -> impl fmt::Display + 'a {
         fmt::from_fn(move |f| {
-            write_place(f, source, self.span, self.calls.iter().copied())?;
+            let lines = LineIndex::new(source);
+            write_position(f, (source, &lines), self.span, self.calls.iter().copied())?;
             f.write_str(": ")?;
             self.write_message(f, source)
         })
@@ -137,9 +144,9 @@ impl CompileError {
                      operations; it passes the limit ",
                 )?;
                 f.write_str(match passes {
-                    Passes::InCall => "in the call here",
-                    Passes::InLoop => "in the loop here",
-                    Passes::Here => "here",
+                    LimitPassed::InCall => "in the call here",
+                    LimitPassed::InLoop => "in the loop here",
+                    LimitPassed::Here => "here",
                 })
             }
             CompileErrorKind::CallsTooDeep => write!(
@@ -159,20 +166,22 @@ impl CompileError {
 }
 
 /// Writes where something is: `Line 5, column 9`, or `Line 5, column 9 (in rate, called on line 12)`
-/// in a function, with `calls` the calls that led there, the innermost first.
-pub(crate) fn write_place(
+/// in a function, with `calls` the calls that led there, the innermost first. `source` is the script
+/// with its lines, which a caller with many places works out once.
+pub(crate) fn write_position(
     f: &mut fmt::Formatter<'_>,
-    source: &str,
+    source: (&str, &LineIndex),
     span: Span,
     calls: impl Iterator<Item = Caller>,
 ) -> fmt::Result {
-    let at = LineColumn::of(source, span.start);
+    let (text, lines) = source;
+    let at = lines.line_column(text, span.start);
     write!(f, "Line {}, column {}", at.line, at.column)?;
     let mut opening = " (";
     for call in calls {
-        let name = call.function.text(source);
+        let name = call.function.text(text);
         let shown = if name.len() > QUOTED_BYTES { "x" } else { name };
-        let line = LineColumn::of(source, call.at.start).line;
+        let line = lines.line_column(text, call.at.start).line;
         write!(f, "{opening}in {shown}, called on line {line}")?;
         opening = ", ";
     }
@@ -186,22 +195,30 @@ pub(crate) fn write_place(
 /// Writes what follows "the setting for `length`".
 impl fmt::Display for SettingError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match *self {
-            Self::WrongType => f.write_str("has another type than the input's default"),
+        match self {
+            Self::WrongType { given, takes } => {
+                match given {
+                    InputValue::Number(_) => f.write_str("is a number")?,
+                    InputValue::Bool(_) => f.write_str("is a bool")?,
+                    InputValue::Side(_) => f.write_str("is a side")?,
+                    InputValue::Column(field) => write!(f, "is the bar's `{}`", field.name())?,
+                }
+                f.write_str(", and it takes ")?;
+                f.write_str(match takes {
+                    InputType::Number => "a number",
+                    InputType::Fraction => "a fraction such as `50%`",
+                    InputType::Risk => "a multiple of the stop such as `3R`",
+                    InputType::Bool => "`true` or `false`",
+                    InputType::Side => "`long`, `short` or `flat`",
+                    InputType::Column => "a bar value such as `close`",
+                })
+            }
             Self::NotFinite => f.write_str("is `na`, and an input always has a value"),
-            Self::OutOfRange { value, from, to } => write!(
-                f,
-                "is {}, and it goes from {} to {}",
-                Shortest::new(value),
-                Shortest::new(from),
-                Shortest::new(to)
-            ),
+            Self::OutOfRange { value, from, to } => {
+                write!(f, "is {value}, and it goes from {from} to {to}")
+            }
             Self::NotAChoice { value } => {
-                write!(
-                    f,
-                    "is {}, which isn't one of its choices",
-                    Shortest::new(value)
-                )
+                write!(f, "is {value}, which isn't one of its choices")
             }
         }
     }

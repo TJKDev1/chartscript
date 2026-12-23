@@ -1,20 +1,135 @@
-//! The check of a finished program: everything an instruction names exists. The VM relies on it,
-//! and never panics even so.
+//! The check of a finished program. The VM relies on what it proves, and never panics even so:
+//!
+//! - every register, jump target, cost and call that's named exists, each filled register has a value
+//!   of its file, and no instruction writes one;
+//! - each charge is the sum of its operations' costs, and all of them add up to the program's
+//!   operations;
+//! - everything an operation pays for stands after a charge in its own stretch, and every way back to
+//!   the start of a loop goes through a charge, so nothing runs for free and nothing runs forever;
+//! - each call is expanded from one before it, so the calls that led somewhere come to an end.
 
-use super::Program;
+use alloc::vec::Vec;
+
+use super::{BarField, Cost, Fill, Program};
 use crate::instruction::{Access, File, Final};
 
 impl Program {
-    /// Whether every register, jump target and cost an instruction names exists, and no
-    /// instruction writes a register that's filled before the run.
+    /// Whether everything in the [module's](self) list holds.
     pub(crate) fn is_sound(&self) -> bool {
-        self.origins.len() == self.instructions.len()
+        self.fills_fit()
+            && self.calls_end()
+            && self.costs_add_up()
+            && self.stretches_are_paid_for()
             && self
                 .instructions
                 .iter()
                 .all(|instruction| self.has_all_of(*instruction))
     }
 
+    /// Whether each filled register gets a value of its file.
+    fn fills_fit(&self) -> bool {
+        let is_word = |field: BarField| field == BarField::IsClosed;
+        let num_fits = |fill: &Fill<f64>| !matches!(fill, Fill::Bar(field) if is_word(*field));
+        let word_fits = |fill: &Fill<u32>| !matches!(fill, Fill::Bar(field) if !is_word(*field));
+        self.nums.iter().all(num_fits) && self.words.iter().all(word_fits)
+    }
+
+    /// Whether each call is expanded from an earlier one, and each cost from one that exists.
+    fn calls_end(&self) -> bool {
+        let is_before = |call: Option<u32>, end: usize| {
+            call.is_none_or(|index| usize::try_from(index).is_ok_and(|at| at < end))
+        };
+        self.calls
+            .iter()
+            .enumerate()
+            .all(|(index, call)| is_before(call.origin.call, index))
+            && self
+                .costs
+                .iter()
+                .all(|cost| is_before(cost.origin.call, self.calls.len()))
+    }
+
+    /// Whether the charges take the costs in order, each the sum of its own.
+    fn costs_add_up(&self) -> bool {
+        let mut costs = self.costs.iter();
+        let mut next = 0_u32;
+        let mut total = 0_u32;
+        for instruction in &self.instructions {
+            let Final::Charge {
+                units,
+                costs: first,
+            } = instruction
+            else {
+                continue;
+            };
+            if *first != next {
+                return false;
+            }
+            let mut paid = 0_u32;
+            while paid < *units {
+                let Some(Cost { units: cost, .. }) = costs.next().filter(|cost| cost.units > 0)
+                else {
+                    return false;
+                };
+                paid = paid.saturating_add(*cost);
+                next = next.saturating_add(1);
+            }
+            if paid != *units {
+                return false;
+            }
+            total = total.saturating_add(paid);
+        }
+        costs.next().is_none() && total == self.operations
+    }
+
+    /// Whether every stretch has at most one charge, before all that's paid for, and every jump back
+    /// leads to one.
+    fn stretches_are_paid_for(&self) -> bool {
+        let mut starts: Vec<bool> = self.instructions.iter().map(|_| false).collect();
+        for target in self.instructions.iter().filter_map(|found| found.target()) {
+            let index = usize::try_from(target).unwrap_or(usize::MAX);
+            if let Some(start) = starts.get_mut(index) {
+                *start = true;
+            }
+        }
+        let mut charged = false;
+        for (index, (instruction, starts_stretch)) in
+            self.instructions.iter().zip(starts).enumerate()
+        {
+            charged = charged && !starts_stretch;
+            let is_charge = matches!(instruction, Final::Charge { .. });
+            if (is_charge && charged) || (instruction.is_paid_for() && !charged) {
+                return false;
+            }
+            charged = charged || is_charge;
+            if let Some(target) = instruction.target() {
+                charged = false;
+                let to = usize::try_from(target).unwrap_or(usize::MAX);
+                if to <= index && !self.is_charged_between(to, index) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// Whether every way from the instruction `start` to the jump back at `end` goes through a
+    /// charge: there's one before anything can jump within them.
+    fn is_charged_between(&self, start: usize, end: usize) -> bool {
+        for instruction in self.instructions.get(start..end).unwrap_or_default() {
+            if matches!(instruction, Final::Charge { .. }) {
+                return true;
+            }
+            let leaves = |target: u32| usize::try_from(target).is_ok_and(|to| to > end);
+            if !instruction.target().is_none_or(leaves) {
+                return false;
+            }
+        }
+        false
+    }
+
+    /// Whether every register and jump target `instruction` names exists, and it writes none that's
+    /// filled before the run.
     fn has_all_of(&self, instruction: Final) -> bool {
         let registers_exist = instruction.uses().all(|used| {
             let (filled, total) = match used.file {
@@ -33,50 +148,61 @@ impl Program {
         });
         let target_exists = instruction
             .target()
-            .is_none_or(|target| is_within(target, self.instructions.len()));
-        let cost_exists = if let Final::Charge { costs, .. } = instruction {
-            is_within(costs, self.costs.len())
-        } else {
-            true
-        };
-        registers_exist && target_exists && cost_exists
+            .is_none_or(|target| self.is_jump_target(target));
+        registers_exist && target_exists
     }
-}
 
-/// Whether `index` is at most `length`. A jump past the last instruction ends the run.
-fn is_within(index: u32, length: usize) -> bool {
-    usize::try_from(index).is_ok_and(|at| at <= length)
+    /// Whether a jump can go to `index`. One past the last instruction ends the run.
+    fn is_jump_target(&self, index: u32) -> bool {
+        usize::try_from(index).is_ok_and(|at| at <= self.instructions.len())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use alloc::vec;
+    use alloc::vec::Vec;
 
+    use chartscript_maths::RangeEnd;
     use chartscript_syntax::Span;
 
     use crate::instruction::{Final, UnaryOp};
-    use crate::program::{Fill, Origin, Program};
+    use crate::program::{BarField, CallSite, Cost, Fill, Origin, Program};
     use crate::registers::{Num, Size, Word};
 
-    /// A program of one instruction, with one filled register and one other in each file.
-    fn program(instruction: Final) -> Program {
-        let origin = Origin {
+    fn origin(call: Option<u32>) -> Origin {
+        Origin {
             span: Span::new(0, 0),
-            call: None,
-        };
-        Program {
-            instructions: vec![instruction],
-            origins: vec![origin],
-            costs: vec![],
-            calls: vec![],
-            nums: vec![Fill::Constant(1.0)],
-            words: vec![Fill::Constant(1)],
-            registers: Size { nums: 2, words: 2 },
-            operations: 0,
+            call,
         }
     }
 
-    fn negate(to: u32, x: u32) -> Final {
+    fn cost(units: u32) -> Cost {
+        Cost {
+            units,
+            origin: origin(None),
+        }
+    }
+
+    /// A program with one filled register and three others in each file, whose operations cost
+    /// `units`.
+    fn program(instructions: Vec<Final>, units: &[u32]) -> Program {
+        Program {
+            instructions,
+            costs: units.iter().map(|found| cost(*found)).collect(),
+            calls: vec![],
+            nums: vec![Fill::Constant(1.0)],
+            words: vec![Fill::Constant(1)],
+            registers: Size { nums: 4, words: 4 },
+            operations: units.iter().sum(),
+        }
+    }
+
+    const fn charge(units: u32, costs: u32) -> Final {
+        Final::Charge { units, costs }
+    }
+
+    const fn negate(to: u32, x: u32) -> Final {
         Final::Unary {
             op: UnaryOp::Negate,
             to: Num(to),
@@ -84,55 +210,170 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_program_names_only_what_it_has() {
-        for (instruction, sound) in [
-            (negate(1, 0), true),
-            (negate(1, 1), true),
-            (negate(2, 0), false),
-            (negate(1, 2), false),
-            (negate(0, 1), false),
-            (copy(1, 1), true),
-            (copy(1, 2), false),
-            (copy(u32::MAX, 1), false),
-            (
-                Final::Not {
-                    to: Word(1),
-                    x: Word(0),
-                },
-                true,
-            ),
-            (
-                Final::Not {
-                    to: Word(0),
-                    x: Word(1),
-                },
-                false,
-            ),
-            (
-                Final::Not {
-                    to: Word(2),
-                    x: Word(0),
-                },
-                false,
-            ),
-            (Final::Jump { to: 1 }, true),
-            (Final::Jump { to: 2 }, false),
-            (Final::Charge { units: 1, costs: 0 }, true),
-            (Final::Charge { units: 1, costs: 1 }, false),
-        ] {
-            assert_eq!(program(instruction).is_sound(), sound, "{instruction}");
-        }
-        let mut without_origin = program(negate(1, 0));
-        without_origin.origins.clear();
-        assert!(!without_origin.is_sound(), "each instruction has an origin");
-    }
-
-    fn copy(to: u32, count: u32) -> Final {
+    const fn copy(to: u32, count: u32) -> Final {
         Final::CopyNums {
             to: Num(to),
             from: Num(0),
             count,
         }
+    }
+
+    const fn not(to: u32, x: u32) -> Final {
+        Final::Not {
+            to: Word(to),
+            x: Word(x),
+        }
+    }
+
+    #[test]
+    fn a_program_names_only_registers_it_has() {
+        for (instruction, sound) in [
+            (negate(1, 0), true),
+            (negate(3, 3), true),
+            (negate(4, 0), false),
+            (negate(1, 4), false),
+            (negate(0, 1), false),
+            (copy(1, 3), true),
+            (copy(1, 4), false),
+            (copy(u32::MAX, 1), false),
+            (not(1, 0), true),
+            (not(0, 1), false),
+            (not(4, 0), false),
+        ] {
+            let found = program(vec![charge(1, 0), instruction], &[1]);
+            assert_eq!(found.is_sound(), sound, "{instruction}");
+        }
+    }
+
+    #[test]
+    fn a_jump_goes_to_an_instruction_or_the_end() {
+        for (target, sound) in [(1, true), (2, false)] {
+            let found = program(vec![Final::Jump { target }], &[]);
+            assert_eq!(found.is_sound(), sound, "a jump to {target} of 1");
+        }
+    }
+
+    #[test]
+    fn a_filled_register_holds_a_value_of_its_file() {
+        let fills = |num, word| Program {
+            nums: vec![Fill::Bar(num)],
+            words: vec![Fill::Bar(word)],
+            ..program(vec![], &[])
+        };
+        assert!(fills(BarField::Close, BarField::IsClosed).is_sound());
+        assert!(!fills(BarField::IsClosed, BarField::IsClosed).is_sound());
+        assert!(!fills(BarField::Close, BarField::Close).is_sound());
+    }
+
+    #[test]
+    fn each_charge_is_the_sum_of_its_costs() {
+        for (instructions, units, sound) in [
+            (vec![charge(3, 0)], vec![1, 2], true),
+            (vec![charge(3, 0)], vec![1, 1], false),
+            (vec![charge(3, 0)], vec![2, 2], false),
+            (vec![charge(3, 0)], vec![3, 1], false),
+            (vec![charge(3, 1)], vec![3], false),
+            (vec![charge(3, 0)], vec![0, 3], false),
+            (vec![], vec![1], false),
+        ] {
+            let found = program(instructions, &units);
+            assert_eq!(found.is_sound(), sound, "{units:?}");
+        }
+        let wrong_total = Program {
+            operations: 4,
+            ..program(vec![charge(3, 0)], &[3])
+        };
+        assert!(!wrong_total.is_sound(), "they add up to the operations");
+    }
+
+    #[test]
+    fn a_call_comes_from_an_earlier_one() {
+        let calls = |from: &[Option<u32>], cost_from| Program {
+            calls: from
+                .iter()
+                .map(|call| CallSite {
+                    function: Span::new(0, 0),
+                    origin: origin(*call),
+                })
+                .collect(),
+            costs: vec![Cost {
+                units: 1,
+                origin: origin(cost_from),
+            }],
+            ..program(vec![charge(1, 0)], &[1])
+        };
+        assert!(calls(&[None, Some(0)], Some(1)).is_sound());
+        assert!(!calls(&[Some(0)], None).is_sound(), "from itself");
+        assert!(!calls(&[None], Some(1)).is_sound(), "from none there is");
+    }
+
+    #[test]
+    fn what_is_paid_for_stands_after_its_charge() {
+        let skip = |target| Final::JumpIf {
+            condition: Word(0),
+            is: false,
+            target,
+        };
+        for (what, instructions, units, sound) in [
+            ("no charge", vec![negate(1, 0)], vec![], false),
+            (
+                "a free copy first",
+                vec![copy(1, 1), charge(1, 0), negate(1, 0)],
+                vec![1],
+                true,
+            ),
+            (
+                "two in one stretch",
+                vec![charge(1, 0), charge(1, 1)],
+                vec![1, 1],
+                false,
+            ),
+            (
+                "the charge before the jump doesn't pay for what's after it",
+                vec![charge(1, 0), skip(2), negate(1, 0)],
+                vec![1],
+                false,
+            ),
+            (
+                "a jump into a stretch",
+                vec![
+                    charge(1, 0),
+                    skip(4),
+                    charge(1, 1),
+                    negate(1, 0),
+                    negate(2, 0),
+                ],
+                vec![1, 1],
+                false,
+            ),
+        ] {
+            assert_eq!(program(instructions, &units).is_sound(), sound, "{what}");
+        }
+    }
+
+    #[test]
+    fn a_loop_pays_on_every_pass() {
+        let looped = |body: Vec<Final>, units: &[u32]| {
+            let end = u32::try_from(body.len()).unwrap().strict_add(4);
+            let head = [
+                charge(1, 0),
+                Final::RangeStart {
+                    state: Word(1),
+                    from: Num(0),
+                    last: Num(0),
+                    range_end: RangeEnd::Included,
+                },
+                Final::RangeNext {
+                    state: Word(1),
+                    variable: Num(1),
+                    from: Num(0),
+                    done: end,
+                },
+            ];
+            let back = [Final::Jump { target: 2 }];
+            program(head.into_iter().chain(body).chain(back).collect(), units)
+        };
+        assert!(looped(vec![charge(1, 1)], &[1, 1]).is_sound());
+        assert!(!looped(vec![copy(2, 1)], &[1]).is_sound(), "a free pass");
     }
 }

@@ -6,9 +6,9 @@ use alloc::vec::Vec;
 use core::{fmt, iter};
 
 use chartscript_maths::Shortest;
-use chartscript_syntax::Span;
+use chartscript_syntax::{LineIndex, Span};
 
-use crate::error::{Caller, write_place};
+use crate::error::{Caller, write_position};
 use crate::instruction::Final;
 use crate::registers::Size;
 
@@ -16,11 +16,9 @@ use crate::registers::Size;
 #[derive(Clone, Debug)]
 pub struct Program {
     pub(crate) instructions: Vec<Final>,
-    /// Where each instruction comes from, in the same order.
-    pub(crate) origins: Vec<Origin>,
     /// The operations each charge pays for, in the order they run.
     pub(crate) costs: Vec<Cost>,
-    /// Every call expanded, which the origins point into.
+    /// Every call expanded, which the costs point into.
     pub(crate) calls: Vec<CallSite>,
     /// What fills the first registers of the `num` file. No instruction writes them.
     pub(crate) nums: Vec<Fill<f64>>,
@@ -38,7 +36,7 @@ pub(crate) enum Fill<V> {
     Bar(BarField),
 }
 
-/// Where an instruction or a cost comes from.
+/// Where a cost or a call comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Origin {
     pub(crate) span: Span,
@@ -116,6 +114,22 @@ const BAR_FIELDS: [(BarField, &str); 11] = [
 ];
 
 impl BarField {
+    /// Whether an input can be this field: a price or the volume (LANGUAGE.md §6).
+    #[must_use]
+    pub const fn is_column(self) -> bool {
+        match self {
+            Self::Open
+            | Self::High
+            | Self::Low
+            | Self::Close
+            | Self::Volume
+            | Self::Hl2
+            | Self::Hlc3
+            | Self::Ohlc4 => true,
+            Self::Time | Self::BarIndex | Self::IsClosed => false,
+        }
+    }
+
     /// The field a script calls `name`.
     #[must_use]
     pub fn named(name: &str) -> Option<Self> {
@@ -157,7 +171,6 @@ impl Program {
         });
         [
             size_of_val(self.instructions.as_slice()),
-            size_of_val(self.origins.as_slice()),
             size_of_val(self.costs.as_slice()),
             size_of_val(self.calls.as_slice()),
             size_of_val(self.nums.as_slice()),
@@ -197,10 +210,11 @@ impl Program {
     /// its place in `source`, the script compiled, and its units (LANGUAGE.md §8).
     #[must_use]
     pub fn costs<'a>(&'a self, source: &'a str) -> impl fmt::Display + 'a {
+        let lines = LineIndex::new(source);
         fmt::from_fn(move |f| {
             for cost in &self.costs {
                 let calls = callers(&self.calls, cost.origin.call);
-                write_place(f, source, cost.origin.span, calls)?;
+                write_position(f, (source, &lines), cost.origin.span, calls)?;
                 writeln!(f, ": {}", cost.units)?;
             }
             Ok(())

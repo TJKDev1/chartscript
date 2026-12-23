@@ -12,6 +12,7 @@ pub chartscript_vm::BarField::Open
 pub chartscript_vm::BarField::Time
 pub chartscript_vm::BarField::Volume
 impl chartscript_vm::BarField
+pub const fn chartscript_vm::BarField::is_column(self) -> bool
 pub fn chartscript_vm::BarField::name(self) -> &'static str
 pub fn chartscript_vm::BarField::named(&str) -> core::option::Option<Self>
 impl core::clone::Clone for chartscript_vm::BarField
@@ -45,7 +46,7 @@ pub chartscript_vm::CompileErrorKind::Internal
 pub chartscript_vm::CompileErrorKind::Missing(chartscript_vm::Missing)
 pub chartscript_vm::CompileErrorKind::ScriptHasErrors
 pub chartscript_vm::CompileErrorKind::Setting(chartscript_vm::SettingError)
-pub chartscript_vm::CompileErrorKind::TooManyOperations(chartscript_vm::Passes)
+pub chartscript_vm::CompileErrorKind::TooManyOperations(chartscript_vm::LimitPassed)
 impl core::clone::Clone for chartscript_vm::CompileErrorKind
 pub fn chartscript_vm::CompileErrorKind::clone(&self) -> Self
 impl core::cmp::PartialEq for chartscript_vm::CompileErrorKind
@@ -62,10 +63,38 @@ impl core::marker::Unpin for chartscript_vm::CompileErrorKind
 impl core::marker::UnsafeUnpin for chartscript_vm::CompileErrorKind
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_vm::CompileErrorKind
 impl core::panic::unwind_safe::UnwindSafe for chartscript_vm::CompileErrorKind
+#[non_exhaustive] pub enum chartscript_vm::InputType
+pub chartscript_vm::InputType::Bool
+pub chartscript_vm::InputType::Column
+pub chartscript_vm::InputType::Fraction
+pub chartscript_vm::InputType::Number
+pub chartscript_vm::InputType::Risk
+pub chartscript_vm::InputType::Side
+impl core::clone::Clone for chartscript_vm::InputType
+pub fn chartscript_vm::InputType::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_vm::InputType
+impl core::cmp::PartialEq for chartscript_vm::InputType
+pub fn chartscript_vm::InputType::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_vm::InputType
+pub fn chartscript_vm::InputType::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for chartscript_vm::InputType
+pub fn chartscript_vm::InputType::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for chartscript_vm::InputType
+impl core::marker::StructuralPartialEq for chartscript_vm::InputType
+impl core::marker::Forget for chartscript_vm::InputType
+impl core::marker::Freeze for chartscript_vm::InputType
+impl core::marker::Move for chartscript_vm::InputType
+impl core::marker::Send for chartscript_vm::InputType
+impl core::marker::Sync for chartscript_vm::InputType
+impl core::marker::Unpin for chartscript_vm::InputType
+impl core::marker::UnsafeUnpin for chartscript_vm::InputType
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_vm::InputType
+impl core::panic::unwind_safe::UnwindSafe for chartscript_vm::InputType
 #[non_exhaustive] pub enum chartscript_vm::InputValue
 pub chartscript_vm::InputValue::Bool(bool)
 pub chartscript_vm::InputValue::Column(chartscript_vm::BarField)
 pub chartscript_vm::InputValue::Number(f64)
+pub chartscript_vm::InputValue::Side(chartscript_vm::Side)
 impl core::clone::Clone for chartscript_vm::InputValue
 pub fn chartscript_vm::InputValue::clone(&self) -> Self
 impl core::cmp::PartialEq for chartscript_vm::InputValue
@@ -83,16 +112,38 @@ impl core::marker::Unpin for chartscript_vm::InputValue
 impl core::marker::UnsafeUnpin for chartscript_vm::InputValue
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_vm::InputValue
 impl core::panic::unwind_safe::UnwindSafe for chartscript_vm::InputValue
+#[non_exhaustive] pub enum chartscript_vm::LimitPassed
+pub chartscript_vm::LimitPassed::Here
+pub chartscript_vm::LimitPassed::InCall
+pub chartscript_vm::LimitPassed::InLoop
+impl core::clone::Clone for chartscript_vm::LimitPassed
+pub fn chartscript_vm::LimitPassed::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_vm::LimitPassed
+impl core::cmp::PartialEq for chartscript_vm::LimitPassed
+pub fn chartscript_vm::LimitPassed::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_vm::LimitPassed
+pub fn chartscript_vm::LimitPassed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for chartscript_vm::LimitPassed
+pub fn chartscript_vm::LimitPassed::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for chartscript_vm::LimitPassed
+impl core::marker::StructuralPartialEq for chartscript_vm::LimitPassed
+impl core::marker::Forget for chartscript_vm::LimitPassed
+impl core::marker::Freeze for chartscript_vm::LimitPassed
+impl core::marker::Move for chartscript_vm::LimitPassed
+impl core::marker::Send for chartscript_vm::LimitPassed
+impl core::marker::Sync for chartscript_vm::LimitPassed
+impl core::marker::Unpin for chartscript_vm::LimitPassed
+impl core::marker::UnsafeUnpin for chartscript_vm::LimitPassed
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_vm::LimitPassed
+impl core::panic::unwind_safe::UnwindSafe for chartscript_vm::LimitPassed
 #[non_exhaustive] pub enum chartscript_vm::Missing
 pub chartscript_vm::Missing::Builtin(&'static chartscript_check::builtins::Builtin)
-pub chartscript_vm::Missing::Colors
 pub chartscript_vm::Missing::History
 pub chartscript_vm::Missing::Libraries
 pub chartscript_vm::Missing::Lists
 pub chartscript_vm::Missing::State
 pub chartscript_vm::Missing::Strategies
-pub chartscript_vm::Missing::Text
-pub chartscript_vm::Missing::Timeframes
+pub chartscript_vm::Missing::Values(chartscript_check::builtins::ValueType)
 pub chartscript_vm::Missing::When
 impl core::clone::Clone for chartscript_vm::Missing
 pub fn chartscript_vm::Missing::clone(&self) -> Self
@@ -114,39 +165,17 @@ impl core::marker::Unpin for chartscript_vm::Missing
 impl core::marker::UnsafeUnpin for chartscript_vm::Missing
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_vm::Missing
 impl core::panic::unwind_safe::UnwindSafe for chartscript_vm::Missing
-#[non_exhaustive] pub enum chartscript_vm::Passes
-pub chartscript_vm::Passes::Here
-pub chartscript_vm::Passes::InCall
-pub chartscript_vm::Passes::InLoop
-impl core::clone::Clone for chartscript_vm::Passes
-pub fn chartscript_vm::Passes::clone(&self) -> Self
-impl core::cmp::Eq for chartscript_vm::Passes
-impl core::cmp::PartialEq for chartscript_vm::Passes
-pub fn chartscript_vm::Passes::eq(&self, &Self) -> bool
-impl core::fmt::Debug for chartscript_vm::Passes
-pub fn chartscript_vm::Passes::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::hash::Hash for chartscript_vm::Passes
-pub fn chartscript_vm::Passes::hash<__H: core::hash::Hasher>(&self, &mut __H)
-impl core::marker::Copy for chartscript_vm::Passes
-impl core::marker::StructuralPartialEq for chartscript_vm::Passes
-impl core::marker::Forget for chartscript_vm::Passes
-impl core::marker::Freeze for chartscript_vm::Passes
-impl core::marker::Move for chartscript_vm::Passes
-impl core::marker::Send for chartscript_vm::Passes
-impl core::marker::Sync for chartscript_vm::Passes
-impl core::marker::Unpin for chartscript_vm::Passes
-impl core::marker::UnsafeUnpin for chartscript_vm::Passes
-impl core::panic::unwind_safe::RefUnwindSafe for chartscript_vm::Passes
-impl core::panic::unwind_safe::UnwindSafe for chartscript_vm::Passes
 #[non_exhaustive] pub enum chartscript_vm::SettingError
 pub chartscript_vm::SettingError::NotAChoice
-pub chartscript_vm::SettingError::NotAChoice::value: f64
+pub chartscript_vm::SettingError::NotAChoice::value: alloc::string::String
 pub chartscript_vm::SettingError::NotFinite
 pub chartscript_vm::SettingError::OutOfRange
-pub chartscript_vm::SettingError::OutOfRange::from: f64
-pub chartscript_vm::SettingError::OutOfRange::to: f64
-pub chartscript_vm::SettingError::OutOfRange::value: f64
+pub chartscript_vm::SettingError::OutOfRange::from: alloc::string::String
+pub chartscript_vm::SettingError::OutOfRange::to: alloc::string::String
+pub chartscript_vm::SettingError::OutOfRange::value: alloc::string::String
 pub chartscript_vm::SettingError::WrongType
+pub chartscript_vm::SettingError::WrongType::given: chartscript_vm::InputValue
+pub chartscript_vm::SettingError::WrongType::takes: chartscript_vm::InputType
 impl core::clone::Clone for chartscript_vm::SettingError
 pub fn chartscript_vm::SettingError::clone(&self) -> Self
 impl core::cmp::PartialEq for chartscript_vm::SettingError
@@ -155,7 +184,6 @@ impl core::fmt::Debug for chartscript_vm::SettingError
 pub fn chartscript_vm::SettingError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::fmt::Display for chartscript_vm::SettingError
 pub fn chartscript_vm::SettingError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for chartscript_vm::SettingError
 impl core::marker::StructuralPartialEq for chartscript_vm::SettingError
 impl core::marker::Forget for chartscript_vm::SettingError
 impl core::marker::Freeze for chartscript_vm::SettingError
@@ -166,6 +194,30 @@ impl core::marker::Unpin for chartscript_vm::SettingError
 impl core::marker::UnsafeUnpin for chartscript_vm::SettingError
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_vm::SettingError
 impl core::panic::unwind_safe::UnwindSafe for chartscript_vm::SettingError
+#[non_exhaustive] pub enum chartscript_vm::Side
+pub chartscript_vm::Side::Flat
+pub chartscript_vm::Side::Long
+pub chartscript_vm::Side::Short
+impl core::clone::Clone for chartscript_vm::Side
+pub fn chartscript_vm::Side::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_vm::Side
+impl core::cmp::PartialEq for chartscript_vm::Side
+pub fn chartscript_vm::Side::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_vm::Side
+pub fn chartscript_vm::Side::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for chartscript_vm::Side
+pub fn chartscript_vm::Side::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for chartscript_vm::Side
+impl core::marker::StructuralPartialEq for chartscript_vm::Side
+impl core::marker::Forget for chartscript_vm::Side
+impl core::marker::Freeze for chartscript_vm::Side
+impl core::marker::Move for chartscript_vm::Side
+impl core::marker::Send for chartscript_vm::Side
+impl core::marker::Sync for chartscript_vm::Side
+impl core::marker::Unpin for chartscript_vm::Side
+impl core::marker::UnsafeUnpin for chartscript_vm::Side
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_vm::Side
+impl core::panic::unwind_safe::UnwindSafe for chartscript_vm::Side
 #[non_exhaustive] pub struct chartscript_vm::Caller
 pub chartscript_vm::Caller::at: chartscript_syntax::span::Span
 pub chartscript_vm::Caller::function: chartscript_syntax::span::Span
@@ -232,7 +284,7 @@ impl core::panic::unwind_safe::UnwindSafe for chartscript_vm::Program
 pub struct chartscript_vm::Settings
 impl chartscript_vm::Settings
 pub fn chartscript_vm::Settings::new() -> Self
-pub fn chartscript_vm::Settings::set(&mut self, chartscript_check::names::DeclarationId, chartscript_vm::InputValue)
+pub fn chartscript_vm::Settings::set(&mut self, impl core::convert::Into<alloc::string::String>, chartscript_vm::InputValue)
 impl core::clone::Clone for chartscript_vm::Settings
 pub fn chartscript_vm::Settings::clone(&self) -> Self
 impl core::cmp::PartialEq for chartscript_vm::Settings

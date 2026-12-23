@@ -8,6 +8,13 @@
 //! The walk follows the tree with recursion, as the type checker does. The tree is at most 773
 //! levels deep (ADR 0015), which fits in the plugin's stack.
 //!
+//! **Registers.** A body takes its registers like a stack. [`fresh`](Lowerer::fresh) takes the next
+//! ones, and [`release`](Lowerer::release) frees every one taken since a mark. An operation takes its
+//! result first and its operands after it, so freeing the operands keeps the result. A name, a
+//! constant or a parameter isn't copied when it's read: [`value`](Lowerer::value) gives the register
+//! it's already in, an *alias*, which the caller may read and never write. An alias stays right
+//! because only a statement assigns a name, and a function can't assign its caller's.
+//!
 //! What the compiler can't translate yet becomes an [`Op::Missing`] step. The code after it in the
 //! same body can't run, so the walk leaves it out.
 
@@ -28,7 +35,7 @@ use chartscript_syntax::{NodeId, Span};
 
 use crate::error::{CompileError, CompileErrorKind};
 use crate::instruction::Instruction;
-use crate::ir::{Body, Op, Place, Script, Step, Target};
+use crate::ir::{Address, Body, Op, Script, Step, Target};
 use crate::missing::Missing;
 use crate::registers::{Num, Registers, Size, Word};
 use globals::Globals;
@@ -38,7 +45,8 @@ pub(crate) fn lower(checked: &Checked<'_>) -> Result<Script, CompileError> {
     lower_unrolling(checked, checked.placement().unrolled_loops())
 }
 
-/// Writes `checked` as flat code that unrolls the `for` statements `unrolled`, sorted.
+/// Writes `checked` as flat code that unrolls the `for` statements `unrolled`, sorted. It's a
+/// function of its own only for the tests, until something that keeps state compiles.
 pub(crate) fn lower_unrolling(
     checked: &Checked<'_>,
     unrolled: &[NodeId],
@@ -54,15 +62,13 @@ pub(crate) fn lower_unrolling(
         globals: Globals::default(),
         body: BodyWriter::default(),
     };
-    match lowerer.run() {
-        Ok(()) => Ok(Script {
-            bodies: lowerer.bodies,
-            inputs: lowerer.inputs,
-            nums: lowerer.globals.nums,
-            words: lowerer.globals.words,
-        }),
-        Err(Unreadable(span)) => Err(CompileError::new(span, CompileErrorKind::Internal)),
-    }
+    lowerer.run()?;
+    Ok(Script {
+        bodies: lowerer.bodies,
+        inputs: lowerer.inputs,
+        nums: lowerer.globals.nums,
+        words: lowerer.globals.words,
+    })
 }
 
 /// Why the walk stops before the end of what it's in.
@@ -70,12 +76,9 @@ pub(crate) fn lower_unrolling(
 enum Stop {
     /// It wrote an [`Op::Missing`], so nothing after that in the same body or unrolled loop runs.
     Missing,
-    /// A checked script can't have what's at this span, so it's a bug.
-    Unreadable(Span),
+    /// A checked script can't have what's at this span, so ChartScript has a bug.
+    Bug(Span),
 }
-
-/// A part of the script the walk can't make sense of, which is a bug in ChartScript.
-struct Unreadable(Span);
 
 /// What a part of the walk gives, unless it stops.
 type Lowered<T> = Result<T, Stop>;
@@ -98,9 +101,9 @@ struct Lowerer<'a> {
 /// The body being written.
 #[derive(Debug, Default)]
 struct BodyWriter {
-    body: Body,
+    current: Body,
     /// Where each `let`, parameter and loop variable is.
-    names: BTreeMap<DeclarationId, Registers<Place>>,
+    names: BTreeMap<DeclarationId, Registers<Address>>,
     /// The registers in use. Later ones are free.
     used: Size,
     /// The labels made so far, in the body or in the unrolled loop the walk is in.
@@ -108,7 +111,7 @@ struct BodyWriter {
 }
 
 impl Lowerer<'_> {
-    fn run(&mut self) -> Result<(), Unreadable> {
+    fn run(&mut self) -> Result<(), CompileError> {
         let written = self.script();
         self.close_body(written)?;
         // Writing a function can add the ones it calls to the list.
@@ -124,7 +127,7 @@ impl Lowerer<'_> {
     /// Writes the script's own code.
     fn script(&mut self) -> Lowered<()> {
         let root = self.checked.tree().root();
-        let script = ScriptView::cast(root).ok_or(Stop::Unreadable(root.span()))?;
+        let script = ScriptView::cast(root).ok_or(Stop::Bug(root.span()))?;
         match script.header() {
             Some(Header::Library(header)) => {
                 return self.missing(Missing::Libraries, header.syntax().span());
@@ -153,39 +156,43 @@ impl Lowerer<'_> {
     /// Writes the body of the function `id`.
     fn function(&mut self, id: DeclarationId) -> Lowered<()> {
         let checked = self.checked;
-        let unreadable = Stop::Unreadable(Span::new(0, 0));
-        let declaration = checked.names().declaration(id).ok_or(unreadable)?;
-        self.body.body.name = Some(declaration.name);
+        let bug = Stop::Bug(Span::new(0, 0));
+        let declaration = checked.names().declaration(id).ok_or(bug)?;
+        self.body.current.name = Some(declaration.name);
         let function = checked
             .tree()
             .node(declaration.node)
             .and_then(FnDecl::cast)
-            .ok_or(Stop::Unreadable(declaration.name))?;
+            .ok_or(Stop::Bug(declaration.name))?;
         for (index, param) in (0_u32..).zip(function.params()) {
             if let Some(declared) = checked.names().declared_by(param.syntax().id()) {
-                let place = Place::Param { index, offset: 0 };
+                let place = Address::Param { index, offset: 0 };
                 self.body.names.insert(declared, all_at(place));
             }
         }
         match function.body() {
             Some(FnBody::Expr(value)) => self.give_result(value, value.syntax().span()),
             Some(FnBody::Block(block)) => self.block(block),
-            Some(_) | None => Err(Stop::Unreadable(declaration.name)),
+            Some(_) | None => Err(Stop::Bug(declaration.name)),
         }
     }
 
     /// Ends the body being written and adds it to the others.
-    fn close_body(&mut self, written: Lowered<()>) -> Result<(), Unreadable> {
-        if let Err(Stop::Unreadable(span)) = written {
-            return Err(Unreadable(span));
+    fn close_body(&mut self, written: Lowered<()>) -> Result<(), CompileError> {
+        if let Err(Stop::Bug(span)) = written {
+            return Err(CompileError::new(span, CompileErrorKind::Internal));
         }
         let BodyWriter {
-            mut body, labels, ..
+            current: mut body,
+            labels,
+            ..
         } = mem::take(&mut self.body);
         body.labels = labels;
         // A `return` at the very end needn't jump there.
         if let Some(Step {
-            op: Op::Run(Instruction::Jump { to: Target::Exit }),
+            op: Op::Run(Instruction::Jump {
+                target: Target::Exit,
+            }),
             ..
         }) = body.steps.last()
         {
@@ -197,11 +204,11 @@ impl Lowerer<'_> {
 
     /// Writes a step.
     fn step(&mut self, units: u32, at: Span, op: Op) {
-        self.body.body.steps.push(Step { units, at, op });
+        self.body.current.steps.push(Step { units, at, op });
     }
 
     /// Writes an instruction that costs `units`.
-    fn emit(&mut self, units: u32, at: Span, instruction: Instruction<Place, Target>) {
+    fn emit(&mut self, units: u32, at: Span, instruction: Instruction<Address, Target>) {
         self.step(units, at, Op::Run(instruction));
     }
 
@@ -223,19 +230,28 @@ impl Lowerer<'_> {
         label
     }
 
+    /// What's in use now, to [`release`](Self::release) what's taken after it.
+    const fn mark(&self) -> Size {
+        self.body.used
+    }
+
+    /// Frees every register taken since `mark`.
+    const fn release(&mut self, mark: Size) {
+        self.body.used = mark;
+    }
+
     /// Takes the next free registers.
-    fn fresh(&mut self, size: Size) -> Registers<Place> {
+    fn fresh(&mut self, size: Size) -> Registers<Address> {
         let used = self.body.used;
         self.body.used = used.plus(size);
-        self.body.body.size = self.body.body.size.max(self.body.used);
         Registers {
-            num: Num(Place::Local(used.nums)),
-            word: Word(Place::Local(used.words)),
+            num: Num(Address::Local(used.nums)),
+            word: Word(Address::Local(used.words)),
         }
     }
 
     /// Copies a value of `size` from `from` to `to`, unless it's there already.
-    fn copy(&mut self, to: Registers<Place>, from: Registers<Place>, size: Size, at: Span) {
+    fn copy(&mut self, to: Registers<Address>, from: Registers<Address>, size: Size, at: Span) {
         if size.nums > 0 && to.num != from.num {
             let copy = Instruction::CopyNums {
                 to: to.num,
@@ -262,20 +278,28 @@ impl Lowerer<'_> {
             // Nothing fixes the type of a bare `na` that's never used as a colour, so it's a
             // number (LANGUAGE.md §5).
             | TypeKind::Unknown => Ok(Size::NUM),
-            TypeKind::Value(ValueType::Text) => self.missing(Missing::Text, at),
-            TypeKind::Value(_) => Ok(Size::WORD),
+            TypeKind::Value(ValueType::Bool | ValueType::Side | ValueType::Color) => Ok(Size::WORD),
+            TypeKind::Value(
+                other @ (ValueType::Text
+                | ValueType::Dash
+                | ValueType::PlotKind
+                | ValueType::Shape
+                | ValueType::Place
+                | ValueType::Timeframe
+                | ValueType::Symbol),
+            ) => self.missing(Missing::Values(other), at),
             TypeKind::Record(fields) => fields.iter().try_fold(Size::default(), |size, field| {
                 Ok(size.plus(self.size_of(field.ty(), at)?))
             }),
             TypeKind::List(_) => self.missing(Missing::Lists, at),
             TypeKind::Nothing => Ok(Size::default()),
-            _ => Err(Stop::Unreadable(at)),
+            TypeKind::Value(_) | _ => Err(Stop::Bug(at)),
         }
     }
 }
 
 /// The value that starts at `place` in both files.
-const fn all_at(place: Place) -> Registers<Place> {
+const fn all_at(place: Address) -> Registers<Address> {
     Registers {
         num: Num(place),
         word: Word(place),

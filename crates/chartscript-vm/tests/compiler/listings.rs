@@ -2,10 +2,22 @@
 
 use crate::scripts::compile_code;
 
-/// Checks the listing of `code`.
+/// Checks the listing of `code`. What stands after a `#` in `expected` is a note for the reader.
 fn check_listing(code: &str, expected: &str) {
     let listing = compile_code(code).listing().to_string();
-    assert_eq!(listing, expected, "the program of\n{code}");
+    let lines: Vec<&str> = expected
+        .lines()
+        .map(|line| {
+            line.split_once('#')
+                .map_or(line, |(before, _)| before)
+                .trim_end()
+        })
+        .collect();
+    assert_eq!(
+        listing.lines().collect::<Vec<_>>(),
+        lines,
+        "the program of\n{code}"
+    );
 }
 
 // LANGUAGE.md §7: chains group from the left, and `*` binds tighter than `-`. The bar's fields and
@@ -200,24 +212,22 @@ n4 = 1
 0: charge 5
 1: subtract n6, n0, n1
 2: less w0, n3, n6
-3: jump_if_false w0, 8
-4: charge 1
+3: jump_if_false w0, 7
+4: charge 1               # `return 1` of the first call
 5: copy n7, n4
-6: jump 10
-7: jump 8
-8: charge 2
-9: negate n7, n4
-10: charge 4
-11: less w0, n3, n2
-12: jump_if_false w0, 17
-13: charge 1
-14: copy n8, n4
-15: jump 19
-16: jump 17
+6: jump 9
+7: charge 2               # `return -1`
+8: negate n7, n4
+9: charge 4               # the second call, whose result is in n8
+10: less w0, n3, n2
+11: jump_if_false w0, 15
+12: charge 1
+13: copy n8, n4
+14: jump 17
+15: charge 2
+16: negate n8, n4
 17: charge 2
-18: negate n8, n4
-19: charge 2
-20: add n5, n7, n8
+18: add n5, n7, n8
 ";
     check_listing(code, expected);
 }
@@ -256,19 +266,19 @@ n3 = 1
 n4 = low
 n5 = 2
 w0 = 1
-0: copy n8, n0
+0: copy n8, n0            # p: inner.a in n6, inner.b in n7, price in n8, up in w1
 1: charge 17
 2: less w1, n2, n1
 3: copy n6, n3
 4: copy n7, n4
-5: copy n9, n6, 3
+5: copy n9, n6, 3         # q in n9 to n11 and w2
 6: copy w2, w1
-7: copy w3, w0
+7: copy w3, w0            # the new record in n12 to n14 and w3, in the order it's written
 8: copy n14, n5
-9: copy n12, n6, 2
+9: copy n12, n6, 2        # p.inner: a and b, side by side
 10: copy n9, n12, 3
 11: copy w2, w3
-12: add n12, n10, n8
+12: add n12, n10, n8      # q.inner.b + p.price
 ";
     check_listing(code, expected);
 }
