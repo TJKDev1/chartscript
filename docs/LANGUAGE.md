@@ -857,8 +857,8 @@ inner bar that made the high, so most scripts never loop over intrabars themselv
 
 `tf` and `symbol:` must be literals or inputs, because the chart loads each before the first bar.
 
-Lengths, offsets and a few other arguments are constants, worked out before the first bar
-([BUILTINS.md](BUILTINS.md) §2). The errors for constants:
+Lengths, offsets, `mix`'s share and a few other arguments are constants, worked out before the
+first bar ([BUILTINS.md](BUILTINS.md) §2). The errors for constants:
 
 | Script | Message |
 |---|---|
@@ -870,18 +870,25 @@ Lengths, offsets and a few other arguments are constants, worked out before the 
 | `sma(close, length * 2)`, for `input length = 10_000` | `sma` needs `length` from 1 to 10,000; these settings make it 20,000 |
 | `plot(close, "C", offset: 2.5)` | `plot` needs a whole number for `offset`; this one is 2.5 |
 | `hline(1e300 * 1e300, "H")` | `hline`'s `price` can't be `na`; this one is na |
+| `mix(down, up, 150%)` | `mix` needs `share` from 0% to 100%; this one is 150% |
+| `mix(down, up, 100% - 90% - 10%)` | `mix` needs `share` from 0% to 100%; this one falls just outside after rounding |
+| `mix(down, up, s * 2)`, for `input s = 60%` | `mix` needs `share` from 0% to 100%; these settings make it 120% |
 | `bars(tf)`, for `let tf = 1d` | `bars`'s `tf` must be a literal or an input, because the chart loads it before the first bar; `tf` isn't one |
 | `xs.at(-1)` | `at` counts places from the newest item, at 0, so `i` can't be below 0; this one is -1 |
 | `input length = 14 from 1 to 20_000` on line 3, passed to `sma` on line 4 | `length` goes to 20,000, but `sma` on line 4 takes at most 10,000; write `to 10_000` |
 | `input length = 14 from 1 to 100` on line 3, passed to `hma` on line 4 | `length` starts at 1, but `hma` on line 4 needs at least 2; write `from 2` |
 | `input length = 0` on line 3, passed to `sma` on line 4 | `length` defaults to 0, but `sma` on line 4 needs at least 1; write `= 1` |
 | `input length = 20_000` on line 3, passed to `sma` on line 4 | `length` defaults to 20,000, but `sma` on line 4 takes at most 10,000; write `= 10_000` |
+| `input s = 150%` on line 3, passed to `mix` on line 4 | `s` defaults to 150%, but `mix` on line 4 takes at most 100%; write `= 100%` |
+| `input s = 50% from 0% to 150%` on line 3, passed to `mix` on line 4 | `s` goes to 150%, but `mix` on line 4 takes at most 100%; write `to 100%` |
+| `input s = 50% from -10% to 100%` on line 3, passed to `mix` on line 4 | `s` starts at -10%, but `mix` on line 4 needs at least 0%; write `from 0%` |
 | `input length = 14.5` on line 3, passed to `sma` on line 4 | `length` is a length for `sma` on line 4, so its default must be a whole number; this one is 14.5 |
 | `input n = 1 from -1 to 5` on line 3, read as `close[n]` on line 4 | `n` starts at -1, but `[…]` on line 4 needs at least 0; write `from 0` |
 | `input n = -1` on line 3, read as `close[n]` on line 4 | `n` defaults to -1, but `[…]` on line 4 needs at least 0; write `= 0` |
 | `f(bar_index)`, for `fn f(n) = ema(close, n)` on line 3 | `f`'s `n` sets `ema`'s `length` on line 3, so every call must pass a constant for it, such as a literal or an input; `bar_index` isn't one |
 | `f(0)`, for `fn f(n) = ema(close, n)` on line 3 | `f`'s `n` sets `ema`'s `length` on line 3, which goes from 1 to 10,000; this one is 0 |
 | `f(2.5)`, for `fn f(n) = ema(close, n)` on line 3 | `f`'s `n` sets `ema`'s `length` on line 3, which must be a whole number; this one is 2.5 |
+| `blend(150%)`, for `fn blend(p) = mix(down, up, p)` on line 3 | `blend`'s `p` sets `mix`'s `share` on line 3, which goes from 0% to 100%; this one is 150% |
 
 Other lengths, input parts and functions give the same messages with their names. A constant
 index `x[n]` below 0, not whole or `na` gives the errors for `x[-1]`, `x[1.5]` and `x[na]` (§5),
