@@ -1,7 +1,8 @@
 //! The check of a finished program. The VM relies on what it proves, and never panics even so:
 //!
-//! - every register, jump target, cost and call that's named exists, each filled register has a value
-//!   of its file, and no instruction writes one;
+//! - every register, slot, ring, jump target, cost and call that's named exists, each filled register
+//!   has a value of its file, and no instruction writes one;
+//! - each ring starts where the one before it ends;
 //! - each charge is the sum of its operations' costs, and all of them add up to the program's
 //!   operations;
 //! - everything an operation pays for stands after a charge in its own stretch, and every way back to
@@ -10,13 +11,15 @@
 
 use alloc::vec::Vec;
 
-use super::{BarField, Cost, Fill, Program};
+use super::{BarField, Cost, Fill, Program, Ring};
 use crate::instruction::{Access, File, Final};
 
 impl Program {
     /// Whether everything in the [module's](self) list holds.
     pub(crate) fn is_sound(&self) -> bool {
         self.fills_fit()
+            && self.rings_fit(File::Num)
+            && self.rings_fit(File::Word)
             && self.calls_end()
             && self.costs_add_up()
             && self.stretches_are_paid_for()
@@ -128,7 +131,7 @@ impl Program {
         false
     }
 
-    /// Whether every register and jump target `instruction` names exists, and it writes none that's
+    /// Whether every register, slot, ring and jump target `instruction` names exists, and it writes none that's
     /// filled before the run.
     fn has_all_of(&self, instruction: Final) -> bool {
         let registers_exist = instruction.uses().all(|used| {
@@ -149,7 +152,50 @@ impl Program {
         let target_exists = instruction
             .target()
             .is_none_or(|target| self.is_jump_target(target));
-        registers_exist && target_exists
+        let slots_exist = instruction.slots().is_none_or(|(file, first, count)| {
+            let end = first.checked_add(count);
+            end.is_some_and(|past| past <= self.slots_of(file))
+        });
+        let ring_exists = instruction.ring().is_none_or(|(file, ring, first, count)| {
+            let index = usize::try_from(ring).unwrap_or(usize::MAX);
+            let found = self.rings_of(file).get(index);
+            let end = first.checked_add(count);
+            found
+                .zip(end)
+                .is_some_and(|(kept, past)| past <= kept.count)
+        });
+        registers_exist && target_exists && slots_exist && ring_exists
+    }
+
+    const fn slots_of(&self, file: File) -> u32 {
+        match file {
+            File::Num => self.slots.nums,
+            File::Word => self.slots.words,
+        }
+    }
+
+    fn rings_of(&self, file: File) -> &[Ring] {
+        match file {
+            File::Num => &self.num_rings,
+            File::Word => &self.word_rings,
+        }
+    }
+
+    /// Whether each ring starts where the one before it ends, and the slots of each that's a
+    /// `state`'s exist.
+    fn rings_fit(&self, file: File) -> bool {
+        let mut start = 0_u32;
+        self.rings_of(file).iter().all(|ring| {
+            let is_next = ring.start == start;
+            let places = ring.bars.checked_mul(ring.count);
+            let end = places.and_then(|taken| start.checked_add(taken));
+            start = end.unwrap_or(u32::MAX);
+            let slots_exist = ring.state.is_none_or(|slot| {
+                let past = slot.checked_add(ring.count);
+                past.is_some_and(|slots| slots <= self.slots_of(file))
+            });
+            is_next && end.is_some() && slots_exist
+        })
     }
 
     /// Whether a jump can go to `index`. One past the last instruction ends the run.
@@ -167,7 +213,7 @@ mod tests {
     use chartscript_syntax::Span;
 
     use crate::instruction::{Final, UnaryOp};
-    use crate::program::{BarField, CallSite, Cost, Fill, Origin, Program};
+    use crate::program::{BarField, CallSite, Cost, Fill, Origin, Program, Ring};
     use crate::registers::{Num, Size, Word};
 
     fn origin(call: Option<u32>) -> Origin {
@@ -194,6 +240,15 @@ mod tests {
             nums: vec![Fill::Constant(1.0)],
             words: vec![Fill::Constant(1)],
             registers: Size { nums: 4, words: 4 },
+            slots: Size { nums: 1, words: 0 },
+            num_rings: vec![],
+            word_rings: vec![Ring {
+                start: 0,
+                bars: 1,
+                count: 2,
+                state: None,
+            }],
+            keeping: 1,
             operations: units.iter().sum(),
         }
     }
@@ -242,6 +297,77 @@ mod tests {
         ] {
             let found = program(vec![charge(1, 0), instruction], &[1]);
             assert_eq!(found.is_sound(), sound, "{instruction}");
+        }
+    }
+
+    #[test]
+    fn a_program_names_only_what_it_keeps() {
+        let save = |slot, count| Final::SaveNums {
+            slot,
+            from: Num(0),
+            count,
+        };
+        let save_word = Final::SaveWords {
+            slot: 0,
+            from: Word(0),
+            count: 1,
+        };
+        let keep = |ring, count| Final::KeepWords {
+            ring,
+            from: Word(0),
+            count,
+        };
+        let read = |value, count| Final::WordHistory {
+            to: Word(1),
+            now: Word(0),
+            ring: 0,
+            value,
+            count,
+            back: Num(0),
+            keep: false,
+        };
+        for (instruction, sound) in [
+            (read(0, 2), true),
+            (read(1, 1), true),
+            (read(1, 2), false),
+            (save(0, 1), true),
+            (save(1, 1), false),
+            (save(0, 2), false),
+            (save_word, false),
+            (keep(0, 2), true),
+            (keep(0, 3), false),
+            (keep(1, 1), false),
+        ] {
+            assert_eq!(
+                program(vec![charge(1, 0), instruction], &[1]).is_sound(),
+                sound,
+                "{instruction}"
+            );
+        }
+    }
+
+    #[test]
+    fn rings_stand_side_by_side_and_their_slots_exist() {
+        let ring = |start, bars, count, state| Ring {
+            start,
+            bars,
+            count,
+            state,
+        };
+        for (rings, sound) in [
+            (vec![ring(0, 3, 2, None), ring(6, 1, 1, None)], true),
+            (vec![ring(0, 3, 2, None), ring(5, 1, 1, None)], false),
+            (vec![ring(1, 3, 1, None)], false),
+            (vec![ring(0, u32::MAX, 2, None)], false),
+            (vec![ring(0, 0, 1, Some(0))], true),
+            (vec![ring(0, 0, 1, Some(1))], false),
+            (vec![ring(0, 0, 2, Some(0))], false),
+        ] {
+            let found = Program {
+                num_rings: rings.clone(),
+                ..program(vec![], &[])
+            };
+            assert_eq!(found.is_sound(), sound, "{rings:?}");
         }
     }
 
@@ -358,13 +484,13 @@ mod tests {
             let head = [
                 charge(1, 0),
                 Final::RangeStart {
-                    state: Word(1),
+                    counter: Word(1),
                     from: Num(0),
                     last: Num(0),
                     range_end: RangeEnd::Included,
                 },
                 Final::RangeNext {
-                    state: Word(1),
+                    counter: Word(1),
                     variable: Num(1),
                     from: Num(0),
                     done: end,

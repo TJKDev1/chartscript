@@ -2,6 +2,7 @@
 
 use core::fmt::Write as _;
 
+use chartscript_check::builtins::ValueType;
 use chartscript_check::check;
 use chartscript_syntax::parse;
 use chartscript_vm::{BarField, CompileErrorKind, InputValue, Missing, Settings, Side, compile};
@@ -271,16 +272,8 @@ fn what_is_missing_says_so() {
             "Line 3, column 9: ChartScript can't run colours yet",
         ),
         (
-            "let x = close[1]",
-            "Line 3, column 14: ChartScript can't run history yet",
-        ),
-        (
             "let x = list(capacity: 5)\nx.push(1)",
             "Line 3, column 9: ChartScript can't run lists yet",
-        ),
-        (
-            "state x = 0",
-            "Line 3, column 1: ChartScript can't run `state` yet",
         ),
         (
             "let x = \"a\"",
@@ -316,8 +309,8 @@ fn what_is_missing_is_found_where_it_is_read() {
             "Line 4, column 9: ChartScript can't run colours yet",
         ),
         (
-            "fn f(a) = a[1]\nlet x = f(close)",
-            "Line 3, column 12 (in f, called on line 4): ChartScript can't run history yet",
+            "fn f(a) = exp(a)\nlet x = f(close)",
+            "Line 3, column 11 (in f, called on line 4): ChartScript can't run `exp` yet",
         ),
     ] {
         assert_eq!(error_of(code), expected, "{code}");
@@ -386,14 +379,14 @@ fn a_function_that_nothing_calls_is_left_out() {
 
 #[test]
 fn a_missing_part_is_typed() {
-    let source = script("state x = 0");
+    let source = script("let x = \"a\"");
     let error = compile_source(&source, &[]).unwrap_err();
     assert_eq!(
         error.kind,
-        CompileErrorKind::Missing(Missing::State),
+        CompileErrorKind::Missing(Missing::Values(ValueType::Text)),
         "a host can tell what's missing"
     );
-    assert_eq!(error.span.text(&source), "state x = 0", "and where");
+    assert_eq!(error.span.text(&source), "\"a\"", "and where");
 }
 
 #[test]

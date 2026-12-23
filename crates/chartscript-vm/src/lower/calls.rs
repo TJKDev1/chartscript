@@ -11,6 +11,7 @@ use chartscript_syntax::ast::{Arg, AstNode, CallSuffix, Expr, FieldSuffix, Postf
 use chartscript_syntax::{Span, SyntaxToken};
 
 use super::expressions::Goal;
+use super::history::{HistoryOf, Read};
 use super::inputs::without_brackets;
 use super::{Lowered, Lowerer, Stop};
 use crate::instruction::{BinaryOp, Instruction, UnaryOp};
@@ -149,23 +150,57 @@ impl<'a> Lowerer<'a> {
             Start::Call(Callee::Maths(_) | Callee::Missing(_), _) => (Shape::Scalar, 1),
         };
         let mut place = value;
-        for suffix in postfix.suffixes().skip(done) {
-            let at = suffix.syntax().span();
-            let Suffix::Field(field) = suffix else {
+        let mut of = match start {
+            Start::Value(base) => self.name_read(*base),
+            Start::Call(..) => None,
+        };
+        let mut offset = Size::default();
+        let mut suffixes = postfix.suffixes().skip(done).peekable();
+        while let Some(suffix) = suffixes.next() {
+            match suffix {
+                Suffix::Field(field) => {
+                    let (by, ty) = self.field(shape, field)?;
+                    place = moved(place, by);
+                    offset = offset.plus(by);
+                    shape = Shape::Type(ty);
+                }
+                Suffix::Index(index) => {
+                    let at = Span::new(postfix.syntax().span().start, index.syntax().span().end);
+                    // `p[1].price` is `p.price[1]`, so only that field is read.
+                    while let Some(Suffix::Field(field)) = suffixes.peek().copied() {
+                        suffixes.next();
+                        let (by, ty) = self.field(shape, field)?;
+                        place = moved(place, by);
+                        offset = offset.plus(by);
+                        shape = Shape::Type(ty);
+                    }
+                    let size = match shape {
+                        Shape::Type(ty) => self.size_of(ty, at)?,
+                        Shape::Made(call) => self.size_made(call)?,
+                        Shape::Scalar => Size::NUM,
+                    };
+                    let read = Read {
+                        of: of.unwrap_or(HistoryOf::Computed),
+                        now: place,
+                        offset,
+                        size,
+                    };
+                    place = self.read_history(&read, index, at)?;
+                    of = None;
+                    offset = Size::default();
+                }
                 // Only a list's methods are called after a `.`: `xs.push(high)`.
-                let is_index = matches!(suffix, Suffix::Index(_));
-                let what = if is_index {
-                    Missing::History
-                } else {
-                    Missing::Lists
-                };
-                return self.missing(what, at);
-            };
-            let (offset, ty) = self.field(shape, field)?;
-            place = moved(place, offset);
-            shape = Shape::Type(ty);
+                Suffix::Call(_) | _ => {
+                    return self.missing(Missing::Lists, suffix.syntax().span());
+                }
+            }
         }
         Ok(place)
+    }
+
+    /// The size of the record `call` makes.
+    fn size_made(&mut self, call: CallSuffix<'a>) -> Lowered<Size> {
+        Ok(size_of_all(&self.made_layout(call)?))
     }
 
     /// Where the field `field` is in a record of `shape`, and its type. Reading it costs nothing.
@@ -257,6 +292,9 @@ impl<'a> Lowerer<'a> {
         at: Span,
         hint: Option<Registers<Address>>,
     ) -> Lowered<Registers<Address>> {
+        if self.checked.placement().is_stateful(id) {
+            self.note_keeper(at)?;
+        }
         let returned = self.checked.types().of_declaration(id);
         let size = self.size_of(returned.ok_or(Stop::Bug(at))?, at)?;
         // The result goes after the arguments, not over them: a body can write one field of it and
@@ -271,6 +309,7 @@ impl<'a> Lowerer<'a> {
         });
         self.step(prices::call(count(&args)), at, step);
         self.body.current.args.extend(args);
+        self.step(0, at, Op::Forget(result.num, size.nums));
         Ok(result)
     }
 
@@ -342,6 +381,9 @@ impl<'a> Lowerer<'a> {
             self.release(mark);
         }
         self.pay(self.record_price(call.arguments, &layout), call.at);
+        // How far back an index reads isn't worked out from a record's field (ADR 0024).
+        let size = size_of_all(&layout);
+        self.step(0, call.at, Op::Forget(result.num, size.nums));
         Ok(result)
     }
 

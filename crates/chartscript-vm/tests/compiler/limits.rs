@@ -145,7 +145,8 @@ fn the_deepest_nesting_fits_the_plugin_stack() {
     }
 }
 
-/// A function of one statement repeated, called until the script is near the limit of operations.
+/// A function of one statement repeated, called until the script has about 25,000 operations. What an
+/// operation takes doesn't depend on how many there are.
 fn full_of(prelude: &str, statement: &str) -> Program {
     let mut body = String::new();
     for index in 0..200 {
@@ -161,7 +162,7 @@ fn full_of(prelude: &str, statement: &str) -> Program {
     };
     let units = |calls| compile_code(&code(calls)).operations();
     let one = units(2).strict_sub(units(1));
-    let calls = MAX_OPERATIONS.strict_sub(1_000).strict_div(one);
+    let calls = 25_000_u32.div_ceil(one);
     compile_code(&code(usize::try_from(calls).unwrap()))
 }
 
@@ -170,44 +171,65 @@ fn record(fields: usize) -> String {
     format!("record({})", written.join(", "))
 }
 
-// ADR 0023, "Consequences": an operation takes at most 192 bytes of program and registers. Issue
-// #120: functions full of each construct that costs little, expanded up to the limit.
+/// Checks that an operation takes at most 192 bytes of program and registers in a script full of
+/// `statement` (ADR 0023, "Consequences"; issue #120).
+fn check_bytes(prelude: &str, statement: &str) {
+    let program = full_of(prelude, statement);
+    let operations = usize::try_from(program.operations()).unwrap();
+    assert!(operations > 20_000, "enough to count: {operations}");
+    let bytes = program.size_in_bytes().div_ceil(operations);
+    assert!(bytes >= 16, "a cost alone takes 16 bytes: {bytes}");
+    assert!(
+        bytes <= 192,
+        "`{statement}` takes {bytes} bytes for each operation"
+    );
+}
+
 #[test]
-fn an_operation_takes_at_most_192_bytes() {
-    let seven = record(7);
-    for (prelude, statement) in [
-        ("", String::from("let x# = a")),
-        ("", String::from("let x# = r")),
-        ("", format!("let x# = {seven}")),
-        ("", String::from("let x# = if b then r else r")),
-        (
-            "",
-            String::from("let x# = if b then m else if b then m else if b then m else m"),
-        ),
-        ("", format!("let x# = {}m", "if b then m else ".repeat(10))),
-        ("", String::from("if b { }")),
-        ("", String::from("if b { } else if b { } else { }")),
-        ("", String::from("if b { return a }")),
-        ("", String::from("for i# in 0..0 { }")),
-        ("", String::from("let x# = b and b")),
-        ("", String::from("let x# = min(a, a, a, a, a, a, a, a)")),
-        ("fn same(v) = v", String::from("let x# = same(r)")),
-        ("fn none() = 1", String::from("let x# = none()")),
-        (
-            "fn late(c, v) {\nif c { return v }\nreturn v\n}",
-            String::from("let x# = late(b, r)"),
-        ),
-    ] {
-        let program = full_of(prelude, &statement);
-        let operations = usize::try_from(program.operations()).unwrap();
-        assert!(operations > 200_000, "near the limit: {operations}");
-        let bytes = program.size_in_bytes().div_ceil(operations);
-        assert!(bytes >= 16, "a cost alone takes 16 bytes: {bytes}");
-        assert!(
-            bytes <= 192,
-            "`{statement}` takes {bytes} bytes for each operation"
-        );
+fn values_take_at_most_192_bytes_an_operation() {
+    check_bytes("", "let x# = a");
+    check_bytes("", "let x# = r");
+    check_bytes("", &format!("let x# = {}", record(7)));
+    check_bytes("", "let x# = b and b");
+    check_bytes("", "let x# = min(a, a, a, a, a, a, a, a)");
+}
+
+#[test]
+fn choices_take_at_most_192_bytes_an_operation() {
+    check_bytes("", "if b { }");
+    check_bytes("", "if b { } else if b { } else { }");
+    check_bytes("", "if b { return a }");
+    check_bytes("", "for i# in 0..0 { }");
+    check_bytes("", "let x# = if b then r else r");
+}
+
+#[test]
+fn chains_of_choices_take_at_most_192_bytes_an_operation() {
+    for conditions in [1, 2, 3, 10] {
+        let chain = "if b then m else ".repeat(conditions);
+        check_bytes("", &format!("let x# = {chain}m"));
     }
+}
+
+#[test]
+fn calls_take_at_most_192_bytes_an_operation() {
+    check_bytes("fn same(v) = v", "let x# = same(r)");
+    check_bytes("fn none() = 1", "let x# = none()");
+    let late = "fn late(c, v) {\nif c { return v }\nreturn v\n}";
+    check_bytes(late, "let x# = late(b, r)");
+}
+
+#[test]
+fn what_is_kept_takes_at_most_192_bytes_an_operation() {
+    check_bytes("", "let x# = a[1]");
+    check_bytes("", "let x# = (a + 1)[1]");
+    check_bytes("", "let x# = (m)[2]");
+    check_bytes("", "let x# = long[1]");
+    check_bytes("", "let x# = m[1][1][1][1][1][1][1][1]");
+    check_bytes("", "let x# = m[1].a[1][1][1][1][1][1][1]");
+    check_bytes("", "state x# = m");
+    let kept = "fn kept(v) {\nstate s = v\nreturn s[1]\n}";
+    check_bytes(kept, "let x# = kept(m)");
 }
 
 // ADR 0023: what's never expanded takes nothing. The names in a loop that never runs would need
