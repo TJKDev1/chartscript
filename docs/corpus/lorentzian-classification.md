@@ -134,35 +134,34 @@ when bias == short {
 
 ## Fuel
 
-Each run of a bar gets 1,000,000 units ([ADR 0014](../adr/0014-the-vm.md)). The search runs on
-every bar, ticks included, and at the defaults the whole script needs at most about 84,000. At the
-largest settings it needs about 882,000, and the `window` input stops at 1,000 bars to keep it
-there.
+Each run of a bar gets 1,000,000 units ([ADR 0023](../adr/0023-what-an-operation-costs.md) has the
+prices). The search runs on every bar, ticks included, and at the defaults the whole script needs at
+most about 80,000. At the largest settings it needs about 747,000, and the `window` input stops at
+1,000 bars to keep a quarter of the budget spare.
 
-The search costs 82,339: 3 to make `nearest` and start the loop, then 496 passes, from `horizon`
-to `window`, of at most 166 units each:
+The search costs 77,876: 4 to make `nearest` and start the loop, then 496 passes, from `horizon`
+to `window`, of at most 157 units each:
 
 | Part of a pass | Units |
 |---|---|
 | The pass | 1 |
 | `let past = features[i]`: a history read and the assignment | 2 |
-| `let distance = …`: five terms of a `log`, a `+`, an `abs` and a `-`, the four `+` between them, and the assignment | 25 |
-| `let candidate = record(…)`: the call, `i - horizon`, a history read and the assignment | 4 |
+| `let distance = …`: five terms of a `log` at 2, a `+`, an `abs` at 2 and a `-`, the four `+` between them, and the assignment | 35 |
+| `let candidate = record(…)`: the call and its three fields, `i - horizon`, a history read and the assignment | 7 |
 | `let farthest = 0` | 1 |
 | The inner loop's start and its seven passes | 8 |
-| Seven inner bodies of 16: two `at` on a three-field record at 5 each, five operators in the condition, and the assignment | 112 |
-| The `if` that keeps the candidate, at most: 4 for its condition, 5 for the `else if`'s, and 4 for `set` on a three-field record | 13 |
+| Seven inner bodies of 13: two `let` with an `at` at 3 each, the `if` with five operators at 6, and the assignment | 91 |
+| The `if` that keeps the candidate, at most: 5 for its condition, 4 for the `else if`'s, and 3 for `set` | 12 |
 
-The rest of the script is about 1,700, most of it the six `lowest` and `highest` windows of 200
-bars in `rescale`, at 201 each.
+The rest of the script is about 1,800, most of it the six `lowest` and `highest` windows of 200
+bars in `rescale`, at 203 each.
 
-In general the search costs about `(window − horizon) × (30 + 17 × neighbors)`. At the largest
-settings, 50 neighbours over 1,000 bars with a `horizon` of 1, that's 3 + 999 × 880 = 879,123. The
-rest of the script grows too, to about 3,000: a kernel `span` of 100 adds 75 passes of 14 units,
-and the vote over 50 neighbours about 210. That's about 882,000 in all, which leaves about 118,000
-spare. A `window` of 2,000 would cost about 1.76 million with 50 neighbours, and the script would
-run out of fuel on its first bar and stop. Even 1,100 bars would leave only about 3% spare, so the
-input stops at 1,000.
+In general the search costs `4 + (window − horizon) × (45 + 14 × neighbors)`. At the largest
+settings, 50 neighbours over 1,000 bars with a `horizon` of 1, that's 4 + 999 × 745 = 744,259. The
+rest of the script grows too, to about 3,100, mostly because a kernel `span` of 100 adds 75 passes of
+16 units. That's about 747,000 in all, which leaves about 253,000 spare. A `window` of 2,000 would
+cost about 1.49 million with 50 neighbours, and the script would run out of fuel on its first bar and
+stop. Even 1,300 bars would leave only about 3% spare, so the input stops at 1,000.
 
 ## Notes
 

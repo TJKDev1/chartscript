@@ -594,10 +594,40 @@ for i in 0..length {
 ```
 
 `for` loops over a range, whose bounds are fixed before the loop starts, or over a list. Each run of
-a bar gets 1,000,000 units of fuel: one for each operator, call, assignment, history read and loop
-that runs and each pass of a loop, and more for a built-in that looks back over a window
-(BUILTINS.md §2), for list operations that copy records or move items (BUILTINS.md §12), and for
-each 16 bytes of text that a join or `{…}` makes. A script that runs out of fuel in a bar's final
+a bar gets 1,000,000 units of fuel, and everything it runs uses some
+([ADR 0023](adr/0023-what-an-operation-costs.md)):
+
+| What runs | Units |
+|---|---|
+| An operator (the `-` in `-5` included), an `if … then … else` expression or a history read | 1 |
+| The condition of an `if` statement, an `else if` or a `when` | 1, besides the operations in it |
+| An assignment, `+=` and the like included, or a `return` | 1 |
+| A call | 1, 1 for each argument, and what a function's body runs |
+| A `for` loop | 1 to start, and for each pass 1 and what its body runs |
+| A text with `{…}` in it | 1 for each `{…}` |
+
+Some of these cost more when they handle a lot of data:
+
+| Extra work | Units added |
+|---|---|
+| A built-in that looks back over a window or reads inner bars | The bars it counts: `sma(close, 50)` adds 50. A running one such as `ema` or `rsi` adds nothing (BUILTINS.md §2) |
+| Copying a record or a list, as `let a = b` does | 1 for every 8 values, rounded down. A record's values are its fields, and a list's are its items times their fields (BUILTINS.md §12) |
+| Making a text with `+` or `{…}` | 1 for every 16 bytes, rounded up |
+| Comparing two texts, or drawing with a `key:` | 1 for every 16 bytes of the shorter text or of the key, rounded down |
+| Taking back what the last tick drew | 1 for each drawing removed or put back |
+
+A run also starts by paying for what the script keeps from bar to bar: 1, and 1 for every 8 values
+of its `state` (lists aside), its `when` conditions and the series of its own that it reads with
+history. Bar fields such as `close` are free here. Each `state` list that the last run changed adds 1
+for every 8 values it held when the last bar closed.
+
+Inputs, names, literals, brackets and reading a field cost nothing. A one-line function's `= …` counts as
+its `return`. Code on a `bars(…)` timeframe pays again for each of that timeframe's bars that arrived
+(BUILTINS.md §11). The loop above costs 1 + 3 × `length`: each pass costs 1, `close[i]` 1 and `+=` 1.
+A loop inside another pays its whole cost on every pass of the outer one, so nested loops are the
+usual reason a script runs out.
+
+A script that runs out of fuel in a bar's final
 pass stops, and the error names the line it was on. A tick that runs out is skipped, and the open
 bar keeps what the last tick gave ([ADR 0014](adr/0014-the-vm.md)).
 
@@ -626,8 +656,8 @@ differences:
 - **Each alert and order statement fires at most once per bar**, even when the condition stays
   true for many ticks or the statement sits in a loop. A drawing (`label`, `segment`, `box`) is
   drawn each time its statement runs ([ADR 0018](adr/0018-drawings-fire-each-time-they-run.md)).
-- **It waits for the bar to close** by default: the condition is checked, and the block run, only in
-  the bar's final pass. `on` changes that:
+- **It waits for the bar to close** by default: the condition is worked out on every tick, but it
+  only counts, and the block only runs, in the bar's final pass. `on` changes that:
 
 | Form | Runs |
 |---|---|

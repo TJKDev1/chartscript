@@ -1,6 +1,7 @@
 # 0012: Indicator maths in an engine crate that the engine and ChartScript call
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0023](0023-what-an-operation-costs.md) (a window call costs 1, 1
+  for each argument and its lengths)
 - Date: 2026-12-14
 - Issue: #3
 
