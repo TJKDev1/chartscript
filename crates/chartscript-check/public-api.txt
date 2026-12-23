@@ -557,10 +557,24 @@ impl core::marker::UnsafeUnpin for chartscript_check::CheckWarningKind
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::CheckWarningKind
 impl core::panic::unwind_safe::UnwindSafe for chartscript_check::CheckWarningKind
 #[non_exhaustive] pub enum chartscript_check::ConstantError
+pub chartscript_check::ConstantError::InputDefaultNotAChoice
+pub chartscript_check::ConstantError::InputDefaultNotAChoice::default: chartscript_syntax::span::Span
+pub chartscript_check::ConstantError::InputDefaultOutside
+pub chartscript_check::ConstantError::InputDefaultOutside::default: alloc::string::String
+pub chartscript_check::ConstantError::InputDefaultOutside::from: alloc::string::String
+pub chartscript_check::ConstantError::InputDefaultOutside::to: alloc::string::String
 pub chartscript_check::ConstantError::InputNotWholeNumber
 pub chartscript_check::ConstantError::InputNotWholeNumber::part: chartscript_check::InputPart
 pub chartscript_check::ConstantError::InputNotWholeNumber::used: chartscript_check::ConstantUse
 pub chartscript_check::ConstantError::InputNotWholeNumber::value: alloc::string::String
+pub chartscript_check::ConstantError::InputRangeReversed
+pub chartscript_check::ConstantError::InputRangeReversed::from: alloc::string::String
+pub chartscript_check::ConstantError::InputRangeReversed::from_written: chartscript_syntax::span::Span
+pub chartscript_check::ConstantError::InputRangeReversed::to: alloc::string::String
+pub chartscript_check::ConstantError::InputRangeReversed::to_written: chartscript_syntax::span::Span
+pub chartscript_check::ConstantError::InputStepNotAboveZero
+pub chartscript_check::ConstantError::InputStepNotAboveZero::example: alloc::string::String
+pub chartscript_check::ConstantError::InputStepNotAboveZero::step: alloc::string::String
 pub chartscript_check::ConstantError::InputTooHigh
 pub chartscript_check::ConstantError::InputTooHigh::most: chartscript_check::Bound
 pub chartscript_check::ConstantError::InputTooHigh::part: chartscript_check::InputPart

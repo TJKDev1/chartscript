@@ -4,18 +4,19 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
 use chartscript_syntax::ast::{
-    AstNode, CallSuffix, Expr, FnDecl, ForStmt, IndexSuffix, InputDecl, InputDefault, InputFrom,
-    InputStep, InputTo, PostfixExpr, Suffix,
+    AstNode, CallSuffix, Expr, FnDecl, ForStmt, IndexSuffix, InputChoices, InputDecl, InputDefault,
+    InputFrom, InputStep, InputTo, PostfixExpr, Suffix,
 };
 use chartscript_syntax::{Span, SyntaxKind, SyntaxNode, SyntaxToken, SyntaxTree};
 
 use super::fold::{Constness, FoldedValue, Folder, Rule, Value};
+use super::inputs::Contradiction;
 use super::value::{Range, check_argument_value, check_index_value};
 use super::{Constants, FoldedConstant};
 use crate::builtins::{Builtin, Constancy, Param, ParamType, ValueType};
 use crate::errors::{
     CheckError, CheckErrorKind, ConstantError, ConstantUse, InputPart, KeptErrors, NeedsConstant,
-    Passed,
+    Passed, shown, shown_percent,
 };
 use crate::history::{Depth, History};
 use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
@@ -132,6 +133,8 @@ impl<'a> Visitor<'a> for Walker<'a> {
             self.check_loop(statement);
         } else if let Some(postfix) = PostfixExpr::cast(node) {
             self.check_postfix(postfix);
+        } else if let Some(input) = InputDecl::cast(node) {
+            self.check_contradiction(input);
         }
         true
     }
@@ -439,6 +442,35 @@ impl<'a> Walker<'a> {
         Reported::Yes
     }
 
+    /// Reports how `input` contradicts itself, if it does (LANGUAGE.md §6). A part of another type
+    /// than the default has its error from the type checker, so then there's none here.
+    fn check_contradiction(&mut self, input: InputDecl<'a>) {
+        let Some(id) = self.names.declared_by(input.syntax().id()) else {
+            return;
+        };
+        let parts = [
+            input.from().and_then(InputFrom::value),
+            input.to().and_then(InputTo::value),
+            input.step().and_then(InputStep::value),
+        ];
+        let choices = input.choices().into_iter().flat_map(InputChoices::values);
+        let kind = |ty: Option<Type>| ty.map(|found| self.types.kind(found));
+        let default = kind(self.types.of_declaration(id));
+        let one_type = parts
+            .into_iter()
+            .flatten()
+            .chain(choices)
+            .all(|part| kind(self.types.of_expression(part.syntax().id())) == default);
+        if let (Some(TypeKind::Value(unit)), Some(found), Some(name), true) = (
+            default,
+            self.folder.contradiction(id),
+            input.name(),
+            one_type,
+        ) {
+            self.push_error(name.span(), contradiction_error(found, unit, input));
+        }
+    }
+
     /// Checks the input `id`, passed as `used`: its `from … to` and its default fit, and what must
     /// be a whole number is one (BUILTINS.md §2). Each input gets one error at most.
     fn check_input(&mut self, id: DeclarationId, used: ConstantUse) -> Reported {
@@ -451,6 +483,10 @@ impl<'a> Walker<'a> {
         let Some(input) = node.filter(|_| ty == Some(TypeKind::Value(range.value_type()))) else {
             return Reported::No;
         };
+        // One that contradicts itself has an error already.
+        if self.folder.contradiction(id).is_some() {
+            return Reported::Yes;
+        }
         let name = declaration.name;
         let entry = self.inputs.entry(id).or_insert(PassedInput {
             range,
@@ -470,18 +506,6 @@ impl<'a> Walker<'a> {
         Reported::Yes
     }
 
-    /// The number `part` of an input is, if it's one. A default, a bound and a step are written
-    /// out, so none is `na` (LANGUAGE.md §6).
-    fn number_in(&self, part: Option<Expr<'a>>) -> Option<f64> {
-        match self.folder.fold(part?, Rule::Constant) {
-            Constness::Constant(FoldedValue {
-                value: Value::Number(number),
-                ..
-            }) => Some(number),
-            Constness::Constant(_) | Constness::NotConstant { .. } => None,
-        }
-    }
-
     /// The error in the input `input`, passed as `used`, which takes `range`, if it has one.
     fn input_error(
         &self,
@@ -489,10 +513,11 @@ impl<'a> Walker<'a> {
         range: Range,
         used: ConstantUse,
     ) -> Option<ConstantError> {
-        let default = self.number_in(input.default().and_then(InputDefault::value));
-        let from = self.number_in(input.from().and_then(InputFrom::value));
-        let to = self.number_in(input.to().and_then(InputTo::value));
-        let step = self.number_in(input.step().and_then(InputStep::value));
+        let number_in = |part: Option<Expr<'a>>| part.and_then(|value| self.folder.number(value));
+        let default = number_in(input.default().and_then(InputDefault::value));
+        let from = number_in(input.from().and_then(InputFrom::value));
+        let to = number_in(input.to().and_then(InputTo::value));
+        let step = number_in(input.step().and_then(InputStep::value));
         let too_low = |part, written: Option<f64>| {
             let (number, least) = written.zip(range.least())?;
             (number < least.value()).then(|| ConstantError::InputTooLow {
@@ -604,4 +629,50 @@ impl<'a> Walker<'a> {
             more_errors,
         }
     }
+}
+
+/// The error for `input`, whose values are of the type `unit`, contradicting itself as `found`.
+fn contradiction_error(
+    found: Contradiction,
+    unit: ValueType,
+    input: InputDecl<'_>,
+) -> ConstantError {
+    let written = |value| {
+        if unit == ValueType::Fraction {
+            shown_percent(value)
+        } else if unit == ValueType::Risk {
+            alloc::format!("{}R", shown(value))
+        } else {
+            shown(value)
+        }
+    };
+    match found {
+        Contradiction::Reversed { from, to } => ConstantError::InputRangeReversed {
+            from: written(from),
+            to: written(to),
+            from_written: span_of(input.from().and_then(InputFrom::value)),
+            to_written: span_of(input.to().and_then(InputTo::value)),
+        },
+        Contradiction::Step(step) => ConstantError::InputStepNotAboveZero {
+            step: written(step),
+            example: written(if unit == ValueType::Fraction {
+                0.01
+            } else {
+                1.0
+            }),
+        },
+        Contradiction::DefaultOutside { default, from, to } => ConstantError::InputDefaultOutside {
+            default: written(default),
+            from: written(from),
+            to: written(to),
+        },
+        Contradiction::NotAChoice => ConstantError::InputDefaultNotAChoice {
+            default: span_of(input.default().and_then(InputDefault::value)),
+        },
+    }
+}
+
+/// The source of `value`, or an empty span at the start if it's missing.
+fn span_of(value: Option<Expr<'_>>) -> Span {
+    value.map_or(Span::new(0, 0), |found| found.syntax().span())
 }

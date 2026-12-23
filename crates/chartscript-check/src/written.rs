@@ -1,10 +1,13 @@
 //! What an expression is as written, through any brackets: a plain name, a bare `na`, or Pine's
-//! `nz(…)`. The passes share these, so they agree on what counts as each.
+//! `nz(…)`. The passes share these, so they agree on what counts as each. And what a text holds.
 //!
 //! Each is a loop, so brackets nested to the limit need no deep native stack.
 
+use alloc::string::String;
+use core::str::Chars;
+
 use chartscript_syntax::SyntaxKind;
-use chartscript_syntax::ast::{Expr, NameExpr, PostfixExpr, Suffix, UnaryOp};
+use chartscript_syntax::ast::{Expr, NameExpr, PostfixExpr, Suffix, Text, TextPart, UnaryOp};
 
 /// The name `value` is, in brackets or not: `x` and `(x)`, but not `x.a` or `-x`.
 ///
@@ -73,4 +76,47 @@ pub(crate) fn pine_nz_callee(postfix: PostfixExpr<'_>) -> Option<NameExpr<'_>> {
     };
     let called = matches!(postfix.suffixes().next(), Some(Suffix::Call(_)));
     (called && name.name()?.text() == "nz").then_some(name)
+}
+
+/// The characters `text` holds, with its escapes, `{{` and `}}` read (GRAMMAR.md §2, "Text"), or
+/// `None` if it has a `{…}` whose value the script works out.
+pub(crate) fn text_value(text: Text<'_>) -> Option<String> {
+    let mut value = String::new();
+    for part in text.parts() {
+        let TextPart::Chunk(chunk) = part else {
+            return None;
+        };
+        let mut rest = chunk.text().chars();
+        while let Some(character) = rest.next() {
+            match character {
+                '\\' => value.push(escaped(&mut rest)?),
+                // The lexer takes a brace in a text only when it's doubled.
+                '{' | '}' => {
+                    value.push(character);
+                    rest.next();
+                }
+                _ => value.push(character),
+            }
+        }
+    }
+    Some(value)
+}
+
+/// The character the escape at `rest` stands for, after its `\`.
+fn escaped(rest: &mut Chars<'_>) -> Option<char> {
+    match rest.next()? {
+        'n' => Some('\n'),
+        't' => Some('\t'),
+        'u' => {
+            let digits: String = rest
+                .by_ref()
+                .take_while(|digit| *digit != '}')
+                .skip(1)
+                .collect();
+            u32::from_str_radix(&digits, 16)
+                .ok()
+                .and_then(char::from_u32)
+        }
+        itself => Some(itself),
+    }
 }

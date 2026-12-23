@@ -121,6 +121,38 @@ pub enum ConstantError {
         /// The part's value, as the message writes it.
         value: String,
     },
+    /// An input whose `from` is above its `to`, so no value fits (LANGUAGE.md §6).
+    InputRangeReversed {
+        /// `from`'s value, as the message writes it: `20`, `25%` or `3R`.
+        from: String,
+        /// `to`'s value, the same way.
+        to: String,
+        /// `from`'s value in the script, for the fix.
+        from_written: Span,
+        /// `to`'s value in the script.
+        to_written: Span,
+    },
+    /// An input whose `step` is 0 or below (LANGUAGE.md §6).
+    InputStepNotAboveZero {
+        /// The step, as the message writes it.
+        step: String,
+        /// A step of the same type that would do: `1`, `1%` or `1R`.
+        example: String,
+    },
+    /// An input whose default is outside its own `from … to` (LANGUAGE.md §6).
+    InputDefaultOutside {
+        /// The default, as the message writes it.
+        default: String,
+        /// `from`'s value, the same way.
+        from: String,
+        /// `to`'s value, the same way.
+        to: String,
+    },
+    /// An input whose default isn't one of its choices (LANGUAGE.md §6).
+    InputDefaultNotAChoice {
+        /// The default in the script.
+        default: Span,
+    },
 }
 
 /// The least or the most a constant argument takes, for an input passed as it.
@@ -404,6 +436,33 @@ impl ConstantError {
                 write!(f, " takes at most {}; write ", most.shown())?;
                 write_fix(f, *part, *most)
             }
+            Self::InputRangeReversed {
+                from,
+                to,
+                from_written,
+                to_written,
+            } => write!(
+                f,
+                "`{text}` goes from {from} to {to}, so no value fits; write `from {} to {}`",
+                quoted(to_written.text(source)),
+                quoted(from_written.text(source))
+            ),
+            Self::InputStepNotAboveZero { step, example } => write!(
+                f,
+                "`{text}` has a `step` of {step}, and a step has to be above 0; write one such as \
+                 `step {example}`"
+            ),
+            Self::InputDefaultOutside { default, from, to } => write!(
+                f,
+                "`{text}` defaults to {default}, but it goes from {from} to {to}; write a default \
+                 in that range"
+            ),
+            Self::InputDefaultNotAChoice { default } => write!(
+                f,
+                "`{text}` defaults to {}, which isn't one of its choices; add it to them, or make \
+                 one of them the default",
+                quoted(default.text(source))
+            ),
             Self::InputNotWholeNumber { used, part, value } => {
                 write!(f, "`{text}` is {} ", noun(*used))?;
                 write_user(f, *used, source)?;
