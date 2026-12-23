@@ -1,0 +1,175 @@
+//! What each operation costs, against the table in LANGUAGE.md §8 (ADR 0023).
+
+use crate::scripts::{compile_code, script};
+
+/// The units `code` costs beyond the `let`s, functions and names before it.
+fn units(before: &str, code: &str) -> u32 {
+    let whole = compile_code(&format!("{before}\n{code}")).operations();
+    whole
+        .checked_sub(compile_code(before).operations())
+        .unwrap()
+}
+
+/// A record with `fields` number fields, `f0` and so on.
+fn record(fields: usize) -> String {
+    let written: Vec<String> = (0..fields).map(|index| format!("f{index}: 1")).collect();
+    format!("record({})", written.join(", "))
+}
+
+// LANGUAGE.md §8: an operator costs 1, a leading `-` included, and an assignment 1.
+#[test]
+fn operators_cost_one() {
+    let before = "let a = close\nlet b = open\nlet c = true\nlet d = false";
+    for (value, operators) in [
+        ("a", 0),
+        ("(a)", 0),
+        ("1", 0),
+        ("na", 0),
+        ("a + b", 1),
+        ("a - b * a / b mod a", 4),
+        ("-a", 1),
+        ("-5", 1),
+        ("--a", 2),
+        ("a ?? b ?? 0", 2),
+        ("a < b", 1),
+        ("a <= b", 1),
+        ("a > b", 1),
+        ("a >= b", 1),
+        ("a == b", 1),
+        ("a != b", 1),
+        ("c == d", 1),
+        ("a is na", 1),
+        ("a is not na", 1),
+        ("not c", 1),
+        ("c and d", 1),
+        ("c or d or c", 2),
+        ("if c then a else b", 1),
+        ("if c then a else if d then b else 0", 2),
+    ] {
+        let declared = units(before, &format!("let x = {value}"));
+        assert_eq!(declared, operators + 1, "`let x = {value}`");
+    }
+}
+
+// LANGUAGE.md §8: a condition costs 1 besides its operations, and so does an assignment.
+#[test]
+fn statements_cost_one() {
+    let before = "let a = close\nlet x = 0\nlet c = true";
+    for (code, expected) in [
+        ("x = a", 1),
+        ("x += a", 1),
+        ("x -= a", 1),
+        ("x *= a", 1),
+        ("x /= a", 1),
+        ("x += a * 2", 2),
+        ("if c { }", 1),
+        ("if a > 1 { }", 2),
+        ("if c { x = 1 }", 2),
+        ("if c { x = 1 } else { x = 2 }", 3),
+        ("if c { } else if c { } else { }", 2),
+    ] {
+        assert_eq!(units(before, code), expected, "`{code}`");
+    }
+}
+
+// LANGUAGE.md §8: a loop costs 1 to start, and 1 and its body for each pass. ADR 0023: before the
+// first bar, a loop that isn't unrolled counts one pass.
+#[test]
+fn a_loop_counts_its_start_and_one_pass() {
+    let before = "let x = 0";
+    assert_eq!(units(before, "for i in 0..5 { }"), 2, "an empty loop");
+    assert_eq!(units(before, "for i in 0..=5 { x += i }"), 3, "a body");
+    assert_eq!(units(before, "for i in 0..close * 2 { }"), 3, "a bound");
+    let nested = "for i in 0..5 { for j in 0..i { x += j } }";
+    assert_eq!(units(before, nested), 5, "a loop in a loop");
+}
+
+// LANGUAGE.md §8: a call costs 1, 1 for each argument, and what a function's body runs, whose
+// `return` or `= …` costs 1.
+#[test]
+fn calls_cost_their_arguments_and_body() {
+    let before = "fn two() = 2\nfn twice(a) = a * 2\nfn mean(a, b) {\n    return (a + b) / 2\n}";
+    for (value, expected) in [
+        ("two()", 1 + 1),
+        ("twice(close)", 2 + 2),
+        ("mean(close, open)", 3 + 3),
+        ("twice(twice(close))", 2 * (2 + 2)),
+        ("abs(close)", 2),
+        ("floor(close)", 2),
+        ("ceil(close)", 2),
+        ("sqrt(close)", 2),
+        ("round(close)", 2),
+        ("round(close, 2)", 3),
+        ("round(close, digits: 2)", 3),
+        ("min(close, open)", 3),
+        ("max(close, open, high, low)", 5),
+        ("clamp(close, low, high)", 4),
+        ("record(a: 1, b: 2).b", 3),
+    ] {
+        let declared = units(before, &format!("let x = {value}"));
+        assert_eq!(declared, expected + 1, "`let x = {value}`");
+    }
+}
+
+// ADR 0023, "Copies": an operation that copies a record adds 1 for every 8 values, rounded down.
+#[test]
+fn copying_a_record_costs_one_for_every_8_values() {
+    for (fields, extra) in [(7, 0), (8, 1), (15, 1), (16, 2), (64, 8)] {
+        let made = record(fields);
+        let before = format!("let p = {made}\nlet q = p\nlet c = true\nfn same(r) = r");
+        for (code, base) in [
+            ("let x = p", 1),
+            ("q = p", 1),
+            ("let x = p.f0", 1),
+            ("let x = p.f0 + p.f1", 2),
+        ] {
+            let copied = if code.contains('.') { 0 } else { extra };
+            assert_eq!(units(&before, code), base + copied, "`{code}` of {fields}");
+        }
+        // The `if` gives a record, and the `let` copies it.
+        let choice = units(&before, "let x = if c then p else q");
+        assert_eq!(choice, 2 + 2 * extra, "an `if` of {fields}");
+        // The call and its argument, the `= r` and the `let`.
+        let call = units(&before, "let x = same(p)");
+        assert_eq!(call, 2 + (1 + extra) + (1 + extra), "a call with {fields}");
+    }
+    // `record(…)` pays for each record given to it, rounded down once, and not for its other fields.
+    assert_eq!(
+        units("", &format!("let x = {}.f0", record(8))),
+        1 + 8 + 1,
+        "8 numbers"
+    );
+    let p = record(5);
+    let before = format!("let p = {p}");
+    let nested = units(&before, "let x = record(a: p, b: p, c: 1).c");
+    assert_eq!(nested, 1 + 3 + 1 + 1, "10 values in two records");
+}
+
+// ADR 0014, "Fuel": each unit is for an operation at a place, in the order a run gets to them.
+#[test]
+fn costs_name_their_operations() {
+    let code = "\
+fn mean(a, b) {
+    return (a + b) / 2
+}
+let m = mean(close, open) + 1
+if m > 2 and is_closed {
+    m = -m
+}";
+    let source = script(code);
+    let costs = compile_code(code).costs(&source).to_string();
+    let expected = "\
+Line 6, column 9: 3
+Line 4, column 15 (in mean, called on line 6): 1
+Line 4, column 20 (in mean, called on line 6): 1
+Line 4, column 5 (in mean, called on line 6): 1
+Line 6, column 27: 1
+Line 6, column 1: 1
+Line 7, column 6: 1
+Line 7, column 10: 1
+Line 7, column 1: 1
+Line 8, column 9: 1
+Line 8, column 5: 1
+";
+    assert_eq!(costs, expected, "each operation where it's written");
+}

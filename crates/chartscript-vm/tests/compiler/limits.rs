@@ -1,0 +1,224 @@
+//! Scripts at the limits: 250,000 operations, 256 levels of nesting in the plugin's stack, and the
+//! bytes a program takes (ADR 0014, ADR 0015, ADR 0023).
+
+use core::fmt::Write as _;
+
+use chartscript_check::check;
+use chartscript_syntax::{MAX_NESTING, PLUGIN_STACK_SIZE, parse};
+use chartscript_vm::{CompileError, MAX_OPERATIONS, Program, Settings, compile};
+
+use crate::scripts::{compile_code, error_of, script};
+
+/// Compiles `code` in a stack of `PLUGIN_STACK_SIZE` bytes: the program's own on WASM, which the
+/// tests are linked with, and a thread's elsewhere. The checker's tests run it in the same stack.
+fn compile_in_plugin_stack(code: &str) -> Result<Program, CompileError> {
+    let source = script(code);
+    let tree = parse(&source).unwrap();
+    let checked = check(&tree);
+    assert!(!checked.has_errors(), "the checker takes {code}");
+    if cfg!(target_family = "wasm") {
+        return compile(&checked, &Settings::new());
+    }
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(PLUGIN_STACK_SIZE)
+            .spawn_scoped(scope, || compile(&checked, &Settings::new()))
+            .unwrap()
+            .join()
+            .unwrap()
+    })
+}
+
+const PAST: &str = "once its functions and loops are expanded, this script has more than 250,000 \
+                    operations; it passes the limit ";
+
+/// A script of exactly `count` operations: calls of a function of 1,002, and assignments.
+fn script_of(count: u32) -> String {
+    // The function has its `let`, its 1,000 assignments and its `return`. A call and the `y = …`
+    // around it cost 2 more.
+    const CALL: u32 = 1_004;
+    // The `let y` is the first.
+    let rest = count.strict_sub(1);
+    let calls = usize::try_from(rest.strict_div(CALL)).unwrap();
+    let assignments = usize::try_from(rest.strict_rem(CALL)).unwrap();
+    format!(
+        "fn f() {{\nlet x = 0\n{}return x\n}}\nlet y = 0\n{}{}",
+        "x = 1\n".repeat(1_000),
+        "y = f()\n".repeat(calls),
+        "y = 1\n".repeat(assignments)
+    )
+}
+
+// ADR 0014, "Compiling": at most 250,000 operations.
+#[test]
+fn a_script_has_at_most_250_000_operations() {
+    let most = compile_code(&script_of(MAX_OPERATIONS));
+    assert_eq!(most.operations(), MAX_OPERATIONS, "exactly the limit");
+    // `let y` is on line 1007, 249 calls come after it, and then the 3 assignments that are left. One
+    // more is the last line.
+    let past = error_of(&script_of(MAX_OPERATIONS.strict_add(1)));
+    let line = 1_007 + 249 + 4;
+    assert_eq!(
+        past,
+        format!("Line {line}, column 1: {PAST}here"),
+        "one more is too many"
+    );
+}
+
+// ADR 0014, "Compiling": the error points at the call or loop in the script's own code that passes
+// the limit, or at the operation when it's in neither.
+#[test]
+fn the_error_points_at_the_scripts_own_code() {
+    // 200,000 operations in a function's calls, and then 100,000 `+` in one expression.
+    let sum = " + 1".repeat(1_000);
+    let before = "fn f(a) = a\nlet y = 0\n".to_owned();
+    let calls = "y = f(1)\n".repeat(50_000);
+    let own = format!("{before}{calls}{}", format!("y = 1{sum}\n").repeat(50));
+    // The 49,999 left are 49 of those lines, of 1,001 each, and 950 of the next one's `+`. Its
+    // first `+` is in column 7, and each other 4 further.
+    let error = error_of(&own);
+    assert_eq!(
+        error,
+        format!("Line 50054, column 3807: {PAST}here"),
+        "in the script's own operations"
+    );
+    // Each line costs 9, so after 27,777 of them 6 units are left. The next one's calls and its two
+    // `+` take those, and the `= …` of `a` is one too many.
+    let nested = "fn a(x) = x + 1 + 1\nfn b(x) = a(x)\nlet y = 0\n";
+    let deep = format!("{nested}{}", "y = b(close)\n".repeat(27_800));
+    assert_eq!(
+        error_of(&deep),
+        format!("Line 27783, column 5: {PAST}in the call here"),
+        "at the call of `b`, not in `a`"
+    );
+}
+
+/// The deepest `nested` that parses, up to the 256 levels a script may nest. Some constructs are
+/// more than one level.
+fn deepest(nested: impl Fn(usize) -> String) -> String {
+    (1..=MAX_NESTING)
+        .rev()
+        .map(nested)
+        .find(|code| parse(&script(code)).unwrap().errors().is_empty())
+        .unwrap()
+}
+
+// ADR 0015, "Limits": each kind of nesting at its deepest compiles in the plugin's stack.
+#[test]
+fn the_deepest_nesting_fits_the_plugin_stack() {
+    let blocks = |open: &str| {
+        deepest(|depth| {
+            let opened: Vec<String> = (0..depth)
+                .map(|level| open.replace('#', &level.to_string()))
+                .collect();
+            let closed = "}\n".repeat(depth);
+            format!("let t = 0\n{}\nt += 1\n{closed}", opened.join("\n"))
+        })
+    };
+    let around = |before: &str, middle: &str, after: &str| {
+        deepest(|depth| {
+            format!(
+                "fn f(a) = a\nlet x = {}{middle}{}",
+                before.repeat(depth),
+                after.repeat(depth)
+            )
+        })
+    };
+    for (what, code) in [
+        ("brackets", around("(", "close", ")")),
+        ("negations", around("-", "close", "")),
+        ("sums in brackets", around("(1 + ", "close", ")")),
+        ("calls", around("abs(", "close", ")")),
+        ("calls of a function", around("f(", "close", ")")),
+        ("fields of records", around("record(a: ", "close", ").a")),
+        ("bools", around("not (true and ", "true", ")")),
+        ("choices", around("if true then 1 else (", "close", ")")),
+        (
+            "conditions",
+            around("(if (", "true", ") then true else false)"),
+        ),
+        ("ifs", blocks("if t < 1 {")),
+        ("loops", blocks("for v# in 0..2 {")),
+    ] {
+        let compiled = compile_in_plugin_stack(&code);
+        assert!(compiled.is_ok(), "{what} compile");
+    }
+}
+
+/// A function of one statement repeated, called until the script is near the limit of operations.
+fn full_of(prelude: &str, statement: &str) -> Program {
+    let mut body = String::new();
+    for index in 0..200 {
+        writeln!(body, "{}", statement.replace('#', &index.to_string())).unwrap();
+    }
+    let code = |calls: usize| {
+        format!(
+            "{prelude}\nfn work(a, b, r, m) {{\n{body}return a\n}}\nlet r = {}\n\
+             let m = record(a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: true)\nlet y = 0\n{}",
+            record(7),
+            "y = work(close, is_closed, r, m)\n".repeat(calls)
+        )
+    };
+    let units = |calls| compile_code(&code(calls)).operations();
+    let one = units(2).strict_sub(units(1));
+    let calls = MAX_OPERATIONS.strict_sub(1_000).strict_div(one);
+    compile_code(&code(usize::try_from(calls).unwrap()))
+}
+
+fn record(fields: usize) -> String {
+    let written: Vec<String> = (0..fields).map(|index| format!("f{index}: 1")).collect();
+    format!("record({})", written.join(", "))
+}
+
+// ADR 0023, "Consequences": an operation takes at most 192 bytes of program and registers. Issue
+// #120: functions full of each construct that costs little, expanded up to the limit.
+#[test]
+fn an_operation_takes_at_most_192_bytes() {
+    let seven = record(7);
+    for (prelude, statement) in [
+        ("", String::from("let x# = a")),
+        ("", String::from("let x# = r")),
+        ("", format!("let x# = {seven}")),
+        ("", String::from("let x# = if b then r else r")),
+        (
+            "",
+            String::from("let x# = if b then m else if b then m else if b then m else m"),
+        ),
+        ("", format!("let x# = {}m", "if b then m else ".repeat(10))),
+        ("", String::from("if b { }")),
+        ("", String::from("if b { } else if b { } else { }")),
+        ("", String::from("if b { return a }")),
+        ("", String::from("for i# in 0..0 { }")),
+        ("", String::from("let x# = b and b")),
+        ("", String::from("let x# = min(a, a, a, a, a, a, a, a)")),
+        ("fn same(v) = v", String::from("let x# = same(r)")),
+        ("fn none() = 1", String::from("let x# = none()")),
+        (
+            "fn late(c, v) {\nif c { return v }\nreturn v\n}",
+            String::from("let x# = late(b, r)"),
+        ),
+    ] {
+        let program = full_of(prelude, &statement);
+        let operations = usize::try_from(program.operations()).unwrap();
+        assert!(operations > 200_000, "near the limit: {operations}");
+        let bytes = program.size_in_bytes().div_ceil(operations);
+        assert!(bytes >= 16, "a cost alone takes 16 bytes: {bytes}");
+        assert!(
+            bytes <= 192,
+            "`{statement}` takes {bytes} bytes for each operation"
+        );
+    }
+}
+
+// ADR 0023: what's never expanded takes nothing. The names in a loop that never runs would need
+// registers that no operation pays for.
+#[test]
+fn a_body_takes_registers_for_what_it_writes() {
+    let small = compile_code("let x = close + 1").size_in_bytes();
+    let unread = "fn big(p) {\nlet a = p\nlet b = p\nlet c = p\nreturn 1\n}\nlet x = close + 1";
+    assert_eq!(
+        compile_code(unread).size_in_bytes(),
+        small,
+        "nothing calls it"
+    );
+}
