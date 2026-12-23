@@ -443,6 +443,8 @@ mod tests {
             // The loop's variable is in calls of its own, and the colour in another.
             "state hits = 0\nfor up in 0..3 {\nhits = max(up, if up > 1 then 1 else 0)\n}\n\
              plot(hits, \"H\", color: up)",
+            // An index isn't a call, though it reads `long` both ways.
+            "let long = close\nstate s = flat\nlet x = long[if s == long then 1 else 2]",
             // Outside any call, `up` is the condition and then the colour.
             "let up = close > open\nlet c = if up then up else down",
         ] {
