@@ -48,7 +48,7 @@ pub(super) struct Walker<'a> {
     depths: Vec<Option<Depth>>,
     /// The field that's a setting in each record type read with history, worked out once per
     /// type, so reading one record on every line costs one walk of its fields.
-    record_settings: BTreeMap<Type, Option<RecordSetting>>,
+    record_settings: BTreeMap<Type, Option<RecordSetting<'a>>>,
     errors: KeptErrors,
 }
 
@@ -81,12 +81,12 @@ struct Compound {
 
 /// The first field of a record that's a setting, for the error on reading the record's history.
 #[derive(Clone, Debug)]
-struct RecordSetting {
-    /// With the fields around it: `style` or `line.style`.
-    field: String,
+struct RecordSetting<'a> {
+    /// Its name after those of the fields around it: `style`, or `line` and `style`.
+    path: Vec<&'a str>,
     found: ValueType,
-    /// The first field that has history, written the same way, if the record has one.
-    field_with_history: Option<String>,
+    /// The first field that has history, the same way, if the record has one.
+    path_with_history: Option<Vec<&'a str>>,
 }
 
 /// What a literal index is: `x[1]`, `x[-1]`, `x[1.5]`, `x[na]`, or computed.
@@ -442,10 +442,14 @@ impl<'a> Walker<'a> {
                 let Some(setting) = self.record_setting(read) else {
                     return Ok(());
                 };
+                // The error starts where `value` does. The names may be as long as the script, so
+                // they're only copied for one that's kept.
+                let kept = self.errors.keeps(value);
+                let written = |path: Vec<&str>| if kept { path.join(".") } else { String::new() };
                 HistoryError::HistoryOfRecordWithSetting {
-                    field: setting.field,
+                    field: written(setting.path),
                     found: setting.found,
-                    field_with_history: setting.field_with_history,
+                    field_with_history: setting.path_with_history.map(written),
                     index,
                 }
             }
@@ -476,7 +480,7 @@ impl<'a> Walker<'a> {
 
     /// The first field of the record type `record` that's a setting, if it has one, worked out
     /// once per type.
-    fn record_setting(&mut self, record: Type) -> Option<RecordSetting> {
+    fn record_setting(&mut self, record: Type) -> Option<RecordSetting<'a>> {
         if let Some(known) = self.record_settings.get(&record) {
             return known.clone();
         }
@@ -489,7 +493,7 @@ impl<'a> Walker<'a> {
     /// with the first one that has history. A record holds at most
     /// [`MAX_FIELDS`](crate::types::table::MAX_FIELDS) (64) fields, nested ones included
     /// (LANGUAGE.md §12), so the walk is short.
-    fn find_record_setting(&self, record: Type) -> Option<RecordSetting> {
+    fn find_record_setting(&self, record: Type) -> Option<RecordSetting<'a>> {
         let types = self.types;
         // Each field met, as its name and the place in `met` of the field it's in.
         let mut met: Vec<(&str, Option<usize>)> = Vec::new();
@@ -512,9 +516,9 @@ impl<'a> Walker<'a> {
         }
         let (place, found) = setting?;
         Some(RecordSetting {
-            field: field_path(&met, place),
+            path: field_path(&met, place),
             found,
-            field_with_history: with_history.map(|other| field_path(&met, other)),
+            path_with_history: with_history.map(|other| field_path(&met, other)),
         })
     }
 
@@ -677,7 +681,7 @@ fn push_fields<'t>(
 }
 
 /// The field at `place` in `met`, with the fields around it: `line.style`.
-fn field_path(met: &[(&str, Option<usize>)], place: usize) -> String {
+fn field_path<'t>(met: &[(&'t str, Option<usize>)], place: usize) -> Vec<&'t str> {
     let mut names = Vec::new();
     let mut next = Some(place);
     while let Some((name, parent)) = next.and_then(|at| met.get(at)) {
@@ -685,7 +689,7 @@ fn field_path(met: &[(&str, Option<usize>)], place: usize) -> String {
         next = *parent;
     }
     names.reverse();
-    names.join(".")
+    names
 }
 
 /// The kinds of node whose `Block` child is an `if`, `when` or `for` block, and its keyword. A

@@ -1,6 +1,5 @@
 //! The types of expressions: names, literals, text and operators (LANGUAGE.md §5 and §7).
 
-use alloc::string::String;
 use alloc::vec::Vec;
 
 use chartscript_syntax::ast::{
@@ -197,7 +196,7 @@ impl<'a> Checker<'a> {
         let fields = written
             .iter()
             .map(|(name, ty)| Field {
-                name: String::from(*name),
+                name: self.table.field_name(name),
                 ty: TypeTable::value(*ty),
             })
             .collect();

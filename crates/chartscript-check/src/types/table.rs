@@ -12,7 +12,8 @@
 //! crafted script can't make one walk deep or long.
 
 use alloc::boxed::Box;
-use alloc::string::String;
+use alloc::collections::BTreeSet;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use chartscript_syntax::Span;
@@ -51,12 +52,19 @@ pub(super) enum Mismatch {
     TooLarge,
 }
 
-/// A field read from a value whose type isn't known yet, checked once it is.
+/// A field read from a value whose type isn't known yet, and the type its reads give.
 #[derive(Clone, Debug)]
 pub(super) struct PendingField {
-    pub(super) name: String,
-    pub(super) result: Type,
-    pub(super) span: Span,
+    name: Arc<str>,
+    result: Type,
+}
+
+/// One read of a field from a value whose type wasn't known yet, to check once every type is.
+#[derive(Clone, Debug)]
+struct FieldRead {
+    of: Type,
+    name: Arc<str>,
+    span: Span,
 }
 
 /// What a slot of the table holds.
@@ -73,7 +81,9 @@ pub(super) enum Slot {
     Unknown,
     /// A type not known yet. `na` says it came from `na`, so it can only be a number or a colour.
     /// `size` counts the variables merged into it, so merging links the smaller into the larger
-    /// and every chain of links stays short: at most `log2` of the variables.
+    /// and every chain of links stays short: at most `log2` of the variables. `fields` are the
+    /// fields read from it, one for each name and at most [`MAX_FIELDS`], because a record has no
+    /// more. So saving a variable to undo a change takes little, however often a script reads one.
     Var {
         na: bool,
         fields: Vec<PendingField>,
@@ -92,9 +102,11 @@ pub(super) struct TypeTable {
     /// Each slot the unification under way changed, with what it held before, so a failed one
     /// can put them back.
     trail: Vec<(Type, Slot)>,
-    /// Fields read from a variable that turned out to be a type without them, as the field's
-    /// span and the type.
-    pub(super) missing_fields: Vec<(Span, String, Type)>,
+    /// Every read of a field from a variable.
+    reads: Vec<FieldRead>,
+    /// Every field name, once. A name can be as long as a script, so types share it instead of
+    /// copying it, and two names are the same if they're the same `Arc`.
+    names: BTreeSet<Arc<str>>,
 }
 
 impl TypeTable {
@@ -109,7 +121,8 @@ impl TypeTable {
             slots,
             steps: 0,
             trail: Vec::new(),
-            missing_fields: Vec::new(),
+            reads: Vec::new(),
+            names: BTreeSet::new(),
         }
     }
 
@@ -196,19 +209,63 @@ impl TypeTable {
             return None;
         };
         fields
-            .binary_search_by(|field| field.name.as_str().cmp(name))
+            .binary_search_by(|field| (*field.name).cmp(name))
             .ok()
             .and_then(|index| fields.get(index))
             .map(|field| field.ty)
     }
 
-    /// Records that the variable `var` has a field `name` of type `result`, read at `span`, to
-    /// check once `var` is known.
-    pub(super) fn expect_field(&mut self, var: Type, field: PendingField) {
-        let found = self.find(var);
-        if let Some(Slot::Var { fields, .. }) = self.slots.get_mut(found.index()) {
-            fields.push(field);
+    /// `text` as the name of a field, shared with every other field of that name.
+    pub(super) fn field_name(&mut self, text: &str) -> Arc<str> {
+        if let Some(known) = self.names.get(text) {
+            return Arc::clone(known);
         }
+        let name = Arc::<str>::from(text);
+        self.names.insert(Arc::clone(&name));
+        name
+    }
+
+    /// The type of the field `name` of the variable `var`, read at `span`. Every read of the name
+    /// gives the same type, and [`missing_fields`](Self::missing_fields) checks the field is there
+    /// once `var` is known. Past [`MAX_FIELDS`] names it's unknown, because no record has them all.
+    pub(super) fn expect_field(&mut self, var: Type, name: &str, span: Span) -> Type {
+        let shared = self.field_name(name);
+        let of = self.find(var);
+        self.reads.push(FieldRead {
+            of,
+            name: Arc::clone(&shared),
+            span,
+        });
+        let Slot::Var { fields, .. } = self.slot(of) else {
+            return UNKNOWN;
+        };
+        if let Some(known) = pending(fields, &shared) {
+            return known;
+        }
+        if fields.len() >= MAX_FIELDS {
+            return UNKNOWN;
+        }
+        let result = self.var(false);
+        if let Some(Slot::Var { fields: added, .. }) = self.slots.get_mut(of.index()) {
+            added.push(PendingField {
+                name: shared,
+                result,
+            });
+        }
+        result
+    }
+
+    /// Each read of a field from a value that turned out to be a type without it: where, the name
+    /// and the type.
+    pub(super) fn missing_fields(&self) -> impl Iterator<Item = (Span, &str, Type)> {
+        self.reads
+            .iter()
+            .filter(|read| match self.slot(read.of) {
+                Slot::Record(_) => self.field(read.of, &read.name).is_none(),
+                Slot::Value(_) | Slot::List(_) | Slot::Nothing => true,
+                Slot::Unknown | Slot::Var { .. } | Slot::Link(_) => false,
+            })
+            .map(|read| (read.span, &*read.name, read.of))
     }
 
     /// Makes `a` and `b` one type, binding the variables in them. If they can't be, every slot is
@@ -216,7 +273,6 @@ impl TypeTable {
     pub(super) fn unify(&mut self, a: Type, b: Type) -> Result<(), Mismatch> {
         self.steps = UNIFY_STEPS;
         self.trail.clear();
-        let missing = self.missing_fields.len();
         let unified = self.unify_at(a, b, 0);
         if unified.is_err() {
             while let Some((ty, slot)) = self.trail.pop() {
@@ -224,7 +280,6 @@ impl TypeTable {
                     *changed = slot;
                 }
             }
-            self.missing_fields.truncate(missing);
         }
         self.trail.clear();
         unified
@@ -261,7 +316,7 @@ impl TypeTable {
     /// Binds the variable `var` to `to`, which isn't the same slot.
     fn bind(&mut self, var: Type, to: Type, depth: usize) -> Result<(), Mismatch> {
         match self.slot(to) {
-            Slot::Var { .. } => return self.merge(var, to),
+            Slot::Var { .. } => return self.merge(var, to, depth),
             Slot::Unknown => {
                 self.unlink(var, to);
                 return Ok(());
@@ -276,13 +331,14 @@ impl TypeTable {
             return Err(Mismatch::TooLarge);
         }
         for field in self.unlink(var, to) {
-            self.check_pending(to, field, depth)?;
+            self.check_pending(to, &field, depth)?;
         }
         Ok(())
     }
 
-    /// Merges two variables, linking the one with fewer merged into it to the other.
-    fn merge(&mut self, a: Type, b: Type) -> Result<(), Mismatch> {
+    /// Merges two variables, linking the one with fewer merged into it to the other. A field read
+    /// from both has one type.
+    fn merge(&mut self, a: Type, b: Type, depth: usize) -> Result<(), Mismatch> {
         let merged = |slot: &Slot| match slot {
             Slot::Var { size, .. } => *size,
             Slot::Value(_)
@@ -308,12 +364,38 @@ impl TypeTable {
         }) = self.slots.get_mut(into.index())
         {
             *into_na |= na;
-            into_fields.extend(fields);
             *into_size = into_size.saturating_add(size);
             // `na` is a number or a colour, and neither has fields.
-            if *into_na && !into_fields.is_empty() {
+            if *into_na && !(into_fields.is_empty() && fields.is_empty()) {
                 return Err(Mismatch::Different);
             }
+        }
+        fields
+            .into_iter()
+            .try_for_each(|field| self.add_pending(into, field, depth))
+    }
+
+    /// Adds `field`, read from a variable now merged into `var`, to `var`'s own. The merge may have
+    /// made `var` a known type by now, if the variables are fields of each other.
+    fn add_pending(
+        &mut self,
+        var: Type,
+        field: PendingField,
+        depth: usize,
+    ) -> Result<(), Mismatch> {
+        let of = self.find(var);
+        let Slot::Var { fields, .. } = self.slot(of) else {
+            return self.check_pending(of, &field, depth);
+        };
+        let inner = depth.saturating_add(1);
+        if let Some(known) = pending(fields, &field.name) {
+            return self.unify_at(known, field.result, inner);
+        }
+        if fields.len() >= MAX_FIELDS {
+            return self.unify_at(field.result, UNKNOWN, inner);
+        }
+        if let Some(Slot::Var { fields: added, .. }) = self.slots.get_mut(of.index()) {
+            added.push(field);
         }
         Ok(())
     }
@@ -345,7 +427,7 @@ impl TypeTable {
     fn check_pending(
         &mut self,
         ty: Type,
-        field: PendingField,
+        field: &PendingField,
         depth: usize,
     ) -> Result<(), Mismatch> {
         if self.is_unknown(ty) {
@@ -354,7 +436,6 @@ impl TypeTable {
         if let Some(found) = self.field(ty, &field.name) {
             return self.unify_at(found, field.result, depth.saturating_add(1));
         }
-        self.missing_fields.push((field.span, field.name, ty));
         self.unify_at(field.result, UNKNOWN, depth.saturating_add(1))
     }
 
@@ -405,16 +486,6 @@ impl TypeTable {
         self.describe_at(ty, 0)
     }
 
-    /// The name of a record with `fields`.
-    pub(super) fn describe_fields(&self, fields: &[Field]) -> TypeName {
-        TypeName::Record(
-            fields
-                .iter()
-                .map(|field| (field.name.clone(), self.describe_at(field.ty, 1)))
-                .collect(),
-        )
-    }
-
     /// The name of `ty` at `depth` levels inside the type an error names. A message shows the
     /// types of a record's fields, and the names of the fields of a record inside it, so the walk
     /// stops two levels down, after at most 65 × 65 fields.
@@ -429,7 +500,7 @@ impl TypeTable {
                 fields
                     .iter()
                     .take(MAX_FIELDS.saturating_add(1))
-                    .map(|field| (field.name.clone(), self.describe_at(field.ty, inner)))
+                    .map(|field| (Arc::clone(&field.name), self.describe_at(field.ty, inner)))
                     .collect(),
             ),
             Slot::List(item) => {
@@ -451,12 +522,15 @@ impl TypeTable {
             Slot::Var {
                 na: false, fields, ..
             } if !fields.is_empty() => {
-                let mut read: Vec<(String, TypeName)> = Vec::new();
-                for field in fields.iter().take(MAX_FIELDS) {
-                    if !read.iter().any(|(name, _)| *name == field.name) {
-                        read.push((field.name.clone(), self.describe_at(field.result, inner)));
-                    }
-                }
+                let mut read: Vec<(Arc<str>, TypeName)> = fields
+                    .iter()
+                    .map(|field| {
+                        (
+                            Arc::clone(&field.name),
+                            self.describe_at(field.result, inner),
+                        )
+                    })
+                    .collect();
                 read.sort_by(|a, b| a.0.cmp(&b.0));
                 TypeName::Record(read)
             }
@@ -495,8 +569,16 @@ fn same_fields(a: &[Field], b: &[Field]) -> Option<Vec<(Type, Type)>> {
     }
     a.iter()
         .zip(b)
-        .map(|(x, y)| (x.name == y.name).then_some((x.ty, y.ty)))
+        .map(|(x, y)| Arc::ptr_eq(&x.name, &y.name).then_some((x.ty, y.ty)))
         .collect()
+}
+
+/// The type of the field `name` in `fields`, the ones read from a variable.
+fn pending(fields: &[PendingField], name: &Arc<str>) -> Option<Type> {
+    fields
+        .iter()
+        .find(|field| Arc::ptr_eq(&field.name, name))
+        .map(|field| field.result)
 }
 
 #[cfg(test)]
@@ -506,7 +588,7 @@ mod tests {
 
     use chartscript_syntax::Span;
 
-    use super::{MAX_DEPTH, MAX_FIELDS, Mismatch, PendingField, Slot, TypeTable};
+    use super::{MAX_DEPTH, MAX_FIELDS, Mismatch, Slot, TypeTable};
     use crate::builtins::ValueType;
     use crate::types::{Field, Type};
 
@@ -524,7 +606,7 @@ mod tests {
         let fields = written
             .iter()
             .map(|(name, ty)| Field {
-                name: String::from(*name),
+                name: table.field_name(name),
                 ty: *ty,
             })
             .collect();
@@ -734,15 +816,9 @@ mod tests {
     fn fields_read_before_the_type_is_known() {
         let mut table = TypeTable::new();
         let var = table.var(false);
-        let result = table.var(false);
-        let span = Span::new(3, 6);
-        let pending = PendingField {
-            name: String::from("bar"),
-            result,
-            span,
-        };
-        table.expect_field(var, pending.clone());
-        table.expect_field(var, pending.clone());
+        let result = table.expect_field(var, "bar", Span::new(3, 6));
+        let again = table.expect_field(var, "bar", Span::new(13, 16));
+        assert_eq!(result, again, "one type for every read");
         assert_eq!(
             table.describe(var).to_string(),
             "a record with `bar`",
@@ -753,20 +829,72 @@ mod tests {
         let found = record(&mut table, &[("bar", number())]);
         assert_eq!(table.unify(found, other), Ok(()), "bound");
         assert!(table.is(result, NUMBER), "the field's type");
+        assert_eq!(table.missing_fields().count(), 0, "it has the field");
         let missing = table.var(false);
-        let missing_result = table.var(false);
-        table.expect_field(
-            missing,
-            PendingField {
-                result: missing_result,
-                ..pending
-            },
-        );
+        let missing_result = table.expect_field(missing, "bar", Span::new(23, 26));
+        table.expect_field(missing, "bar", Span::new(33, 36));
+        assert_eq!(table.missing_fields().count(), 0, "not known yet");
         let without = record(&mut table, &[("top", number())]);
         assert_eq!(table.unify(missing, without), Ok(()), "bound");
-        assert_eq!(table.missing_fields.len(), 1, "one field missing");
-        assert_eq!(table.missing_fields[0].0, span, "where it was read");
+        let places: Vec<u32> = table.missing_fields().map(|(at, _, _)| at.start).collect();
+        assert_eq!(places, [23, 33], "each read of the missing field");
         assert!(table.is_unknown(missing_result), "an unknown field");
+        let text_read = table.var(false);
+        table.expect_field(text_read, "bar", Span::new(43, 46));
+        assert_eq!(table.unify(text_read, text()), Ok(()), "text");
+        assert_eq!(table.missing_fields().count(), 3, "which has no fields");
+    }
+
+    // A field read from two variables has one type once they're merged.
+    #[test]
+    fn merged_variables_share_their_fields() {
+        let mut table = TypeTable::new();
+        let (a, b) = (table.var(false), table.var(false));
+        let in_a = table.expect_field(a, "bar", Span::new(1, 4));
+        let in_b = table.expect_field(b, "bar", Span::new(5, 8));
+        let only_a = table.expect_field(a, "top", Span::new(9, 12));
+        assert_eq!(table.unify(a, b), Ok(()), "merged");
+        assert_eq!(table.unify(in_a, number()), Ok(()), "a number in one");
+        assert!(table.is(in_b, NUMBER), "is one in the other");
+        let whole = record(&mut table, &[("bar", number()), ("top", text())]);
+        assert_eq!(table.unify(b, whole), Ok(()), "bound");
+        assert!(table.is(only_a, ValueType::Text), "every field moved");
+
+        let (c, d) = (table.var(false), table.var(false));
+        let in_c = table.expect_field(c, "bar", Span::new(1, 4));
+        let in_d = table.expect_field(d, "bar", Span::new(5, 8));
+        assert_eq!(table.unify(in_c, number()), Ok(()), "a number");
+        assert_eq!(table.unify(in_d, text()), Ok(()), "and text");
+        assert_eq!(table.unify(c, d), Err(Mismatch::Different), "can't merge");
+        assert!(table.is_var(c) && table.is_var(d), "so neither changed");
+        assert_ne!(table.find(c), table.find(d), "nor were they linked");
+    }
+
+    // ADR 0014: a record has at most 64 fields, so a variable keeps no more however many names a
+    // script reads from it, and merging two keeps to that too.
+    #[test]
+    fn a_variable_keeps_64_fields() {
+        let kept = |table: &TypeTable, var: Type| {
+            let Slot::Var { fields, .. } = table.slot(var) else {
+                panic!("a variable, not {:?}", table.slot(var));
+            };
+            fields.len()
+        };
+        let mut table = TypeTable::new();
+        let (a, b) = (table.var(false), table.var(false));
+        for n in 0..MAX_FIELDS {
+            let read = table.expect_field(a, &alloc::format!("a{n}"), Span::new(0, 1));
+            assert!(table.is_var(read), "field {n}");
+        }
+        assert_eq!(kept(&table, a), MAX_FIELDS, "64");
+        let past = table.expect_field(a, "past", Span::new(0, 1));
+        assert!(table.is_unknown(past), "the 65th");
+        let first = table.expect_field(a, "a0", Span::new(0, 1));
+        assert!(table.is_var(first), "one it has");
+        let moved = table.expect_field(b, "moved", Span::new(0, 1));
+        assert_eq!(table.unify(b, a), Ok(()), "merged");
+        assert_eq!(kept(&table, a), MAX_FIELDS, "still 64");
+        assert!(table.is_unknown(moved), "the one with no room");
     }
 
     // A failed unification puts back every slot it bound and every field it found missing, so
@@ -777,15 +905,7 @@ mod tests {
         let mut table = TypeTable::new();
         let na = table.var(true);
         let pending = table.var(false);
-        let bar = table.var(false);
-        table.expect_field(
-            pending,
-            PendingField {
-                name: String::from("bar"),
-                result: bar,
-                span: Span::new(1, 4),
-            },
-        );
+        table.expect_field(pending, "bar", Span::new(1, 4));
         let color = TypeTable::value(ValueType::Color);
         let a = record(&mut table, &[("a", na), ("b", pending), ("c", number())]);
         let top = record(&mut table, &[("top", number())]);
@@ -793,7 +913,10 @@ mod tests {
         assert_eq!(table.unify(a, b), Err(Mismatch::Different), "`c` differs");
         assert!(table.is_var(na), "`a` is `na` again");
         assert!(table.is_var(pending), "`b` isn't known again");
-        assert!(table.missing_fields.is_empty(), "nor is its field missing");
+        assert!(
+            table.missing_fields().next().is_none(),
+            "nor is its field missing"
+        );
         assert_eq!(
             table.describe(a).to_string(),
             "a record with `a`, `b` and `c`",
@@ -808,15 +931,7 @@ mod tests {
     fn na_has_no_fields() {
         let mut table = TypeTable::new();
         let read = table.var(false);
-        let price = table.var(false);
-        table.expect_field(
-            read,
-            PendingField {
-                name: String::from("price"),
-                result: price,
-                span: Span::new(1, 6),
-            },
-        );
+        table.expect_field(read, "price", Span::new(1, 6));
         let na = table.var(true);
         assert_eq!(table.unify(read, na), Err(Mismatch::Different), "merged");
         assert_eq!(
@@ -871,18 +986,6 @@ mod tests {
         for (ty, name) in cases {
             assert_eq!(table.describe(ty).to_string(), name, "{ty:?}");
         }
-        let fields = [Field {
-            name: String::from("in"),
-            ty: inner,
-        }];
-        assert_eq!(
-            table.describe_fields(&fields),
-            crate::errors::TypeName::Record(Vec::from([(
-                String::from("in"),
-                table.describe(inner)
-            )])),
-            "a record's fields with their types"
-        );
     }
 
     // ADR 0005: a variable left from `na` is a number, and any other stays unknown.

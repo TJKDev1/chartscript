@@ -21,7 +21,7 @@ mod checker;
 mod expressions;
 mod table;
 
-use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use chartscript_syntax::{NodeId, SyntaxTree};
@@ -161,7 +161,8 @@ pub enum TypeKind<'a> {
 /// A field of a record type.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Field {
-    name: String,
+    /// Shared by every field of this name in the script's types.
+    name: Arc<str>,
     ty: Type,
 }
 

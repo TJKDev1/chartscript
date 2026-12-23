@@ -21,7 +21,7 @@ use chartscript_syntax::{Span, SyntaxToken};
 
 use super::checker::{Checker, Expect, Place, Typed, span_of};
 use super::expressions::Operand;
-use super::table::{MAX_FIELDS, PendingField, Slot, TypeTable};
+use super::table::{MAX_FIELDS, Slot, TypeTable};
 use super::{BuiltinParam, Field, Type};
 use crate::builtins::{
     BUILTINS, Builtin, BuiltinKind, Param, ParamType, Passing, Returns, Signature, ValueType,
@@ -469,9 +469,9 @@ impl<'a> Checker<'a> {
         let ty = value.ty;
         let list_method =
             builtin(name.text(), self.version).filter(|found| found.kind == BuiltinKind::Method);
-        match (self.table.slot(ty).clone(), list_method) {
+        match (self.table.slot(ty), list_method) {
             (Slot::Unknown, _) => Operand::unknown(),
-            (Slot::Record(fields), _) => self.record_field(&fields, name),
+            (Slot::Record(_), _) => self.record_field(ty, name),
             (Slot::List(_), Some(method)) if next_is_call => Operand::Method { list: ty, method },
             (Slot::List(_), Some(_)) => {
                 self.type_error(name.span(), TypeError::MethodNotCalled);
@@ -488,13 +488,7 @@ impl<'a> Checker<'a> {
                 Operand::Method { list: ty, method }
             }
             (Slot::Var { na: false, .. }, _) => {
-                let result = self.table.var(false);
-                let pending = PendingField {
-                    name: String::from(name.text()),
-                    result,
-                    span: name.span(),
-                };
-                self.table.expect_field(ty, pending);
+                let result = self.table.expect_field(ty, name.text(), name.span());
                 Operand::Value(Typed::of(result))
             }
             (_, Some(_)) if next_is_call => {
@@ -514,18 +508,23 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn record_field(&mut self, fields: &[Field], name: SyntaxToken<'a>) -> Operand {
-        if let Some(field) = fields.iter().find(|field| field.name == name.text()) {
-            return Operand::Value(Typed::of(field.ty));
+    /// The field `name` of the record `record`.
+    fn record_field(&mut self, record: Type, name: SyntaxToken<'a>) -> Operand {
+        if let Some(field) = self.table.field(record, name.text()) {
+            return Operand::Value(Typed::of(field));
         }
-        let names = fields.iter().map(|field| field.name.as_str());
-        let suggestion = closest(name.text(), names).map(String::from);
-        let error = TypeError::NoField {
-            field: String::from(name.text()),
-            found: self.table.describe_fields(fields),
-            suggestion,
-        };
-        self.type_error(name.span(), error);
+        self.type_error_with(name.span(), |checker| {
+            let suggestion = if let Slot::Record(fields) = checker.table.slot(record) {
+                closest(name.text(), fields.iter().map(|field| &*field.name))
+            } else {
+                None
+            };
+            TypeError::NoField {
+                field: String::from(name.text()),
+                found: checker.table.describe(record),
+                suggestion: suggestion.map(String::from),
+            }
+        });
         Operand::unknown()
     }
 
@@ -681,7 +680,7 @@ impl<'a> Checker<'a> {
             return;
         }
         record.fields.push(Field {
-            name: String::from(name.text()),
+            name: self.table.field_name(name.text()),
             ty: typed.ty,
         });
     }
@@ -955,11 +954,10 @@ impl<'a> Checker<'a> {
     }
 
     fn report_bare_na(&mut self, callee: &Callee<'_>, param: &CalleeParam<'_>, span: Span) {
-        let error = TypeError::NaForUntypedParameter {
+        self.type_error_with(span, |_| TypeError::NaForUntypedParameter {
             function: callee.name.clone(),
             parameter: String::from(param.name),
-        };
-        self.type_error(span, error);
+        });
     }
 
     /// Checks a value that keeps its history, such as `value_when`'s `src`, isn't a list.
@@ -1011,35 +1009,37 @@ impl<'a> Checker<'a> {
         expected: TypeName,
         (found_ty, span): (Type, Span),
     ) {
-        let function = callee.name.clone();
-        let parameter = written_name(param);
-        let found = self.table.describe(found_ty);
-        let fixed_by = match param.takes {
-            Takes::Type(ty) => self.fixed_by.get(&ty).copied(),
-            Takes::Builtin(_) => None,
-        };
-        let error = match fixed_by {
-            Some(call) => TypeError::ParameterTypeFixed {
-                function,
-                parameter,
-                expected,
-                found,
-                call,
-            },
-            None => TypeError::ArgumentType {
-                function,
-                parameter,
-                expected,
-                found,
-            },
-        };
-        self.type_error(span, error);
+        self.type_error_with(span, |checker| {
+            let function = callee.name.clone();
+            let parameter = written_name(param);
+            let found = checker.table.describe(found_ty);
+            let fixed_by = match param.takes {
+                Takes::Type(ty) => checker.fixed_by.get(&ty).copied(),
+                Takes::Builtin(_) => None,
+            };
+            match fixed_by {
+                Some(call) => TypeError::ParameterTypeFixed {
+                    function,
+                    parameter,
+                    expected,
+                    found,
+                    call,
+                },
+                None => TypeError::ArgumentType {
+                    function,
+                    parameter,
+                    expected,
+                    found,
+                },
+            }
+        });
     }
 
     /// What a parameter that takes `expected` wanted, if `found` isn't it.
     fn mismatch(&mut self, expected: Type, found: Type) -> Option<TypeName> {
-        let wanted = self.table.describe(expected);
-        self.table.unify(expected, found).err().map(|_| wanted)
+        // Unifying changes nothing when it fails, so `expected` is what it was before.
+        let failed = self.table.unify(expected, found).is_err();
+        failed.then(|| self.table.describe(expected))
     }
 
     /// What a parameter that takes any of `types` wanted, if `found` is none of them.
@@ -1085,12 +1085,11 @@ impl<'a> Checker<'a> {
                 && matches!(param.passing, Passing::InOrder | Passing::ByName)
         });
         if let Some((_, param)) = missing {
-            let error = TypeError::MissingArgument {
+            self.type_error_with(call, |_| TypeError::MissingArgument {
                 function: callee.name.clone(),
                 parameter: written_name(param),
-                signature: self.signature_if_kept(callee, call),
-            };
-            self.type_error(call, error);
+                signature: callee.signature(),
+            });
         }
     }
 

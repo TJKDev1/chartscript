@@ -2,7 +2,7 @@
 //! `bar`".
 
 use alloc::boxed::Box;
-use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::fmt;
 
@@ -19,7 +19,7 @@ pub enum TypeName {
     /// `na`, before anything says whether it's a number or a colour.
     Na,
     /// A record with these fields and their types.
-    Record(Vec<(String, TypeName)>),
+    Record(Vec<(Arc<str>, TypeName)>),
     /// A list, of these items if they're known.
     List(Option<Box<TypeName>>),
     /// What an output or an effect gives.
@@ -120,7 +120,7 @@ impl fmt::Display for Articled<'_> {
 
 /// Fields' names in backticks joined with commas and "and": "`a`, `b` and `c`", each with its
 /// type in brackets when the second is `true`.
-pub(super) struct Names<'a>(pub(super) &'a [(String, TypeName)], pub(super) bool);
+pub(super) struct Names<'a>(pub(super) &'a [(Arc<str>, TypeName)], pub(super) bool);
 
 impl fmt::Display for Names<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -183,7 +183,8 @@ const fn value_plural(value: ValueType) -> &'static str {
 #[cfg(test)]
 mod tests {
     use alloc::boxed::Box;
-    use alloc::string::{String, ToString};
+    use alloc::string::ToString;
+    use alloc::sync::Arc;
     use alloc::vec::Vec;
 
     use super::{Shown, TypeName};
@@ -193,7 +194,7 @@ mod tests {
         TypeName::Record(
             fields
                 .iter()
-                .map(|(name, ty)| (String::from(*name), ty.clone()))
+                .map(|(name, ty)| (Arc::from(*name), ty.clone()))
                 .collect::<Vec<_>>(),
         )
     }

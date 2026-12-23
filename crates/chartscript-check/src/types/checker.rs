@@ -285,8 +285,8 @@ impl<'a> Checker<'a> {
             risk: false,
         };
         let typed = self.expr(value, expect);
-        let returns = self.table.describe(body.result);
         if self.table.unify(body.result, typed.ty).is_err() {
+            let returns = self.table.describe(body.result);
             let found = self.table.describe(typed.ty);
             self.type_error(
                 span_of(value),
@@ -647,6 +647,18 @@ impl<'a> Checker<'a> {
             .push(CheckError::new(span, CheckErrorKind::Type(kind)));
     }
 
+    /// Keeps the error `kind` makes at `span`, or counts it without making it, as
+    /// [`type_error`](Self::type_error) would. It's for an error that copies a name from the
+    /// script, which may be as long as the script and in an error on every line.
+    pub(super) fn type_error_with(&mut self, span: Span, kind: impl FnOnce(&Self) -> TypeError) {
+        if self.errors.keeps(span) {
+            let made = kind(self);
+            self.type_error(span, made);
+        } else {
+            self.errors.count();
+        }
+    }
+
     /// Reports a mismatch from unifying two types where a record grew too large.
     pub(super) fn report_if_too_large(&mut self, mismatch: Mismatch, span: Span) -> bool {
         if mismatch == Mismatch::TooLarge {
@@ -671,15 +683,18 @@ impl<'a> Checker<'a> {
                 self.type_error(span, error);
             }
         }
-        let missing = core::mem::take(&mut self.table.missing_fields);
-        for (span, field, ty) in missing {
-            let found = self.table.describe(ty);
-            let error = TypeError::NoField {
-                field,
-                found,
-                suggestion: None,
-            };
-            self.type_error(span, error);
+        for (span, field, ty) in self.table.missing_fields() {
+            if self.errors.keeps(span) {
+                let error = TypeError::NoField {
+                    field: String::from(field),
+                    found: self.table.describe(ty),
+                    suggestion: None,
+                };
+                self.errors
+                    .push(CheckError::new(span, CheckErrorKind::Type(error)));
+            } else {
+                self.errors.count();
+            }
         }
         self.table.settle();
         let (errors, more_errors) = self.errors.into_sorted();

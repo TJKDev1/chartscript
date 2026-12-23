@@ -55,6 +55,11 @@ impl<T: Reported> KeptFirst<T> {
         }
     }
 
+    /// Counts one that [`keeps`](Self::keeps) said no to, so it's never made.
+    pub(crate) const fn count(&mut self) {
+        self.more = self.more.saturating_add(1);
+    }
+
     /// Whether one at `span` would be kept, for an error whose message takes work to make.
     pub(crate) fn keeps(&self, span: Span) -> bool {
         self.kept.len() < T::MOST

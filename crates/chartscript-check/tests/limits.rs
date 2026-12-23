@@ -1410,4 +1410,43 @@ mod tests {
             );
         }
     }
+
+    /// Checks `line` after `before`, again and again up to 1 MiB, with each `N` in it a number of its
+    /// own, then `after`. It has to parse, and every pass to finish within 30 seconds.
+    fn check_a_mebibyte_of(before: &str, line: &str, after: &str) {
+        let mut source = format!("chartscript 1\nindicator \"x\"\n{before}");
+        for count in 0..MAX_SCRIPT_BYTES {
+            if source.len() >= MAX_SCRIPT_BYTES - 1_000 {
+                break;
+            }
+            source.push_str(&line.replace('N', &count.to_string()));
+        }
+        source.push_str(after);
+        within(core::time::Duration::from_secs(30), || {
+            in_plugin_stack(move || {
+                let tree = parse(&source).unwrap();
+                assert_eq!(tree.errors(), [], "the script parses");
+                let _checked = check(&tree);
+            });
+        });
+    }
+
+    // ADR 0001, "Hostile input": the name of a field, 500 KB long, isn't copied for each line that
+    // reads another field of the record.
+    #[test]
+    fn a_mebibyte_of_reads_beside_a_long_field_name() {
+        let long = "n".repeat(500_000);
+        let before = format!("let p = record(b: 1, {long}: 2)\nlet y = 0\n");
+        check_a_mebibyte_of(&before, "y = p.b\n", "");
+    }
+
+    // ADR 0001, "Hostile input": a parameter whose type isn't known yet keeps each field it's read
+    // for once, so comparing it takes no longer after many reads. If it did, these would take
+    // minutes.
+    #[test]
+    fn a_mebibyte_of_fields_of_an_unknown_parameter() {
+        let end = "return 1\n}\n";
+        check_a_mebibyte_of("fn f(p, q) {\n", "let bN = q == p.a\n", end);
+        check_a_mebibyte_of("fn f(p) {\n", "let bN = p.a\nlet cN = p is na\n", end);
+    }
 }

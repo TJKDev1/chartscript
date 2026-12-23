@@ -1282,7 +1282,7 @@ pub chartscript_check::TypeName::List(core::option::Option<alloc::boxed::Box<cha
 pub chartscript_check::TypeName::Na
 pub chartscript_check::TypeName::Nothing
 pub chartscript_check::TypeName::OneOf(&'static [chartscript_check::builtins::ValueType])
-pub chartscript_check::TypeName::Record(alloc::vec::Vec<(alloc::string::String, chartscript_check::TypeName)>)
+pub chartscript_check::TypeName::Record(alloc::vec::Vec<(alloc::rcs::arc::Arc<str>, chartscript_check::TypeName)>)
 pub chartscript_check::TypeName::Unknown
 pub chartscript_check::TypeName::Value(chartscript_check::builtins::ValueType)
 impl core::clone::Clone for chartscript_check::TypeName
