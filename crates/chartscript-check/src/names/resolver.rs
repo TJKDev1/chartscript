@@ -10,13 +10,14 @@ use chartscript_syntax::ast::{
     StateDecl, UseDecl,
 };
 use chartscript_syntax::{
-    Children, LanguageVersion, NodeId, Span, SyntaxKind, SyntaxNode, SyntaxToken, SyntaxTree,
+    LanguageVersion, NodeId, Span, SyntaxKind, SyntaxNode, SyntaxToken, SyntaxTree,
 };
 
 use super::suggest::closest;
 use super::{Declaration, DeclarationId, DeclarationKind, Names, Resolution};
 use crate::builtins::{BUILTINS, builtin};
 use crate::errors::{CheckError, CheckErrorKind, KeptErrors, NameKind, ScriptValue};
+use crate::walk::{Visitor, is_broken, walk};
 use crate::written::pine_nz_callee;
 
 /// The script's own scope, the first opened.
@@ -153,25 +154,16 @@ impl<'a> Resolver<'a> {
     pub(super) fn run(mut self) -> Names {
         let root = self.tree.root();
         self.open_scope(ScopeKind::Script, root.id());
-        let mut stack: Vec<(SyntaxNode<'a>, Children<'a>)> = Vec::from([(root, root.children())]);
-        while let Some((entry, children)) = stack.last_mut() {
-            let node = *entry;
-            if let Some(child) = children.next() {
-                if self.enter(child, node) {
-                    stack.push((child, child.children()));
-                }
-            } else {
-                stack.pop();
-                self.leave(node);
-            }
-        }
+        walk(root, &mut self);
         self.finish()
     }
+}
 
+impl<'a> Visitor<'a> for Resolver<'a> {
     /// Handles `node` before its children, and says whether to walk into them.
     fn enter(&mut self, node: SyntaxNode<'a>, parent: SyntaxNode<'a>) -> bool {
         let kind = node.kind();
-        if self.is_broken(node) {
+        if is_broken(self.tree, node.id()) {
             self.declare_skipped(node);
             false
         } else if kind == SyntaxKind::Error {
@@ -208,14 +200,6 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// Whether `node` is a statement that holds a syntax error, which the walk skips.
-    fn is_broken(&self, node: SyntaxNode<'a>) -> bool {
-        self.tree
-            .broken_statements()
-            .binary_search(&node.id())
-            .is_ok()
-    }
-
     /// Handles `node` after its children: declares the name of a `let`, `state`, `input` or
     /// `use`, whose value is resolved by now, and closes the scope `node` opened.
     fn leave(&mut self, node: SyntaxNode<'a>) {
@@ -230,7 +214,9 @@ impl<'a> Resolver<'a> {
             self.close_scope();
         }
     }
+}
 
+impl<'a> Resolver<'a> {
     /// Opens the scope of a block. A function's body shares the scope of its parameters, so a
     /// local can't repeat one, and a `for` loop's block holds its variable.
     fn enter_block(&mut self, block: SyntaxNode<'a>, parent: SyntaxNode<'a>) {

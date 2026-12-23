@@ -23,6 +23,7 @@ use crate::errors::{
     CheckError, CheckErrorKind, InputPart, KeptErrors, Keyword, TypeError, WrittenAs,
 };
 use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
+use crate::walk::is_broken;
 
 /// A value's type, and whether it's a constant: a literal, an input with one as its default, or
 /// arithmetic on them (BUILTINS.md §2). A fraction times a constant stays a fraction
@@ -167,7 +168,7 @@ impl<'a> Checker<'a> {
     }
 
     fn is_broken(&self, node: NodeId) -> bool {
-        self.tree.broken_statements().binary_search(&node).is_ok()
+        is_broken(self.tree, node)
     }
 
     fn statement(&mut self, statement: Stmt<'a>) {

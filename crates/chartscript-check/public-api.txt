@@ -535,6 +535,27 @@ impl core::marker::Unpin for chartscript_check::CheckErrorKind
 impl core::marker::UnsafeUnpin for chartscript_check::CheckErrorKind
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::CheckErrorKind
 impl core::panic::unwind_safe::UnwindSafe for chartscript_check::CheckErrorKind
+#[non_exhaustive] pub enum chartscript_check::CheckWarningKind
+pub chartscript_check::CheckWarningKind::NameIsAlsoConstant
+pub chartscript_check::CheckWarningKind::NameIsAlsoConstant::builtin: &'static chartscript_check::builtins::Builtin
+pub chartscript_check::CheckWarningKind::NameIsAlsoConstant::constant: chartscript_syntax::span::Span
+impl core::clone::Clone for chartscript_check::CheckWarningKind
+pub fn chartscript_check::CheckWarningKind::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_check::CheckWarningKind
+impl core::cmp::PartialEq for chartscript_check::CheckWarningKind
+pub fn chartscript_check::CheckWarningKind::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_check::CheckWarningKind
+pub fn chartscript_check::CheckWarningKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for chartscript_check::CheckWarningKind
+impl core::marker::Forget for chartscript_check::CheckWarningKind
+impl core::marker::Freeze for chartscript_check::CheckWarningKind
+impl core::marker::Move for chartscript_check::CheckWarningKind
+impl core::marker::Send for chartscript_check::CheckWarningKind
+impl core::marker::Sync for chartscript_check::CheckWarningKind
+impl core::marker::Unpin for chartscript_check::CheckWarningKind
+impl core::marker::UnsafeUnpin for chartscript_check::CheckWarningKind
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::CheckWarningKind
+impl core::panic::unwind_safe::UnwindSafe for chartscript_check::CheckWarningKind
 #[non_exhaustive] pub enum chartscript_check::ConstantError
 pub chartscript_check::ConstantError::InputNotWholeNumber
 pub chartscript_check::ConstantError::InputNotWholeNumber::part: chartscript_check::InputPart
@@ -1398,6 +1419,28 @@ impl core::marker::Unpin for chartscript_check::CheckError
 impl core::marker::UnsafeUnpin for chartscript_check::CheckError
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::CheckError
 impl core::panic::unwind_safe::UnwindSafe for chartscript_check::CheckError
+#[non_exhaustive] pub struct chartscript_check::CheckWarning
+pub chartscript_check::CheckWarning::kind: chartscript_check::CheckWarningKind
+pub chartscript_check::CheckWarning::span: chartscript_syntax::span::Span
+impl chartscript_check::CheckWarning
+pub fn chartscript_check::CheckWarning::message<'a>(&'a self, &'a str) -> impl core::fmt::Display + 'a
+impl core::clone::Clone for chartscript_check::CheckWarning
+pub fn chartscript_check::CheckWarning::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_check::CheckWarning
+impl core::cmp::PartialEq for chartscript_check::CheckWarning
+pub fn chartscript_check::CheckWarning::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_check::CheckWarning
+pub fn chartscript_check::CheckWarning::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for chartscript_check::CheckWarning
+impl core::marker::Forget for chartscript_check::CheckWarning
+impl core::marker::Freeze for chartscript_check::CheckWarning
+impl core::marker::Move for chartscript_check::CheckWarning
+impl core::marker::Send for chartscript_check::CheckWarning
+impl core::marker::Sync for chartscript_check::CheckWarning
+impl core::marker::Unpin for chartscript_check::CheckWarning
+impl core::marker::UnsafeUnpin for chartscript_check::CheckWarning
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::CheckWarning
+impl core::panic::unwind_safe::UnwindSafe for chartscript_check::CheckWarning
 pub struct chartscript_check::Checked<'t>
 impl<'t> chartscript_check::Checked<'t>
 pub const fn chartscript_check::Checked<'t>::constants(&self) -> &chartscript_check::Constants
@@ -1406,10 +1449,12 @@ pub const fn chartscript_check::Checked<'t>::has_errors(&self) -> bool
 pub const fn chartscript_check::Checked<'t>::history(&self) -> &chartscript_check::History
 pub fn chartscript_check::Checked<'t>::meaning(&self, chartscript_syntax::tree::NodeId) -> core::option::Option<chartscript_check::Resolution>
 pub const fn chartscript_check::Checked<'t>::more_errors(&self) -> usize
+pub const fn chartscript_check::Checked<'t>::more_warnings(&self) -> usize
 pub const fn chartscript_check::Checked<'t>::names(&self) -> &chartscript_check::Names
 pub const fn chartscript_check::Checked<'t>::placement(&self) -> &chartscript_check::Placement
 pub const fn chartscript_check::Checked<'t>::tree(&self) -> &'t chartscript_syntax::tree::SyntaxTree
 pub const fn chartscript_check::Checked<'t>::types(&self) -> &chartscript_check::Types
+pub fn chartscript_check::Checked<'t>::warnings(&self) -> &[chartscript_check::CheckWarning]
 impl<'t> core::clone::Clone for chartscript_check::Checked<'t>
 pub fn chartscript_check::Checked<'t>::clone(&self) -> Self
 impl<'t> core::fmt::Debug for chartscript_check::Checked<'t>
@@ -1748,6 +1793,7 @@ impl core::marker::Unpin for chartscript_check::Types
 impl core::marker::UnsafeUnpin for chartscript_check::Types
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::Types
 impl core::panic::unwind_safe::UnwindSafe for chartscript_check::Types
+pub const chartscript_check::MAX_WARNINGS: usize
 pub fn chartscript_check::check(&chartscript_syntax::tree::SyntaxTree) -> chartscript_check::Checked<'_>
 pub fn chartscript_check::check_argument_value(&'static chartscript_check::builtins::Builtin, &'static chartscript_check::builtins::Param, f64, chartscript_check::ValueFrom, core::option::Option<chartscript_check::Passed>) -> core::option::Option<chartscript_check::ConstantError>
 pub fn chartscript_check::check_constants(&chartscript_syntax::tree::SyntaxTree, &chartscript_check::Names, &chartscript_check::Types, &chartscript_check::History, &chartscript_check::Placement) -> chartscript_check::Constants

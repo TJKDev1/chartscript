@@ -1,12 +1,13 @@
 //! The checker's driver: every pass runs, and the script's errors are one list, syntax and check
-//! errors together, in source order and at most 100 (GRAMMAR.md §7, "How many errors").
+//! errors together, in source order and at most 100 (GRAMMAR.md §7, "How many errors"). Its
+//! warnings are a list of their own (LANGUAGE.md §12).
 
 // Clippy's `tests_outside_test_module` wants tests in a `#[cfg(test)]` module, even here.
 #[cfg(test)]
 mod tests {
     use core::fmt::Write as _;
 
-    use chartscript_check::{Resolution, ScriptError, check};
+    use chartscript_check::{CheckWarningKind, MAX_WARNINGS, Resolution, ScriptError, check};
     use chartscript_syntax::{MAX_ERRORS, parse};
 
     /// `code` after a version line and a header.
@@ -347,5 +348,188 @@ mod tests {
             assert_eq!(checked.has_errors(), has_errors, "{code}");
             assert!(core::ptr::eq(checked.tree(), &raw const tree), "{code}");
         }
+    }
+
+    /// The warnings of `code`, as the text each points at and its message, and how many more
+    /// there were. `code` must have no error.
+    fn warnings(code: &str) -> (Vec<(String, String)>, usize) {
+        let source = script(code);
+        let tree = parse(&source).unwrap();
+        let checked = check(&tree);
+        assert_eq!(checked.errors(), [], "{code} has no error");
+        let warnings = checked
+            .warnings()
+            .iter()
+            .map(|warning| {
+                let text = warning.span.text(&source).to_owned();
+                (text, warning.message(&source).to_string())
+            })
+            .collect();
+        (warnings, checked.more_warnings())
+    }
+
+    /// The warning for `name`, the script's own and a built-in `ty` in one call.
+    fn both_ways(name: &str, ty: &str) -> (String, String) {
+        (
+            name.to_owned(),
+            format!(
+                "`{name}` here is the script's own, but this call also uses `{name}` as the \
+                 built-in {ty} (BUILTINS.md §3); give the script's another name"
+            ),
+        )
+    }
+
+    // ADR 0004, "Consequences": one call that uses a word both for the script's own and for a
+    // constant gets a warning, whatever declares the script's.
+    #[test]
+    fn a_name_used_both_ways_in_one_call_warns() {
+        for code in [
+            "let line = hl2\nplot(line, \"Line\", kind: line)",
+            "let line = hl2\nplot(line * 2, \"Line\", kind: line)",
+            "input line = 5 \"L\"\nplot(line, \"Line\", kind: line)",
+            "state line = 0\nline = close\nplot(line, \"Line\", kind: line)",
+            "fn line(x) = x\nplot(line(close), \"L\", kind: line)",
+            // The calls inside a call's arguments are part of it.
+            "let line = hl2\nplot(sma(line, 3), \"Line\", kind: line)",
+        ] {
+            assert_eq!(
+                warnings(code),
+                (vec![both_ways("line", "plot kind")], 0),
+                "{code}"
+            );
+        }
+        let colour = both_ways("up", "colour");
+        for code in [
+            "let up = close > open\nplot(close, \"C\", color: if up then up else down)",
+            "let up = close > open\nplot(close, \"C\", color: fade(if up then up else down, 50%))",
+            "fn tint(up) = fade(if up then up else down, 50%)\nplot(close, \"C\", color: \
+             tint(close > open))",
+        ] {
+            assert_eq!(warnings(code), (vec![colour.clone()], 0), "{code}");
+        }
+        let in_a_loop = "state hits = 0\nfor up in 0..3 {\nhits = max(up, if up > 1 then 1 else \
+                         0)\n}\nplot(hits, \"H\", color: up)";
+        assert_eq!(warnings(in_a_loop), (vec![], 0), "in calls of their own");
+    }
+
+    // ADR 0004: a library's name warns in the same words. Libraries aren't found yet (#41), so the
+    // script may have errors.
+    #[test]
+    fn a_library_s_name_used_both_ways_warns() {
+        let source =
+            script("use \"levels\" 1.x as line\nplot(line.mid(high, low), \"L\", kind: line)");
+        let tree = parse(&source).unwrap();
+        let checked = check(&tree);
+        let found: Vec<(String, String)> = checked
+            .warnings()
+            .iter()
+            .map(|warning| {
+                let text = warning.span.text(&source).to_owned();
+                (text, warning.message(&source).to_string())
+            })
+            .collect();
+        assert_eq!(found, [both_ways("line", "plot kind")]);
+    }
+
+    // A word used one way in a call, or each way in a different call, is clear.
+    #[test]
+    fn a_name_used_one_way_in_each_call_doesnt_warn() {
+        for code in [
+            "let line = hl2\nplot(line, \"Line\")",
+            "let line = hl2\nplot(hl2, \"Line\", kind: line)",
+            "let line = hl2\nplot(line, \"Line\")\nplot(close, \"Close\", kind: line)",
+            "plot(close, \"Close\", kind: line)",
+            // Outside any call, `up` is the condition and then the colour.
+            "let up = close > open\nlet c = if up then up else down",
+        ] {
+            assert_eq!(warnings(code), (vec![], 0), "{code}");
+        }
+    }
+
+    // LANGUAGE.md §12: one warning for each word, however often the call uses it, at the first use
+    // of the script's own. The warning has the first use of the constant for an editor to show.
+    #[test]
+    fn one_warning_for_each_name_in_a_call() {
+        let code = "let line = hl2\nlet up = close > open\n\
+                    plot(line + line, \"Line\", kind: line, color: if up then up else up)";
+        let (found, more) = warnings(code);
+        assert_eq!(
+            found,
+            [both_ways("line", "plot kind"), both_ways("up", "colour")]
+        );
+        assert_eq!(more, 0);
+        let source = script(code);
+        let tree = parse(&source).unwrap();
+        let places: Vec<(usize, usize)> = check(&tree)
+            .warnings()
+            .iter()
+            .map(|warning| {
+                let CheckWarningKind::NameIsAlsoConstant { constant, .. } = &warning.kind else {
+                    panic!("another warning: {warning:?}");
+                };
+                let place = |start| usize::try_from(start).unwrap();
+                (place(warning.span.start), place(constant.start))
+            })
+            .collect();
+        let line = source.find("line + line").unwrap();
+        let kind = source.find("kind: line").unwrap() + "kind: ".len();
+        let condition = source.find("if up").unwrap() + "if ".len();
+        let colour = source.find("then up").unwrap() + "then ".len();
+        assert_eq!(places, [(line, kind), (condition, colour)]);
+    }
+
+    /// `count` lines that each give one warning.
+    fn lines_that_warn(count: usize) -> String {
+        let mut code = String::from("let line = hl2\n");
+        for at in 0..count {
+            writeln!(code, "plot(line + {at}, \"L{at}\", kind: line)").unwrap();
+        }
+        code
+    }
+
+    // GRAMMAR.md §7: the first 100 warnings in source order, and the rest counted.
+    #[test]
+    fn at_most_100_warnings() {
+        let (all, none_left_out) = warnings(&lines_that_warn(100));
+        assert_eq!((all.len(), none_left_out), (MAX_WARNINGS, 0), "100");
+        let (kept, more) = warnings(&lines_that_warn(101));
+        assert_eq!((kept.len(), more), (MAX_WARNINGS, 1), "101");
+    }
+
+    // GRAMMAR.md §7: warnings are counted apart from errors, so neither takes the other's place.
+    #[test]
+    fn warnings_and_errors_have_a_100_each() {
+        let mut code = lines_that_warn(1);
+        for line in 0..120 {
+            writeln!(code, "plot(zz{line}, \"Z\")").unwrap();
+        }
+        code.push_str("plot(line, \"Last\", kind: line)");
+        let source = script(&code);
+        let tree = parse(&source).unwrap();
+        let checked = check(&tree);
+        assert_eq!(checked.errors().len(), MAX_ERRORS);
+        assert_eq!(checked.more_errors(), 20);
+        assert_eq!(checked.warnings().len(), 2, "before and after the errors");
+        assert_eq!(checked.more_warnings(), 0);
+    }
+
+    // ADR 0015: a statement with a syntax error is skipped, so it gives no warning.
+    #[test]
+    fn a_skipped_statement_gives_no_warning() {
+        let source = script("let line = hl2\nplot(line, \"L\", kind: line, width: 1_)");
+        let tree = parse(&source).unwrap();
+        assert_eq!(tree.errors().len(), 1, "the `1_`");
+        assert_eq!(check(&tree).warnings(), []);
+    }
+
+    // LANGUAGE.md §12: the warning is in the table of warnings, with its full text.
+    #[test]
+    fn the_warning_is_in_the_docs() {
+        let language_md = include_str!("../../../docs/LANGUAGE.md");
+        let (_, message) = both_ways("line", "plot kind");
+        assert!(
+            language_md.contains(&format!("| {message} |")),
+            "LANGUAGE.md has `{message}`"
+        );
     }
 }

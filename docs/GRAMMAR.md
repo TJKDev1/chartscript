@@ -493,6 +493,9 @@ statement instead of swallowing the rest of the file:
   comes first, then the checker's in the order it finds them. If there are more than 100, a last
   line says how many: `and 37 more errors`. The message for a bug in ChartScript is always reported,
   past the 100 too.
+- **100 warnings per script.** Warnings (LANGUAGE.md §12) are counted apart from errors. A script
+  reports the first 100 in the order they appear, and a last line says how many more there are:
+  `and 3 more warnings`.
 - **No knock-on errors.** The checker skips the smallest statement that holds a syntax error and
   checks the rest. A name such a statement declares is still declared, and its uses give no errors
   of their own. A skipped statement may also be the `return` a function needs, or the first to

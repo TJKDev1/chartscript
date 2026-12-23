@@ -993,6 +993,23 @@ Line 12, column 9: `atr` keeps state, so it can't be called inside `when`, which
 Line 14, column 5: this `(` is never closed; add `)` after `"RSI"`
 ```
 
+**Warnings** point at code that's legal but likely a mistake or hard to read. A script with
+warnings still compiles. They come in a list of their own, apart from the errors (GRAMMAR.md §7):
+
+| Script | Warning |
+|---|---|
+| `plot(line, "Line", kind: line)`, for `let line = hl2` | `line` here is the script's own, but this call also uses `line` as the built-in plot kind (BUILTINS.md §3); give the script's another name |
+
+That warning is for one call that uses a word both for something the script declares and for a
+built-in constant of the type a place expects ([ADR 0004](adr/0004-constants-by-expected-type.md)). It
+points at the script's own, once for each such word. The calls inside a call's arguments are part of
+it, so `plot(sma(line, 3), "Line", kind: line)` gets the warning too.
+
+Later warnings are for a script that keeps 5,000 bars because an index has no bound (§9,
+[#128](https://github.com/TJKDev1/chartscript/issues/128)), for a market without volume (BUILTINS.md
+§2, [#129](https://github.com/TJKDev1/chartscript/issues/129)), and for values on two clocks
+(BUILTINS.md §11, [#130](https://github.com/TJKDev1/chartscript/issues/130)).
+
 ## 13. Answered questions
 
 1. **Arrays and maps.** Lists with a fixed capacity, and no maps (§5). Without some kind of list, many

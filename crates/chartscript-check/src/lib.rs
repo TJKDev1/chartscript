@@ -15,6 +15,7 @@
 //! [`check`] runs them all in order and gives one list of errors, the syntax errors and those of
 //! every pass, in source order and limited to the first 100 (GRAMMAR.md §7). Its result, a
 //! [`Checked`], is what a script is compiled from, once it [has no errors](Checked::has_errors).
+//! The [warnings](CheckWarning) come in a list of their own.
 //!
 //! ```
 //! use chartscript_check::{Folded, TypeKind, builtins::ValueType, check};
@@ -57,9 +58,12 @@ mod checked;
 mod constants;
 mod errors;
 mod history;
+mod kept;
 mod names;
 mod placement;
 mod types;
+mod walk;
+mod warnings;
 mod written;
 
 pub use checked::{Checked, ScriptError, check};
@@ -76,3 +80,4 @@ pub use history::{Depth, History, HistoryOf, HistoryRead, check_history};
 pub use names::{Declaration, DeclarationId, DeclarationKind, Names, Resolution, resolve_names};
 pub use placement::{Placement, StatefulCall, StatefulKind, check_placement};
 pub use types::{BuiltinParam, Field, Type, TypeKind, Types, check_types};
+pub use warnings::{CheckWarning, CheckWarningKind, MAX_WARNINGS};

@@ -8,7 +8,7 @@ use chartscript_syntax::ast::{
     FnDecl, ForStmt, Header, IfExpr, IfStmt, IndexSuffix, NameExpr, PostfixExpr, Script, Suffix,
     WhenStmt,
 };
-use chartscript_syntax::{Children, NodeId, Span, SyntaxKind, SyntaxNode, SyntaxToken, SyntaxTree};
+use chartscript_syntax::{NodeId, Span, SyntaxKind, SyntaxNode, SyntaxToken, SyntaxTree};
 
 use super::{Placement, StatefulCall, StatefulKind};
 use crate::builtins::{Builtin, Gap, ParamType, ReservedUse, Role, Scripts};
@@ -18,6 +18,7 @@ use crate::errors::{
 };
 use crate::history::{History, HistoryOf};
 use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
+use crate::walk::{Visitor, is_skipped, walk};
 
 pub(super) struct Walker<'a> {
     tree: &'a SyntaxTree,
@@ -134,34 +135,18 @@ impl<'a> Walker<'a> {
         }
     }
 
-    /// Walks the tree in source order, with an explicit stack of the nodes open, and returns
-    /// what it found.
+    /// Walks the tree in source order, and returns what it found.
     pub(super) fn run(mut self) -> Placement {
-        let root = self.tree.root();
-        let mut stack: Vec<(SyntaxNode<'a>, Children<'a>)> = Vec::from([(root, root.children())]);
-        while let Some((entry, children)) = stack.last_mut() {
-            let node = *entry;
-            if let Some(child) = children.next() {
-                if self.enter(child) {
-                    stack.push((child, child.children()));
-                }
-            } else {
-                stack.pop();
-                self.leave(node);
-            }
-        }
+        walk(self.tree.root(), &mut self);
         self.finish()
     }
+}
 
+impl<'a> Visitor<'a> for Walker<'a> {
     /// Handles `node` before its children, and says whether to walk into them.
-    fn enter(&mut self, node: SyntaxNode<'a>) -> bool {
+    fn enter(&mut self, node: SyntaxNode<'a>, _parent: SyntaxNode<'a>) -> bool {
         let kind = node.kind();
-        let broken = self
-            .tree
-            .broken_statements()
-            .binary_search(&node.id())
-            .is_ok();
-        if kind == SyntaxKind::Error || broken {
+        if is_skipped(self.tree, node) {
             return false;
         }
         if let Some(place) = self.pending.remove(&node.id()) {
@@ -211,7 +196,9 @@ impl<'a> Walker<'a> {
             self.functions.insert(id, function);
         }
     }
+}
 
+impl<'a> Walker<'a> {
     /// Opens the body of `function`.
     fn open_function(&mut self, function: FnDecl<'a>) {
         self.current = Some(Function {
