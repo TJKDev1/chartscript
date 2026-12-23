@@ -392,6 +392,34 @@ let e = volume[1]",
     assert_eq!(found, ["73241 3 60000 na na", "84152 3 120000 60000 7"]);
 }
 
+// `values` gives the names outside every block and function that hold one value.
+#[test]
+fn values_are_of_the_scripts_own_names() {
+    let source = script(
+        "\
+input n = 4 \"N\"
+fn f(x) {
+    let inside = x + 1
+    return inside
+}
+let a = f(n)
+if a > 1 {
+    let in_a_block = 1
+}
+for i in 0..2 { let in_a_loop = i }
+let pair = record(x: 1, y: 2)
+state b = a == 5
+let c = na",
+    );
+    let mut machine = Machine::new(program_of(&source));
+    assert_eq!(machine.run(&Bars::default(), Pass::Close), Ok(()));
+    let found: Vec<String> = machine
+        .values(&source)
+        .map(|(name, value)| format!("{name} = {}", written(value)))
+        .collect();
+    assert_eq!(found, ["a = 5", "b = true", "c = na"]);
+}
+
 #[test]
 fn a_side_is_a_value() {
     let source = script(

@@ -15,7 +15,7 @@
 //! ```
 //! use chartscript_check::check;
 //! use chartscript_syntax::parse;
-//! use chartscript_vm::{Settings, compile};
+//! use chartscript_vm::{Bars, Machine, Pass, Settings, Value, compile};
 //!
 //! let source = "chartscript 1\nindicator \"x\"\ninput n = 3 \"N\"\nlet x = close * n + 1\n";
 //! let tree = parse(source).expect("the script is under 1 MiB");
@@ -27,6 +27,14 @@
 //!     "n0 = close\nn1 = 3\nn2 = 1\n\
 //!      0: charge 3\n1: multiply n4, n0, n1\n2: add n3, n4, n2\n"
 //! );
+//!
+//! let mut machine = Machine::new(program);
+//! let bars = Bars { close: &[2.0, 5.0], ..Bars::default() };
+//! for expected in [7.0, 16.0] {
+//!     machine.run(&bars, Pass::Close).expect("it has fuel to spare");
+//!     let (_, x) = machine.values(source).next().expect("it has one name");
+//!     assert_eq!(x, Value::Number(expected));
+//! }
 //! ```
 //!
 //! [ADR 0014]: https://github.com/TJKDev1/chartscript/blob/main/docs/adr/0014-the-vm.md
