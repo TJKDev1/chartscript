@@ -1,14 +1,15 @@
 //! The checker's warnings: what's legal but likely a mistake or hard to read. A warning never
 //! stops a script from compiling. LANGUAGE.md §12 lists them, with the ones that come later.
 //!
-//! The one [`check`](crate::check) finds is ADR 0004's: a call that uses one word both for the
-//! script's own `line` and for a built-in constant, as in `plot(line, "Line", kind: line)`.
+//! The one [`check`](crate::check) finds is ADR 0004's: a call that uses one word both for a name
+//! the script declares and for a built-in constant, as `plot(line, "Line", kind: line)` does after
+//! `let line = hl2`.
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use core::fmt;
 
-use chartscript_syntax::ast::{AstNode, CallSuffix, NameExpr};
+use chartscript_syntax::ast::{AstNode, NameExpr, PostfixExpr, Suffix};
 use chartscript_syntax::{NodeId, Span, SyntaxNode, SyntaxTree};
 
 use crate::builtins::Builtin;
@@ -81,8 +82,8 @@ impl fmt::Display for WarningMessage<'_> {
         match &self.warning.kind {
             CheckWarningKind::NameIsAlsoConstant { builtin, .. } => write!(
                 f,
-                "`{name}` here is the script's own, but this call also uses `{name}` as the \
-                 built-in {} ({}); give the script's another name",
+                "`{name}` means two things in this call: here it's the `{name}` this script \
+                 declares, and elsewhere the built-in {} ({}); rename the script's `{name}`",
                 constant_type_name(builtin),
                 builtin.doc
             ),
@@ -114,15 +115,15 @@ struct Walker<'a> {
     tree: &'a SyntaxTree,
     names: &'a Names,
     types: &'a Types,
-    /// The outermost call open. The calls in its arguments belong to it, because they're read
-    /// together with it.
+    /// The outermost expression open that holds a call, with what it calls: `plot(…)` or
+    /// `xs.push(…)`. The calls in its arguments belong to it, because they're read together.
     call: Option<NodeId>,
-    /// How that call's arguments use each name.
+    /// How that call uses each name.
     uses: BTreeMap<&'a str, Uses>,
     warnings: KeptFirst<CheckWarning>,
 }
 
-/// How a call's arguments use one name.
+/// How a call uses one name.
 #[derive(Clone, Copy, Debug, Default)]
 struct Uses {
     /// The first use that means the script's declaration.
@@ -136,7 +137,7 @@ impl<'a> Visitor<'a> for Walker<'a> {
         if is_skipped(self.tree, node) {
             return false;
         }
-        if CallSuffix::cast(node).is_some() {
+        if PostfixExpr::cast(node).is_some_and(holds_call) {
             self.call.get_or_insert(node.id());
         } else if let Some(name) = NameExpr::cast(node) {
             self.note(name);
@@ -144,7 +145,7 @@ impl<'a> Visitor<'a> for Walker<'a> {
         true
     }
 
-    /// Closes the outermost call, with a warning for each name its arguments use both ways.
+    /// Closes the outermost call, with a warning for each name it uses both ways.
     fn leave(&mut self, node: SyntaxNode<'a>) {
         if self.call != Some(node.id()) {
             return;
@@ -178,4 +179,11 @@ impl<'a> Walker<'a> {
             uses.declared.get_or_insert(span);
         }
     }
+}
+
+/// Whether one of `postfix`'s suffixes is a call.
+fn holds_call(postfix: PostfixExpr<'_>) -> bool {
+    postfix
+        .suffixes()
+        .any(|suffix| matches!(suffix, Suffix::Call(_)))
 }

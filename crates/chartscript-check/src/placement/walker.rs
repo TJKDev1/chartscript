@@ -143,7 +143,6 @@ impl<'a> Walker<'a> {
 }
 
 impl<'a> Visitor<'a> for Walker<'a> {
-    /// Handles `node` before its children, and says whether to walk into them.
     fn enter(&mut self, node: SyntaxNode<'a>, _parent: SyntaxNode<'a>) -> bool {
         let kind = node.kind();
         if is_skipped(self.tree, node) {

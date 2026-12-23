@@ -999,12 +999,13 @@ warnings still compiles. They come in a list of their own, apart from the errors
 
 | Script | Warning |
 |---|---|
-| `plot(line, "Line", kind: line)`, for `let line = hl2` | `line` here is the script's own, but this call also uses `line` as the built-in plot kind (BUILTINS.md §3); give the script's another name |
+| `plot(line, "Line", kind: line)`, for `let line = hl2` | `line` means two things in this call: here it's the `line` this script declares, and elsewhere the built-in plot kind (BUILTINS.md §3); rename the script's `line` |
 
-That warning is for one call that uses a word both for something the script declares and for a
-built-in constant of the type a place expects ([ADR 0004](adr/0004-constants-by-expected-type.md)). It
-points at the script's own, once for each such word. The calls inside a call's arguments are part of
-it, so `plot(sma(line, 3), "Line", kind: line)` gets the warning too.
+That warning is for one call that uses a word both for a name the script declares and for a built-in
+constant of the type a place expects ([ADR 0004](adr/0004-constants-by-expected-type.md)). It points
+at the first use of the script's name, once for each such word. The calls inside a call's arguments
+are part of it, and so is what it calls, so `plot(sma(line, 3), "Line", kind: line)` gets the warning
+too.
 
 Later warnings are for a script that keeps 5,000 bars because an index has no bound (§9,
 [#128](https://github.com/TJKDev1/chartscript/issues/128)), for a market without volume (BUILTINS.md
