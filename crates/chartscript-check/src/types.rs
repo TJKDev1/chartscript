@@ -11,17 +11,18 @@
 //!
 //! A name that resolved to nothing, or that a skipped statement declares, has an unknown type,
 //! which goes with every other, so a mistake gives one error. The walk follows the tree with
-//! recursion, one level for each level of the tree, which is at most 773 deep, so the walk fits
-//! in the plugin's stack ([`PLUGIN_STACK_SIZE`](chartscript_syntax::PLUGIN_STACK_SIZE)).
+//! recursion, one level for each level of the tree, which is at most 773 deep. It fits in the
+//! plugin's stack ([`PLUGIN_STACK_SIZE`](chartscript_syntax::PLUGIN_STACK_SIZE)) because the
+//! functions open at each level keep little on it (see `types/calls.rs`).
 //!
 //! [`resolve_names`]: crate::resolve_names
 
 mod calls;
 mod checker;
 mod expressions;
-mod table;
+pub(crate) mod table;
 
-use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use chartscript_syntax::{NodeId, SyntaxTree};
@@ -161,7 +162,9 @@ pub enum TypeKind<'a> {
 /// A field of a record type.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Field {
-    name: String,
+    /// Always from `TypeTable::field_name`: two names are compared by their `Arc`, not their text,
+    /// which may be as long as the script.
+    name: Arc<str>,
     ty: Type,
 }
 

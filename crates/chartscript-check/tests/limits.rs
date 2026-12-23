@@ -13,7 +13,8 @@ mod tests {
     use core::fmt::Write as _;
 
     use chartscript_check::{
-        CheckErrorKind, Names, Placement, check, check_history, check_types, resolve_names,
+        CheckErrorKind, Names, Placement, ScriptText, check, check_history, check_types,
+        resolve_names,
     };
     use chartscript_syntax::{MAX_NESTING, MAX_SCRIPT_BYTES, PLUGIN_STACK_SIZE, parse};
 
@@ -46,6 +47,20 @@ mod tests {
         })
     }
 
+    /// What the error of each unknown name suggests.
+    fn suggestions(names: &Names) -> Vec<Option<&str>> {
+        names
+            .errors()
+            .iter()
+            .filter_map(|error| {
+                let CheckErrorKind::UnknownName { suggestion } = &error.kind else {
+                    return None;
+                };
+                Some(suggestion.as_ref().map(ScriptText::as_str))
+            })
+            .collect()
+    }
+
     /// The text each error points at.
     fn error_texts(names: &Names, source: &str) -> Vec<String> {
         names
@@ -76,13 +91,7 @@ mod tests {
             ["v100x"],
             "only the unknown name"
         );
-        assert_eq!(
-            names.errors()[0].kind,
-            CheckErrorKind::UnknownName {
-                suggestion: Some(String::from("v100"))
-            },
-            "found 154 scopes up"
-        );
+        assert_eq!(suggestions(&names), [Some("v100")], "found 154 scopes up");
         assert_eq!(
             names.declarations().len(),
             loops + 2,
@@ -189,15 +198,9 @@ mod tests {
             "the unknown names"
         );
         // `d1` is thousands of declarations above, past the nearest 500.
-        let kinds: Vec<&CheckErrorKind> = names.errors().iter().map(|error| &error.kind).collect();
         assert_eq!(
-            kinds,
-            [
-                &CheckErrorKind::UnknownName { suggestion: None },
-                &CheckErrorKind::UnknownName {
-                    suggestion: Some(format!("d{last}"))
-                },
-            ],
+            suggestions(&names),
+            [None, Some(format!("d{last}").as_str())],
             "only the near one"
         );
     }
@@ -219,13 +222,7 @@ mod tests {
             let source =
                 format!("chartscript 1\nindicator \"x\"\nlet anchor = 1\n{others}let y = ancohr\n");
             let names = resolve_names(&parse(&source).unwrap());
-            assert_eq!(
-                names.errors()[0].kind,
-                CheckErrorKind::UnknownName {
-                    suggestion: expected.map(String::from)
-                },
-                "with {between} between"
-            );
+            assert_eq!(suggestions(&names), [expected], "with {between} between");
         };
         check(499, Some("anchor"));
         check(500, None);
@@ -278,10 +275,8 @@ mod tests {
         assert_eq!(names.errors().len(), 100, "100 kept");
         assert_eq!(names.more_errors(), 100, "the rest counted");
         assert_eq!(
-            names.errors()[0].kind,
-            CheckErrorKind::UnknownName {
-                suggestion: Some(String::from("close"))
-            },
+            suggestions(&names)[0],
+            Some("close"),
             "the unknown name first, with its suggestion"
         );
     }
@@ -426,7 +421,8 @@ mod tests {
 
     // ADR 0001, "Hostile input": records that double at each level through list items bound
     // only after they're built. Each one is small when it's built, so `finish` finds the ones
-    // that grew past 64 fields, without walking the 2^200 fields of the largest.
+    // that grew past 64 fields, without walking the 2^200 fields of the largest. Nor does any other
+    // pass, for the history of one or of a field in it.
     #[test]
     fn records_that_grow_after_they_are_built() {
         let levels = 200;
@@ -446,7 +442,8 @@ mod tests {
             writeln!(code, "l{level}.push(r{level})").unwrap();
         }
         code.push_str("l0.push(1)\nlet deep = l3.at(0).a.b.a == 1\n");
-        let (errors, more) = type_check_in_plugin_stack(code);
+        writeln!(code, "let old = r{levels}[1]\nlet field = r{levels}[1].a").unwrap();
+        let (errors, more) = type_check_in_plugin_stack(code.clone());
         // r1 has 2 fields, r2 6, r3 14, r4 30, r5 62 and r6 126.
         assert_eq!(
             errors.len() + more,
@@ -459,6 +456,9 @@ mod tests {
                 .all(|(text, _)| text.starts_with("record(a: l")),
             "each at its `record`"
         );
+        let (all, _) = check_in_plugin_stack(code);
+        assert_eq!(all.len(), 100, "no other pass adds one");
+        assert!(all.iter().all(|(text, _)| text.starts_with("record(a: l")));
     }
 
     // ADR 0001, "Hostile input": 1 MiB of list items made one type through each other, in the
@@ -1237,5 +1237,365 @@ mod tests {
         });
         assert_eq!(errors, 0, "no errors");
         assert_eq!(warnings, ["up"], "once, for the whole call");
+    }
+
+    /// A construct that adds levels of nesting around a number and gives a number again: what goes
+    /// before it, what goes after it, and how many levels it adds (GRAMMAR.md §7, "Limits").
+    type Nesting = (&'static str, &'static str, usize);
+
+    /// Every kind of expression that adds a level, in a form that nests in every other: an `if` goes
+    /// in brackets beside an operator. A text isn't here, because its `{…}` can't hold another one
+    /// (GRAMMAR.md §2).
+    const NESTINGS: [Nesting; 12] = [
+        ("(", ")", 1),
+        ("-(", ")", 2),
+        ("(1 + (", "))", 3),
+        ("max(", ", 1)", 1),
+        ("f(", ")", 1),
+        ("xs.at(", ")", 1),
+        ("record(a: ", ").a", 1),
+        ("close[", "]", 1),
+        ("if true then ", " else 1", 1),
+        ("if (", ") is na then 1 else 1", 3),
+        ("if 1 == (", ") then 1 else 1", 3),
+        ("if not (1 > (", ") and true) then 1 else 1", 6),
+    ];
+
+    /// The history of a computed value, which can't go in an `if` (LANGUAGE.md §9).
+    const COMPUTED_HISTORY: Nesting = ("f(close)[", "]", 1);
+
+    /// A read of history as the value the next one reads, which goes through brackets.
+    const READ_IN_BRACKETS: Nesting = ("(", ")[1]", 1);
+
+    /// `count` of `nestings`, one inside the other and over again, around `close`.
+    fn nested(nestings: &[Nesting], count: usize) -> String {
+        let around = || nestings.iter().cycle().take(count);
+        let before: String = around().map(|(open, _, _)| *open).collect();
+        let mut after: Vec<&str> = around().map(|(_, close, _)| *close).collect();
+        after.reverse();
+        format!("{before}close{}", after.concat())
+    }
+
+    /// How many of the constructs that add `levels`, over again, fit in `limit` levels.
+    fn most_nested(levels: &[usize], limit: usize) -> usize {
+        levels
+            .iter()
+            .cycle()
+            .take(limit)
+            .scan(0_usize, |sum, added| {
+                *sum = sum.saturating_add(*added);
+                Some(*sum)
+            })
+            .take_while(|sum| *sum <= limit)
+            .count()
+    }
+
+    /// Parses `code` and runs every pass over it, in a stack of the plugin's size. Gives the
+    /// messages of its errors.
+    fn check_nested(code: String) -> Vec<String> {
+        in_plugin_stack(move || {
+            let source = format!(
+                "chartscript 1\nindicator \"deep\"\nfn f(a) = a\nstate xs = list(capacity: 5)\n\
+                 xs.push(close)\n{code}\n"
+            );
+            let tree = parse(&source).unwrap();
+            check(&tree)
+                .errors()
+                .iter()
+                .map(|error| error.message(&source).to_string())
+                .collect()
+        })
+    }
+
+    // ADR 0015, "Limits": every pass handles a script at the nesting limit in the plugin's stack,
+    // whatever nests in it: each kind of expression alone, each inside each other one, and all of
+    // them in turn. One more is past the limit, which shows these are at it.
+    #[test]
+    fn every_kind_of_expression_nested_to_the_limit() {
+        let mut cases: Vec<Vec<Nesting>> = vec![
+            NESTINGS.to_vec(),
+            vec![COMPUTED_HISTORY],
+            vec![READ_IN_BRACKETS],
+        ];
+        for outer in NESTINGS {
+            for inner in NESTINGS {
+                cases.push(vec![outer, inner]);
+            }
+        }
+        for nestings in cases {
+            let levels: Vec<usize> = nestings.iter().map(|(_, _, added)| *added).collect();
+            let most = most_nested(&levels, MAX_NESTING);
+            let kinds: Vec<&str> = nestings.iter().map(|(open, _, _)| *open).collect();
+            let at_the_limit = format!("let y = {}", nested(&nestings, most));
+            assert_eq!(
+                check_nested(at_the_limit),
+                Vec::<String>::new(),
+                "{most} of {kinds:?}"
+            );
+            let past_it = format!("let y = {}", nested(&nestings, most + 1));
+            let messages = check_nested(past_it);
+            assert!(
+                messages[0].contains("256"),
+                "past the limit with {kinds:?}: {messages:?}"
+            );
+        }
+    }
+
+    // ADR 0015, "Limits": the same in a text, whose `{…}` is the first level.
+    #[test]
+    fn expressions_in_a_text_nested_to_the_limit() {
+        for nesting @ (open, _, added) in NESTINGS {
+            let most = most_nested(&[added], MAX_NESTING - 1);
+            let code = format!("let t = \"{{{}}}\"", nested(&[nesting], most));
+            assert_eq!(check_nested(code), Vec::<String>::new(), "{most} of {open}");
+        }
+    }
+
+    // ADR 0015, "Limits": the same for calls that are errors, which the checker reads all the same.
+    #[test]
+    fn calls_with_errors_nested_to_the_limit() {
+        for (open, close) in [
+            ("nz(", ")"),
+            ("na(", ")"),
+            ("zz(", ")"),
+            ("close(", ")"),
+            ("max(1, 2, zz: ", ")"),
+            ("record(", ")"),
+            ("sma(", ")"),
+        ] {
+            let code = format!(
+                "let y = {}close{}",
+                open.repeat(MAX_NESTING),
+                close.repeat(MAX_NESTING)
+            );
+            let messages = check_nested(code);
+            assert!(!messages.is_empty(), "{open} is an error");
+            assert!(
+                messages.iter().all(|message| !message.contains("256")),
+                "{open} is at the limit: {messages:?}"
+            );
+        }
+    }
+
+    // ADR 0015, "Limits": the same for each kind of block, alone and in turn, with an expression
+    // nested to the rest of the limit at the bottom.
+    #[test]
+    fn every_kind_of_block_nested_to_the_limit() {
+        // What opens the block, and how many levels the statement and its block add.
+        let blocks: [(&str, usize); 4] = [
+            ("if true {\n", 2),
+            ("if false {\n} else if true {\n", 2),
+            ("for NAME in 0..1 {\n", 1),
+            ("if false {\n} else {\n", 2),
+        ];
+        let mut cases: Vec<Vec<(&str, usize)>> = vec![blocks.to_vec()];
+        cases.extend(blocks.iter().map(|block| vec![*block]));
+        for (case, limit) in cases.iter().flat_map(|case| {
+            [
+                (case, MAX_NESTING),
+                (case, MAX_NESTING.checked_div(2).unwrap()),
+            ]
+        }) {
+            let each_adds: Vec<usize> = case.iter().map(|(_, added)| *added).collect();
+            let blocks_open = most_nested(&each_adds, limit);
+            let levels: usize = each_adds.iter().cycle().take(blocks_open).sum();
+            let opened: String = case
+                .iter()
+                .cycle()
+                .take(blocks_open)
+                .enumerate()
+                .map(|(at, (block, _))| block.replace("NAME", &format!("i{at}")))
+                .collect();
+            let calls = MAX_NESTING - levels;
+            let code = format!(
+                "{opened}let y = {}\n{}",
+                nested(&[("max(", ", 1)", 1)], calls),
+                "}\n".repeat(blocks_open)
+            );
+            assert_eq!(
+                check_nested(code),
+                Vec::<String>::new(),
+                "{blocks_open} of {case:?}, then {calls} calls"
+            );
+        }
+    }
+
+    /// Checks `line` after `before`, again and again up to `bytes`, with each `N` in it a number of
+    /// its own, then `after`. It has to parse, and every pass to finish within 30 seconds. Work that
+    /// grows with the square of the script takes minutes at the size each test gives.
+    fn check_repeated(before: &str, line: &str, after: &str, bytes: usize) {
+        let mut source = format!("chartscript 1\nindicator \"x\"\n{before}");
+        for count in 0..bytes {
+            if source.len() >= bytes.saturating_sub(1_000) {
+                break;
+            }
+            source.push_str(&line.replace('N', &count.to_string()));
+        }
+        source.push_str(after);
+        within(core::time::Duration::from_secs(30), || {
+            in_plugin_stack(move || {
+                let tree = parse(&source).unwrap();
+                assert_eq!(tree.errors(), [], "the script parses");
+                let _checked = check(&tree);
+            });
+        });
+    }
+
+    // ADR 0001, "Hostile input": the name of a field, 500 KB long, isn't copied for each line that
+    // reads another field of the record.
+    #[test]
+    fn a_mebibyte_of_reads_beside_a_long_field_name() {
+        let long = "n".repeat(500_000);
+        let before = format!("let p = record(b: 1, {long}: 2)\nlet y = 0\n");
+        check_repeated(&before, "y = p.b\n", "", MAX_SCRIPT_BYTES);
+    }
+
+    // ADR 0001, "Hostile input": a parameter whose type isn't known yet keeps each field it's read
+    // for once, so comparing it takes no longer after many reads. Keeping one for every read took
+    // about 90 s.
+    #[test]
+    fn a_mebibyte_of_fields_of_an_unknown_parameter() {
+        let end = "return 1\n}\n";
+        check_repeated(
+            "fn f(p, q) {\n",
+            "let bN = q == p.a\n",
+            end,
+            MAX_SCRIPT_BYTES,
+        );
+        check_repeated(
+            "fn f(p) {\n",
+            "let bN = p.a\nlet cN = p is na\n",
+            end,
+            MAX_SCRIPT_BYTES,
+        );
+    }
+
+    // ADR 0015, "Limits": an `if` as the condition of an `if`, which nests only in itself, because
+    // each gives a bool.
+    #[test]
+    fn conditions_nested_to_the_limit() {
+        let code = format!(
+            "let y = {}true{}",
+            "if ".repeat(MAX_NESTING),
+            " then true else true".repeat(MAX_NESTING)
+        );
+        assert_eq!(check_nested(code), Vec::<String>::new());
+    }
+
+    // ADR 0015, "Limits": merging the types of two parameters read many fields deep, at the bottom
+    // of calls nested to the limit, takes a level of stack for each field on top of theirs.
+    #[test]
+    fn a_deep_type_in_the_deepest_call() {
+        let deep = ".a".repeat(60);
+        let calls = MAX_NESTING - 3;
+        let code = format!(
+            "fn g(p, q) {{\nlet x = p{deep}\nlet y = q{deep}\nlet z = {}if p == q then 1 else \
+             0{}\nreturn x == 1\n}}",
+            "f(".repeat(calls),
+            ")".repeat(calls)
+        );
+        let messages = check_nested(code);
+        assert!(
+            messages.iter().all(|message| !message.contains("256")),
+            "within the limit: {messages:?}"
+        );
+    }
+
+    /// A record of 64 fields, `a0` to `a63`, each `value`.
+    fn record_of_64(value: &str) -> String {
+        let fields: Vec<String> = (0..64).map(|at| format!("a{at}: {value}")).collect();
+        format!("record({})", fields.join(", "))
+    }
+
+    // ADR 0001, "Hostile input": a type is only described for an error that's kept, and never far
+    // into it. Records of records of records, which only a list's items can make this large, took a
+    // 16 KB script minutes.
+    #[test]
+    fn many_errors_about_a_large_type() {
+        let before = format!(
+            "state l1 = list(capacity: 1)\nstate l2 = list(capacity: 1)\nlet r3 = {}\nlet r2 = \
+             {}\nlet r1 = {}\nl2.push(r2)\nl1.push(r1)\nlet y = r3",
+            record_of_64("l2.at(0)"),
+            record_of_64("l1.at(0)"),
+            record_of_64("1")
+        );
+        check_repeated(&before, " and r3", "\n", 128 * 1024);
+        check_repeated(&before, "\nlet hN = r3[1]", "\n", 128 * 1024);
+        let assigned = before.replace("let y = r3", "let r4 = r1");
+        check_repeated(&assigned, "\nr3 = r4", "\n", 128 * 1024);
+        // Two of them, with the same fields but no type in common.
+        let copy = before
+            .replace("l1", "m1")
+            .replace("l2", "m2")
+            .replace("r1", "s1")
+            .replace("r2", "s2")
+            .replace("r3", "s3")
+            .replace("let y = s3", "");
+        let equal = format!("{}\n{copy}", before.replace("let y = r3", ""));
+        check_repeated(&equal, "\nr3 = s3", "\n", 256 * 1024);
+    }
+
+    // ADR 0001, "Hostile input": two parameters that can't be merged, compared on every line. Each
+    // comparison stops once they have more fields in common than a record may have.
+    #[test]
+    fn many_merges_that_fail() {
+        let mut reads = String::from("fn f(p, q) {\n");
+        for (at, side) in ["p", "q"].iter().enumerate() {
+            for outer in 0..64 {
+                for inner in 0..64 {
+                    writeln!(
+                        reads,
+                        "let x{at}_{outer}_{inner} = {side}.a{outer}.b{inner}"
+                    )
+                    .unwrap();
+                }
+            }
+        }
+        reads.push_str("let z = p == q");
+        let end = "\nreturn 1\n}\n";
+        check_repeated(&reads, " and p == q", end, 512 * 1024);
+        // The same, with no name in common inside the first 64.
+        let different: String = reads
+            .lines()
+            .map(|line| {
+                if line.contains(" = q.") {
+                    format!("{}\n", line.replace(".b", ".c"))
+                } else {
+                    format!("{line}\n")
+                }
+            })
+            .collect();
+        check_repeated(different.trim_end(), " and p == q", end, 512 * 1024);
+    }
+
+    // ADR 0001, "Hostile input": a record 60 deep that doesn't fit, passed on every line.
+    // Whether a type holds itself is only checked for one that fits, and once.
+    #[test]
+    fn many_deep_arguments_that_don_t_fit() {
+        let deep = |inside: &str| format!("{}{inside}{}", "record(a: ".repeat(60), ")".repeat(60));
+        let reads = format!(
+            "fn f(p) = p{} + 1\nlet r = {}\n",
+            ".a".repeat(60),
+            deep("\"x\"")
+        );
+        check_repeated(&reads, "f(r)\n", "", 256 * 1024);
+        check_repeated(&reads, "f(record(a: r))\n", "", 256 * 1024);
+    }
+
+    // ADR 0001, "Hostile input": a long name in a call isn't copied for each suffix, argument or
+    // error after it.
+    #[test]
+    fn a_mebibyte_of_calls_with_a_long_name() {
+        let long = "n".repeat(500_000);
+        check_repeated(&format!("let y = {long}"), "()", "\n", MAX_SCRIPT_BYTES);
+        check_repeated(
+            &format!("let y = max({long}: 1"),
+            ", 1",
+            ")\n",
+            MAX_SCRIPT_BYTES,
+        );
+        let shorter = "n".repeat(300_000);
+        let declared = format!("fn {shorter}() = 1\nlet y = {shorter}(1");
+        check_repeated(&declared, ", 1", ")\n", MAX_SCRIPT_BYTES);
     }
 }

@@ -11,12 +11,4 @@ exclude_re = [
   # Merging two variables links the one with fewer merged into it to the other. With as many on
   # each side, either way round keeps the chains as short, so no test can tell `>` from `>=`.
   'replace > with >= in TypeTable::merge',
-  # `KeptFirst::keeps` only saves the work of a message for an error that won't be kept.
-  # Answering true for an error that starts with the latest kept one does that work for nothing,
-  # because `push` keeps such an error only if it starts earlier, so `<` and `<=` keep the same
-  # errors.
-  'replace < with <= in KeptFirst<T>::keeps',
-  # Answering true always works out every message, kept or not, and `push` still keeps the same
-  # errors. Only the time differs, which the limits tests bound far above one run's.
-  'replace KeptFirst<T>::keeps -> bool with true',
 ]

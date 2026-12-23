@@ -9,13 +9,12 @@ mod placement;
 mod type_names;
 mod types;
 
-use alloc::string::String;
 use core::fmt;
 
 use chartscript_syntax::{LineColumn, MAX_ERRORS, Span};
 
 use crate::builtins::{Builtin, BuiltinKind};
-use crate::kept::{KeptFirst, Reported};
+use crate::kept::{KeptFirst, Reported, ScriptText};
 use crate::names::DeclarationKind;
 
 pub use constants::{
@@ -96,7 +95,7 @@ pub enum CheckErrorKind {
     /// A name that is neither built in nor declared in a scope around it.
     UnknownName {
         /// A built-in or a declared name a few letters away, which the script may have meant.
-        suggestion: Option<String>,
+        suggestion: Option<ScriptText>,
     },
     /// A name used above its declaration (LANGUAGE.md §6).
     UsedBeforeDeclaration {

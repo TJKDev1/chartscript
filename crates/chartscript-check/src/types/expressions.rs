@@ -1,6 +1,5 @@
 //! The types of expressions: names, literals, text and operators (LANGUAGE.md §5 and §7).
 
-use alloc::string::String;
 use alloc::vec::Vec;
 
 use chartscript_syntax::ast::{
@@ -197,7 +196,7 @@ impl<'a> Checker<'a> {
         let fields = written
             .iter()
             .map(|(name, ty)| Field {
-                name: String::from(*name),
+                name: self.table.field_name(name),
                 ty: TypeTable::value(*ty),
             })
             .collect();
@@ -243,11 +242,15 @@ impl<'a> Checker<'a> {
             if let Some(decimals) = interpolation.decimals()
                 && !self.accepts(typed.ty, ValueType::Number)
             {
-                let found = self.table.describe(typed.ty);
-                self.type_error(decimals.span(), TypeError::DecimalsOnNonNumber { found });
+                self.type_error_with(decimals.span(), |table, kept| {
+                    let found = table.describe(typed.ty, kept);
+                    TypeError::DecimalsOnNonNumber { found }
+                });
             } else if !self.prints(typed.ty) {
-                let found = self.table.describe(typed.ty);
-                self.type_error(span_of(value), TypeError::NotPrintable { found });
+                self.type_error_with(span_of(value), |table, kept| {
+                    let found = table.describe(typed.ty, kept);
+                    TypeError::NotPrintable { found }
+                });
             }
         }
         Typed {
@@ -318,8 +321,10 @@ impl<'a> Checker<'a> {
     fn can_be_na(&mut self, side: Spanned, operator: Operator) {
         let na = self.table.var(true);
         if self.table.unify(side.typed.ty, na).is_err() {
-            let found = self.table.describe(side.typed.ty);
-            self.type_error(side.span, TypeError::NeverNa { operator, found });
+            self.type_error_with(side.span, |table, kept| {
+                let found = table.describe(side.typed.ty, kept);
+                TypeError::NeverNa { operator, found }
+            });
         }
     }
 
@@ -366,11 +371,10 @@ impl<'a> Checker<'a> {
             if let Err(mismatch) = self.table.unify(result, typed.ty) {
                 let span = span_of(*value);
                 if !self.report_if_too_large(mismatch, span) {
-                    let error = TypeError::BranchesDiffer {
-                        first: self.table.describe(result),
-                        found: self.table.describe(typed.ty),
-                    };
-                    self.type_error(span, error);
+                    self.type_error_with(span, |table, kept| TypeError::BranchesDiffer {
+                        first: table.describe(result, kept),
+                        found: table.describe(typed.ty, kept),
+                    });
                 }
             }
         }
@@ -497,11 +501,10 @@ impl<'a> Checker<'a> {
                 self.table.slot(side.typed.ty),
                 Slot::Record(_) | Slot::List(_)
             ) {
-                let error = TypeError::NotComparable {
+                self.type_error_with(side.span, |table, kept| TypeError::NotComparable {
                     operator: operator.named(),
-                    found: self.table.describe(side.typed.ty),
-                };
-                self.type_error(side.span, error);
+                    found: table.describe(side.typed.ty, kept),
+                });
                 return;
             }
         }
@@ -514,12 +517,12 @@ impl<'a> Checker<'a> {
             Ok(()) => true,
             Err(mismatch) => {
                 if !self.report_if_too_large(mismatch, right.span) {
-                    let error = TypeError::SidesDiffer {
+                    let span = Span::new(left.span.start, right.span.end);
+                    self.type_error_with(span, |table, kept| TypeError::SidesDiffer {
                         operator: operator.named(),
-                        left: self.table.describe(left.typed.ty),
-                        right: self.table.describe(right.typed.ty),
-                    };
-                    self.type_error(Span::new(left.span.start, right.span.end), error);
+                        left: table.describe(left.typed.ty, kept),
+                        right: table.describe(right.typed.ty, kept),
+                    });
                 }
                 false
             }
@@ -542,8 +545,10 @@ impl<'a> Checker<'a> {
     }
 
     pub(super) fn operand_error(&mut self, side: Spanned, operator: Operator) {
-        let found = self.table.describe(side.typed.ty);
-        self.type_error(side.span, TypeError::OperandType { operator, found });
+        self.type_error_with(side.span, |table, kept| {
+            let found = table.describe(side.typed.ty, kept);
+            TypeError::OperandType { operator, found }
+        });
     }
 
     /// Whether `ty` is a number or a fraction, making it `default` if it isn't known yet.

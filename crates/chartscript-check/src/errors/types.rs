@@ -9,6 +9,7 @@ use chartscript_syntax::Span;
 use super::type_names::{Articled, Names, Plural, Shown, TypeName, value_name};
 use super::{line_of, quoted};
 use crate::builtins::{BUILTINS, Builtin, BuiltinKind, TYPE_KEYWORDS, ValueType};
+use crate::kept::ScriptText;
 
 /// An error in the types of a script, or in a call's arguments.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -17,9 +18,9 @@ pub enum TypeError {
     /// An argument of a type the parameter doesn't take.
     ArgumentType {
         /// The function, or the method or header the argument is for.
-        function: String,
+        function: ScriptText,
         /// The parameter, with `:` after it for one passed by name.
-        parameter: String,
+        parameter: ScriptText,
         /// What the parameter takes.
         expected: TypeName,
         /// What the argument is.
@@ -29,9 +30,9 @@ pub enum TypeError {
     /// type (LANGUAGE.md §5).
     ParameterTypeFixed {
         /// The function the script declares.
-        function: String,
+        function: ScriptText,
         /// The parameter.
-        parameter: String,
+        parameter: ScriptText,
         /// The type the earlier call fixed.
         expected: TypeName,
         /// What the argument is.
@@ -43,24 +44,24 @@ pub enum TypeError {
     /// whether it's a number or a colour (LANGUAGE.md §5).
     NaForUntypedParameter {
         /// The function the script declares.
-        function: String,
+        function: ScriptText,
         /// The parameter.
-        parameter: String,
+        parameter: ScriptText,
     },
     /// A list passed for a value that keeps its history, such as `value_when`'s `src`.
     ListAsSeries {
         /// The built-in.
-        function: String,
+        function: ScriptText,
         /// The parameter.
-        parameter: String,
+        parameter: ScriptText,
     },
     /// A value that isn't one of the constants a parameter takes written out, such as
     /// `exit(flat)`.
     NotOneOfConstants {
         /// The built-in.
-        function: String,
+        function: ScriptText,
         /// The parameter.
-        parameter: String,
+        parameter: ScriptText,
         /// The constants it takes.
         constants: &'static [&'static str],
     },
@@ -119,7 +120,7 @@ pub enum TypeError {
     /// An assignment of a value of another type than the name holds.
     AssignedType {
         /// The name assigned.
-        name: String,
+        name: ScriptText,
         /// What it holds.
         holds: TypeName,
         /// What the value is.
@@ -135,7 +136,7 @@ pub enum TypeError {
     /// A call that gives no value, used as a value.
     NoValue {
         /// The function or method called.
-        function: String,
+        function: ScriptText,
     },
     /// A call whose value is thrown away.
     UnusedValue,
@@ -167,11 +168,11 @@ pub enum TypeError {
     /// A field that a record doesn't have, or a field of a value that isn't a record.
     NoField {
         /// The field.
-        field: String,
+        field: ScriptText,
         /// What the value is.
         found: TypeName,
         /// A field a few letters away.
-        suggestion: Option<String>,
+        suggestion: Option<ScriptText>,
     },
     /// A list method named without a call, as in `xs.size`.
     MethodNotCalled,
@@ -188,50 +189,50 @@ pub enum TypeError {
     /// A named argument the function doesn't take.
     UnknownArgument {
         /// The function or header.
-        function: String,
+        function: ScriptText,
         /// A parameter a few letters away, or the one Pine's name stands for.
-        suggestion: Option<String>,
+        suggestion: Option<ScriptText>,
         /// The parameters, as BUILTINS.md writes them: `(src, length)`.
-        signature: String,
+        signature: ScriptText,
     },
     /// A required argument left out.
     MissingArgument {
         /// The function.
-        function: String,
+        function: ScriptText,
         /// The parameter, with `:` after it for one passed by name.
-        parameter: String,
+        parameter: ScriptText,
         /// The parameters, as BUILTINS.md writes them.
-        signature: String,
+        signature: ScriptText,
     },
     /// More arguments than the function takes.
     ExtraArgument {
         /// The function.
-        function: String,
+        function: ScriptText,
         /// The parameters, as BUILTINS.md writes them.
-        signature: String,
+        signature: ScriptText,
     },
     /// A value passed in order for a required parameter passed by name, such as `list`'s
     /// `capacity:`.
     NeedsName {
         /// The function.
-        function: String,
+        function: ScriptText,
         /// The parameter.
-        parameter: String,
+        parameter: ScriptText,
     },
     /// A value passed in order for an optional parameter of a built-in with several, as Pine
     /// passes `ta.bb(close, 20, 2)` (BUILTINS.md §1).
     NeedsNameAmongOptional {
         /// The function.
-        function: String,
+        function: ScriptText,
         /// The parameter.
-        parameter: String,
+        parameter: ScriptText,
     },
     /// A value passed by name for a parameter passed in order.
     NameNotTaken {
         /// The function.
-        function: String,
+        function: ScriptText,
         /// The parameter.
-        parameter: String,
+        parameter: ScriptText,
         /// The value after the name.
         value: Span,
     },
@@ -240,7 +241,7 @@ pub enum TypeError {
     /// A value in order after a named one.
     InOrderAfterNamed {
         /// The first named argument's name.
-        named: String,
+        named: ScriptText,
     },
     /// A multiple of the stop outside `take:` and `trail:` (ADR 0020).
     RiskOutsideOrder,
@@ -617,7 +618,12 @@ impl TypeError {
                 field,
                 found,
                 suggestion,
-            } => write_no_field(f, field, found, suggestion.as_deref()),
+            } => write_no_field(
+                f,
+                field.as_str(),
+                found,
+                suggestion.as_ref().map(ScriptText::as_str),
+            ),
             Self::MethodNotCalled => write!(
                 f,
                 "`{text}` is a list method; call it with brackets, as in `xs.{text}()`"
