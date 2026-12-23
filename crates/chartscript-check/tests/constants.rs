@@ -10,16 +10,13 @@
 // helpers may use `unwrap`, `panic!` and indexing, as clippy.toml allows in tests.
 #[cfg(test)]
 mod tests {
-    use chartscript_check::{
-        CheckErrorKind, Constants, DeclarationId, Folded, Names, check_constants, check_history,
-        check_placement, check_types, resolve_names,
-    };
+    use chartscript_check::{CheckErrorKind, Constants, DeclarationId, Folded, Names, check};
     use chartscript_syntax::{SyntaxTree, parse};
 
     const LANGUAGE_MD: &str = include_str!("../../../docs/LANGUAGE.md");
 
     /// What the passes give for a case.
-    struct Checked {
+    struct Case {
         /// The case's code after a version line and a header.
         source: String,
         tree: SyntaxTree,
@@ -30,28 +27,22 @@ mod tests {
     }
 
     /// What the passes give for `code`, after a version line and a header. It must parse.
-    fn passes(code: &str) -> Checked {
+    fn passes(code: &str) -> Case {
         let source = format!("chartscript 1\nstrategy \"x\"\n{code}\n");
         let tree = parse(&source).unwrap();
         assert_eq!(tree.errors(), [], "{code} parses");
-        let names = resolve_names(&tree);
-        let types = check_types(&tree, &names);
-        let history = check_history(&tree, &names, &types);
-        let placement = check_placement(&tree, &names, &history);
-        let constants = check_constants(&tree, &names, &types, &history, &placement);
-        let errors = names
+        let checked = check(&tree);
+        let names = checked.names().clone();
+        let constants = checked.constants().clone();
+        let errors = checked
             .errors()
             .iter()
-            .chain(types.errors())
-            .chain(history.errors())
-            .chain(placement.errors())
-            .chain(constants.errors())
             .map(|error| {
-                let text = error.span.text(&source).to_owned();
+                let text = error.span().text(&source).to_owned();
                 (text, error.message(&source).to_string())
             })
             .collect();
-        Checked {
+        Case {
             source,
             tree,
             names,
@@ -1044,12 +1035,7 @@ mod tests {
         let source = "chartscript 1\nstrategy \"x\"\nlet a = sma(close, bar_index) )\n";
         let tree = parse(source).unwrap();
         assert_eq!(tree.errors().len(), 1, "one syntax error");
-        let names = resolve_names(&tree);
-        let types = check_types(&tree, &names);
-        let history = check_history(&tree, &names, &types);
-        let placement = check_placement(&tree, &names, &history);
-        let constants = check_constants(&tree, &names, &types, &history, &placement);
-        assert_eq!(constants.errors(), [], "nothing else");
+        assert_eq!(check(&tree).constants().errors(), [], "nothing else");
     }
 
     // Each error of this pass is in LANGUAGE.md's tables, with its full text.

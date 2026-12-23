@@ -91,6 +91,7 @@ impl Types {
 
     /// The constant the name `node` means, where ADR 0004 picks it over the script's own
     /// declaration of the name: `up` in `color: up` after `let up = close > open`.
+    /// [`Checked::meaning`](crate::Checked::meaning) puts the two together.
     #[must_use]
     pub fn constant(&self, node: NodeId) -> Option<&'static Builtin> {
         let found = self.constants.binary_search_by_key(&node, |(id, _)| *id);
@@ -102,8 +103,9 @@ impl Types {
 
     /// The built-in and its parameter the argument `arg`, an `Arg` node, was matched to, or
     /// `None` if it's an argument of a function the script declares or has an error of its own
-    /// (BUILTINS.md §1). The constants pass reads it to find the arguments that take constants.
-    pub(crate) fn parameter(&self, arg: NodeId) -> Option<BuiltinParam> {
+    /// (BUILTINS.md §1).
+    #[must_use]
+    pub fn parameter(&self, arg: NodeId) -> Option<BuiltinParam> {
         let found = self.parameters.binary_search_by_key(&arg, |(id, _)| *id);
         found
             .ok()
@@ -127,9 +129,12 @@ impl Types {
 
 /// A built-in, or a list method, and one of its parameters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct BuiltinParam {
-    pub(crate) builtin: &'static Builtin,
-    pub(crate) param: &'static Param,
+#[non_exhaustive]
+pub struct BuiltinParam {
+    /// The built-in the call is of.
+    pub builtin: &'static Builtin,
+    /// The parameter the argument goes to.
+    pub param: &'static Param,
 }
 
 /// A type in [`Types`]. [`Types::kind`] says what it is.
