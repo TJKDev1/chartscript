@@ -8,7 +8,6 @@
 //! ring that became.
 
 use alloc::vec::Vec;
-use core::iter;
 
 use super::callers;
 use crate::error::{CompileError, CompileErrorKind, StoragePart};
@@ -275,18 +274,16 @@ impl KeptHistory {
 impl ReadRegisters {
     /// Each run of registers read, with rings from `first_ring` on.
     fn runs(self, first_ring: u32) -> impl Iterator<Item = Run> {
-        let mut left = self.read;
-        let mut ring = first_ring;
-        iter::from_fn(move || {
-            if left == 0 {
-                return None;
-            }
-            let first = left.trailing_zeros();
-            let count = (left >> first).trailing_ones();
-            left &= !bits(first, count);
-            let run = Run { ring, first, count };
-            ring = ring.saturating_add(1);
-            Some(run)
+        let from = move |register: u32| self.read.checked_shr(register).unwrap_or(0);
+        let is_read = move |register: u32| from(register).trailing_ones() > 0;
+        let starts = (0..u64::BITS).filter(move |register| {
+            let is_after_one = register.checked_sub(1).is_some_and(is_read);
+            is_read(*register) && !is_after_one
+        });
+        (first_ring..).zip(starts).map(move |(ring, first)| Run {
+            ring,
+            first,
+            count: from(first).trailing_ones(),
         })
     }
 }

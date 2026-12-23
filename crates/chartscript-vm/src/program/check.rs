@@ -307,6 +307,11 @@ mod tests {
             from: Num(0),
             count,
         };
+        let save_word = Final::SaveWords {
+            slot: 0,
+            from: Word(0),
+            count: 1,
+        };
         let keep = |ring, count| Final::KeepWords {
             ring,
             from: Word(0),
@@ -328,6 +333,7 @@ mod tests {
             (save(0, 1), true),
             (save(1, 1), false),
             (save(0, 2), false),
+            (save_word, false),
             (keep(0, 2), true),
             (keep(0, 3), false),
             (keep(1, 1), false),
