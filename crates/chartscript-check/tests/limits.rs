@@ -1187,4 +1187,55 @@ mod tests {
         );
         assert_eq!(more, count * 6 - 100, "every other error counted");
     }
+
+    // ADR 0001, "Hostile input": a mebibyte of calls that each warn. The first 100 warnings are
+    // kept and the rest counted.
+    #[test]
+    fn a_mebibyte_of_warnings() {
+        let mut code = String::from("let line = hl2\n");
+        let mut count = 0_usize;
+        while code.len() < MAX_SCRIPT_BYTES - 1_000 {
+            writeln!(code, "plot(line, \"L{count}\", kind: line)").unwrap();
+            count += 1;
+        }
+        let (kept, more) = within(core::time::Duration::from_secs(30), || {
+            in_plugin_stack(move || {
+                let source = format!("chartscript 1\nindicator \"x\"\n{code}\n");
+                let tree = parse(&source).unwrap();
+                let checked = check(&tree);
+                let warnings = checked.warnings();
+                assert!(warnings.is_sorted_by_key(|warning| warning.span.start));
+                (warnings.len(), checked.more_warnings())
+            })
+        });
+        assert_eq!(kept, 100, "the first 100");
+        assert_eq!(more, count - 100, "the rest counted");
+    }
+
+    // GRAMMAR.md §7, "Limits": calls and brackets nested to the limit, with a name used both ways in
+    // the innermost one, give one warning.
+    #[test]
+    fn warnings_in_calls_at_the_limit() {
+        // `plot`'s brackets are level 1, each `fade`'s and the brackets in it two more, and the `if`
+        // one more.
+        let depth = (MAX_NESTING - 2).checked_div(2).unwrap();
+        let code = format!(
+            "let up = close > open\nplot(close, \"C\", color: {}if up then up else down{})",
+            "fade((".repeat(depth),
+            "), 50%)".repeat(depth),
+        );
+        let (warnings, errors) = in_plugin_stack(move || {
+            let source = format!("chartscript 1\nindicator \"x\"\n{code}\n");
+            let tree = parse(&source).unwrap();
+            let checked = check(&tree);
+            let warnings: Vec<String> = checked
+                .warnings()
+                .iter()
+                .map(|warning| warning.span.text(&source).to_owned())
+                .collect();
+            (warnings, checked.errors().len())
+        });
+        assert_eq!(errors, 0, "no errors");
+        assert_eq!(warnings, ["up"], "once, for the whole call");
+    }
 }

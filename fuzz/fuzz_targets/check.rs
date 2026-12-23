@@ -1,10 +1,10 @@
 //! The checker never panics on any tree the parser gives, broken or not, and gives the same result
 //! every time (ADR 0011). It runs `check`, the driver, which covers what `chartscript-check` does
 //! today: names and scopes, types and calls, history and `na`, where statements and calls go, and
-//! constants. It also checks the merged list of errors (GRAMMAR.md §7).
+//! constants. It also checks the merged list of errors and the list of warnings (GRAMMAR.md §7).
 #![no_main]
 
-use chartscript_check::{CheckError, ScriptError, check};
+use chartscript_check::{CheckError, CheckWarning, MAX_WARNINGS, ScriptError, check};
 use chartscript_syntax::{MAX_ERRORS, Span, SyntaxErrorKind, parse};
 use libfuzzer_sys::fuzz_target;
 
@@ -34,6 +34,7 @@ fuzz_target!(|source: &str| {
         "constants in node order"
     );
     check_script_errors(source, checked.errors(), checked.more_errors());
+    check_warnings(source, checked.warnings(), checked.more_warnings());
 
     let again = check(&tree);
     assert_eq!(again.names(), names, "the same names twice");
@@ -51,6 +52,16 @@ fuzz_target!(|source: &str| {
         checked.more_errors(),
         "the same count twice"
     );
+    assert_eq!(
+        again.warnings(),
+        checked.warnings(),
+        "the same warnings twice"
+    );
+    assert_eq!(
+        again.more_warnings(),
+        checked.more_warnings(),
+        "the same count of warnings twice"
+    );
 });
 
 /// Checks the errors of one pass. Each points at a name, a keyword or a value, never at nothing.
@@ -63,7 +74,7 @@ fn check_errors(source: &str, errors: &[CheckError], more_errors: usize) {
     let shown = errors
         .iter()
         .map(|error| (error.span, error.message(source).to_string()));
-    check_list(source, shown.collect(), more_errors);
+    check_list(source, shown.collect(), more_errors, MAX_ERRORS);
 }
 
 /// Checks the script's merged errors: only internal errors come past the first `MAX_ERRORS`. A
@@ -81,22 +92,38 @@ fn check_script_errors(source: &str, errors: &[ScriptError], more_errors: usize)
         let shown = part
             .iter()
             .map(|error| (error.span(), error.message(source).to_string()));
-        check_list(source, shown.collect(), left_out);
+        check_list(source, shown.collect(), left_out, MAX_ERRORS);
     }
 }
 
-/// Checks a list of errors, each its span and its message: in source order, each in the source and
-/// with a message, and some left out only past the first `MAX_ERRORS`.
-fn check_list(source: &str, errors: Vec<(Span, String)>, more_errors: usize) {
+/// Checks the warnings. Each points at a name, never at nothing.
+fn check_warnings(source: &str, warnings: &[CheckWarning], more_warnings: usize) {
     assert!(
-        more_errors == 0 || errors.len() == MAX_ERRORS,
-        "errors are left out only past the first {MAX_ERRORS}"
+        warnings.len() <= MAX_WARNINGS,
+        "at most {MAX_WARNINGS} warnings"
     );
     assert!(
-        errors.is_sorted_by_key(|(span, _)| span.start),
-        "errors in source order"
+        warnings.iter().all(|warning| !warning.span.is_empty()),
+        "every warning points at text"
     );
-    for (span, message) in errors {
+    let shown = warnings
+        .iter()
+        .map(|warning| (warning.span, warning.message(source).to_string()));
+    check_list(source, shown.collect(), more_warnings, MAX_WARNINGS);
+}
+
+/// Checks a list of errors or warnings, each its span and its message: in source order, each in the source and
+/// with a message, and some left out only past the first `most`.
+fn check_list(source: &str, found: Vec<(Span, String)>, left_out: usize, most: usize) {
+    assert!(
+        left_out == 0 || found.len() == most,
+        "some are left out only past the first {most}"
+    );
+    assert!(
+        found.is_sorted_by_key(|(span, _)| span.start),
+        "in source order"
+    );
+    for (span, message) in found {
         let start = usize::try_from(span.start).expect("a span fits in usize");
         let end = usize::try_from(span.end).expect("a span fits in usize");
         assert!(

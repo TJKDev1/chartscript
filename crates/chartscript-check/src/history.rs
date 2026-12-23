@@ -20,8 +20,7 @@
 //! "Memory"), each `state`'s first assignment, and the errors.
 //!
 //! A value of an unknown type, a name that resolved to nothing and a statement with a syntax error
-//! give no error here, because an earlier pass already gave one. The walk keeps an explicit stack,
-//! one entry per node open, so a script at the nesting limit needs no deep native stack.
+//! give no error here, because an earlier pass already gave one.
 //!
 //! [`check_constants`]: crate::check_constants
 //! [`check_types`]: crate::check_types

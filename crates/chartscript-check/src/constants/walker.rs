@@ -7,7 +7,7 @@ use chartscript_syntax::ast::{
     AstNode, CallSuffix, Expr, FnDecl, ForStmt, IndexSuffix, InputDecl, InputDefault, InputFrom,
     InputStep, InputTo, PostfixExpr, Suffix,
 };
-use chartscript_syntax::{Children, Span, SyntaxKind, SyntaxNode, SyntaxToken, SyntaxTree};
+use chartscript_syntax::{Span, SyntaxKind, SyntaxNode, SyntaxToken, SyntaxTree};
 
 use super::fold::{Constness, FoldedValue, Folder, Rule, Value};
 use super::value::{Range, check_argument_value, check_index_value};
@@ -21,6 +21,7 @@ use crate::history::{Depth, History};
 use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
 use crate::placement::Placement;
 use crate::types::{BuiltinParam, Type, TypeKind, Types};
+use crate::walk::{Visitor, is_skipped, walk};
 
 pub(super) struct Walker<'a> {
     tree: &'a SyntaxTree,
@@ -113,33 +114,16 @@ impl<'a> Walker<'a> {
         }
     }
 
-    /// Walks the tree in source order, with an explicit stack of the nodes open, and returns
-    /// what it found.
+    /// Walks the tree in source order, and returns what it found.
     pub(super) fn run(mut self) -> Constants {
-        let root = self.tree.root();
-        let mut stack: Vec<(SyntaxNode<'a>, Children<'a>)> = Vec::from([(root, root.children())]);
-        while let Some((entry, children)) = stack.last_mut() {
-            let node = *entry;
-            if let Some(child) = children.next() {
-                if self.enter(child) {
-                    stack.push((child, child.children()));
-                }
-            } else {
-                stack.pop();
-                self.leave(node);
-            }
-        }
+        walk(self.tree.root(), &mut self);
         self.finish()
     }
+}
 
-    /// Handles `node` before its children, and says whether to walk into them.
-    fn enter(&mut self, node: SyntaxNode<'a>) -> bool {
-        let broken = self
-            .tree
-            .broken_statements()
-            .binary_search(&node.id())
-            .is_ok();
-        if node.kind() == SyntaxKind::Error || broken {
+impl<'a> Visitor<'a> for Walker<'a> {
+    fn enter(&mut self, node: SyntaxNode<'a>, _parent: SyntaxNode<'a>) -> bool {
+        if is_skipped(self.tree, node) {
             return false;
         }
         if let Some(function) = FnDecl::cast(node) {
@@ -161,7 +145,9 @@ impl<'a> Walker<'a> {
             self.functions.insert(id, function);
         }
     }
+}
 
+impl<'a> Walker<'a> {
     /// Opens the body of `function`.
     fn open_function(&mut self, function: FnDecl<'a>) {
         let params = function

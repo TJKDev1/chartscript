@@ -185,7 +185,9 @@ the compiler warns, and they give `na`.
 These names are built in. A script may still use one for its own value, as long as that value isn't
 of the constant's type: `let line = hl2` is fine, `let up = #00ff00` is an error. Where a place
 expects one of these types, such as `kind:` or the other side of `side == long`, the constant wins
-([ADR 0004](adr/0004-constants-by-expected-type.md)). `all` stays reserved.
+([ADR 0004](adr/0004-constants-by-expected-type.md)). A call that uses one word both ways, as
+`plot(line, "Line", kind: line)` does after `let line = hl2`, gets a warning (LANGUAGE.md §12).
+`all` stays reserved.
 
 | Names | Type |
 |---|---|

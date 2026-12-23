@@ -8,12 +8,13 @@ use alloc::vec::Vec;
 use chartscript_syntax::ast::{
     AssignStmt, AstNode, BinaryOp, Expr, InputDecl, InputDefault, LetDecl, NameExpr, UnaryOp,
 };
-use chartscript_syntax::{Children, Span, SyntaxKind, SyntaxNode, SyntaxTree};
+use chartscript_syntax::{Span, SyntaxKind, SyntaxNode, SyntaxTree};
 
 use super::Folded;
 use crate::builtins::BuiltinKind;
 use crate::errors::{Assigned, ValueFrom};
 use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
+use crate::walk::{Visitor, walk};
 use crate::written::plain_name;
 
 /// What counts as a constant in a place.
@@ -138,24 +139,14 @@ impl<'a> Folder<'a> {
     /// Notes every declaration a statement assigns, and returns each `let` and input, in source
     /// order.
     fn find_assignments(&mut self) -> Vec<SyntaxNode<'a>> {
-        let mut declarations = Vec::new();
-        let mut stack: Vec<Children<'a>> = Vec::from([self.tree.root().children()]);
-        while let Some(children) = stack.last_mut() {
-            let Some(child) = children.next() else {
-                stack.pop();
-                continue;
-            };
-            if matches!(child.kind(), SyntaxKind::LetDecl | SyntaxKind::InputDecl) {
-                declarations.push(child);
-            } else if let Some(statement) = AssignStmt::cast(child)
-                && let Some(name) = assigned_name(statement)
-                && let Some(Resolution::Declared(id)) = self.names.resolution(name.syntax().id())
-            {
-                self.assigned.entry(id).or_insert(statement.syntax().span());
-            }
-            stack.push(child.children());
-        }
-        declarations
+        let mut found = Assignments {
+            names: self.names,
+            assigned: BTreeMap::new(),
+            declarations: Vec::new(),
+        };
+        walk(self.tree.root(), &mut found);
+        self.assigned = found.assigned;
+        found.declarations
     }
 
     /// Notes the value the input `input` has with its default.
@@ -392,6 +383,33 @@ impl<'a> Folder<'a> {
         };
         Some(settings(value))
     }
+}
+
+/// The walk that finds each `let` and input, and what's assigned.
+struct Assignments<'a> {
+    names: &'a Names,
+    /// Each declaration a statement assigns, and the first such statement.
+    assigned: BTreeMap<DeclarationId, Span>,
+    /// Each `let` and input, in source order.
+    declarations: Vec<SyntaxNode<'a>>,
+}
+
+impl<'a> Visitor<'a> for Assignments<'a> {
+    /// Walks into statements with a syntax error too. A name in one never resolved, so it assigns
+    /// nothing here, and what it declares has a value no pass asks for.
+    fn enter(&mut self, node: SyntaxNode<'a>, _parent: SyntaxNode<'a>) -> bool {
+        if matches!(node.kind(), SyntaxKind::LetDecl | SyntaxKind::InputDecl) {
+            self.declarations.push(node);
+        } else if let Some(statement) = AssignStmt::cast(node)
+            && let Some(name) = assigned_name(statement)
+            && let Some(Resolution::Declared(id)) = self.names.resolution(name.syntax().id())
+        {
+            self.assigned.entry(id).or_insert(statement.syntax().span());
+        }
+        true
+    }
+
+    fn leave(&mut self, _node: SyntaxNode<'a>) {}
 }
 
 /// The name `statement` assigns: a field or an item is assigned through the name it's read
