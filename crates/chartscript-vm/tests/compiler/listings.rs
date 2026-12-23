@@ -488,3 +488,23 @@ fn settings_of_inputs() {
         );
     }
 }
+
+// ADR 0014, "Memory": each record has registers of its own, also when no name holds it.
+#[test]
+fn records_without_a_name_do_not_share_registers() {
+    let code = "\
+let a = record(x: close, y: low).x + record(x: open, y: high).x";
+    let expected = "\
+n0 = close
+n1 = low
+n2 = open
+n3 = high
+0: copy n5, n0
+1: copy n6, n1
+2: charge 8
+3: copy n7, n2               # past the first record, which is still needed
+4: copy n8, n3
+5: add n4, n5, n7
+";
+    check_listing(code, expected);
+}
