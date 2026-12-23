@@ -86,6 +86,9 @@ impl Names {
 
     /// What the `NameExpr` node `name` resolves to, or `None` if it's in a skipped statement or
     /// isn't a `NameExpr`.
+    ///
+    /// Where a constant wins over the script's declaration (ADR 0004), this is still the
+    /// declaration. [`Checked::meaning`](crate::Checked::meaning) gives what the name means.
     #[must_use]
     pub fn resolution(&self, name: NodeId) -> Option<Resolution> {
         let found = self
