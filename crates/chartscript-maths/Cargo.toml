@@ -15,5 +15,6 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
-# `floor`, `ceil`, `trunc`, `round` and `sqrt`, which `core` doesn't have without `std` (ADR 0013).
+# `floor`, `ceil` and `sqrt`, which `core` doesn't have without `std` (ADR 0013). Clippy bans the
+# maths in it that isn't exact or correctly rounded.
 libm = { version = "0.2.16", default-features = false }

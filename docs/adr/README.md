@@ -29,3 +29,4 @@ below.
 - [0019: Built-ins on a `bars(tf)` field step on its bars](0019-built-ins-on-another-timeframe.md)
 - [0020: Risk multiples from an input](0020-risk-inputs.md)
 - [0021: No stateful calls in an `else if` condition](0021-stateful-calls-in-else-if.md)
+- [0022: Fixed places in integer arithmetic](0022-fixed-places-in-integers.md)
