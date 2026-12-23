@@ -1,7 +1,8 @@
 # 0017: Removing and replacing list items
 
-- Status: accepted, amended by [ADR 0014](0014-the-vm.md) (what a list operation costs is
-  counted in values, items times fields)
+- Status: accepted, amended by [ADR 0014](0014-the-vm.md) and
+  [ADR 0023](0023-what-an-operation-costs.md) (what a list operation costs is now counted in the
+  VM's units: 1 for the call, 1 for each argument and 1 for every 8 values it copies)
 - Date: 2026-12-14
 - Issue: #76
 

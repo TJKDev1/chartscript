@@ -1,7 +1,7 @@
 # 0014: The VM
 
 - Status: accepted, amended by [ADR 0023](0023-what-an-operation-costs.md) (what each operation
-  costs, and so what the 250,000 operations count)
+  costs, what the 250,000 operations count, the bytes an operation takes and the colours of outputs)
 - Date: 2026-12-14
 - Issue: #7
 

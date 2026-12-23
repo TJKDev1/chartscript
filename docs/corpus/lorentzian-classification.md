@@ -136,33 +136,32 @@ when bias == short {
 
 Each run of a bar gets 1,000,000 units ([ADR 0023](../adr/0023-what-an-operation-costs.md) has the
 prices). The search runs on every bar, ticks included, and at the defaults the whole script needs at
-most about 66,000. At the largest settings it needs about 636,000, and the `window` input stops at
-1,000 bars to keep about a third of the budget spare.
+most about 80,000. At the largest settings it needs about 747,000, and the `window` input stops at
+1,000 bars to keep a quarter of the budget spare.
 
-The search costs 64,483: 3 to make `nearest` and start the loop, then 496 passes, from `horizon`
-to `window`, of at most 130 units each:
+The search costs 77,876: 4 to make `nearest` and start the loop, then 496 passes, from `horizon`
+to `window`, of at most 157 units each:
 
 | Part of a pass | Units |
 |---|---|
 | The pass | 1 |
 | `let past = features[i]`: a history read and the assignment | 2 |
-| `let distance = …`: five terms of a `log`, a `+`, an `abs` and a `-`, the four `+` between them, and the assignment | 25 |
+| `let distance = …`: five terms of a `log` at 2, a `+`, an `abs` at 2 and a `-`, the four `+` between them, and the assignment | 35 |
 | `let candidate = record(…)`: the call and its three fields, `i - horizon`, a history read and the assignment | 7 |
 | `let farthest = 0` | 1 |
 | The inner loop's start and its seven passes | 8 |
-| Seven inner bodies of 11: two `let` with an `at` at 2 each, the `if` with five operators at 6, and the assignment | 77 |
-| The `if` that keeps the candidate, at most: 5 for its condition, 3 for the `else if`'s, and 1 for `set` | 9 |
+| Seven inner bodies of 13: two `let` with an `at` at 3 each, the `if` with five operators at 6, and the assignment | 91 |
+| The `if` that keeps the candidate, at most: 5 for its condition, 4 for the `else if`'s, and 3 for `set` | 12 |
 
-The rest of the script is about 1,700, most of it the six `lowest` and `highest` windows of 200
-bars in `rescale`, at 201 each.
+The rest of the script is about 1,800, most of it the six `lowest` and `highest` windows of 200
+bars in `rescale`, at 203 each.
 
-In general the search costs `(window − horizon) × (34 + 12 × neighbors)`, and 3. At the largest
-settings, 50 neighbours over 1,000 bars with a `horizon` of 1, that's 3 + 999 × 634 = 633,369. The
-rest of the script grows too, to about 3,000, most of it a kernel `span` of 100, which adds 75 passes
-of 14 units. That's about 636,000 in all, which leaves about 364,000 spare. A `window` of 2,000 would
-cost about 1.27 million with 50 neighbours, and the script would run out of fuel on its first bar and
-stop. At 1,500 bars it would leave about 5% spare, too little for a change to the script, so the
-input stops at 1,000.
+In general the search costs `4 + (window − horizon) × (45 + 14 × neighbors)`. At the largest
+settings, 50 neighbours over 1,000 bars with a `horizon` of 1, that's 4 + 999 × 745 = 744,259. The
+rest of the script grows too, to about 3,100, mostly because a kernel `span` of 100 adds 75 passes of
+16 units. That's about 747,000 in all, which leaves about 253,000 spare. A `window` of 2,000 would
+cost about 1.49 million with 50 neighbours, and the script would run out of fuel on its first bar and
+stop. Even 1,300 bars would leave only about 3% spare, so the input stops at 1,000.
 
 ## Notes
 

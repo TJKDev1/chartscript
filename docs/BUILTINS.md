@@ -134,11 +134,11 @@ correctly rounded: each gives the number nearest the exact result. A result too 
 is `na`, and so is a maths function with an `na` argument: `pow(na, 0)` and `pow(1, na)` are `na`
 ([ADR 0013](adr/0013-bit-identical-numbers.md)).
 
-**Fuel.** A call costs 1 unit of the run's fuel, and `min` and `max` cost 1 for each argument after
-the first (LANGUAGE.md §8). A Window built-in, and `rising`,
-`falling`, `pivot_high` and `pivot_low`, cost 1 plus the sum of their arguments that count bars:
-`length`, `left`, `right`, `k`, `d`, `conversion`, `base` and `span_b`. `sma(close, 50)` costs 51.
-`intrabar_delta` and `intrabar_high_time` cost 1 plus the number of inner bars. These prices are an
+**Fuel.** A call costs 1 unit of the run's fuel, and 1 for each argument written (LANGUAGE.md §8). A
+Window built-in, and `rising`, `falling`, `pivot_high` and `pivot_low`, cost the sum of their
+arguments that count bars on top: `length`, `left`, `right`, `k`, `d`, `conversion`, `base` and
+`span_b`, defaults included. `sma(close, 50)` costs 53, and `donchian()` 21. `intrabar_delta` and
+`intrabar_high_time` cost the number of inner bars on top. These prices are an
 upper bound fixed with the language version, not a measure of the work. On a `bars` clock a call
 pays its price once for each `tf` bar it steps on ([ADR 0014](adr/0014-the-vm.md)).
 
@@ -400,13 +400,15 @@ value is `na` for numbers, and each field's empty value for a record (LANGUAGE.m
 `push`, `set`, `remove` and `clear` give no value, so each is a statement of its own. They only
 change a list declared with `let` or `state`, and not inside a `for` over that same list. A list
 can't be assigned after its declaration. `let copy = xs` copies the items into a new list with the
-same capacity. Each call costs 1 unit of fuel, and 1 more for every 8 values it copies, rounded
-down: the fields of a record in `push`, `at`, `set` and each pass of a `for`, and items times fields
-for a copy of a list and for the items `remove` moves. `xs.at(0).price` copies one field, so it
-costs 1. A `state` list that a tick changed is copied back at the start of the next run, at the same
-price ([ADR 0023](adr/0023-what-an-operation-costs.md)). To remove several items,
-loop over the places from the oldest, so a removal doesn't move the items still to check
-([ADR 0017](adr/0017-removing-and-replacing-list-items.md)):
+same capacity. On top of its call (§2), an operation on a list adds 1 for every 8 values it copies,
+rounded down. `push`, `at`, `set` and each pass of a `for` copy one item, which is one value, or one
+for each field of a record. `let copy = xs` copies every item, and `remove(i)` moves every item
+older than place `i`. On a list of 1,000 three-field records, `at(0)` costs 2, `remove(0)` 376 and
+`let copy = xs` 376. `xs.at(0).price` copies one field. A `state` list that a run changed costs the
+next run 1 for every 8 values in it. A `for` over a list that a function or an `if` expression gives
+copies the list first ([ADR 0023](adr/0023-what-an-operation-costs.md)). To remove several items,
+loop over the places from the oldest, so a removal doesn't move the items still to check ([ADR
+0017](adr/0017-removing-and-replacing-list-items.md)):
 
 ```chartscript
 let count = blocks.size()

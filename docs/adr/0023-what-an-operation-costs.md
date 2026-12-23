@@ -9,15 +9,15 @@
 [ADR 0014](0014-the-vm.md) bounds a script with two numbers: 250,000 operations once every function
 call is expanded, and 1,000,000 units of fuel for each run of a bar. The first is meant to bound the
 time to compile and the size of the program, and the second the time of a run. Both hold only if
-everything a script can write inside a function or a loop costs something, in proportion to the
-work.
+everything a script can write costs something, in proportion to the work.
 
 ADR 0014's prices leave these free:
 
 - `if`, `else if` and `when`, whose condition may be a bare name, and `return`;
 - the arguments of a call, so `min(a, a, …)` costs 1 with a thousand of them;
 - the fields of a `record(…)`, and copying a record, which can have 64;
-- a `{…}` in a text that prints as nothing.
+- a `{…}` whose value prints as nothing, because text is charged only for its bytes;
+- saving the `state` a run changed, when a list of 10,000 items is copied for one `set`.
 
 A script of 1 MiB can put about 100,000 `if b {}` in one function. Nested calls expand that function
 up to 250,000 times within the limit, because each call counts 1. That is 25,000,000,000 steps to
@@ -32,64 +32,101 @@ compile, and as many in every run. The compiler and the VM would hang on a scrip
    field, though the VM copies fields that sit side by side in one step. The Lorentzian script in the
    corpus copies three-field records in its inner loop, and at its largest settings it would pass
    1,000,000 units.
-3. **Charge by the work:** 1 for each condition, each `return` and each value written out on its own,
-   and 1 for every 8 values copied in one go.
+3. **Charge by the work:** 1 for each condition, `return`, argument and `{…}`, and 1 for every 8
+   values copied in one go.
+
+For calls, a price of 1 with exceptions for functions, `record`, `min` and `max` was considered too.
+It saves the Lorentzian script about 110,000 units, and leaves the reader to look up which call is an
+exception.
 
 ## Decision
 
-Option 3. This table replaces the one in ADR 0014, "Fuel":
+Option 3, with one price for every call. The prices below replace ADR 0014's table under "Fuel", the
+paragraph after it, and its extras for text and lists. The rest of that section stands.
 
 | What runs | Units |
 |---|---|
-| An operator: arithmetic, comparison, `and`, `or`, `not`, `??`, `is na`, an `if` expression, `+` on text | 1 |
-| The condition of an `if`, an `else if` or a `when` | 1, besides the operations in it |
+| An operator: arithmetic (a leading `-` included, so `-5` costs 1), comparison, `and`, `or`, `not`, `??`, `is na`, `is not na`, an `if … then … else` expression, `+` on text | 1 |
+| The condition of an `if` statement, its `else if` or a `when` | 1, besides the operations in it |
 | A history read, `x[n]` | 1 |
-| A call of a built-in or a list method | 1, plus the extras below |
-| A call of a function the script or a library declares | 1, and 1 for each argument |
-| `record(…)` | 1, and 1 for each field written in it |
-| `min(…)` and `max(…)` | 1 for each argument after the first, so `min(a, b)` costs 1 |
+| A call, of a built-in, a list method or a function | 1, 1 for each argument written, and what a function's body runs |
 | An assignment: `let` or `state` with a value, `=`, `+=` and the other compound forms | 1 |
-| A `return` with a value, and the `= …` of a one-line function | 1 |
-| A `for` loop | 1 to start, and 1 for each pass |
+| A `return`, and the `= …` of a one-line function | 1 |
+| A `for` loop | 1 to start, and for each pass 1 and what its body runs |
 | A text with `{…}` in it | 1 for each `{…}` |
 
-Names, literals, brackets and fields still cost nothing. An `else if` whose condition isn't reached
-costs nothing, as with any code that doesn't run.
+Names, literals, brackets and reading a field cost nothing. A `state`'s first value is worked out on
+every run, because it may hold a stateful call, so it costs the same on every run. So do the
+operators in a constant, as in `sma(close, n * 2)`. The condition of a `when` is worked out on every
+tick, also for a `when` that acts only when the bar closes.
 
 The extras:
 
 - **Copies:** an operation that copies a record or a list adds 1 for every 8 values it copies,
-  rounded down. The values are the fields of a record, counting those of the records inside it, and
-  for a list its items times their fields. This goes for an assignment, a `return`, an `if`
-  expression and a history read that give a record, for `value_when` on a record, and for `push`,
-  `at`, `set` and each pass of `for item in xs` on a list of records. `remove` counts the values it
-  moves: the items older than the place, times their fields. Restoring a `state` list at the start
-  of a run counts its values too. Reading one field, as in `p[1].price` or `xs.at(0).price`, copies
-  one value, so it adds nothing.
-- **Text:** a join or a text with `{…}` adds 1 for every 16 bytes it makes, rounded up.
-- **Windows, inner bars and drawings:** as in ADR 0014.
+  rounded down for each operation. A record's values are its fields, with a record inside it counted
+  as its own fields. A list's are its items times their fields.
+  - An assignment, a `return`, an `if` expression, a history read and `value_when` copy the record
+    they give, and `record(…)` each record given to it as a field.
+  - `push`, `at`, `set` and each pass of `for item in xs` copy one item, whether or not the place is
+    in the list.
+  - `let copy = xs` copies the whole list, and `remove` the items older than the place.
+  - Passing a value to a function copies nothing, because the call is expanded in place and a
+    parameter can't be assigned. Reading a field, as in `p[1].price` or `xs.at(0).price`, copies
+    that field alone.
+  - A list that a `return` or an `if` expression gives isn't copied either, because nothing can
+    change it before it's read. The one exception is a `for` over such a list, whose body could
+    change the original: `for x in pick(c, xs, ys)` copies the list first, and pays for it.
+- **Text:** a join or a text with `{…}` adds 1 for every 16 bytes it makes, rounded up. `==` and `!=`
+  on text add 1 for every 16 bytes of the shorter side, rounded down, and a drawing with a `key:` 1
+  for every 16 bytes of the key, rounded down.
+- **Windows, inner bars and drawings taken back:** unchanged. ADR 0014 gives them under "Window
+  built-ins", "`intrabar_delta` and `intrabar_high_time`" and "Drawings". `sma(close, 50)` costs 53:
+  the call, two arguments and the window.
 
-**The 250,000 operations** are counted in the same units, on the expanded code: each operation once,
-whether or not it runs, with the extras for copying a record. They leave out what isn't known before
-the first bar or doesn't make the program larger: a window's length, the passes of a loop that isn't
-unrolled, the bytes of a text and the items of a list.
+**Keeping state.** Each run, and each pass over a bar of a `bars(…)` clock, starts by paying for the
+state it keeps:
 
-So every node of the syntax tree, except names, literals, brackets and fields, costs at least 1 each
-time it's expanded or runs. Those four are inside something that is counted. Brackets nest at most
-256 deep (GRAMMAR.md §7), and the compiler drops them, and looks up names, once before it expands
-anything.
+- 1, and 1 for every 8 values, rounded down, of its `state` variables, its `when` conditions and the
+  series whose history the script reads. This price is the same on every run. The 250,000 operations
+  keep it below 250,000 units, because an operation declares or reads fewer than 8 values for each
+  unit it costs.
+- For each `state` list that the run or pass before it changed, 1 for every 8 values the list holds
+  in its saved copy, rounded down. That pays for the one copy such a change causes: a tick's change
+  is copied back, and a closed bar's is saved.
+
+**The 250,000 operations** are counted in the same units on the expanded code, whether or not an
+operation runs. An unrolled loop counts 1 to start, and 1 and its body for each pass. Any other loop
+counts 1 to start and one pass, and over a list of records that pass includes the copy of one item.
+The extra for copying a record counts. These don't, because they aren't known before the first bar or
+don't make the program larger: a window's length, inner bars, the bytes of a text, the items of a
+list, drawings taken back and the price of keeping state.
+
+**Colours.** `fade` and `mix` of a colour chosen at run time look the result up. The compiler keeps
+one table for the whole script, with an entry for each colour built from others, and the cap of 4,096
+colours bounds it. A table for each call, as ADR 0014 can be read, could reach 2 GB. A plot offers
+one settings entry for each colour it can have, and one script can have thousands of plots, so the
+entries of all its outputs together are capped at 4,096 too:
+
+```
+Line 9, column 13: the colours of this script's outputs make more than 4,096 entries in the settings window; they pass the limit here
+```
+
+So every statement and every operation costs at least 1 each time it's expanded or runs. What stays
+free (names, literals, brackets, reading a field, `else` and the braces of a block) is always part of
+something that's counted. Before it expands anything, the compiler looks up every name and drops the
+brackets, so neither is repeated for each copy.
 
 ## Consequences
 
 - The compiler's time after its first pass over the source, the size of the program and the time of a
-  run are each at most a fixed multiple of the units. #19 tests it with functions full of each of the
-  constructs above, expanded up to the limit.
-- Records get cheaper in lists: `at` on a list of three-field records costs 1, not 4. A record of 8
-  fields or more costs a little more to assign than before.
-- The Lorentzian script needs about 636,000 units at its largest settings instead of 882,000
+  run are each at most a fixed multiple of the units. #19 and #20 test it with functions full of each
+  of the constructs above, expanded up to the limit.
+- An operation takes at most 192 bytes of program and registers, not ADR 0014's 64: a copy of 7
+  values costs nothing extra and takes 56 bytes for its registers alone. That's 48 MiB at the limit,
+  and leaves the plugin about 140 MiB for its inputs. The test of the compiler checks the new bound.
+- Loading history is counted in units (ADR 0014), so a step of the load is now bounded too, however
+  large the lists a script keeps.
+- The Lorentzian script needs about 747,000 units at its largest settings instead of 882,000
   ([its page](../corpus/lorentzian-classification.md)).
-- An `if` in a hot loop costs 1 more than before, and calling a small function costs 1 more for each
-  argument and 1 for its result. The language docs and the corpus don't have a script that comes near
-  the budget because of it.
-- ADR 0014's bound of 64 bytes of program and registers for each operation stays, and so does its
-  test. It holds for the plugin, where a reference to a text takes 8 bytes.
+- `at` on a list of three-field records costs 2, not 4. An `if` statement in a hot loop costs 1 more
+  than before, and a call 1 more for each argument. Every script in the corpus still fits.
