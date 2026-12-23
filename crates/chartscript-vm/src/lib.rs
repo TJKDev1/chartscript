@@ -2,11 +2,10 @@
 //! ([ADR 0014]).
 //!
 //! [`compile`] takes a script [`check`](chartscript_check::check) found no errors in, and the
-//! values of its inputs, and gives a [`Program`]. It works in two steps. The first walks the tree
-//! once and writes each function as flat code with addresses of its own. The second copies that
-//! code for every call, because a call is expanded in place, and counts what the script costs as
-//! it goes (ADR 0023). So the work after the first step is at most a fixed multiple of the
-//! operations counted, and those stop at [`MAX_OPERATIONS`].
+//! values of its inputs, and gives a [`Program`]. It works in two stages. `lower` walks the tree once
+//! and writes each function as flat code (`ir`). `expand` copies that code for every call, counts what
+//! the script costs and writes the [`Program`]. So the work after the first stage is at most a fixed
+//! multiple of the operations counted (ADR 0023), and those stop at [`MAX_OPERATIONS`].
 //!
 //! The VM isn't here yet (#20), and neither is all of the language: what the compiler can't
 //! translate gives [`CompileErrorKind::Missing`].
@@ -50,7 +49,7 @@ use chartscript_syntax::Span;
 pub use error::{Caller, CompileError, CompileErrorKind, LimitPassed, SettingError, Storage};
 pub use missing::Missing;
 pub use program::{BarField, Program};
-pub use settings::{InputValue, Settings};
+pub use settings::{InputType, InputValue, Settings, Side};
 
 /// The most operations a script has once its calls are expanded and its loops that keep state are
 /// unrolled (ADR 0014, ADR 0023).

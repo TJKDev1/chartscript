@@ -2,9 +2,10 @@
 
 use core::fmt::Write as _;
 
+use chartscript_check::builtins::ValueType;
 use chartscript_check::check;
 use chartscript_syntax::parse;
-use chartscript_vm::{BarField, CompileErrorKind, InputValue, Missing, Settings, compile};
+use chartscript_vm::{BarField, CompileErrorKind, InputValue, Missing, Settings, Side, compile};
 
 use crate::scripts::{compile_source, error_of, error_with, script};
 
@@ -72,31 +73,6 @@ let a = outer(n)";
     );
 }
 
-// BUILTINS.md §2: a setting reads as the script writes it, a fraction with `%` and a multiple of the
-// stop with `R`.
-#[test]
-fn a_refused_setting_reads_as_the_script_writes_it() {
-    let code = "\
-input share = 7% from 7% to 50% \"S\"
-input reward = 3R from 1R to 10R \"R\"
-let x = 1";
-    for (name, value, expected) in [
-        (
-            "share",
-            0.55,
-            "Line 3, column 7: the setting for `share` is 55%, and it goes from 7% to 50%",
-        ),
-        (
-            "reward",
-            0.5,
-            "Line 4, column 7: the setting for `reward` is 0.5R, and it goes from 1R to 10R",
-        ),
-    ] {
-        let set = [(name, InputValue::Number(value))];
-        assert_eq!(error_with(code, &set), expected, "{name}");
-    }
-}
-
 // BUILTINS.md §2: a setting suits its input.
 #[test]
 fn settings_that_do_not_suit_their_input_are_refused() {
@@ -125,7 +101,7 @@ let x = 1";
         (
             "length",
             InputValue::Bool(true),
-            "Line 3, column 7: the setting for `length` has another type than the input's default",
+            "Line 3, column 7: the setting for `length` is a bool, and it takes a number",
         ),
         (
             "pick",
@@ -135,12 +111,13 @@ let x = 1";
         (
             "enabled",
             InputValue::Number(1.0),
-            "Line 5, column 7: the setting for `enabled` has another type than the input's default",
+            "Line 5, column 7: the setting for `enabled` is a number, and it takes `true` or `false`",
         ),
         (
             "source",
             InputValue::Number(1.0),
-            "Line 6, column 7: the setting for `source` has another type than the input's default",
+            "Line 6, column 7: the setting for `source` is a number, and it takes a bar value such as \
+             `close`",
         ),
     ] {
         assert_eq!(error_with(code, &[(name, value)]), expected, "{name}");
@@ -154,6 +131,119 @@ let x = 1";
     ] {
         let compiled = compile_source(&script(code), &[(name, value)]);
         assert!(compiled.is_ok(), "{name} takes {value:?}");
+    }
+}
+
+// BUILTINS.md §2: a setting reads as the script writes it, a fraction with `%`, a multiple of the
+// stop with `R`, and a comma between thousands.
+#[test]
+fn a_refused_setting_reads_as_the_script_writes_it() {
+    let code = "\
+input share = 1% from 0.5% to 2% \"S\"
+input reward = 3R from 1R to 10R \"R\"
+input length = 14 from 1 to 10_000 \"L\"
+input way = long \"W\"
+input source = close \"C\"
+let x = 1";
+    for (name, value, expected) in [
+        (
+            "share",
+            InputValue::Number(0.03),
+            "Line 3, column 7: the setting for `share` is 3%, and it goes from 0.5% to 2%",
+        ),
+        (
+            "share",
+            InputValue::Bool(true),
+            "Line 3, column 7: the setting for `share` is a bool, and it takes a fraction such as \
+             `50%`",
+        ),
+        (
+            "reward",
+            InputValue::Number(0.5),
+            "Line 4, column 7: the setting for `reward` is 0.5R, and it goes from 1R to 10R",
+        ),
+        (
+            "reward",
+            InputValue::Side(Side::Long),
+            "Line 4, column 7: the setting for `reward` is a side, and it takes a multiple of the \
+             stop such as `3R`",
+        ),
+        (
+            "length",
+            InputValue::Number(20_000.0),
+            "Line 5, column 7: the setting for `length` is 20,000, and it goes from 1 to 10,000",
+        ),
+        (
+            "way",
+            InputValue::Column(BarField::Close),
+            "Line 6, column 7: the setting for `way` is the bar's `close`, and it takes `long`, \
+             `short` or `flat`",
+        ),
+        (
+            "source",
+            InputValue::Column(BarField::IsClosed),
+            "Line 7, column 7: the setting for `source` is the bar's `is_closed`, and it takes a \
+             bar value such as `close`",
+        ),
+    ] {
+        assert_eq!(error_with(code, &[(name, value)]), expected, "{name}");
+    }
+}
+
+// LANGUAGE.md §6: an input whose default is a series takes a price of the bar or its volume.
+#[test]
+fn a_column_is_a_price_or_the_volume() {
+    let source = script("input src = close \"S\"\nlet x = src * 2");
+    for (field, suits) in [
+        (BarField::Open, true),
+        (BarField::High, true),
+        (BarField::Low, true),
+        (BarField::Close, true),
+        (BarField::Volume, true),
+        (BarField::Hl2, true),
+        (BarField::Hlc3, true),
+        (BarField::Ohlc4, true),
+        (BarField::Time, false),
+        (BarField::BarIndex, false),
+        (BarField::IsClosed, false),
+    ] {
+        let compiled = compile_source(&source, &[("src", InputValue::Column(field))]);
+        assert_eq!(compiled.is_ok(), suits, "{field:?}");
+    }
+}
+
+// An app keeps settings by name, so one for an input that an edit removed changes nothing.
+#[test]
+fn a_setting_for_no_input_is_ignored() {
+    let source = script("input n = 5 \"N\"\nlet x = n");
+    let with = compile_source(&source, &[("gone", InputValue::Bool(true))]).unwrap();
+    let without = compile_source(&source, &[]).unwrap();
+    assert_eq!(with.listing().to_string(), without.listing().to_string());
+}
+
+// BUILTINS.md §2 and §5: `mix`'s share is worked out from the settings too, and so is an offset, a
+// price that can't be `na`, and a list's place.
+#[test]
+fn every_kind_of_constant_is_checked_with_the_settings() {
+    for (code, value, expected) in [
+        (
+            "input s = 40% \"S\"\nlet c = mix(down, up, s * 2)",
+            0.6,
+            "Line 4, column 23: `mix` needs `share` from 0% to 100%; these settings make it 120%",
+        ),
+        (
+            "input s = 4 \"S\"\nplot(close, \"C\", offset: s / 2)",
+            5.0,
+            "Line 4, column 26: `plot` needs a whole number for `offset`; these settings make it 2.5",
+        ),
+        (
+            "input s = 4 \"S\"\nhline(1 / s, \"H\")",
+            0.0,
+            "Line 4, column 7: `hline`'s `price` can't be `na`; these settings make it na",
+        ),
+    ] {
+        let set = [("s", InputValue::Number(value))];
+        assert_eq!(error_with(code, &set), expected, "{code}");
     }
 }
 
@@ -191,7 +281,7 @@ fn what_is_missing_says_so() {
         ),
         (
             "let x = 1d",
-            "Line 3, column 9: ChartScript can't run timeframes and markets yet",
+            "Line 3, column 9: ChartScript can't run timeframes yet",
         ),
         (
             "when close > open { }",
@@ -208,7 +298,7 @@ fn what_is_missing_is_found_where_it_is_read() {
     for (code, expected) in [
         (
             "input tf = 1h \"T\"\nlet x = tf",
-            "Line 4, column 9: ChartScript can't run timeframes and markets yet",
+            "Line 4, column 9: ChartScript can't run timeframes yet",
         ),
         (
             "input name = \"a\" \"N\"\nlet x = name",
@@ -224,6 +314,25 @@ fn what_is_missing_is_found_where_it_is_read() {
         ),
     ] {
         assert_eq!(error_of(code), expected, "{code}");
+    }
+}
+
+// LANGUAGE.md §5: each type that's missing has its name.
+#[test]
+fn a_missing_type_says_which() {
+    for (value, what) in [
+        ("dashed", "line styles"),
+        ("histogram", "plot kinds"),
+        ("circle", "marker shapes"),
+        ("above", "marker places"),
+        ("up", "colours"),
+    ] {
+        let code = format!("let x = {value}");
+        let expected = format!("Line 3, column 9: ChartScript can't run {what} yet");
+        assert_eq!(error_of(&code), expected, "{code}");
+        let input = format!("input i = {value} \"I\"\nlet x = i");
+        let read = format!("Line 4, column 9: ChartScript can't run {what} yet");
+        assert_eq!(error_of(&input), read, "{input}");
     }
 }
 
@@ -257,7 +366,7 @@ fn a_missing_part_is_typed() {
     let error = compile_source(&source, &[]).unwrap_err();
     assert_eq!(
         error.kind,
-        CompileErrorKind::Missing(Missing::Text),
+        CompileErrorKind::Missing(Missing::Values(ValueType::Text)),
         "a host can tell what's missing"
     );
     assert_eq!(error.span.text(&source), "\"a\"", "and where");

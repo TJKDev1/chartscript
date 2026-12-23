@@ -8,6 +8,13 @@
 //! The walk follows the tree with recursion, as the type checker does. The tree is at most 773
 //! levels deep (ADR 0015), which fits in the plugin's stack.
 //!
+//! **Registers.** A body takes its registers like a stack. [`fresh`](Lowerer::fresh) takes the next
+//! ones, and [`release`](Lowerer::release) frees every one taken since a mark. An operation takes its
+//! result first and its operands after it, so freeing the operands keeps the result. A name, a
+//! constant or a parameter isn't copied when it's read: [`value`](Lowerer::value) gives the register
+//! it's already in, an *alias*, which the caller may read and never write. An alias stays right
+//! because only a statement assigns a name, and a function can't assign its caller's.
+//!
 //! What the compiler can't translate yet becomes an [`Op::Missing`] step. The code after it in the
 //! same body can't run, so the walk leaves it out.
 
@@ -41,7 +48,8 @@ pub(crate) fn lower(checked: &Checked<'_>) -> Result<Script, CompileError> {
     lower_unrolling(checked, checked.placement().unrolled_loops())
 }
 
-/// Writes `checked` as flat code that unrolls the `for` statements `unrolled`, sorted.
+/// Writes `checked` as flat code that unrolls the `for` statements `unrolled`, sorted. It's a
+/// function of its own only for the tests, until something that keeps state compiles.
 pub(crate) fn lower_unrolling(
     checked: &Checked<'_>,
     unrolled: &[NodeId],
@@ -59,20 +67,18 @@ pub(crate) fn lower_unrolling(
         series: Vec::new(),
         body: BodyWriter::default(),
     };
-    match lowerer.run() {
-        Ok(()) => Ok(Script {
-            bodies: lowerer.bodies,
-            inputs: lowerer.inputs,
-            nums: lowerer.globals.nums,
-            words: lowerer.globals.words,
-            series: lowerer
-                .series
-                .into_iter()
-                .map(|(_, series)| series)
-                .collect(),
-        }),
-        Err(Unreadable(span)) => Err(CompileError::new(span, CompileErrorKind::Internal)),
-    }
+    lowerer.run()?;
+    Ok(Script {
+        bodies: lowerer.bodies,
+        inputs: lowerer.inputs,
+        nums: lowerer.globals.nums,
+        words: lowerer.globals.words,
+        series: lowerer
+            .series
+            .into_iter()
+            .map(|(_, series)| series)
+            .collect(),
+    })
 }
 
 /// Why the walk stops before the end of what it's in.
@@ -83,9 +89,6 @@ enum Stop {
     /// A checked script can't have what's at this span, so ChartScript has a bug.
     Bug(Span),
 }
-
-/// A part of the script the walk can't make sense of, which is a bug in ChartScript.
-struct Unreadable(Span);
 
 /// What a part of the walk gives, unless it stops.
 type Lowered<T> = Result<T, Stop>;
@@ -112,7 +115,7 @@ struct Lowerer<'a> {
 /// The body being written.
 #[derive(Debug, Default)]
 struct BodyWriter {
-    body: Body,
+    current: Body,
     /// Where each `let`, parameter and loop variable is.
     names: BTreeMap<DeclarationId, Registers<Address>>,
     /// The `state`s declared so far.
@@ -126,7 +129,7 @@ struct BodyWriter {
 }
 
 impl Lowerer<'_> {
-    fn run(&mut self) -> Result<(), Unreadable> {
+    fn run(&mut self) -> Result<(), CompileError> {
         let written = self.script();
         self.close_body(written)?;
         // Writing a function can add the ones it calls to the list.
@@ -193,9 +196,9 @@ impl Lowerer<'_> {
     }
 
     /// Ends the body being written and adds it to the others.
-    fn close_body(&mut self, written: Lowered<()>) -> Result<(), Unreadable> {
+    fn close_body(&mut self, written: Lowered<()>) -> Result<(), CompileError> {
         if let Err(Stop::Bug(span)) = written {
-            return Err(Unreadable(span));
+            return Err(CompileError::new(span, CompileErrorKind::Internal));
         }
         // A `return` at the very end needn't jump there.
         if let Some(Step {
@@ -216,9 +219,21 @@ impl Lowerer<'_> {
             self.step(0, end, Op::Lasting(Lasting::Keep(index)));
         }
         let BodyWriter {
-            mut body, labels, ..
+            current: mut body,
+            labels,
+            ..
         } = mem::take(&mut self.body);
         body.labels = labels;
+        // A `return` at the very end needn't jump there.
+        if let Some(Step {
+            op: Op::Run(Instruction::Jump {
+                target: Target::Exit,
+            }),
+            ..
+        }) = body.steps.last()
+        {
+            body.steps.pop();
+        }
         self.bodies.push(body);
         Ok(())
     }
@@ -251,11 +266,20 @@ impl Lowerer<'_> {
         label
     }
 
+    /// What's in use now, to [`release`](Self::release) what's taken after it.
+    const fn mark(&self) -> Size {
+        self.body.used
+    }
+
+    /// Frees every register taken since `mark`.
+    const fn release(&mut self, mark: Size) {
+        self.body.used = mark;
+    }
+
     /// Takes the next free registers.
     fn fresh(&mut self, size: Size) -> Registers<Address> {
         let used = self.body.used;
         self.body.used = used.plus(size);
-        self.body.current.size = self.body.current.size.max(self.body.used);
         Registers {
             num: Num(Address::Local(used.nums)),
             word: Word(Address::Local(used.words)),
@@ -290,14 +314,22 @@ impl Lowerer<'_> {
             // Nothing fixes the type of a bare `na` that's never used as a colour, so it's a
             // number (LANGUAGE.md §5).
             | TypeKind::Unknown => Ok(Size::NUM),
-            TypeKind::Value(ValueType::Text) => self.missing(Missing::Text, at),
-            TypeKind::Value(_) => Ok(Size::WORD),
+            TypeKind::Value(ValueType::Bool | ValueType::Side | ValueType::Color) => Ok(Size::WORD),
+            TypeKind::Value(
+                other @ (ValueType::Text
+                | ValueType::Dash
+                | ValueType::PlotKind
+                | ValueType::Shape
+                | ValueType::Place
+                | ValueType::Timeframe
+                | ValueType::Symbol),
+            ) => self.missing(Missing::Values(other), at),
             TypeKind::Record(fields) => fields.iter().try_fold(Size::default(), |size, field| {
                 Ok(size.plus(self.size_of(field.ty(), at)?))
             }),
             TypeKind::List(_) => self.missing(Missing::Lists, at),
             TypeKind::Nothing => Ok(Size::default()),
-            _ => Err(Stop::Bug(at)),
+            TypeKind::Value(_) | _ => Err(Stop::Bug(at)),
         }
     }
 }

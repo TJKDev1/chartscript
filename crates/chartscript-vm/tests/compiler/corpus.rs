@@ -1,8 +1,8 @@
-//! Every script of the corpus and the docs compiles, or says what's missing (docs/corpus).
+//! Every script of the corpus compiles, or says what's missing (docs/corpus).
 
 use chartscript_check::check;
 use chartscript_syntax::parse;
-use chartscript_vm::{CompileErrorKind, Settings, compile};
+use chartscript_vm::{CompileError, CompileErrorKind, Settings, compile};
 
 const PAGES: [(&str, &str); 13] = [
     (
@@ -63,26 +63,48 @@ fn whole_scripts(page: &str) -> Vec<String> {
         .collect()
 }
 
+/// What each script needs first that's missing. A part that starts to compile moves its scripts to
+/// the next one, and a script that compiles leaves the list.
+const MISSING: &[(&str, &str)] = &[
+    ("higher-timeframe-average", "`bars`"),
+    ("lorentzian-classification", "libraries"),
+    ("lorentzian-classification", "`ema`"),
+    ("ma-cross-strategy", "strategies"),
+    ("opening-range", "`bars`"),
+    ("qqe-mod", "`ema`"),
+    ("rsi-divergence", "`rsi`"),
+    ("smart-money-concepts", "`pivot_high`"),
+    ("squeeze-momentum", "`bbands`"),
+    ("supertrend", "`atr`"),
+    ("ut-bot", "`heikin_ashi`"),
+    ("wavetrend", "`ema`"),
+    ("williams-vix-fix", "`highest`"),
+    ("zigzag", "lists"),
+];
+
 #[test]
-fn every_corpus_script_compiles_or_says_what_is_missing() {
-    let mut checked_scripts = 0_u32;
+fn every_corpus_script_says_what_it_misses_first() {
+    let mut found = Vec::new();
     for (name, page) in PAGES {
         for source in whole_scripts(page) {
             let tree = parse(&source).unwrap();
             let checked = check(&tree);
             assert!(!checked.has_errors(), "{name} has no errors");
-            if let Err(error) = compile(&checked, &Settings::new()) {
-                assert!(
-                    matches!(error.kind, CompileErrorKind::Missing(_)),
-                    "{name}: {}",
-                    error.located(&source)
-                );
+            match compile(&checked, &Settings::new()) {
+                Ok(_) => {}
+                Err(CompileError {
+                    kind: CompileErrorKind::Missing(missing),
+                    ..
+                }) => {
+                    found.push((name, missing.to_string()));
+                }
+                Err(error) => panic!("{name}: {}", error.located(&source)),
             }
-            checked_scripts = checked_scripts.strict_add(1);
         }
     }
-    assert!(
-        checked_scripts >= 13,
-        "a script on each page: {checked_scripts}"
-    );
+    let expected: Vec<(&str, String)> = MISSING
+        .iter()
+        .map(|(name, missing)| (*name, (*missing).to_owned()))
+        .collect();
+    assert_eq!(found, expected, "what each script misses");
 }

@@ -5,10 +5,10 @@
 //! flat because calls go 32 deep and a tree 773, so walking trees through nested calls would need
 //! more native stack than the plugin has.
 
+use alloc::string::String;
 use alloc::vec::Vec;
 
-use chartscript_check::DeclarationId;
-use chartscript_check::builtins::{Builtin, Param};
+use chartscript_check::builtins::{Builtin, Param, ValueType};
 use chartscript_maths::RangeEnd;
 use chartscript_syntax::Span;
 
@@ -40,8 +40,6 @@ pub(crate) struct Body {
     pub(crate) steps: Vec<Step>,
     /// The arguments of the calls in it, one after another.
     pub(crate) args: Vec<Registers<Address>>,
-    /// How many registers it uses of its own.
-    pub(crate) size: Size,
     /// How many labels it has outside unrolled loops.
     pub(crate) labels: u32,
     /// How many slots its `state`s take. Each copy has its own.
@@ -164,6 +162,8 @@ pub(crate) struct Call {
     pub(crate) args: usize,
     /// Where what it returns goes.
     pub(crate) result: Registers<Address>,
+    /// The caller's registers in use, which the function's own come after.
+    pub(crate) in_use: Size,
 }
 
 /// A loop that gets a copy of its body for each pass.
@@ -187,8 +187,8 @@ pub(crate) enum Address {
     Global(u32),
     /// One of the body's own.
     Local(u32),
-    /// A register of the argument passed for a parameter. A parameter can't be assigned, so it
-    /// needs no copy.
+    /// A register of the argument passed for a parameter. A parameter can't be assigned, and the
+    /// function can't assign the caller's name either, so it needs no copy.
     Param { index: u32, offset: u32 },
     /// A register of where the body's result goes.
     Result(u32),
@@ -230,21 +230,10 @@ pub(crate) enum Global<V> {
 /// An input, and what its declaration says about its value.
 #[derive(Clone, Debug)]
 pub(crate) struct Input {
-    pub(crate) id: DeclarationId,
-    /// Its name in the declaration.
-    pub(crate) name: Span,
+    /// Its name, and where the declaration has it.
+    pub(crate) name: String,
+    pub(crate) at: Span,
     pub(crate) kind: InputKind,
-}
-
-/// How a script writes a number.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Unit {
-    /// `0.5`
-    Plain,
-    /// `50%`
-    Percent,
-    /// `0.5R`
-    Risk,
 }
 
 /// The type of an input, its default and the values it takes.
@@ -252,7 +241,8 @@ pub(crate) enum Unit {
 pub(crate) enum InputKind {
     /// A number, a fraction or a multiple of the stop.
     Number {
-        unit: Unit,
+        /// A number, a fraction or a multiple of the stop.
+        ty: ValueType,
         default: f64,
         /// Its `from … to`, both ends included.
         range: Option<(f64, f64)>,
@@ -262,10 +252,14 @@ pub(crate) enum InputKind {
     Bool {
         default: bool,
     },
+    /// `long`, `short` or `flat`, as the word it is.
+    Side {
+        default: u32,
+    },
     /// A bar field the user picks, for a default such as `close`.
     Column {
         default: BarField,
     },
     /// A type the compiler can't translate yet.
-    Missing,
+    Missing(ValueType),
 }

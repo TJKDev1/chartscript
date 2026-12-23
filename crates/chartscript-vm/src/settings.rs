@@ -5,17 +5,17 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use chartscript_check::DeclarationId;
+use chartscript_check::builtins::ValueType;
 use chartscript_maths::{Shortest, equal, multiply, round};
 
 use crate::error::{CompileError, CompileErrorKind, SettingError};
-use crate::ir::{Input, InputKind, Unit};
+use crate::ir::{Input, InputKind};
 use crate::program::BarField;
 
-/// The value of each input that doesn't have its default.
+/// The value of each input that doesn't have its default, by the input's name.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings {
-    values: BTreeMap<DeclarationId, InputValue>,
+    values: BTreeMap<String, InputValue>,
 }
 
 /// An input's value.
@@ -26,8 +26,60 @@ pub enum InputValue {
     Number(f64),
     /// Of a bool.
     Bool(bool),
+    /// Of a side.
+    Side(Side),
     /// Of an input whose default is a bar field, such as `close`.
     Column(BarField),
+}
+
+/// What an input takes, for a setting of another type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum InputType {
+    /// A number.
+    Number,
+    /// A fraction.
+    Fraction,
+    /// A multiple of the stop.
+    Risk,
+    /// A bool.
+    Bool,
+    /// A side.
+    Side,
+    /// A price of the bar, or its volume.
+    Column,
+}
+
+/// The side of a position.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Side {
+    /// No position.
+    Flat,
+    /// A position that gains when the price goes up.
+    Long,
+    /// One that gains when it goes down.
+    Short,
+}
+
+impl Side {
+    /// The word it is (ADR 0014, "Values").
+    pub(crate) const fn word(self) -> u32 {
+        match self {
+            Self::Flat => 0,
+            Self::Long => 1,
+            Self::Short => 2,
+        }
+    }
+
+    /// The side the word `word` is.
+    const fn of_word(word: u32) -> Self {
+        match word {
+            1 => Self::Long,
+            2 => Self::Short,
+            _ => Self::Flat,
+        }
+    }
 }
 
 impl Settings {
@@ -37,10 +89,10 @@ impl Settings {
         Self::default()
     }
 
-    /// Gives the input `id` the value `value`. [`compile`](crate::compile) checks that it suits the
-    /// input, and ignores an `id` that isn't an input of the script.
-    pub fn set(&mut self, id: DeclarationId, value: InputValue) {
-        self.values.insert(id, value);
+    /// Gives the input named `name` the value `value`. [`compile`](crate::compile) checks that it
+    /// suits the input, and ignores a name the script has no input for, such as one an edit removed.
+    pub fn set(&mut self, name: impl Into<String>, value: InputValue) {
+        self.values.insert(name.into(), value);
     }
 
     /// The value of each of `inputs`, in order, or `None` for one the compiler can't translate
@@ -56,16 +108,17 @@ impl Settings {
         let default = match input.kind {
             InputKind::Number { default, .. } => InputValue::Number(default),
             InputKind::Bool { default } => InputValue::Bool(default),
+            InputKind::Side { default } => InputValue::Side(Side::of_word(default)),
             InputKind::Column { default } => InputValue::Column(default),
-            InputKind::Missing => return Ok(None),
+            InputKind::Missing(_) => return Ok(None),
         };
-        let Some(value) = self.values.get(&input.id) else {
+        let Some(value) = self.values.get(&input.name) else {
             return Ok(Some(default));
         };
         match refusal(*value, &input.kind) {
             None => Ok(Some(*value)),
             Some(error) => Err(CompileError::new(
-                input.name,
+                input.at,
                 CompileErrorKind::Setting(error),
             )),
         }
@@ -74,54 +127,113 @@ impl Settings {
 
 /// Why an input of `kind` doesn't take `value`, if it doesn't.
 fn refusal(value: InputValue, kind: &InputKind) -> Option<SettingError> {
-    match (value, kind) {
-        (
-            InputValue::Number(number),
-            InputKind::Number {
-                unit,
-                range,
-                choices,
-                ..
-            },
-        ) => {
-            let outside = range.filter(|(from, to)| number < *from || number > *to);
-            let unlisted =
-                !choices.is_empty() && !choices.iter().any(|choice| equal(*choice, number));
-            if !number.is_finite() {
-                Some(SettingError::NotFinite)
-            } else if let Some((from, to)) = outside {
-                Some(SettingError::OutOfRange {
-                    value: shown(number, *unit),
-                    from: shown(from, *unit),
-                    to: shown(to, *unit),
-                })
-            } else {
-                unlisted.then(|| SettingError::NotAChoice {
-                    value: shown(number, *unit),
-                })
-            }
-        }
-        (InputValue::Bool(_), InputKind::Bool { .. })
-        | (InputValue::Column(_), InputKind::Column { .. })
-        | (_, InputKind::Missing) => None,
-        (
-            InputValue::Number(_) | InputValue::Bool(_) | InputValue::Column(_),
-            InputKind::Number { .. } | InputKind::Bool { .. } | InputKind::Column { .. },
-        ) => Some(SettingError::WrongType),
+    let takes = match kind {
+        InputKind::Number { ty, .. } if *ty == ValueType::Fraction => InputType::Fraction,
+        InputKind::Number { ty, .. } if *ty == ValueType::Risk => InputType::Risk,
+        InputKind::Number { .. } => InputType::Number,
+        InputKind::Bool { .. } => InputType::Bool,
+        InputKind::Side { .. } => InputType::Side,
+        InputKind::Column { .. } => InputType::Column,
+        InputKind::Missing(_) => return None,
+    };
+    let suits = match value {
+        InputValue::Number(_) => matches!(kind, InputKind::Number { .. }),
+        InputValue::Bool(_) => matches!(kind, InputKind::Bool { .. }),
+        InputValue::Side(_) => matches!(kind, InputKind::Side { .. }),
+        InputValue::Column(field) => matches!(kind, InputKind::Column { .. }) && field.is_column(),
+    };
+    if !suits {
+        return Some(SettingError::WrongType {
+            given: value,
+            takes,
+        });
     }
+    let (
+        InputValue::Number(number),
+        InputKind::Number {
+            ty, range, choices, ..
+        },
+    ) = (value, kind)
+    else {
+        return None;
+    };
+    if !number.is_finite() {
+        return Some(SettingError::NotFinite);
+    }
+    if let Some((from, to)) = range.filter(|(from, to)| number < *from || number > *to) {
+        return Some(SettingError::OutOfRange {
+            value: shown(number, *ty),
+            from: shown(from, *ty),
+            to: shown(to, *ty),
+        });
+    }
+    let listed = choices.is_empty() || choices.iter().any(|choice| equal(*choice, number));
+    (!listed).then(|| SettingError::NotAChoice {
+        value: shown(number, *ty),
+    })
 }
 
-/// A setting as a script writes it: `0.5`, `50%` or `0.5R`.
-fn shown(number: f64, unit: Unit) -> String {
+/// A setting of type `ty` as the checker's messages write one: `20,000`, `50%` or `3R`.
+fn shown(number: f64, ty: ValueType) -> String {
     /// Enough decimals for any percentage someone writes, and few enough to leave out what
     /// `0.07 * 100` adds.
     const DECIMALS: f64 = 10.0;
-    match unit {
-        Unit::Plain => format!("{}", Shortest::new(number)),
-        Unit::Percent => {
-            let percent = round(multiply(number, 100.0), DECIMALS);
-            format!("{}%", Shortest::new(percent))
+    if ty == ValueType::Fraction {
+        let percent = round(multiply(number, 100.0), DECIMALS);
+        return format!("{}%", grouped(percent));
+    }
+    let unit = if ty == ValueType::Risk { "R" } else { "" };
+    format!("{}{unit}", grouped(number))
+}
+
+/// `number` with a comma between each group of three digits before its point: `20,000.5`.
+fn grouped(number: f64) -> String {
+    let text = format!("{}", Shortest::new(number));
+    if text.contains('e') {
+        return text;
+    }
+    let (sign, size) = text
+        .strip_prefix('-')
+        .map_or(("", text.as_str()), |size| ("-", size));
+    let (whole, fraction) = size
+        .split_once('.')
+        .map_or((size, None), |(whole, fraction)| (whole, Some(fraction)));
+    let mut out = String::from(sign);
+    for (index, digit) in whole.chars().enumerate() {
+        let left = whole.len().saturating_sub(index);
+        if index > 0 && left.is_multiple_of(3) {
+            out.push(',');
         }
-        Unit::Risk => format!("{}R", Shortest::new(number)),
+        out.push(digit);
+    }
+    if let Some(digits) = fraction {
+        out.push('.');
+        out.push_str(digits);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use chartscript_check::builtins::ValueType;
+
+    use super::shown;
+
+    // BUILTINS.md §2: a message writes a number as the checker's do, and a fraction with `%`.
+    #[test]
+    fn settings_read_as_the_script_writes_them() {
+        for (number, ty, expected) in [
+            (300.0, ValueType::Number, "300"),
+            (20_000.0, ValueType::Number, "20,000"),
+            (-1_234_567.5, ValueType::Number, "-1,234,567.5"),
+            (0.5, ValueType::Number, "0.5"),
+            (1e30, ValueType::Number, "1e+30"),
+            (0.07, ValueType::Fraction, "7%"),
+            (0.005, ValueType::Fraction, "0.5%"),
+            (15.0, ValueType::Fraction, "1,500%"),
+            (3.0, ValueType::Risk, "3R"),
+        ] {
+            assert_eq!(shown(number, ty), expected, "{number} as {ty:?}");
+        }
     }
 }

@@ -63,11 +63,11 @@ impl<'a> Lowerer<'a> {
         at: Span,
     ) -> Lowered<Registers<Address>> {
         let to = self.fresh(read.size);
-        let used = self.body.used;
+        let mark = self.mark();
         let expr = index.index().ok_or(Stop::Bug(at))?;
         let span = expr.syntax().span();
         let back = self.value(Some(expr), span)?.num;
-        self.body.used = used;
+        self.release(mark);
         let folded = self.checked.constants().value_of(expr.syntax().id());
         if matches!(folded, Some(Folded::Settings | Folded::Parameters)) {
             self.step(0, span, Op::CheckIndex(back));
@@ -117,7 +117,7 @@ impl<'a> Lowerer<'a> {
         if matches!(input.kind, InputKind::Column { .. }) {
             return Ok(ReadOf::Column(index));
         }
-        let is_num = !matches!(input.kind, InputKind::Bool { .. });
+        let is_num = !matches!(input.kind, InputKind::Bool { .. } | InputKind::Side { .. });
         let known = self.series.iter().position(|(found, _)| *found == id);
         let now = self.input_value(id, at)?;
         let position = known.unwrap_or_else(|| {

@@ -18,7 +18,10 @@
 //!   such as `(a + b)[1]`, counts as a stateful call, and so does a call of a stateful function:
 //!   one that declares `state`, calls something stateful, or reads the history of a parameter, of
 //!   its own `let` or `state`, or of a computed value (ADR 0003, ADR 0006);
-//! - that `all` goes only in `exit(all)`, and `live` nowhere (BUILTINS.md §3).
+//! - that `all` goes only in `exit(all)`, and `live` nowhere (BUILTINS.md §3);
+//! - that `enter`, `exit`, `cancel`, `position` and `equity`, the built-ins for strategies only,
+//!   are in a strategy, not in an indicator or a library (BUILTINS.md §14 and §15). One of them
+//!   elsewhere gets that error alone, not the one for an effect outside `when` too.
 //!
 //! It's a pass of its own because it needs what the earlier passes found: [`resolve_names`] says
 //! which built-in or function each call is, and [`check_history`] which reads are of a computed

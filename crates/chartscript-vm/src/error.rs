@@ -6,9 +6,10 @@ use alloc::vec::Vec;
 use core::fmt::{self, Display as _};
 
 use chartscript_check::CheckError;
-use chartscript_syntax::{LineColumn, Span};
+use chartscript_syntax::{LineIndex, Span};
 
 use crate::missing::Missing;
+use crate::settings::{InputType, InputValue};
 use crate::{MAX_CALL_DEPTH, MAX_STORAGE};
 
 /// The bytes in 1 MiB.
@@ -91,11 +92,16 @@ pub enum Storage {
 }
 
 /// Why an input doesn't take the setting it was given.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum SettingError {
-    /// It's of another type than the input's default.
-    WrongType,
+    /// It's of another type than the input takes.
+    WrongType {
+        /// The setting.
+        given: InputValue,
+        /// What the input takes.
+        takes: InputType,
+    },
     /// It's `na` or infinite.
     NotFinite,
     /// It's outside the input's `from … to`.
@@ -135,7 +141,8 @@ impl CompileError {
     #[must_use]
     pub fn located<'a>(&'a self, source: &'a str) -> impl fmt::Display + 'a {
         fmt::from_fn(move |f| {
-            write_position(f, source, self.span, self.calls.iter().copied())?;
+            let lines = LineIndex::new(source);
+            write_position(f, (source, &lines), self.span, self.calls.iter().copied())?;
             f.write_str(": ")?;
             self.write_message(f, source)
         })
@@ -190,20 +197,22 @@ impl CompileError {
 }
 
 /// Writes where something is: `Line 5, column 9`, or `Line 5, column 9 (in rate, called on line 12)`
-/// in a function, with `calls` the calls that led there, the innermost first.
+/// in a function, with `calls` the calls that led there, the innermost first. `source` is the script
+/// with its lines, which a caller with many places works out once.
 pub(crate) fn write_position(
     f: &mut fmt::Formatter<'_>,
-    source: &str,
+    source: (&str, &LineIndex),
     span: Span,
     calls: impl Iterator<Item = Caller>,
 ) -> fmt::Result {
-    let at = LineColumn::of(source, span.start);
+    let (text, lines) = source;
+    let at = lines.line_column(text, span.start);
     write!(f, "Line {}, column {}", at.line, at.column)?;
     let mut opening = " (";
     for call in calls {
-        let name = call.function.text(source);
+        let name = call.function.text(text);
         let shown = if name.len() > QUOTED_BYTES { "x" } else { name };
-        let line = LineColumn::of(source, call.at.start).line;
+        let line = lines.line_column(text, call.at.start).line;
         write!(f, "{opening}in {shown}, called on line {line}")?;
         opening = ", ";
     }
@@ -218,7 +227,23 @@ pub(crate) fn write_position(
 impl fmt::Display for SettingError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::WrongType => f.write_str("has another type than the input's default"),
+            Self::WrongType { given, takes } => {
+                match given {
+                    InputValue::Number(_) => f.write_str("is a number")?,
+                    InputValue::Bool(_) => f.write_str("is a bool")?,
+                    InputValue::Side(_) => f.write_str("is a side")?,
+                    InputValue::Column(field) => write!(f, "is the bar's `{}`", field.name())?,
+                }
+                f.write_str(", and it takes ")?;
+                f.write_str(match takes {
+                    InputType::Number => "a number",
+                    InputType::Fraction => "a fraction such as `50%`",
+                    InputType::Risk => "a multiple of the stop such as `3R`",
+                    InputType::Bool => "`true` or `false`",
+                    InputType::Side => "`long`, `short` or `flat`",
+                    InputType::Column => "a bar value such as `close`",
+                })
+            }
             Self::NotFinite => f.write_str("is `na`, and an input always has a value"),
             Self::OutOfRange { value, from, to } => {
                 write!(f, "is {value}, and it goes from {from} to {to}")

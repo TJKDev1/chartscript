@@ -4,7 +4,8 @@
 //! [`expand`] runs through the steps of the script's own code. At a call it goes through the
 //! function's steps, and at an unrolled loop through its body once for each pass, with a stack of
 //! its own, so calls 32 deep need no native stack. Each step is copied with its registers
-//! addressed anew. Every step comes from an operation that counts at least 1 (ADR 0023), and an
+//! addressed anew. A call's registers start after those its caller has in use, and the next call from
+//! the same caller uses them again. Every step comes from an operation that counts at least 1 (ADR 0023), and an
 //! operation makes a few steps at most, so the work ends soon after the count passes
 //! [`MAX_OPERATIONS`].
 
@@ -62,8 +63,6 @@ struct Expander<'a> {
     /// The call or unrolled loop in the script's own code that's being expanded.
     outermost: Option<(Span, LimitPassed)>,
     operations: u32,
-    /// The most registers in use at once.
-    registers: Size,
 }
 
 /// A body being expanded.
@@ -91,8 +90,9 @@ struct Frame<'a> {
 /// An unrolled loop being expanded.
 #[derive(Clone, Copy, Debug)]
 struct Loop {
-    /// The first step of its body.
+    /// The first step of its body, and its [`Op::UnrolledEnd`].
     start: usize,
+    end_step: usize,
     variable: u32,
     from: f64,
     /// The next pass, from 0.
@@ -144,7 +144,6 @@ impl<'a> Expander<'a> {
             constants: Constants::new(&script.nums, inputs),
             outermost: None,
             operations: 0,
-            registers: globals.plus(body.size),
         })
     }
 
@@ -176,7 +175,7 @@ impl<'a> Expander<'a> {
             Op::Run(instruction) => {
                 let relocated = self.relocated(frame, instruction);
                 self.constants.note(relocated);
-                self.writer.push(relocated, origin);
+                self.writer.push(relocated);
             }
             Op::Label(label) => self
                 .writer
@@ -184,12 +183,9 @@ impl<'a> Expander<'a> {
             Op::Call(call) => callee = Some(self.call(frame, origin, call)?),
             Op::Unrolled(unrolled) => {
                 self.unroll(frame, unrolled, step.at)?;
-                self.next_pass(frame, step.at, unrolled.end_step)?;
+                self.next_pass(frame, step.at)?;
             }
-            Op::UnrolledEnd => {
-                let end = frame.next.saturating_sub(1);
-                self.next_pass(frame, step.at, end)?;
-            }
+            Op::UnrolledEnd => self.next_pass(frame, step.at)?,
             Op::CheckConstant {
                 value,
                 builtin,
@@ -214,7 +210,7 @@ impl<'a> Expander<'a> {
             Op::Exit => {
                 self.writer.place_end(frame.exit);
                 if frame.call.is_none() {
-                    let done = self.keep_inputs(frame, origin);
+                    let done = self.keep_inputs(frame);
                     done.ok_or_else(|| internal(step.at))?;
                 }
             }
@@ -290,12 +286,10 @@ impl<'a> Expander<'a> {
             let passed = self.registers_of(caller, *arg);
             self.args.push(passed);
         }
-        let base = caller.base.plus(caller.body.size);
-        self.registers = self.registers.max(base.plus(body.size));
         Ok(Frame {
             body,
             next: 0,
-            base,
+            base: caller.base.plus(call.in_use),
             first_arg,
             result: self.registers_of(caller, call.result),
             call: Some(self.writer.add_call(CallSite { function, origin })),
@@ -319,6 +313,7 @@ impl<'a> Expander<'a> {
         self.outermost.get_or_insert((at, LimitPassed::InLoop));
         self.loops.push(Loop {
             start: frame.next,
+            end_step: unrolled.end_step,
             variable: self.num(frame, unrolled.variable).0,
             from,
             pass: 0,
@@ -329,19 +324,14 @@ impl<'a> Expander<'a> {
         Ok(())
     }
 
-    /// Sends `frame` to the next pass of the innermost loop, whose last step is `end`, or past the
-    /// loop when it has made them all.
-    fn next_pass(
-        &mut self,
-        frame: &mut Frame<'a>,
-        at: Span,
-        end: usize,
-    ) -> Result<(), CompileError> {
+    /// Sends `frame` to the next pass of the innermost loop, or past the loop when it has made them
+    /// all.
+    fn next_pass(&mut self, frame: &mut Frame<'a>, at: Span) -> Result<(), CompileError> {
         let Some(mut unrolled) = self.loops.pop() else {
             return Err(internal(at));
         };
         if unrolled.pass == unrolled.passes {
-            frame.next = end.saturating_add(1);
+            frame.next = unrolled.end_step.saturating_add(1);
             frame.first_label = unrolled.outer_first_label;
             self.forget_outermost();
             return Ok(());
@@ -357,11 +347,7 @@ impl<'a> Expander<'a> {
             value: range_value(unrolled.from, unrolled.pass),
         };
         self.constants.note(set);
-        let origin = Origin {
-            span: at,
-            call: frame.call,
-        };
-        self.writer.push(set, origin);
+        self.writer.push(set);
         frame.next = unrolled.start;
         frame.first_label = self.writer.new_labels(unrolled.labels);
         unrolled.pass = unrolled.pass.saturating_add(1);
@@ -377,9 +363,9 @@ impl<'a> Expander<'a> {
     }
 
     /// Keeps the inputs whose history something reads, at the end of the script's own code.
-    fn keep_inputs(&mut self, frame: &Frame<'a>, origin: Origin) -> Option<()> {
+    fn keep_inputs(&mut self, frame: &Frame<'a>) -> Option<()> {
         for (index, series) in self.script.series.iter().enumerate() {
-            self.keep_series(frame, series, index, origin)?;
+            self.keep_series(frame, series, index)?;
         }
         Some(())
     }
@@ -464,21 +450,25 @@ impl<'a> Expander<'a> {
         let inputs = self.inputs;
         let nums = fills(&self.script.nums, inputs, |value| match value {
             InputValue::Number(number) => Some(number),
-            InputValue::Bool(_) | InputValue::Column(_) => None,
+            InputValue::Bool(_) | InputValue::Side(_) | InputValue::Column(_) => None,
         })?;
         let words = fills(&self.script.words, inputs, |value| match value {
             InputValue::Bool(on) => Some(u32::from(on)),
+            InputValue::Side(side) => Some(side.word()),
             InputValue::Number(_) | InputValue::Column(_) => None,
         })?;
+        let globals = Size {
+            nums: u32::try_from(nums.len()).ok()?,
+            words: u32::try_from(words.len()).ok()?,
+        };
         let written = self.writer.finish()?;
         Some(Program {
             instructions: written.instructions,
-            origins: written.origins,
             costs: written.costs,
             calls: written.calls,
             nums,
             words,
-            registers: self.registers,
+            registers: written.registers.max(globals),
             slots: rings.slots,
             num_rings: rings.nums,
             word_rings: rings.words,
@@ -563,45 +553,46 @@ n2 = 2
 2: copy n5, n1
 3: set n4, 1
 4: less w0, n3, n4
-5: jump_if_false w0, 9
+5: jump_if_false w0, 8
 6: charge 1
 7: add n3, n3, n4
-8: jump 9
-9: charge 3
-10: set n4, 2
-11: less w0, n3, n4
-12: jump_if_false w0, 16
-13: charge 1
-14: add n3, n3, n4
-15: jump 16
+8: charge 3
+9: set n4, 2
+10: less w0, n3, n4
+11: jump_if_false w0, 14
+12: charge 1
+13: add n3, n3, n4
 ";
         assert_eq!(listing(code), expected, "two passes");
     }
 
-    // ADR 0014, "Instructions": a range whose bound is `na`, or that ends before it starts, has no
-    // passes, and what's in its body is never expanded.
+    // ADR 0014, "Instructions": a range that ends before it starts has no passes, and one whose bound
+    // is `na` neither. What's in its body is never expanded, and takes no registers (ADR 0023).
     #[test]
     fn a_loop_without_passes_leaves_its_body_out() {
-        for range in ["1..1", "3..=2", "0..0 / 0"] {
-            let code = format!("let t = 0\nfor i in {range} {{ t = ema(close, 5) }}\nt = 7");
-            let text = listing(&code);
-            assert!(!text.contains("set"), "no pass in {range}: {text}");
-            assert!(
-                text.ends_with("copy n1, n0\n") || text.contains("= 7"),
-                "{text}"
-            );
+        for range in ["1..1", "3..=2"] {
+            let code = format!("let t = 0\nfor i in {range} {{ let u = t\nt = exp(u) }}\nt = 7");
+            let (script, _) = unrolled(&code);
+            let program = expand(&script, &Settings::new()).unwrap();
+            let listing = program.listing().to_string();
+            let instructions: Vec<&str> =
+                listing.lines().filter(|line| line.contains(": ")).collect();
+            assert_eq!(instructions.len(), 4, "{range}: {listing}");
+            assert!(instructions[0].ends_with("charge 3"), "{range}: {listing}");
+            let filled = u32::try_from(program.nums.len()).unwrap();
+            assert_eq!(program.registers.nums, filled + 3, "`t`, `i` and the start");
         }
         assert_eq!(
-            error("for i in 0..1 { let x = ema(close, 5) }"),
-            "Line 3, column 25: ChartScript can't run `ema` yet",
+            error("for i in 0..1 { let x = exp(close) }"),
+            "Line 3, column 25: ChartScript can't run `exp` yet",
             "with a pass"
         );
     }
 
     // ADR 0006: a parameter bounds a loop, and each copy has its own bound. A `return` in the loop
-    // leaves the function.
+    // leaves the function, from any pass.
     #[test]
-    fn loops_unroll_in_each_copy_of_a_function() {
+    fn a_return_leaves_every_pass_of_an_unrolled_loop() {
         let code = "\
 fn first_above(level, length) {
     for i in 0..length {
@@ -609,11 +600,32 @@ fn first_above(level, length) {
     }
     return na
 }
-let a = first_above(close, 1)
-let b = first_above(open, 2)";
-        let text = listing(code);
-        assert_eq!(text.matches("set ").count(), 3, "1 and 2 passes: {text}");
-        assert_eq!(text.matches("jump_if_false").count(), 3, "a test in each");
+let a = first_above(close, 2)";
+        let expected = "\
+n0 = close
+n1 = 2
+n2 = 0
+n3 = na
+0: charge 7
+1: copy n6, n2
+2: set n5, 0
+3: less w0, n0, n5
+4: jump_if_false w0, 8
+5: charge 1
+6: copy n4, n5
+7: jump 17
+8: charge 3
+9: set n5, 1
+10: less w0, n0, n5
+11: jump_if_false w0, 15
+12: charge 1
+13: copy n4, n5
+14: jump 17
+15: charge 1
+16: copy n4, n3
+17: charge 1
+";
+        assert_eq!(listing(code), expected, "two passes, and one end");
     }
 
     // ADR 0014, "Compiling": loops in loops, each copy with jumps of its own.
@@ -621,16 +633,53 @@ let b = first_above(open, 2)";
     fn loops_unroll_in_loops() {
         let code = "\
 let t = 0
-for i in 0..3 {
-    for j in 0..2 {
-        if t > j { t -= j } else { t += i }
+for i in 0..2 {
+    for j in 5..6 {
+        if t > j { t = i }
     }
-    if t > 5 { t = 0 }
 }";
-        let text = listing(code);
-        // 6 inner passes and 3 outer ones.
-        assert_eq!(text.matches("set ").count(), 9, "{text}");
-        assert_eq!(text.matches("jump_if_false").count(), 9, "{text}");
+        let expected = "\
+n0 = 0
+n1 = 2
+n2 = 5
+n3 = 6
+0: charge 7
+1: copy n4, n0
+2: copy n6, n0
+3: set n5, 0
+4: copy n8, n2
+5: set n7, 5
+6: less w0, n7, n4
+7: jump_if_false w0, 10
+8: charge 1
+9: copy n4, n5
+10: charge 5
+11: set n5, 1
+12: copy n8, n2
+13: set n7, 5
+14: less w0, n7, n4
+15: jump_if_false w0, 18
+16: charge 1
+17: copy n4, n5
+";
+        assert_eq!(listing(code), expected, "two passes of one pass each");
+    }
+
+    // BUILTINS.md §2: a constant is checked in each copy, for a built-in that compiles too. Only the
+    // tests have one: `sma`, which gives the larger of its arguments.
+    #[test]
+    fn a_built_in_that_compiles_has_its_constants_checked() {
+        let code = |length| format!("fn f(n) = sma(close, n * 2)\nlet a = f(3) + f({length})");
+        let (script, _) = unrolled(&code(5_000));
+        let program = expand(&script, &Settings::new()).unwrap();
+        // Each call 2, `n * 2` 1, `sma` 3 and the `= …` 1, and then the `+` and the `let`.
+        assert_eq!(program.operations(), 16, "both calls compile");
+        assert_eq!(
+            error(&code(6_000)),
+            "Line 3, column 22 (in f, called on line 4): `sma` needs `length` from 1 to 10,000; \
+             this one is 12,000",
+            "in the second copy"
+        );
     }
 
     // ADR 0014, "Compiling": the error points at the loop in the script's own code.

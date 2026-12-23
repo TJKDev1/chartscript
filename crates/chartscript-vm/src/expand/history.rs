@@ -10,9 +10,9 @@ use crate::settings::InputValue;
 
 impl<'a> Expander<'a> {
     /// Writes `instruction` and notes what it leaves in its registers.
-    fn write(&mut self, instruction: Final, origin: Origin) {
+    fn write(&mut self, instruction: Final) {
         self.constants.note(instruction);
-        self.writer.push(instruction, origin);
+        self.writer.push(instruction);
     }
 
     /// Expands `lasting`. `None` if it's about something that isn't there, which is a bug.
@@ -24,12 +24,12 @@ impl<'a> Expander<'a> {
     ) -> Option<()> {
         match lasting {
             Lasting::Start(state, first) => self.start_state(frame, state, first, origin),
-            Lasting::Save(state) => self.save_state(frame, state, origin),
+            Lasting::Save(state) => self.save_state(frame, state),
             Lasting::Read(read) => return self.read_history(frame, read, origin),
             Lasting::Keep(index) => {
                 let series = frame.body.series.get(index)?;
                 let kept = frame.kept.series.checked_add(index)?;
-                return self.keep_series(frame, series, kept, origin);
+                return self.keep_series(frame, series, kept);
             }
         }
         Some(())
@@ -54,7 +54,7 @@ impl<'a> Expander<'a> {
                 slot: slot.nums,
                 count: state.size.nums,
             };
-            self.write(start, origin);
+            self.write(start);
         }
         if state.size.words > 0 {
             let start = Instruction::StartWords {
@@ -63,12 +63,12 @@ impl<'a> Expander<'a> {
                 slot: slot.words,
                 count: state.size.words,
             };
-            self.write(start, origin);
+            self.write(start);
         }
     }
 
     /// Leaves the value of `state` for the next bar.
-    fn save_state(&mut self, frame: &Frame<'a>, state: State, origin: Origin) {
+    fn save_state(&mut self, frame: &Frame<'a>, state: State) {
         let slot = frame.kept.slots.plus(state.slot);
         let from = self.registers_of(frame, state.variable);
         if state.size.nums > 0 {
@@ -77,7 +77,7 @@ impl<'a> Expander<'a> {
                 from: from.num,
                 count: state.size.nums,
             };
-            self.write(save, origin);
+            self.write(save);
         }
         if state.size.words > 0 {
             let save = Instruction::SaveWords {
@@ -85,7 +85,7 @@ impl<'a> Expander<'a> {
                 from: from.word,
                 count: state.size.words,
             };
-            self.write(save, origin);
+            self.write(save);
         }
     }
 
@@ -96,14 +96,14 @@ impl<'a> Expander<'a> {
         let script = self.script;
         let (kept, series) = match read.of {
             ReadOf::Bar(field) => {
-                self.read_bar(to, field, back, origin);
+                self.read_bar(to, field, back);
                 return Some(());
             }
             ReadOf::Column(input) => {
                 let Some(InputValue::Column(field)) = self.inputs.get(input).copied()? else {
                     return None;
                 };
-                self.read_bar(to, field, back, origin);
+                self.read_bar(to, field, back);
                 return Some(());
             }
             ReadOf::Computed(value) => {
@@ -119,8 +119,8 @@ impl<'a> Expander<'a> {
                     back,
                 };
                 self.read_series(found, origin);
-                self.keep_nums(first.nums, now.num, read.size.nums, origin);
-                self.keep_words(first.words, now.word, read.size.words, origin);
+                self.keep_nums(first.nums, now.num, read.size.nums);
+                self.keep_words(first.words, now.word, read.size.words);
                 return Some(());
             }
             ReadOf::Name(index) => (
@@ -169,7 +169,7 @@ impl<'a> Expander<'a> {
                 back,
                 count: size.nums,
             };
-            self.write(history, origin);
+            self.write(history);
         }
         if size.words > 0 {
             let history = Instruction::WordHistory {
@@ -179,11 +179,11 @@ impl<'a> Expander<'a> {
                 back,
                 count: size.words,
             };
-            self.write(history, origin);
+            self.write(history);
         }
     }
 
-    fn read_bar(&mut self, to: Registers<u32>, field: BarField, back: Num<u32>, origin: Origin) {
+    fn read_bar(&mut self, to: Registers<u32>, field: BarField, back: Num<u32>) {
         let read = if field == BarField::IsClosed {
             Instruction::BarWord {
                 to: to.word,
@@ -197,7 +197,7 @@ impl<'a> Expander<'a> {
                 back,
             }
         };
-        self.write(read, origin);
+        self.write(read);
     }
 
     /// Keeps this bar's values of `series`, the value `kept`: one instruction for each run of
@@ -207,44 +207,43 @@ impl<'a> Expander<'a> {
         frame: &Frame<'a>,
         series: &Series,
         kept: usize,
-        origin: Origin,
     ) -> Option<()> {
         let now = self.registers_of(frame, series.now);
         let mut first = self.storage.first_of(kept)?;
         for run in series.nums.chunk_by(|a, b| a.checked_add(1) == Some(*b)) {
             let from = Num(now.num.0.saturating_add(*run.first()?));
             let count = u32::try_from(run.len()).ok()?;
-            self.keep_nums(first.nums, from, count, origin);
+            self.keep_nums(first.nums, from, count);
             first.nums = first.nums.saturating_add(count);
         }
         for run in series.words.chunk_by(|a, b| a.checked_add(1) == Some(*b)) {
             let from = Word(now.word.0.saturating_add(*run.first()?));
             let count = u32::try_from(run.len()).ok()?;
-            self.keep_words(first.words, from, count, origin);
+            self.keep_words(first.words, from, count);
             first.words = first.words.saturating_add(count);
         }
         Some(())
     }
 
-    fn keep_nums(&mut self, series: u32, from: Num<u32>, count: u32, origin: Origin) {
+    fn keep_nums(&mut self, series: u32, from: Num<u32>, count: u32) {
         if count > 0 {
             let keep = Instruction::KeepNums {
                 series,
                 from,
                 count,
             };
-            self.write(keep, origin);
+            self.write(keep);
         }
     }
 
-    fn keep_words(&mut self, series: u32, from: Word<u32>, count: u32, origin: Origin) {
+    fn keep_words(&mut self, series: u32, from: Word<u32>, count: u32) {
         if count > 0 {
             let keep = Instruction::KeepWords {
                 series,
                 from,
                 count,
             };
-            self.write(keep, origin);
+            self.write(keep);
         }
     }
 }

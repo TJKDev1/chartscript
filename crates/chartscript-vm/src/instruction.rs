@@ -14,11 +14,16 @@ use crate::registers::{Num, Word};
 /// An instruction of a [`Program`](crate::Program).
 pub(crate) type Final = Instruction<u32, u32>;
 
-/// One step of the VM.
+/// One instruction of the VM.
+///
+/// The compiler finds every match a new variant needs. In `Constants::note`, decide whether its result
+/// can be a constant.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Instruction<P, T> {
-    /// Takes `units` from the run's fuel, for the operations up to the next charge. The program's
-    /// costs from `costs` on say which operations they are.
+    /// Takes the price of its whole stretch from the run's fuel. A stretch is the instructions from
+    /// one jump or label to the next, so all of them run or none does. The charge stands where the
+    /// first cost arises, so a copy that costs nothing by itself can come before it. The program's
+    /// costs from `costs` on say which operations it pays for.
     Charge { units: u32, costs: u32 },
     /// `to = op(x)`
     Unary { op: UnaryOp, to: Num<P>, x: Num<P> },
@@ -593,6 +598,39 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
     }
 }
 
+impl<P, T> Instruction<P, T> {
+    /// Whether an operation pays for it, so that it stands after its stretch's charge. Copies, jumps
+    /// and the head of a loop can come before it, and each run pays for what's kept before it starts.
+    pub(crate) const fn is_paid_for(&self) -> bool {
+        match self {
+            Self::Charge { .. }
+            | Self::CopyNums { .. }
+            | Self::CopyWords { .. }
+            | Self::Jump { .. }
+            | Self::RangeNext { .. }
+            | Self::SaveNums { .. }
+            | Self::SaveWords { .. }
+            | Self::KeepNums { .. }
+            | Self::KeepWords { .. } => false,
+            Self::Unary { .. }
+            | Self::Binary { .. }
+            | Self::Compare { .. }
+            | Self::CompareWords { .. }
+            | Self::IsNa { .. }
+            | Self::Not { .. }
+            | Self::SetNum { .. }
+            | Self::JumpIf { .. }
+            | Self::RangeStart { .. }
+            | Self::StartNums { .. }
+            | Self::StartWords { .. }
+            | Self::NumHistory { .. }
+            | Self::WordHistory { .. }
+            | Self::BarNum { .. }
+            | Self::BarWord { .. } => true,
+        }
+    }
+}
+
 impl<P> Use<P> {
     const fn new(file: File, first: P, count: u32, access: Access) -> Self {
         Self {
@@ -777,7 +815,7 @@ impl Equality {
 mod tests {
     use super::Final;
 
-    // The lead's design for #19: an instruction is at most 32 bytes.
+    // ADR 0023 allows 192 bytes an operation, and an operation makes a few instructions.
     #[test]
     fn an_instruction_is_at_most_32_bytes() {
         assert!(

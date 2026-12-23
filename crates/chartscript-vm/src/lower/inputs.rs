@@ -1,5 +1,6 @@
 //! Inputs: their types, defaults and the values they take (LANGUAGE.md §6).
 
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use chartscript_check::builtins::ValueType;
@@ -12,7 +13,7 @@ use chartscript_syntax::ast::{
 };
 
 use super::{Lowered, Lowerer, Stop, all_at};
-use crate::ir::{Address, Global, Input, InputKind, Unit};
+use crate::ir::{Address, Global, Input, InputKind};
 use crate::missing::Missing;
 use crate::program::BarField;
 use crate::registers::Registers;
@@ -31,8 +32,8 @@ impl<'a> Lowerer<'a> {
             .ok_or(Stop::Bug(declaration.name))?;
         self.input_at.insert(id, self.inputs.len());
         self.inputs.push(Input {
-            id,
-            name: declaration.name,
+            name: String::from(declaration.name.text(self.checked.tree().source())),
+            at: declaration.name,
             kind,
         });
         Ok(())
@@ -41,8 +42,11 @@ impl<'a> Lowerer<'a> {
     fn input_kind(&self, input: InputDecl<'a>, id: DeclarationId) -> Option<InputKind> {
         let default = input.default().and_then(InputDefault::value)?;
         let types = self.checked.types();
-        let kind = match types.kind(types.of_declaration(id)?) {
-            TypeKind::Value(ValueType::Number | ValueType::Fraction | ValueType::Risk) => {
+        let TypeKind::Value(ty) = types.kind(types.of_declaration(id)?) else {
+            return None;
+        };
+        Some(match ty {
+            ValueType::Number | ValueType::Fraction | ValueType::Risk => {
                 if let Some(field) = self.bar_field(default) {
                     return Some(InputKind::Column { default: field });
                 }
@@ -56,34 +60,40 @@ impl<'a> Lowerer<'a> {
                         .filter_map(written_number)
                         .collect()
                 });
-                let unit = match types.kind(types.of_declaration(id)?) {
-                    TypeKind::Value(ValueType::Fraction) => Unit::Percent,
-                    TypeKind::Value(ValueType::Risk) => Unit::Risk,
-                    TypeKind::Value(_)
-                    | TypeKind::Record(_)
-                    | TypeKind::List(_)
-                    | TypeKind::Nothing
-                    | TypeKind::Unknown
-                    | _ => Unit::Plain,
-                };
                 InputKind::Number {
-                    unit,
+                    ty,
                     default: written_number(default)?,
                     range: from.zip(to),
                     choices,
                 }
             }
-            TypeKind::Value(ValueType::Bool) => InputKind::Bool {
+            ValueType::Bool => InputKind::Bool {
                 default: written_bool(default)?,
             },
-            TypeKind::Value(_)
-            | TypeKind::Record(_)
-            | TypeKind::List(_)
-            | TypeKind::Nothing
-            | TypeKind::Unknown
-            | _ => InputKind::Missing,
+            ValueType::Side => InputKind::Side {
+                default: self.written_side(default)?,
+            },
+            ValueType::Text
+            | ValueType::Color
+            | ValueType::Dash
+            | ValueType::PlotKind
+            | ValueType::Shape
+            | ValueType::Place
+            | ValueType::Timeframe
+            | ValueType::Symbol => InputKind::Missing(ty),
+            _ => return None,
+        })
+    }
+
+    /// The word of the side `expr` names, if it names one.
+    fn written_side(&self, expr: Expr<'a>) -> Option<u32> {
+        let Expr::Name(name) = without_brackets(expr)? else {
+            return None;
         };
-        Some(kind)
+        match self.checked.meaning(name.syntax().id())? {
+            Resolution::Builtin(builtin) => side(builtin.name),
+            Resolution::Declared(_) | Resolution::Unresolved | _ => None,
+        }
     }
 
     /// The bar field `expr` names, if it names one.
@@ -109,18 +119,21 @@ impl<'a> Lowerer<'a> {
             InputKind::Number { .. } | InputKind::Column { .. } => {
                 Ok(all_at(self.globals.num(Global::Input(index)).0))
             }
-            InputKind::Bool { .. } => Ok(all_at(self.globals.word(Global::Input(index)).0)),
-            InputKind::Missing => {
-                let types = self.checked.types();
-                let kind = types.of_declaration(id).map(|ty| types.kind(ty));
-                let what = match kind {
-                    Some(TypeKind::Value(ValueType::Text)) => Missing::Text,
-                    Some(TypeKind::Value(ValueType::Color)) => Missing::Colors,
-                    _ => Missing::Timeframes,
-                };
-                self.missing(what, at)
+            InputKind::Bool { .. } | InputKind::Side { .. } => {
+                Ok(all_at(self.globals.word(Global::Input(index)).0))
             }
+            InputKind::Missing(ty) => self.missing(Missing::Values(ty), at),
         }
+    }
+}
+
+/// The word of `long`, `short` or `flat` (ADR 0014, "Values").
+pub(super) fn side(name: &str) -> Option<u32> {
+    match name {
+        "flat" => Some(0),
+        "long" => Some(1),
+        "short" => Some(2),
+        _ => None,
     }
 }
 

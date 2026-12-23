@@ -21,11 +21,11 @@ use crate::registers::{Num, Registers, Size};
 impl<'a> Lowerer<'a> {
     /// The statements of `block`. The registers of its names are free after it.
     pub(super) fn block(&mut self, block: Block<'a>) -> Lowered<()> {
-        let used = self.body.used;
+        let mark = self.mark();
         for statement in block.statements() {
             self.statement(statement)?;
         }
-        self.body.used = used;
+        self.release(mark);
         Ok(())
     }
 
@@ -38,9 +38,9 @@ impl<'a> Lowerer<'a> {
             Stmt::For(repeated) => self.for_statement(repeated),
             Stmt::Return(returned) => self.return_statement(returned),
             Stmt::Expr(call) => {
-                let used = self.body.used;
+                let mark = self.mark();
                 self.value(call.expr(), span)?;
-                self.body.used = used;
+                self.release(mark);
                 Ok(())
             }
             Stmt::State(declaration) => self.state_declaration(declaration),
@@ -58,11 +58,11 @@ impl<'a> Lowerer<'a> {
         let value = declaration.value().ok_or(bug)?;
         let size = self.size_of(ty, value.syntax().span())?;
         let variable = self.fresh(size);
-        let used = self.body.used;
+        let mark = self.mark();
         // A `let` can't read itself, so its value can be worked out in place.
         let goal = Goal::given(variable, size);
         self.value_into(Some(value), node.span(), goal)?;
-        self.body.used = used;
+        self.release(mark);
         self.body.names.insert(id, variable);
         self.forget_if_assigned(id, variable, size, node.span());
         Ok(())
@@ -79,9 +79,9 @@ impl<'a> Lowerer<'a> {
         let value = declaration.value().ok_or(bug)?;
         let size = self.size_of(ty, value.syntax().span())?;
         let variable = self.fresh(size);
-        let used = self.body.used;
+        let mark = self.mark();
         let first = self.value(Some(value), span)?;
-        self.body.used = used;
+        self.release(mark);
         let slot = self.body.current.state;
         self.body.current.state = slot.plus(size);
         let state = State {
@@ -114,13 +114,13 @@ impl<'a> Lowerer<'a> {
         let span = assignment.syntax().span();
         let bug = Stop::Bug(span);
         let target = assignment.target().ok_or(bug)?;
-        let used = self.body.used;
+        let mark = self.mark();
         let variable = self.value(Some(target), span)?;
         let ty = self.checked.types().of_expression(target.syntax().id());
         let size = self.size_of(ty.ok_or(bug)?, span)?;
         // The value may read the variable, so it's worked out elsewhere and then copied.
         let value = self.value(assignment.value(), span)?;
-        self.body.used = used;
+        self.release(mark);
         let op = match assignment.op().ok_or(bug)? {
             AssignOp::Assign => {
                 self.pay(prices::giving(size.values()), span);
@@ -147,12 +147,13 @@ impl<'a> Lowerer<'a> {
 
     fn if_statement(&mut self, choice: IfStmt<'a>) -> Lowered<()> {
         let span = choice.syntax().span();
-        let used = self.body.used;
+        let mark = self.mark();
         let end = self.new_label();
-        for branch in choice.branches() {
+        let mut branches = choice.branches().peekable();
+        while let Some(branch) = branches.next() {
             let at = branch.syntax().span();
             let condition = self.value(branch.condition(), at)?.word;
-            self.body.used = used;
+            self.release(mark);
             let next = self.new_label();
             let skip = Instruction::JumpIf {
                 condition,
@@ -161,8 +162,13 @@ impl<'a> Lowerer<'a> {
             };
             self.emit(prices::OPERATION, at, skip);
             self.block(branch.block().ok_or(Stop::Bug(at))?)?;
-            let target = Target::Label(end);
-            self.emit(0, at, Instruction::Jump { target });
+            // Nothing is left to jump over after the last branch, and a branch that ends in a
+            // `return` never gets to its end.
+            let is_last = branches.peek().is_none() && choice.else_branch().is_none();
+            if !is_last && !self.ends_in_jump() {
+                let target = Target::Label(end);
+                self.emit(0, at, Instruction::Jump { target });
+            }
             self.step(0, at, Op::Label(next));
         }
         if let Some(otherwise) = choice.else_branch() {
@@ -170,6 +176,12 @@ impl<'a> Lowerer<'a> {
         }
         self.step(0, span, Op::Label(end));
         Ok(())
+    }
+
+    /// Whether the code so far ends in a jump, so that nothing goes on after it.
+    fn ends_in_jump(&self) -> bool {
+        let last = self.body.current.steps.last();
+        last.is_some_and(|step| matches!(step.op, Op::Run(Instruction::Jump { .. })))
     }
 
     fn for_statement(&mut self, repeated: ForStmt<'a>) -> Lowered<()> {
@@ -186,14 +198,14 @@ impl<'a> Lowerer<'a> {
         };
         let id = self.checked.names().declared_by(node.id());
         let block = repeated.block().ok_or(bug)?;
-        let used = self.body.used;
+        let mark = self.mark();
         let variable = self.fresh(Size::NUM);
         self.body.names.insert(id.ok_or(bug)?, variable);
         // The bounds are fixed before the loop starts, and its body may assign what they read.
         let from = self.fresh(Size::NUM);
         self.value_into(repeated.range_start(), span, Goal::part(from, Size::NUM))?;
         let last = self.value(repeated.range_end(), span)?;
-        let range = Range {
+        let range = LoopRange {
             variable: variable.num,
             from: from.num,
             last: last.num,
@@ -204,11 +216,11 @@ impl<'a> Lowerer<'a> {
         } else {
             self.range_loop(&range, block, span)?;
         }
-        self.body.used = used;
+        self.release(mark);
         Ok(())
     }
 
-    fn range_loop(&mut self, range: &Range, block: Block<'a>, span: Span) -> Lowered<()> {
+    fn range_loop(&mut self, range: &LoopRange, block: Block<'a>, span: Span) -> Lowered<()> {
         let state_size = Size {
             nums: 0,
             words: RANGE_STATE_WORDS,
@@ -240,9 +252,10 @@ impl<'a> Lowerer<'a> {
 
     /// A loop whose body keeps state, which gets a copy of the body for each pass (ADR 0014,
     /// "Compiling"). Each copy has labels of its own, so the body's count from 0.
-    fn unrolled_loop(&mut self, range: &Range, block: Block<'a>, span: Span) -> Lowered<()> {
+    fn unrolled_loop(&mut self, range: &LoopRange, block: Block<'a>, span: Span) -> Lowered<()> {
         let outer_first_label = mem::take(&mut self.body.labels);
         let start = self.body.current.steps.len();
+        // Holds the place of the loop's step until its end is known.
         self.step(prices::OPERATION, span, Op::Pay);
         let written = self.block(block);
         let labels = mem::replace(&mut self.body.labels, outer_first_label);
@@ -284,16 +297,16 @@ impl<'a> Lowerer<'a> {
     pub(super) fn give_result(&mut self, value: Expr<'a>, at: Span) -> Lowered<()> {
         let ty = self.checked.types().of_expression(value.syntax().id());
         let size = self.size_of(ty.ok_or(Stop::Bug(at))?, at)?;
-        let used = self.body.used;
+        let mark = self.mark();
         let goal = Goal::given(all_at(Address::Result(0)), size);
         self.value_into(Some(value), at, goal)?;
-        self.body.used = used;
+        self.release(mark);
         Ok(())
     }
 }
 
 /// A loop's range and where its variable is.
-struct Range {
+struct LoopRange {
     variable: Num<Address>,
     from: Num<Address>,
     last: Num<Address>,

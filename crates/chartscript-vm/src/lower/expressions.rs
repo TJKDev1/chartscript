@@ -11,7 +11,7 @@ use chartscript_syntax::ast::{
 };
 use chartscript_syntax::{Span, SyntaxKind, SyntaxToken};
 
-use super::inputs::without_brackets;
+use super::inputs::{side, without_brackets};
 use super::{Lowered, Lowerer, Stop, all_at};
 use crate::instruction::{BinaryOp, Comparison, Equality, Instruction, UnaryOp};
 use crate::ir::{Address, Global, Op, Target};
@@ -59,7 +59,7 @@ impl Goal {
 
 impl<'a> Lowerer<'a> {
     /// Works out `expr` and says where its value is: where a name's value already is, or in fresh
-    /// registers. `span` is where the expression would be if it's missing, which is a bug.
+    /// registers. `span` is where to report a bug if the tree has no expression here.
     pub(super) fn value(
         &mut self,
         expr: Option<Expr<'a>>,
@@ -83,35 +83,38 @@ impl<'a> Lowerer<'a> {
         Ok(())
     }
 
-    /// Works out `expr`, in `into` if that's as easy as elsewhere, and says where its value is.
+    /// Works out `expr` and says where its value is. It may use `hint` for the result, or not: the
+    /// caller checks where the value is.
     fn evaluate(
         &mut self,
         written: Option<Expr<'a>>,
         span: Span,
-        into: Option<Registers<Address>>,
+        hint: Option<Registers<Address>>,
     ) -> Lowered<Registers<Address>> {
         let bug = Stop::Bug(span);
         let expr = written.and_then(without_brackets).ok_or(bug)?;
         match expr {
-            Expr::Binary(binary) => self.binary(binary, into),
-            Expr::Unary(unary) => self.unary(unary, into),
-            Expr::IsNa(test) => self.is_na(test, into),
-            Expr::If(choice) => self.if_expression(choice, into),
-            Expr::Postfix(postfix) => self.postfix(postfix, into),
+            Expr::Binary(binary) => self.binary(binary, hint),
+            Expr::Unary(unary) => self.unary(unary, hint),
+            Expr::IsNa(test) => self.is_na(test, hint),
+            Expr::If(choice) => self.if_expression(choice, hint),
+            Expr::Postfix(postfix) => self.postfix(postfix, hint),
             Expr::Name(name) => self.name(name),
             Expr::Literal(literal) => self.literal(literal),
-            Expr::Text(text) => self.missing(Missing::Text, text.syntax().span()),
+            Expr::Text(text) => {
+                self.missing(Missing::Values(ValueType::Text), text.syntax().span())
+            }
             Expr::Paren(_) | _ => Err(bug),
         }
     }
 
-    /// `into`, or fresh registers of `size`.
+    /// `hint`, or fresh registers of `size`.
     pub(super) fn hint_or_fresh(
         &mut self,
-        into: Option<Registers<Address>>,
+        hint: Option<Registers<Address>>,
         size: Size,
     ) -> Registers<Address> {
-        into.unwrap_or_else(|| self.fresh(size))
+        hint.unwrap_or_else(|| self.fresh(size))
     }
 
     fn literal(&mut self, literal: Literal<'a>) -> Lowered<Registers<Address>> {
@@ -129,10 +132,10 @@ impl<'a> Lowerer<'a> {
             });
         }
         if kind == SyntaxKind::Color {
-            return self.missing(Missing::Colors, span);
+            return self.missing(Missing::Values(ValueType::Color), span);
         }
         if kind == SyntaxKind::Timeframe {
-            return self.missing(Missing::Timeframes, span);
+            return self.missing(Missing::Values(ValueType::Timeframe), span);
         }
         let number = literal.number().ok_or(Stop::Bug(span))?;
         Ok(self.constant_num(number))
@@ -171,13 +174,16 @@ impl<'a> Lowerer<'a> {
     ) -> Lowered<Registers<Address>> {
         if let BuiltinKind::Constant(ty) = builtin.kind {
             return match ty {
-                ConstantType::Color => self.missing(Missing::Colors, span),
-                ConstantType::Side => Ok(self.constant_word(side(builtin.name))),
+                ConstantType::Color => self.missing(Missing::Values(ValueType::Color), span),
+                ConstantType::Side => {
+                    let word = side(builtin.name).ok_or(Stop::Bug(span))?;
+                    Ok(self.constant_word(word))
+                }
                 ConstantType::Dash
                 | ConstantType::PlotKind
                 | ConstantType::Shape
                 | ConstantType::Place
-                | _ => self.missing(Missing::Builtin(builtin), span),
+                | _ => self.missing(Missing::Values(ty.value_type()), span),
             };
         }
         match BarField::named(builtin.name) {
@@ -194,29 +200,31 @@ impl<'a> Lowerer<'a> {
     fn unary(
         &mut self,
         unary: UnaryExpr<'a>,
-        into: Option<Registers<Address>>,
+        hint: Option<Registers<Address>>,
     ) -> Lowered<Registers<Address>> {
         let span = unary.syntax().span();
         let op = unary.op().ok_or(Stop::Bug(span))?;
         let at = unary.operator().map_or(span, SyntaxToken::span);
         let size = match op {
             ast::UnaryOp::Not => Size::WORD,
-            ast::UnaryOp::Negate | _ => Size::NUM,
+            ast::UnaryOp::Negate => Size::NUM,
+            _ => return Err(Stop::Bug(span)),
         };
-        let result = self.hint_or_fresh(into, size);
-        let used = self.body.used;
+        let result = self.hint_or_fresh(hint, size);
+        let mark = self.mark();
         let x = self.value(unary.operand(), span)?;
-        self.body.used = used;
-        let instruction = match op {
-            ast::UnaryOp::Not => Instruction::Not {
+        self.release(mark);
+        let instruction = if op == ast::UnaryOp::Not {
+            Instruction::Not {
                 to: result.word,
                 x: x.word,
-            },
-            ast::UnaryOp::Negate | _ => Instruction::Unary {
+            }
+        } else {
+            Instruction::Unary {
                 op: UnaryOp::Negate,
                 to: result.num,
                 x: x.num,
-            },
+            }
         };
         self.emit(prices::OPERATION, at, instruction);
         Ok(result)
@@ -226,17 +234,17 @@ impl<'a> Lowerer<'a> {
     fn is_na(
         &mut self,
         test: IsNaExpr<'a>,
-        into: Option<Registers<Address>>,
+        hint: Option<Registers<Address>>,
     ) -> Lowered<Registers<Address>> {
         let span = test.syntax().span();
         let operand = test.operand();
         if operand.and_then(|found| self.type_of(found)) == Some(ValueType::Color) {
-            return self.missing(Missing::Colors, span);
+            return self.missing(Missing::Values(ValueType::Color), span);
         }
-        let result = self.hint_or_fresh(into, Size::WORD);
-        let used = self.body.used;
+        let result = self.hint_or_fresh(hint, Size::WORD);
+        let mark = self.mark();
         let x = self.value(operand, span)?;
-        self.body.used = used;
+        self.release(mark);
         let is_na = Instruction::IsNa {
             to: result.word,
             x: x.num,
@@ -256,50 +264,57 @@ impl<'a> Lowerer<'a> {
     fn binary(
         &mut self,
         binary: BinaryExpr<'a>,
-        into: Option<Registers<Address>>,
+        hint: Option<Registers<Address>>,
     ) -> Lowered<Registers<Address>> {
         let span = binary.syntax().span();
-        let first = binary.first();
         let first_op = binary.steps().next().and_then(|step| step.op());
         match first_op.ok_or(Stop::Bug(span))? {
-            ast::BinaryOp::Or | ast::BinaryOp::And => self.logic(binary, into),
+            ast::BinaryOp::Or | ast::BinaryOp::And => self.logic(binary, hint),
             ast::BinaryOp::Equal
             | ast::BinaryOp::NotEqual
             | ast::BinaryOp::Less
             | ast::BinaryOp::LessOrEqual
             | ast::BinaryOp::Greater
-            | ast::BinaryOp::GreaterOrEqual => self.comparison(binary, into),
+            | ast::BinaryOp::GreaterOrEqual => self.comparison(binary, hint),
             ast::BinaryOp::Coalesce
             | ast::BinaryOp::Add
             | ast::BinaryOp::Subtract
             | ast::BinaryOp::Multiply
             | ast::BinaryOp::Divide
-            | ast::BinaryOp::Mod
-            | _ => {
-                match self.type_of(Expr::Binary(binary)) {
-                    Some(ValueType::Text) => return self.missing(Missing::Text, span),
-                    Some(ValueType::Color) => return self.missing(Missing::Colors, span),
-                    _ => {}
-                }
-                let result = self.hint_or_fresh(into, Size::NUM);
-                let used = self.body.used;
-                let mut left = self.value(first, span)?.num;
-                for step in binary.steps() {
-                    let right = self.value(step.operand, span)?.num;
-                    self.body.used = used;
-                    let op = step.op().and_then(arithmetic).ok_or(Stop::Bug(span))?;
-                    let instruction = Instruction::Binary {
-                        op,
-                        to: result.num,
-                        a: left,
-                        b: right,
-                    };
-                    self.emit(prices::OPERATION, step.operator.span(), instruction);
-                    left = result.num;
-                }
-                Ok(result)
-            }
+            | ast::BinaryOp::Mod => self.arithmetic_chain(binary, hint),
+            _ => Err(Stop::Bug(span)),
         }
+    }
+
+    /// `a + b - c`, `a * b` or `a ?? b`, on numbers.
+    fn arithmetic_chain(
+        &mut self,
+        binary: BinaryExpr<'a>,
+        hint: Option<Registers<Address>>,
+    ) -> Lowered<Registers<Address>> {
+        let span = binary.syntax().span();
+        // `+` joins text too, and `??` takes colours.
+        if let Some(ty @ (ValueType::Text | ValueType::Color)) = self.type_of(Expr::Binary(binary))
+        {
+            return self.missing(Missing::Values(ty), span);
+        }
+        let result = self.hint_or_fresh(hint, Size::NUM);
+        let mark = self.mark();
+        let mut left = self.value(binary.first(), span)?.num;
+        for step in binary.steps() {
+            let right = self.value(step.operand, span)?.num;
+            self.release(mark);
+            let op = step.op().and_then(arithmetic).ok_or(Stop::Bug(span))?;
+            let instruction = Instruction::Binary {
+                op,
+                to: result.num,
+                a: left,
+                b: right,
+            };
+            self.emit(prices::OPERATION, step.operator.span(), instruction);
+            left = result.num;
+        }
+        Ok(result)
     }
 
     /// `a and b` or `a or b`, which leave out what's on the right when the left decides. Every
@@ -307,13 +322,13 @@ impl<'a> Lowerer<'a> {
     fn logic(
         &mut self,
         binary: BinaryExpr<'a>,
-        into: Option<Registers<Address>>,
+        hint: Option<Registers<Address>>,
     ) -> Lowered<Registers<Address>> {
         let span = binary.syntax().span();
-        let result = self.hint_or_fresh(into, Size::WORD);
-        let used = self.body.used;
+        let result = self.hint_or_fresh(hint, Size::WORD);
+        let mark = self.mark();
         self.value_into(binary.first(), span, Goal::part(result, Size::WORD))?;
-        self.body.used = used;
+        self.release(mark);
         for step in binary.steps() {
             let decided = self.new_label();
             let skip = Instruction::JumpIf {
@@ -323,7 +338,7 @@ impl<'a> Lowerer<'a> {
             };
             self.emit(prices::OPERATION, step.operator.span(), skip);
             self.value_into(step.operand, span, Goal::part(result, Size::WORD))?;
-            self.body.used = used;
+            self.release(mark);
             self.step(0, span, Op::Label(decided));
         }
         Ok(result)
@@ -333,7 +348,7 @@ impl<'a> Lowerer<'a> {
     fn comparison(
         &mut self,
         binary: BinaryExpr<'a>,
-        into: Option<Registers<Address>>,
+        hint: Option<Registers<Address>>,
     ) -> Lowered<Registers<Address>> {
         let span = binary.syntax().span();
         let first = binary.first();
@@ -342,18 +357,27 @@ impl<'a> Lowerer<'a> {
             None | Some(ValueType::Number | ValueType::Fraction | ValueType::Risk) => {
                 Compared::Nums
             }
-            Some(ValueType::Text) => Compared::Missing(Missing::Text),
-            Some(ValueType::Color) => Compared::Missing(Missing::Colors),
-            Some(_) => Compared::Words,
+            Some(ValueType::Bool | ValueType::Side) => Compared::Words,
+            Some(
+                ty @ (ValueType::Text
+                | ValueType::Color
+                | ValueType::Dash
+                | ValueType::PlotKind
+                | ValueType::Shape
+                | ValueType::Place
+                | ValueType::Timeframe
+                | ValueType::Symbol),
+            ) => Compared::Missing(Missing::Values(ty)),
+            Some(_) => return Err(Stop::Bug(span)),
         };
         if let Compared::Missing(what) = file {
             return self.missing(what, span);
         }
-        let result = self.hint_or_fresh(into, Size::WORD);
-        let used = self.body.used;
+        let result = self.hint_or_fresh(hint, Size::WORD);
+        let mark = self.mark();
         let a = self.value(first, span)?;
         let b = self.value(step.operand, span)?;
-        self.body.used = used;
+        self.release(mark);
         let op = step.op().ok_or(Stop::Bug(span))?;
         let instruction = if matches!(file, Compared::Words) {
             Instruction::CompareWords {
@@ -378,18 +402,18 @@ impl<'a> Lowerer<'a> {
     fn if_expression(
         &mut self,
         choice: IfExpr<'a>,
-        into: Option<Registers<Address>>,
+        hint: Option<Registers<Address>>,
     ) -> Lowered<Registers<Address>> {
         let span = choice.syntax().span();
         let ty = self.checked.types().of_expression(choice.syntax().id());
         let size = self.size_of(ty.ok_or(Stop::Bug(span))?, span)?;
-        let result = self.hint_or_fresh(into, size);
-        let used = self.body.used;
+        let result = self.hint_or_fresh(hint, size);
+        let mark = self.mark();
         let end = self.new_label();
         for branch in choice.branches() {
             let at = branch.syntax().span();
             let condition = self.value(branch.condition(), at)?.word;
-            self.body.used = used;
+            self.release(mark);
             let next = self.new_label();
             let skip = Instruction::JumpIf {
                 condition,
@@ -398,14 +422,14 @@ impl<'a> Lowerer<'a> {
             };
             self.emit(prices::giving(size.values()), at, skip);
             self.value_into(branch.value(), at, Goal::part(result, size))?;
-            self.body.used = used;
+            self.release(mark);
             let target = Target::Label(end);
             self.emit(0, at, Instruction::Jump { target });
             self.step(0, at, Op::Label(next));
         }
         let otherwise = choice.else_branch().and_then(ElseExprBranch::value);
         self.value_into(otherwise, span, Goal::part(result, size))?;
-        self.body.used = used;
+        self.release(mark);
         self.step(0, span, Op::Label(end));
         self.step(0, span, Op::Forget(result.num, size.nums));
         Ok(result)
@@ -474,14 +498,5 @@ fn arithmetic(op: ast::BinaryOp) -> Option<BinaryOp> {
         | ast::BinaryOp::Greater
         | ast::BinaryOp::GreaterOrEqual
         | _ => None,
-    }
-}
-
-/// The word of `long`, `short` or `flat` (ADR 0014, "Values").
-fn side(name: &str) -> u32 {
-    match name {
-        "long" => 1,
-        "short" => 2,
-        _ => 0,
     }
 }

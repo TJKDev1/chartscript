@@ -89,7 +89,9 @@ impl Constants {
                 Some(InputValue::Number(value)) => {
                     Some(Known::constant(value, ValueFrom::Settings))
                 }
-                Some(InputValue::Bool(_) | InputValue::Column(_)) | None => None,
+                Some(InputValue::Bool(_) | InputValue::Side(_) | InputValue::Column(_)) | None => {
+                    None
+                }
             },
             Global::Bar(_) => None,
         });
@@ -317,7 +319,7 @@ pub(super) fn fills<V: Copy>(
             Global::Bar(field) => Some(Fill::Bar(*field)),
             Global::Input(index) => match inputs.get(*index).copied().flatten()? {
                 InputValue::Column(field) => Some(Fill::Bar(field)),
-                value @ (InputValue::Number(_) | InputValue::Bool(_)) => {
+                value @ (InputValue::Number(_) | InputValue::Bool(_) | InputValue::Side(_)) => {
                     value_of(value).map(Fill::Constant)
                 }
             },

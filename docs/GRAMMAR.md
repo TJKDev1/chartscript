@@ -348,6 +348,8 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
 
 **Effects and state (§8, §9)**
 - `alert`, `label`, `segment`, `box`, `enter`, `exit` and `cancel` are only allowed inside `when`.
+- `enter`, `exit`, `cancel`, `position` and `equity` are only allowed in a strategy, not in an
+  indicator or a library (§11).
 - A stateful call isn't allowed inside an `if` or `when` block, the branches of an `if` expression, or
   the right side of `and` or `or`. The condition of a `when` is fine. So is the condition of the
   first `if` in a chain, wherever the `if` statement itself may hold one. An `else if` is inside the
@@ -374,7 +376,9 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
   neither: `once its functions and loops are expanded, this script has more than 250,000 operations;
   it passes the limit in the call here`, or `in the loop here`, or `here`.
 - The script's state, history, lists and indicators fit in 32 MiB, counting each text value at
-  1,024 bytes.
+  1,024 bytes. The error is at the largest part: `this script needs 41 MiB for its state, history,
+  lists and indicators, and a script may use 32 MiB; this history is the largest part`, or
+  ``this `state` ``.
 - A record has at most 64 fields, counting those of the records inside it.
 - The colours a script can make, through `fade` and `mix`, number at most 4,096, and a colour can't
   be mixed from its own history. Each output counts the different

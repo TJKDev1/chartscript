@@ -123,7 +123,8 @@ So is a setting that doesn't suit its input, such as one an app saved before the
 ```
 Line 1, column 7: the setting for `length` is 300, and it goes from 2 to 200
 Line 1, column 7: the setting for `length` is 7, which isn't one of its choices
-Line 1, column 7: the setting for `length` has another type than the input's default
+Line 1, column 7: the setting for `length` is a bool, and it takes a number
+Line 1, column 7: the setting for `share` is 3%, and it goes from 0.5% to 2%
 Line 1, column 7: the setting for `length` is `na`, and an input always has a value
 ```
 

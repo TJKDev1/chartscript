@@ -3,26 +3,31 @@
 
 use alloc::vec::Vec;
 
-use crate::instruction::{Final, Instruction};
+use crate::instruction::{File, Final, Instruction};
 use crate::program::{CallSite, Cost, Origin};
-
-/// Where a label is before it's placed. No program is that long.
-const UNPLACED: u32 = u32::MAX;
-
-/// The same, once a jump goes to it.
-const AWAITED: u32 = u32::MAX - 1;
+use crate::registers::Size;
 
 #[derive(Debug, Default)]
 pub(super) struct Writer {
     pub(super) instructions: Vec<Final>,
-    pub(super) origins: Vec<Origin>,
     pub(super) costs: Vec<Cost>,
     pub(super) calls: Vec<CallSite>,
-    /// The instruction each label is at.
-    labels: Vec<u32>,
-    /// The charge that pays for the stretch being written, if it has one yet. A stretch ends at a
-    /// jump and at a label, so its operations all run or none does.
+    /// The registers the instructions so far use, up to the last in each file.
+    pub(super) registers: Size,
+    labels: Vec<Label>,
+    /// The charge of the stretch being written, if it has one yet ([`Instruction::Charge`]).
     charge: Option<usize>,
+}
+
+/// Where a label is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Label {
+    /// Nowhere yet, and nothing jumps to it.
+    Unplaced,
+    /// Nowhere yet, and a jump goes to it.
+    Awaited,
+    /// Before the instruction at this index.
+    At(u32),
 }
 
 impl Writer {
@@ -38,17 +43,27 @@ impl Writer {
             return;
         }
         self.charge = Some(self.instructions.len());
-        self.push(Instruction::Charge { units, costs }, origin);
+        self.push(Instruction::Charge { units, costs });
     }
 
     /// Adds `instruction`, whose jump target is a label.
-    pub(super) fn push(&mut self, instruction: Final, origin: Origin) {
+    pub(super) fn push(&mut self, instruction: Final) {
+        for used in instruction.uses() {
+            let end = used.first.saturating_add(used.count);
+            let registers = match used.file {
+                File::Num => &mut self.registers.nums,
+                File::Word => &mut self.registers.words,
+            };
+            *registers = end.max(*registers);
+        }
         self.instructions.push(instruction);
-        self.origins.push(origin);
-        if let Some(label) = instruction.target() {
+        if let Some(target) = instruction.target() {
             self.charge = None;
-            if let Some(place) = self.label_mut(label).filter(|place| **place == UNPLACED) {
-                *place = AWAITED;
+            if let Some(label) = self
+                .label_mut(target)
+                .filter(|label| **label == Label::Unplaced)
+            {
+                *label = Label::Awaited;
             }
         }
     }
@@ -56,7 +71,7 @@ impl Writer {
     /// Makes `count` labels and gives the first.
     pub(super) fn new_labels(&mut self, count: u32) -> u32 {
         let first = length(&self.labels);
-        self.labels.extend((0..count).map(|_| UNPLACED));
+        self.labels.extend((0..count).map(|_| Label::Unplaced));
         first
     }
 
@@ -64,20 +79,23 @@ impl Writer {
     pub(super) fn place_label(&mut self, label: u32) {
         let next = length(&self.instructions);
         if let Some(place) = self.label_mut(label) {
-            *place = next;
+            *place = Label::At(next);
         }
         self.charge = None;
     }
 
-    /// Puts `label`, which only jumps before it go to, before the next instruction. If there are
-    /// none, the code before and after it always runs together, under one charge.
+    /// Places the label at the end of a body. If nothing jumps to it, the stretch goes on, so a
+    /// call without an early `return` shares its caller's charge.
     pub(super) fn place_end(&mut self, label: u32) {
-        if self.label_mut(label).is_some_and(|place| *place == AWAITED) {
+        if self
+            .label_mut(label)
+            .is_some_and(|place| *place == Label::Awaited)
+        {
             self.place_label(label);
         }
     }
 
-    fn label_mut(&mut self, label: u32) -> Option<&mut u32> {
+    fn label_mut(&mut self, label: u32) -> Option<&mut Label> {
         self.labels.get_mut(usize::try_from(label).ok()?)
     }
 
@@ -92,10 +110,9 @@ impl Writer {
     pub(super) fn finish(mut self) -> Option<Self> {
         for instruction in &mut self.instructions {
             if let Some(label) = instruction.target() {
-                let target = *self.labels.get(usize::try_from(label).ok()?)?;
-                if target >= AWAITED {
+                let Label::At(target) = *self.labels.get(usize::try_from(label).ok()?)? else {
                     return None;
-                }
+                };
                 *instruction = instruction.relocated(|num| num, |word| word, |_| target);
             }
         }

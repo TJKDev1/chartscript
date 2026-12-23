@@ -201,36 +201,34 @@ hn0: 0 bars of sn0
 hn1: 0 bars of sn1
 0: charge 5
 1: less w0, n1, n0
-2: start n7, n2, sn0
-3: jump_if_false w0, 11
+2: start n6, n2, sn0
+3: jump_if_false w0, 10
 4: charge 4
-5: history n9, n7, hn0, n3
-6: add n8, n9, n3
-7: copy n7, n8
-8: copy n5, n7
-9: jump 13
-10: jump 11
-11: charge 1
-12: copy n5, n2
-13: save sn0, n7
-14: keep hn0, n7
-15: charge 5
-16: less w1, n0, n1
-17: start n7, n2, sn1
-18: jump_if_false w1, 26
-19: charge 4
-20: history n9, n7, hn1, n3
-21: add n8, n9, n3
-22: copy n7, n8
-23: copy n6, n7
-24: jump 28
-25: jump 26
-26: charge 1
-27: copy n6, n2
-28: save sn1, n7
-29: keep hn1, n7
-30: charge 2
-31: add n4, n5, n6
+5: history n8, n6, hn0, n3
+6: add n7, n8, n3
+7: copy n6, n7
+8: copy n5, n6
+9: jump 12
+10: charge 1
+11: copy n5, n2
+12: save sn0, n6            # both ways out leave the value
+13: keep hn0, n6
+14: charge 5
+15: less w1, n0, n1
+16: start n7, n2, sn1
+17: jump_if_false w1, 24
+18: charge 4
+19: history n9, n7, hn1, n3
+20: add n8, n9, n3
+21: copy n7, n8
+22: copy n6, n7
+23: jump 26
+24: charge 1
+25: copy n6, n2
+26: save sn1, n7
+27: keep hn1, n7
+28: charge 2
+29: add n4, n5, n6
 ";
     check_listing(code, expected);
 }

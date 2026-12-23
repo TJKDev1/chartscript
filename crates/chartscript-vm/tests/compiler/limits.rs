@@ -7,7 +7,7 @@ use chartscript_check::check;
 use chartscript_syntax::{MAX_NESTING, PLUGIN_STACK_SIZE, parse};
 use chartscript_vm::{CompileError, MAX_OPERATIONS, Program, Settings, compile};
 
-use crate::scripts::{compile_code, compile_source, error_of, script};
+use crate::scripts::{compile_code, error_of, script};
 
 /// Compiles `code` in a stack of `PLUGIN_STACK_SIZE` bytes: the program's own on WASM, which the
 /// tests are linked with, and a thread's elsewhere. The checker's tests run it in the same stack.
@@ -54,8 +54,15 @@ fn script_of(count: u32) -> String {
 fn a_script_has_at_most_250_000_operations() {
     let most = compile_code(&script_of(MAX_OPERATIONS));
     assert_eq!(most.operations(), MAX_OPERATIONS, "exactly the limit");
-    let past = compile_source(&script(&script_of(MAX_OPERATIONS.strict_add(1))), &[]);
-    assert!(past.is_err(), "one more is too many");
+    // `let y` is on line 1007, 249 calls come after it, and then the 3 assignments that are left. One
+    // more is the last line.
+    let past = error_of(&script_of(MAX_OPERATIONS.strict_add(1)));
+    let line = 1_007 + 249 + 4;
+    assert_eq!(
+        past,
+        format!("Line {line}, column 1: {PAST}here"),
+        "one more is too many"
+    );
 }
 
 // ADR 0014, "Compiling": the error points at the call or loop in the script's own code that passes
@@ -123,6 +130,7 @@ fn the_deepest_nesting_fits_the_plugin_stack() {
         ("sums in brackets", around("(1 + ", "close", ")")),
         ("calls", around("abs(", "close", ")")),
         ("calls of a function", around("f(", "close", ")")),
+        ("fields of records", around("record(a: ", "close", ").a")),
         ("bools", around("not (true and ", "true", ")")),
         ("choices", around("if true then 1 else (", "close", ")")),
         (
@@ -145,9 +153,10 @@ fn full_of(prelude: &str, statement: &str) -> Program {
     }
     let code = |calls: usize| {
         format!(
-            "{prelude}\nfn work(a, b, r) {{\n{body}return a\n}}\nlet r = {}\nlet y = 0\n{}",
+            "{prelude}\nfn work(a, b, r, m) {{\n{body}return a\n}}\nlet r = {}\n\
+             let m = record(a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: true)\nlet y = 0\n{}",
             record(7),
-            "y = work(close, is_closed, r)\n".repeat(calls)
+            "y = work(close, is_closed, r, m)\n".repeat(calls)
         )
     };
     let units = |calls| compile_code(&code(calls)).operations();
@@ -161,44 +170,72 @@ fn record(fields: usize) -> String {
     format!("record({})", written.join(", "))
 }
 
-// ADR 0023, "Consequences": an operation takes at most 192 bytes of program and registers. Issue
-// #120: functions full of each construct that costs little, expanded up to the limit.
+/// Checks that an operation takes at most 192 bytes of program and registers in a script full of
+/// `statement`, expanded up to the limit (ADR 0023, "Consequences"; issue #120).
+fn check_bytes(prelude: &str, statement: &str) {
+    let program = full_of(prelude, statement);
+    let operations = usize::try_from(program.operations()).unwrap();
+    assert!(operations > 200_000, "near the limit: {operations}");
+    let bytes = program.size_in_bytes().div_ceil(operations);
+    assert!(
+        bytes <= 192,
+        "`{statement}` takes {bytes} bytes for each operation"
+    );
+}
+
 #[test]
-fn an_operation_takes_at_most_192_bytes() {
-    let seven = record(7);
-    for (prelude, statement) in [
-        ("", String::from("let x# = a")),
-        ("", String::from("let x# = r")),
-        ("", format!("let x# = {seven}")),
-        ("", String::from("let x# = if b then r else r")),
-        ("", String::from("if b { }")),
-        ("", String::from("if b { } else if b { } else { }")),
-        ("", String::from("if b { return a }")),
-        ("", String::from("for i# in 0..0 { }")),
-        ("", String::from("let x# = b and b")),
-        ("", String::from("let x# = min(a, a, a, a, a, a, a, a)")),
-        ("fn same(v) = v", String::from("let x# = same(r)")),
-        ("fn none() = 1", String::from("let x# = none()")),
-        ("", String::from("let x# = a[1]")),
-        ("", String::from("let x# = (a + 1)[1]")),
-        ("", String::from("let x# = r[2]")),
-        ("", String::from("state x# = r")),
-        (
-            "fn kept(v) {\nstate s = v\nreturn s[1]\n}",
-            String::from("let x# = kept(a)"),
-        ),
-        (
-            "fn late(c, v) {\nif c { return v }\nreturn v\n}",
-            String::from("let x# = late(b, r)"),
-        ),
-    ] {
-        let program = full_of(prelude, &statement);
-        let operations = usize::try_from(program.operations()).unwrap();
-        assert!(operations > 200_000, "near the limit: {operations}");
-        let bytes = program.size_in_bytes().div_ceil(operations);
-        assert!(
-            bytes <= 192,
-            "`{statement}` takes {bytes} bytes for each operation"
-        );
+fn values_take_at_most_192_bytes_an_operation() {
+    check_bytes("", "let x# = a");
+    check_bytes("", "let x# = r");
+    check_bytes("", &format!("let x# = {}", record(7)));
+    check_bytes("", "let x# = b and b");
+    check_bytes("", "let x# = min(a, a, a, a, a, a, a, a)");
+}
+
+#[test]
+fn choices_take_at_most_192_bytes_an_operation() {
+    check_bytes("", "if b { }");
+    check_bytes("", "if b { } else if b { } else { }");
+    check_bytes("", "if b { return a }");
+    check_bytes("", "for i# in 0..0 { }");
+    check_bytes("", "let x# = if b then r else r");
+}
+
+#[test]
+fn chains_of_choices_take_at_most_192_bytes_an_operation() {
+    for conditions in [1, 2, 3, 10] {
+        let chain = "if b then m else ".repeat(conditions);
+        check_bytes("", &format!("let x# = {chain}m"));
     }
+}
+
+#[test]
+fn calls_take_at_most_192_bytes_an_operation() {
+    check_bytes("fn same(v) = v", "let x# = same(r)");
+    check_bytes("fn none() = 1", "let x# = none()");
+    let late = "fn late(c, v) {\nif c { return v }\nreturn v\n}";
+    check_bytes(late, "let x# = late(b, r)");
+}
+
+#[test]
+fn what_is_kept_takes_at_most_192_bytes_an_operation() {
+    check_bytes("", "let x# = a[1]");
+    check_bytes("", "let x# = (a + 1)[1]");
+    check_bytes("", "let x# = (m)[2]");
+    check_bytes("", "state x# = m");
+    let kept = "fn kept(v) {\nstate s = v\nreturn s[1]\n}";
+    check_bytes(kept, "let x# = kept(m)");
+}
+
+// ADR 0023: what's never expanded takes nothing. The names in a loop that never runs would need
+// registers that no operation pays for.
+#[test]
+fn a_body_takes_registers_for_what_it_writes() {
+    let small = compile_code("let x = close + 1").size_in_bytes();
+    let unread = "fn big(p) {\nlet a = p\nlet b = p\nlet c = p\nreturn 1\n}\nlet x = close + 1";
+    assert_eq!(
+        compile_code(unread).size_in_bytes(),
+        small,
+        "nothing calls it"
+    );
 }
