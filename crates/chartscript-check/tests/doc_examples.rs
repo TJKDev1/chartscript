@@ -166,6 +166,8 @@ mod tests {
                 .map(|(_, _, error)| String::from(*error))
                 .collect();
             assert_eq!(errors(&script, whole), expected, "{file}, block {number}");
+            let tree = parse(&script).expect("examples are small");
+            assert_eq!(check(&tree).warnings(), [], "{file}, block {number}");
         }
         assert!(whole_scripts >= 15, "found {whole_scripts} whole scripts");
     }

@@ -1078,7 +1078,7 @@ impl Operator {
 }
 
 /// The type of a constant, for its name: "colour".
-fn constant_type_name(builtin: &Builtin) -> &'static str {
+pub(crate) fn constant_type_name(builtin: &Builtin) -> &'static str {
     match builtin.kind {
         BuiltinKind::Constant(ty) => value_name(ty.value_type()),
         BuiltinKind::Function
