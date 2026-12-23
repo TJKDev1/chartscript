@@ -16,6 +16,7 @@ use super::{Declaration, DeclarationId, DeclarationKind, Names, Resolution};
 use crate::builtins::{BUILTINS, builtin};
 use crate::errors::{CheckError, CheckErrorKind, KeptErrors, NameKind, ScriptValue};
 use crate::walk::{Visitor, is_broken, walk};
+use crate::work::{Counted as _, count};
 use crate::written::pine_nz_callee;
 
 /// The script's own scope, the first opened.
@@ -278,7 +279,7 @@ impl<'a> Resolver<'a> {
         if self.scope_kind(closed.id) == Some(ScopeKind::Function) {
             self.in_function = false;
         }
-        for name in self.declared_names.drain(closed.names_before..) {
+        for name in self.declared_names.drain(closed.names_before..).counted() {
             if let Some(declarations) = self.visible.get_mut(name) {
                 declarations.pop();
                 if declarations.is_empty() {
@@ -461,6 +462,7 @@ impl<'a> Resolver<'a> {
     fn declared_out_of_reach(&self, name: &Unresolved<'a>) -> Option<CheckErrorKind> {
         let mut scope = Some(name.scope);
         while let Some(id) = scope {
+            count(1);
             if let Some(found) = self.first_in_scope.get(&(id, name.name)) {
                 return Some(self.declared_elsewhere(name, *found));
             }
@@ -480,6 +482,7 @@ impl<'a> Resolver<'a> {
         let declared = scopes
             .filter_map(|id| self.scopes.get(id))
             .flat_map(|scope| scope.declarations.iter().rev().copied())
+            .counted()
             .filter(|id| !name.in_function || self.script_value(*id).is_none())
             .filter(|id| {
                 self.placements

@@ -22,6 +22,7 @@ use super::{Field, Type};
 use crate::builtins::{TYPE_KEYWORDS, ValueType};
 use crate::errors::TypeName;
 use crate::kept::Kept;
+use crate::work::{Counted as _, count};
 
 /// The most fields a record may have, counting those of the records inside it (ADR 0014).
 pub(crate) const MAX_FIELDS: usize = 64;
@@ -191,6 +192,7 @@ impl TypeTable {
         // Each link points at a slot made later or bound later, so this ends; the bound keeps a
         // bug from looping.
         for _ in 0..self.slots.len() {
+            count(1);
             match self.slots.get(found.index()) {
                 Some(Slot::Link(next)) => found = *next,
                 _ => break,
@@ -230,6 +232,7 @@ impl TypeTable {
         if let Some(known) = self.names.get(text) {
             return Arc::clone(known);
         }
+        count(text.len());
         let name = Arc::<str>::from(text);
         self.names.insert(Arc::clone(&name));
         name
@@ -270,6 +273,7 @@ impl TypeTable {
     pub(super) fn missing_fields(&self) -> impl Iterator<Item = (Span, &str, Type)> {
         self.reads
             .iter()
+            .counted()
             .filter(|read| match self.slot(read.of) {
                 Slot::Record(_) => self.field(read.of, &read.name).is_none(),
                 Slot::Value(_) | Slot::List(_) | Slot::Nothing => true,
@@ -438,6 +442,9 @@ impl TypeTable {
     /// Keeps what the slot of `ty` holds, to put back if the unification fails.
     fn save(&mut self, ty: Type) {
         if let Some(slot) = self.slots.get(ty.index()) {
+            if let Slot::Var { fields, .. } = slot {
+                count(fields.len());
+            }
             self.trail.push((ty, slot.clone()));
         }
     }
@@ -606,6 +613,7 @@ fn same_fields(a: &[Field], b: &[Field]) -> Option<Vec<(Type, Type)>> {
     }
     a.iter()
         .zip(b)
+        .counted()
         .map(|(x, y)| Arc::ptr_eq(&x.name, &y.name).then_some((x.ty, y.ty)))
         .collect()
 }
@@ -614,6 +622,7 @@ fn same_fields(a: &[Field], b: &[Field]) -> Option<Vec<(Type, Type)>> {
 fn pending(fields: &[PendingField], name: &Arc<str>) -> Option<Type> {
     fields
         .iter()
+        .counted()
         .find(|field| Arc::ptr_eq(&field.name, name))
         .map(|field| field.result)
 }

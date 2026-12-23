@@ -6,6 +6,8 @@ use alloc::vec::Vec;
 
 use chartscript_syntax::{Children, NodeId, SyntaxKind, SyntaxNode, SyntaxTree};
 
+use crate::work::count;
+
 /// A pass that handles each node on the way in, before its children, and on the way out.
 pub(crate) trait Visitor<'a> {
     /// Handles `node`, a child of `parent`, before its children, and says whether to walk into
@@ -24,6 +26,7 @@ pub(crate) trait Visitor<'a> {
 pub(crate) fn walk<'a>(root: SyntaxNode<'a>, visitor: &mut impl Visitor<'a>) {
     let mut open: Vec<(SyntaxNode<'a>, Children<'a>)> = Vec::from([(root, root.children())]);
     while let Some((entry, children)) = open.last_mut() {
+        count(1);
         let node = *entry;
         if let Some(child) = children.next() {
             if visitor.enter(child, node) {

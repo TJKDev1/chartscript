@@ -22,6 +22,7 @@ use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
 use crate::placement::Placement;
 use crate::types::{BuiltinParam, Type, TypeKind, Types};
 use crate::walk::{Visitor, is_skipped, walk};
+use crate::work::{Counted as _, count};
 
 pub(super) struct Walker<'a> {
     tree: &'a SyntaxTree,
@@ -69,7 +70,12 @@ struct Need {
 impl Need {
     /// Adds `used` to the uses, unless one with the same range is there already.
     fn add(&mut self, used: ConstantUse) {
-        if !self.uses.iter().any(|found| found.range() == used.range()) {
+        if !self
+            .uses
+            .iter()
+            .counted()
+            .any(|found| found.range() == used.range())
+        {
             self.uses.push(used);
         }
     }
@@ -185,7 +191,7 @@ impl<'a> Walker<'a> {
         let base = postfix.base();
         // The span of the name each call is of: the base, or a method's name after `.`.
         let mut callee = base.map(|found| found.syntax().span());
-        for (at, suffix) in postfix.suffixes().enumerate() {
+        for (at, suffix) in postfix.suffixes().counted().enumerate() {
             match suffix {
                 Suffix::Call(call) => {
                     if let (0, Some(Expr::Name(name))) = (at, base)
@@ -211,7 +217,7 @@ impl<'a> Walker<'a> {
     /// Checks each argument of `call`, of the built-in or list method named at `callee`, that
     /// takes a constant.
     fn check_arguments(&mut self, call: CallSuffix<'a>, callee: Span) {
-        for arg in call.args() {
+        for arg in call.args().counted() {
             let Some(BuiltinParam { builtin, param }) = self.types.parameter(arg.syntax().id())
             else {
                 continue;
@@ -316,6 +322,7 @@ impl<'a> Walker<'a> {
         // Every parameter is passed in order (LANGUAGE.md §7). A named one has an error already.
         let needed: Vec<(Expr<'a>, DeclarationId, Need)> = call
             .args()
+            .counted()
             .map_while(|arg| arg.name().is_none().then(|| arg.value()))
             .zip(&function.params)
             .filter_map(|(value, declared)| {
@@ -388,6 +395,7 @@ impl<'a> Walker<'a> {
         };
         let mut pending: Vec<DeclarationId> = reads.iter().copied().collect();
         while let Some(id) = pending.pop() {
+            count(1);
             let kind = self.names.declaration(id).map(|found| found.kind);
             if kind == Some(DeclarationKind::Let) {
                 if function.required_lets.insert(id)

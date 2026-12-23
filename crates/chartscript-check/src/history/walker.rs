@@ -18,6 +18,7 @@ use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
 use crate::types::table::MAX_FIELDS;
 use crate::types::{Type, TypeKind, Types};
 use crate::walk::{Visitor, is_skipped, walk};
+use crate::work::{Counted as _, count};
 use crate::written::{bare_na, plain_name};
 
 pub(super) struct Walker<'a> {
@@ -331,7 +332,7 @@ impl<'a> Walker<'a> {
             Some(Some(Resolution::Unresolved) | None) => return,
         };
         let name_span = name.map_or(base_span, |found| found.syntax().span());
-        let suffixes: Vec<Suffix<'a>> = postfix.suffixes().collect();
+        let suffixes: Vec<Suffix<'a>> = postfix.suffixes().counted().collect();
         let mut on_base = true;
         // The value the next suffix applies to ends here.
         let mut operand_end = base_span.end;
@@ -490,7 +491,7 @@ impl<'a> Walker<'a> {
     /// record's, which has an error of its own.
     fn type_after_fields(&self, record: Type, rest: &[Suffix<'a>]) -> Option<Type> {
         let mut ty = record;
-        for suffix in rest {
+        for suffix in rest.iter().counted() {
             let Suffix::Field(field) = suffix else {
                 break;
             };
@@ -500,6 +501,7 @@ impl<'a> Walker<'a> {
             let name = field.name()?;
             ty = fields
                 .iter()
+                .counted()
                 .find(|found| found.name() == name.text())?
                 .ty();
         }
@@ -531,6 +533,7 @@ impl<'a> Walker<'a> {
         let mut stack: Vec<(&str, Type, Option<usize>)> = Vec::new();
         push_fields(&mut stack, types.kind(record), None);
         while let Some((name, ty, parent)) = stack.pop() {
+            count(1);
             let place = met.len();
             if place == MAX_FIELDS {
                 return RecordHistory::TooLarge;
@@ -579,7 +582,7 @@ impl<'a> Walker<'a> {
             return;
         };
         let mut left = binary.first();
-        for step in binary.steps() {
+        for step in binary.steps().counted() {
             let right = step.operand;
             if let (Some(a), Some(b), Some(operator)) =
                 (left, right, step.op().and_then(comparison))
@@ -709,7 +712,8 @@ fn push_fields<'t>(
             fields
                 .iter()
                 .rev()
-                .map(|field| (field.name(), field.ty(), parent)),
+                .map(|field| (field.name(), field.ty(), parent))
+                .counted(),
         );
     }
 }
@@ -720,6 +724,7 @@ fn field_path<'t>(met: &[(&'t str, Option<usize>)], place: usize) -> Vec<&'t str
     let mut names = Vec::new();
     let mut next = Some(place);
     while let Some((name, parent)) = next.and_then(|at| met.get(at)) {
+        count(1);
         names.push(*name);
         next = *parent;
     }

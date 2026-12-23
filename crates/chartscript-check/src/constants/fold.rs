@@ -15,6 +15,7 @@ use crate::builtins::BuiltinKind;
 use crate::errors::{Assigned, ValueFrom};
 use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
 use crate::walk::{Visitor, walk};
+use crate::work::{Counted as _, count};
 use crate::written::plain_name;
 
 /// What counts as a constant in a place.
@@ -209,6 +210,7 @@ impl<'a> Folder<'a> {
         let mut parts: Vec<Part> = Vec::new();
         let mut reads = BTreeSet::new();
         while let Some(task) = tasks.pop() {
+            count(1);
             let part = match task {
                 Task::Fold(found) => match self.fold_one(found, rule, &mut tasks, &mut reads) {
                     Ok(Some(part)) => part,
@@ -274,7 +276,7 @@ impl<'a> Folder<'a> {
                 Ok(None)
             }
             Expr::Binary(binary) => {
-                let steps: Vec<_> = binary.steps().collect();
+                let steps: Vec<_> = binary.steps().counted().collect();
                 let arithmetic_ops: Option<Vec<BinaryOp>> = steps
                     .iter()
                     .map(|step| step.op().filter(|op| is_arithmetic(*op)))

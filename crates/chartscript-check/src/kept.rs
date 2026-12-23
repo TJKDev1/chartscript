@@ -7,6 +7,8 @@ use core::fmt;
 
 use chartscript_syntax::Span;
 
+use crate::work::count;
+
 /// An error or a warning, which points at the source.
 pub(crate) trait Reported {
     /// The most a script reports.
@@ -60,6 +62,7 @@ impl Kept {
         reason = "having a `Kept` is what allows the copy, whatever it holds"
     )]
     pub(crate) fn copy(&self, text: &str) -> ScriptText {
+        count(text.len());
         ScriptText(String::from(text))
     }
 }

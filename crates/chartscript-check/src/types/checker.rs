@@ -24,6 +24,7 @@ use crate::errors::{
 use crate::kept::Kept;
 use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
 use crate::walk::is_broken;
+use crate::work::Counted as _;
 
 /// A value's type, and whether it's a constant: a literal, an input with one as its default, or
 /// arithmetic on them (BUILTINS.md §2). A fraction times a constant stays a fraction
@@ -515,7 +516,7 @@ impl<'a> Checker<'a> {
     /// `else` whose every branch always returns. A statement with a syntax error, or a line that
     /// reads as no statement, counts as one that returns, so it gives no second error.
     fn always_returns(&self, block: Block<'a>) -> bool {
-        block.syntax().children().any(|child| {
+        block.syntax().children().counted().any(|child| {
             if self.is_broken(child.id()) {
                 return true;
             }
