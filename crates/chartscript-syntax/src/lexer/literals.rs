@@ -320,7 +320,7 @@ mod tests {
     use alloc::string::String;
 
     use crate::errors::SyntaxErrorKind;
-    use crate::lexer::lex_as;
+    use crate::lexer::lex_up_to;
     use crate::testing::{failures, owned, owned_tokens, tokens_after_version_line};
     use crate::token::SyntaxKind as K;
     use crate::version_line::LanguageVersion;
@@ -478,8 +478,10 @@ mod tests {
     // reserve it.
     #[test]
     fn a_keyword_after_a_number_depends_on_the_version() {
-        let source = "chartscript 1\n5new_in_two";
-        let error = |version| lex_as(source, version).errors[0].clone();
+        let error = |version| {
+            let source = alloc::format!("chartscript {version}\n5new_in_two");
+            lex_up_to(&source, LanguageVersion::V2).errors[0].clone()
+        };
         assert_eq!(
             error(LanguageVersion::V1).kind,
             SyntaxErrorKind::UnknownUnit {
@@ -489,7 +491,7 @@ mod tests {
         );
         assert_eq!(
             error(LanguageVersion::V2).kind,
-            SyntaxErrorKind::SpaceBeforeKeyword { keyword: K::ModKw },
+            SyntaxErrorKind::SpaceBeforeKeyword { keyword: K::LetKw },
             "a keyword in version 2"
         );
     }

@@ -134,7 +134,7 @@ pub fn parse(source: &str) -> Result<SyntaxTree, SyntaxError> {
 }
 
 /// Parses `source`, whose tokens are `lexed`. The lexer has already read its words by the
-/// script's language version, and the tree keeps that version for the passes after it.
+/// script's language version, which the tree keeps for the passes after it.
 fn parse_lexed(source: &str, lexed: Lexed) -> SyntaxTree {
     let mut parser = Parser::new(source, lexed);
     // A parser that got stuck has already recorded why, and the builder puts what it didn't read
@@ -669,7 +669,7 @@ mod tests {
 
     use super::{Parser, Progress, Stuck, parse_lexed};
     use crate::errors::{Nesting, SyntaxError, SyntaxErrorKind};
-    use crate::lexer::{lex, lex_as};
+    use crate::lexer::{lex, lex_up_to};
     use crate::span::Span;
     use crate::testing::{check_tree, check_tree_of_any_depth, children, internal_errors};
     use crate::token::SyntaxKind as K;
@@ -695,21 +695,36 @@ mod tests {
     // version 1 script, and one that version 2 frees is a name only from there on.
     #[test]
     fn a_script_is_parsed_by_its_version() {
-        let source = "chartscript 1\nindicator \"x\"\nlet new_in_two = 1\nlet gone_in_two = 2";
-        for (version, reserved) in [
-            (LanguageVersion::V1, "gone_in_two"),
-            (LanguageVersion::V2, "new_in_two"),
+        for (version, reserved, keyword) in [
+            (LanguageVersion::V1, "gone_in_two", K::ModKw),
+            (LanguageVersion::V2, "new_in_two", K::LetKw),
         ] {
-            let tree = parse_lexed(source, lex_as(source, version));
+            let source = alloc::format!(
+                "chartscript {version}\nindicator \"x\"\nlet new_in_two = 1\nlet gone_in_two = 2"
+            );
+            let tree = parse_lexed(&source, lex_up_to(&source, LanguageVersion::V2));
             let errors: Vec<(&str, &SyntaxErrorKind)> = tree
                 .errors()
                 .iter()
-                .map(|error| (error.span.text(source), &error.kind))
+                .map(|error| (error.span.text(&source), &error.kind))
                 .collect();
-            let as_name = SyntaxErrorKind::KeywordAsName { keyword: K::ModKw };
+            let as_name = SyntaxErrorKind::KeywordAsName { keyword };
             assert_eq!(errors, [(reserved, &as_name)], "version {version}");
             assert_eq!(tree.version(), Some(version), "the tree's version");
+            assert_eq!(
+                tree.rules_version(),
+                version,
+                "the rules of the same version"
+            );
         }
+        let wrong_line = "chartscript 1.0";
+        let tree = parse_lexed(wrong_line, lex_up_to(wrong_line, LanguageVersion::V2));
+        assert_eq!(tree.version(), None, "the line is wrong");
+        assert_eq!(
+            tree.rules_version(),
+            LanguageVersion::V1,
+            "the version its fix writes"
+        );
     }
 
     // ADR 0015: the parser sees only the tokens that aren't trivia.

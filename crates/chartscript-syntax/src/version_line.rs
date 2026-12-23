@@ -60,7 +60,7 @@ impl fmt::Display for LanguageVersion {
 /// each case's message.
 pub fn read_version(source: &str) -> Result<(LanguageVersion, Span), VersionError> {
     let line = scan(source)?;
-    let version = check(source, &line)?;
+    let version = check(source, &line, LanguageVersion::NEWEST)?;
     Ok((
         version,
         Span::from_offsets(line.version.start, line.version.end),
@@ -234,15 +234,20 @@ pub(crate) fn scan(source: &str) -> Result<VersionLine, VersionError> {
     })
 }
 
-/// Checks a version line: its form first, then the version.
-pub(crate) fn check(source: &str, line: &VersionLine) -> Result<LanguageVersion, VersionError> {
+/// Checks a version line: its form first, then the version, for a compiler that supports the
+/// versions up to `newest`.
+pub(crate) fn check(
+    source: &str,
+    line: &VersionLine,
+    newest: LanguageVersion,
+) -> Result<LanguageVersion, VersionError> {
     let version = text(source, &line.version);
     let error = |span: &Range<usize>, kind| VersionError {
         span: Span::from_offsets(span.start, span.end),
         kind,
     };
     if !line.is_well_formed(source) {
-        let suggested = suggested_version(version);
+        let suggested = suggested_version(version, newest);
         let fix = rewrite(source, line, &suggested);
         return Err(error(
             &line.version,
@@ -266,7 +271,7 @@ pub(crate) fn check(source: &str, line: &VersionLine) -> Result<LanguageVersion,
         };
         return Err(error(code, kind));
     }
-    supported(version).ok_or_else(|| {
+    supported(version, newest).ok_or_else(|| {
         error(
             &line.version,
             VersionErrorKind::TooNew {
@@ -274,6 +279,19 @@ pub(crate) fn check(source: &str, line: &VersionLine) -> Result<LanguageVersion,
             },
         )
     })
+}
+
+/// The version whose rules a script with this version line is read by: the one the line names, or
+/// the one its fix writes if the line is wrong, so fixing the line changes no other error. If that
+/// isn't a version up to `newest`, it's `newest` (LANGUAGE.md §2).
+pub(crate) fn rules_version(
+    source: &str,
+    line: &VersionLine,
+    newest: LanguageVersion,
+) -> LanguageVersion {
+    // A version that's written right is its own suggestion.
+    let named = suggested_version(text(source, &line.version), newest);
+    supported(&named, newest).unwrap_or(newest)
 }
 
 /// The error for a script whose first word isn't `chartscript`. It points at that word, or at the
@@ -324,7 +342,7 @@ fn rewrite(source: &str, line: &VersionLine, version: &str) -> Fix {
 /// The version a fix writes for one that isn't a whole number (LANGUAGE.md §2): digits and `_`,
 /// with an optional `.` and more digits, keep the whole number before the `.`, without `_` or
 /// leading zeros. Anything else, or a number that comes to 0, becomes the newest version.
-fn suggested_version(version: &str) -> String {
+fn suggested_version(version: &str, newest: LanguageVersion) -> String {
     let (whole, fraction) = version.split_once('.').unwrap_or((version, "0"));
     let digits_and_underscores = !whole.is_empty()
         && whole
@@ -337,12 +355,12 @@ fn suggested_version(version: &str) -> String {
     if digits_and_underscores && digits_after_point && !number.is_empty() {
         String::from(number)
     } else {
-        LanguageVersion::NEWEST.to_string()
+        newest.to_string()
     }
 }
 
-/// The version `version` names, if this compiler supports it. `version` is well formed.
-fn supported(version: &str) -> Option<LanguageVersion> {
+/// The version `version` names, if it's one up to `newest`. `version` is well formed.
+fn supported(version: &str, newest: LanguageVersion) -> Option<LanguageVersion> {
     let number = version.chars().try_fold(0_u16, |number, digit| {
         number
             .checked_mul(10)?
@@ -350,7 +368,7 @@ fn supported(version: &str) -> Option<LanguageVersion> {
     })?;
     NonZeroU16::new(number)
         .map(LanguageVersion)
-        .filter(|supported| *supported <= LanguageVersion::NEWEST)
+        .filter(|supported| *supported <= newest)
 }
 
 /// Whether `version` is the grammar's `LANGUAGE_VERSION`: a digit from 1 to 9, then digits.

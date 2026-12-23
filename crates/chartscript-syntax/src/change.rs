@@ -1,22 +1,28 @@
-//! What each language version changed from the one before (ADR 0016, "In the compiler").
+//! The rules that language versions changed (ADR 0016, "In the compiler").
 
 use crate::version_line::LanguageVersion;
 
 /// A rule that a language version changed.
 ///
-/// It has no variants yet, because version 1 is the only version. A keyword or a built-in that a
-/// version adds or removes isn't one either: it has a `since` and an `until` version of its own.
+/// It has no variants yet, because version 1 is the only version. Added and removed words aren't
+/// listed here: each keyword in `KEYWORDS` (`token.rs`) and each built-in in `BUILTINS`
+/// (`chartscript-check`) has its own `since` and `until`.
 ///
 /// To change a rule in version N:
 ///
-/// 1. Add a variant named after the new rule, with a doc comment that gives the rule before and
+/// 1. If N is new, add `LanguageVersion::VN` and set [`LanguageVersion::NEWEST`] to it. (`V2` and
+///    `V3` exist for the tests: remove the `#[cfg(test)]` and make the constant `pub`.)
+/// 2. Add a variant named after the new rule, with a doc comment that gives the rule before and
 ///    after and links its ADR.
-/// 2. Give it version N in `Change::since`, which doesn't compile until every variant has one.
-/// 3. Where the rule is applied, ask [`version.has(Change::X)`](LanguageVersion::has) and keep
-///    the old rule for the versions without it.
+/// 3. Give it version N in `Change::since`, which doesn't compile until every variant has one.
+/// 4. Where the rule is applied, ask [`version.has(Change::X)`](LanguageVersion::has) and keep the
+///    old rule for the versions without it. The version is
+///    [`Lexed::rules_version`](crate::Lexed::rules_version) in the parser and
+///    [`SyntaxTree::rules_version`](crate::SyntaxTree::rules_version) in later passes.
 ///
-/// Searching for `Change` then finds every place where versions differ. docs/CONTRIBUTING.md,
-/// "Changing the language", has the steps for the docs and the tests.
+/// Searching for `Change::` finds every changed rule, and searching for `LanguageVersion::V2` finds
+/// the keywords and built-ins that version 2 added or removed. docs/CONTRIBUTING.md, "Changing the
+/// language", has the steps for the docs and the tests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Change {

@@ -66,8 +66,9 @@ and has a fix that edits only the version line:
 - A missing line is inserted at the start of the file, after a byte order mark, with the line end
   the script already uses (LF if it has none). So it comes before any comments at the top.
 
-The rest of a script without a version line is still read with the newest rules, so its other
-errors are reported too.
+The rest of a script whose version line is wrong or missing is still read, so its other errors are
+reported too. It's read with the rules of the version the line's fix writes, so fixing the line
+doesn't change them, or with the newest rules if the app doesn't support that version.
 
 A released version never changes, and every change to the language comes in a new one. These docs
 describe the newest version. At each release that ships a new version, the docs are tagged

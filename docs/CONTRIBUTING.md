@@ -114,11 +114,15 @@ float operations, and no code looks at a NaN's bits.
 
 Once version 1 is released (#50), it and every later version never change
 ([ADR 0016](adr/0016-language-version-line.md)). A change, even one that only adds a built-in, goes
-into the next version: give it a `since` version or a `Change` variant in the code
-([ADR 0016, "In the compiler"](adr/0016-language-version-line.md#in-the-compiler)), add it to the
-version table in LANGUAGE.md §2, and test it under the new version and the one before it. An engine
-change that alters a built-in's values is a change too. A fix that makes the compiler do what the
-docs already say applies to every version.
+into the next version
+([ADR 0016, "In the compiler"](adr/0016-language-version-line.md#in-the-compiler)). In the code, a
+keyword gets a `since` version in `KEYWORDS` (`chartscript-syntax`, `token.rs`), a built-in one in
+`BUILTINS` (`chartscript-check`, `builtins.rs`), and a changed rule a variant of `Change`
+(`chartscript-syntax`, `change.rs`, which has the steps). The first change of a new version also
+moves `LanguageVersion::NEWEST` to it, because the docs describe the newest version and their
+examples have to compile. Add the change to the version table in LANGUAGE.md §2, and test it under
+the new version and the one before it. An engine change that alters a built-in's values is a change
+too. A fix that makes the compiler do what the docs already say applies to every version.
 
 Code that does something the docs don't describe is a bug, even when the behaviour is useful.
 

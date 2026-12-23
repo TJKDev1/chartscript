@@ -290,6 +290,8 @@ pub enum SyntaxKind {
 /// A reserved word, which can't be a name, and the language versions that reserve it.
 #[derive(Clone, Copy, Debug)]
 struct Keyword {
+    /// Its own kind, shared with no other word, because [`SyntaxKind::text`] gives a kind one
+    /// spelling. A respelled keyword needs a new kind.
     kind: SyntaxKind,
     text: &'static str,
     /// The first language version that reserves it.
@@ -345,11 +347,12 @@ const KEYWORDS: &[Keyword] = &[
     Keyword::v1(SyntaxKind::NaKw, "na"),
     Keyword::v1(SyntaxKind::TrueKw, "true"),
     Keyword::v1(SyntaxKind::FalseKw, "false"),
-    // Two words that only the tests reserve, while no version has added or freed one. Each has the
-    // kind of a real keyword, so neither needs a kind of its own.
+    // Two words that only the tests reserve: one that version 2 adds and one that it frees. They
+    // borrow the kinds of `let` and `mod`, which a real keyword must not do. They come after those,
+    // so `SyntaxKind::text` still gives `let` and `mod`.
     #[cfg(test)]
     Keyword {
-        kind: SyntaxKind::ModKw,
+        kind: SyntaxKind::LetKw,
         text: "new_in_two",
         since: LanguageVersion::V2,
         until: None,
@@ -551,15 +554,17 @@ pub(crate) fn keyword(word: &str, version: LanguageVersion) -> Option<SyntaxKind
         .map(|keyword| keyword.kind)
 }
 
-/// Whether `kind` is a keyword's. The lexer has already read the script's words by its version,
-/// so a token of such a kind is a keyword there.
+/// Whether `kind` is a keyword's kind in any version. It needs no version, because the lexer gives
+/// a word such a kind only in the versions that reserve it.
 pub(crate) fn is_keyword(kind: SyntaxKind) -> bool {
     KEYWORDS.iter().any(|keyword| keyword.kind == kind)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{KEYWORDS, NODE_KINDS, STATEMENT_KINDS, SyntaxKind, is_keyword, keyword};
+    use alloc::vec::Vec;
+
+    use super::{KEYWORDS, Keyword, NODE_KINDS, STATEMENT_KINDS, SyntaxKind, is_keyword, keyword};
     use crate::token::SyntaxKind as K;
     use crate::version_line::LanguageVersion;
 
@@ -573,10 +578,33 @@ mod tests {
                 .unwrap_or_else(|| panic!("{word} is a keyword"));
             assert_eq!(kind.text(), Some(word), "{word} spells itself");
         }
-        let from_the_docs = KEYWORDS
+        let in_the_code: Vec<&str> = keywords_of_the_language()
+            .filter(|keyword| keyword.is_in(LanguageVersion::NEWEST))
+            .map(|keyword| keyword.text)
+            .collect();
+        let in_the_docs: Vec<&str> = reserved.split_whitespace().collect();
+        assert_eq!(in_the_code, in_the_docs, "the newest version's keywords");
+    }
+
+    /// Every version's keywords, without the tests' own two, `new_in_two` and `gone_in_two`.
+    fn keywords_of_the_language() -> impl Iterator<Item = &'static Keyword> {
+        KEYWORDS
             .iter()
-            .filter(|keyword| keyword.since == LanguageVersion::V1 && keyword.until.is_none());
-        assert_eq!(from_the_docs.count(), 28, "28 reserved words");
+            .filter(|keyword| !keyword.text.ends_with("_in_two"))
+    }
+
+    // An error quotes a keyword by its kind, so a kind two words shared would show one as the
+    // other.
+    #[test]
+    fn each_keyword_has_a_kind_of_its_own() {
+        for keyword in keywords_of_the_language() {
+            assert_eq!(
+                keyword.kind.text(),
+                Some(keyword.text),
+                "{:?} spells one word",
+                keyword.kind
+            );
+        }
     }
 
     // ADR 0016, "In the compiler": a word is reserved in the versions from its `since` up to its
@@ -590,7 +618,7 @@ mod tests {
         );
         let cases = [
             ("let", [Some(K::LetKw); 3]),
-            ("new_in_two", [None, Some(K::ModKw), Some(K::ModKw)]),
+            ("new_in_two", [None, Some(K::LetKw), Some(K::LetKw)]),
             ("gone_in_two", [Some(K::ModKw), None, None]),
         ];
         for (word, expected) in cases {

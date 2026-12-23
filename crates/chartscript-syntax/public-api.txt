@@ -1873,6 +1873,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for chartscript_syntax::LanguageVer
 impl core::panic::unwind_safe::UnwindSafe for chartscript_syntax::LanguageVersion
 #[non_exhaustive] pub struct chartscript_syntax::Lexed
 pub chartscript_syntax::Lexed::errors: alloc::vec::Vec<chartscript_syntax::SyntaxError>
+pub chartscript_syntax::Lexed::rules_version: chartscript_syntax::LanguageVersion
 pub chartscript_syntax::Lexed::tokens: alloc::vec::Vec<chartscript_syntax::Token>
 pub chartscript_syntax::Lexed::version: core::option::Option<chartscript_syntax::LanguageVersion>
 impl core::clone::Clone for chartscript_syntax::Lexed
@@ -2097,6 +2098,7 @@ pub fn chartscript_syntax::SyntaxTree::node(&self, chartscript_syntax::NodeId) -
 pub const fn chartscript_syntax::SyntaxTree::node_limit(usize) -> usize
 pub fn chartscript_syntax::SyntaxTree::nodes(&self) -> &[chartscript_syntax::Node]
 pub fn chartscript_syntax::SyntaxTree::root(&self) -> chartscript_syntax::SyntaxNode<'_>
+pub const fn chartscript_syntax::SyntaxTree::rules_version(&self) -> chartscript_syntax::LanguageVersion
 pub fn chartscript_syntax::SyntaxTree::source(&self) -> &str
 pub fn chartscript_syntax::SyntaxTree::tokens(&self) -> &[chartscript_syntax::Token]
 pub const fn chartscript_syntax::SyntaxTree::version(&self) -> core::option::Option<chartscript_syntax::LanguageVersion>
