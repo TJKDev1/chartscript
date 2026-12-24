@@ -49,6 +49,16 @@ pub(crate) fn significand_and_scale(x: f64) -> (u64, u32) {
     }
 }
 
+/// The exact value of `|x|` from 2^52 up, as a whole number below 2^53 and how often to double it. `None` for a
+/// smaller `x`, or one that isn't finite.
+pub(crate) fn whole_parts(x: f64) -> Option<(u64, u32)> {
+    if !x.is_finite() {
+        return None;
+    }
+    let (significand, scale) = significand_and_scale(x);
+    Some((significand, scale.checked_sub(WHOLE_SCALE)?))
+}
+
 /// `significand × 2^(scale - WHOLE_SCALE)`, for a significand below 2^53 and a scale that a finite number can have.
 pub(crate) fn assembled(significand: u64, scale: u32) -> f64 {
     if significand == 0 {

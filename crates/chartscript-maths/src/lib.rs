@@ -32,6 +32,7 @@ mod print;
 mod range;
 mod read;
 mod round;
+mod whole;
 
 pub use arithmetic::{
     NA, abs, add, clamp, divide, equal, finite_or_na, less, less_or_equal, max, min, multiply,

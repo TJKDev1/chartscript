@@ -1,7 +1,7 @@
 # 0022: Fixed places in integer arithmetic
 
-- Status: accepted, changed on 2026-12-24: `chartscript-maths` doesn't use Rust's
-  `%` for `mod` any more (#157)
+- Status: accepted, changed twice on 2026-12-24: with "Huge numbers" below (#25), and
+  `chartscript-maths` doesn't use Rust's `%` for `mod` any more (#157)
 - Date: 2026-12-23
 - Issue: #119
 
@@ -46,14 +46,21 @@ and can't change the result, and a tie needs no case of its own. The tests compa
 exact arithmetic on big integers. It also gave the same text as option 2 on 3,000,000 random
 numbers, 14,746 of them ties that `core` rounds the other way. Option 3 is less code.
 
-`core` still prints whole numbers from 2^53 up, whose digits are exact. `round` reads its decimal
-back with `core`'s `f64::from_str`, as ADR 0013 has it.
+`core` still prints whole numbers from 2^53 up, whose digits are exact. (Not since 2026-12-24: see
+"Huge numbers".) `round` reads its decimal back with `core`'s `f64::from_str`, as ADR 0013 has it.
 
 `{x}` asks `core` twice. 1,000,000 random numbers and every power of two from the smallest normal
 number up print as they do in Node.js.
 
 This replaces how ADR 0013's "Printing" paragraph works these out. What numbers print as doesn't
 change.
+
+**Huge numbers** (added on 2026-12-24, #25). `core` works out the digits of a large number one by one.
+`{x:20}` of 1.8e308 makes 330 bytes, which cost a script 22 units, and takes 37 µs on WASM, so a run
+could spend 1.7 s on such texts. We now keep a number from 2^53 up in chunks of nine digits and double
+them all, 29 times in one go. That gives the same digits in 2.3 µs, about 0.1 µs a unit. The test
+compares them with `core`'s for every power of two and of ten. The times are the same on
+`wasm32-unknown-unknown`, which releases build for, and on `wasm32-wasip1`, to within 5%.
 
 ## Consequences
 
