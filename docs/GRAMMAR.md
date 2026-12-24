@@ -508,6 +508,8 @@ statement instead of swallowing the rest of the file:
 - **100 warnings per script.** Warnings (LANGUAGE.md §12) are counted apart from errors. A script
   reports the first 100 in the order they appear, and a last line says how many more there are:
   `and 3 more warnings`.
+- **One for a newer version.** A script written for a newer language version than the compiler's gets
+  that error and no other (LANGUAGE.md §2).
 - **No knock-on errors.** The checker skips the smallest statement that holds a syntax error and
   checks the rest. A name such a statement declares is still declared, and its uses give no errors
   of their own. A skipped statement may also be the `return` a function needs, or the first to

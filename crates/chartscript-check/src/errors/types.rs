@@ -4,11 +4,11 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
 
-use chartscript_syntax::Span;
+use chartscript_syntax::{LanguageVersion, Span};
 
 use super::type_names::{Articled, Names, Plural, Shown, TypeName, value_name};
 use super::{line_of, quoted};
-use crate::builtins::{BUILTINS, Builtin, BuiltinKind, TYPE_KEYWORDS, ValueType};
+use crate::builtins::{Builtin, BuiltinKind, TYPE_KEYWORDS, ValueType, list_methods};
 use crate::kept::ScriptText;
 
 /// An error in the types of a script, or in a call's arguments.
@@ -180,6 +180,8 @@ pub enum TypeError {
     NoMethod {
         /// A method a few letters away, or the one Pine uses the name for.
         suggestion: Option<&'static str>,
+        /// The script's language version, whose methods the message lists.
+        version: LanguageVersion,
     },
     /// A list method called on a value that isn't a list.
     NotAList {
@@ -641,13 +643,13 @@ impl TypeError {
             ),
             Self::NoMethod {
                 suggestion: Some(meant),
+                ..
             } => write!(f, "a list has no `{text}`; did you mean `{meant}`?"),
-            Self::NoMethod { suggestion: None } => {
-                let methods: Vec<&str> = BUILTINS
-                    .iter()
-                    .filter(|builtin| builtin.kind == BuiltinKind::Method)
-                    .map(|builtin| builtin.name)
-                    .collect();
+            Self::NoMethod {
+                suggestion: None,
+                version,
+            } => {
+                let methods: Vec<&str> = list_methods(*version).collect();
                 write!(
                     f,
                     "a list has no `{text}`; its methods are {}",

@@ -1585,6 +1585,8 @@ pub chartscript_syntax::SyntaxErrorKind::ValueAsStatement
 pub chartscript_syntax::SyntaxErrorKind::Version(chartscript_syntax::VersionErrorKind)
 pub chartscript_syntax::SyntaxErrorKind::WordForKeyword
 pub chartscript_syntax::SyntaxErrorKind::WordForKeyword::keyword: &'static str
+impl chartscript_syntax::SyntaxErrorKind
+pub const fn chartscript_syntax::SyntaxErrorKind::is_too_new(&self) -> bool
 impl core::clone::Clone for chartscript_syntax::SyntaxErrorKind
 pub fn chartscript_syntax::SyntaxErrorKind::clone(&self) -> Self
 impl core::cmp::Eq for chartscript_syntax::SyntaxErrorKind

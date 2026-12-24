@@ -104,6 +104,15 @@ impl Builtin {
         }
     }
 
+    /// The same built-in, removed by version 1, so in no version.
+    #[cfg(test)]
+    const fn removed_in_1(self) -> Self {
+        Self {
+            until: Some(LanguageVersion::V1),
+            ..self
+        }
+    }
+
     /// The same built-in, for strategies only (BUILTINS.md §14 and §15).
     const fn strategy_only(self) -> Self {
         Self {
@@ -495,6 +504,15 @@ pub fn builtin(name: &str, version: LanguageVersion) -> Option<&'static Builtin>
     BUILTINS
         .iter()
         .find(|builtin| builtin.name == name && builtin.is_in(version))
+}
+
+/// The names of a list's methods in a script written for `version`, in the order of BUILTINS.md
+/// §12.
+pub(crate) fn list_methods(version: LanguageVersion) -> impl Iterator<Item = &'static str> {
+    BUILTINS
+        .iter()
+        .filter(move |builtin| builtin.kind == BuiltinKind::Method && builtin.is_in(version))
+        .map(|builtin| builtin.name)
 }
 
 /// An entry from version 1 on, documented in BUILTINS.md §`section`.
@@ -1220,19 +1238,31 @@ pub const BUILTINS: &[Builtin] = &[
         role: Role::Plain,
         scripts: Scripts::All,
     },
+    // One of each kind that only the tests have, and that no script finds, because version 1 has
+    // removed it. A lookup that doesn't ask for the script's version would find it.
+    #[cfg(test)]
+    function("removed_function", 5, &[arg("x", NUMBER)], GIVES_NUMBER).removed_in_1(),
+    #[cfg(test)]
+    value("removed_value", 4, Number).removed_in_1(),
+    #[cfg(test)]
+    constant("removed_colour", ConstantType::Color).removed_in_1(),
+    #[cfg(test)]
+    method("removed_method", &[], GIVES_NUMBER).removed_in_1(),
 ];
 
 #[cfg(test)]
 mod tests {
     use alloc::collections::BTreeSet;
-    use alloc::string::ToString;
+    use alloc::string::{String, ToString};
+    use alloc::vec::Vec;
 
-    use chartscript_syntax::LanguageVersion;
+    use chartscript_syntax::{LanguageVersion, parse};
 
     use super::{
         BUILTINS, Builtin, BuiltinKind, ConstantType, DocFile, DocSection, Returns, TYPE_KEYWORDS,
         ValueType, builtin,
     };
+    use crate::check;
 
     #[test]
     fn names_are_all_different() {
@@ -1251,6 +1281,65 @@ mod tests {
         };
         assert!(!removed.is_in(LanguageVersion::V1), "removed by version 1");
         assert!(builtin("nothing", LanguageVersion::V1).is_none(), "unknown");
+    }
+
+    /// The messages of the errors in `code`, after a version line and a header.
+    fn messages(code: &str) -> Vec<String> {
+        let source = alloc::format!("chartscript 1\nindicator \"x\"\n{code}\n");
+        let tree = parse(&source).unwrap();
+        check(&tree)
+            .errors()
+            .iter()
+            .map(|error| error.message(&source).to_string())
+            .collect()
+    }
+
+    // ADR 0016, "In the compiler": every pass looks built-ins up by the script's version. The tests'
+    // four that version 1 removed aren't there for a version 1 script: not to use, not to stand in
+    // the way of its own names, and not in a suggestion.
+    #[test]
+    fn a_script_finds_only_its_version_s_builtins() {
+        for name in ["removed_function", "removed_value", "removed_colour"] {
+            assert_eq!(
+                messages(&alloc::format!("let a = {name}")),
+                [alloc::format!(
+                    "`{name}` isn't declared; declare it above this line, as in `let {name} = …`"
+                )],
+                "using it"
+            );
+            let near = name.replace("removed", "removd");
+            let suggested = messages(&alloc::format!("let a = {near}"));
+            assert!(!suggested[0].contains(name), "not suggested: {suggested:?}");
+            assert_eq!(
+                messages(&alloc::format!("let {name} = close\nlet a = {name} + 1")),
+                Vec::<String>::new(),
+                "declaring it"
+            );
+        }
+        let as_colour =
+            messages("let removed_colour = close\nplot(close, \"C\", color: removed_colour)");
+        assert!(
+            as_colour[0].contains("this is a number"),
+            "the script's own, where a colour goes: {as_colour:?}"
+        );
+        let as_default = messages("input c = removed_colour \"C\"");
+        assert!(
+            as_default
+                .iter()
+                .any(|message| message.contains("default is written out")),
+            "not a constant to write out: {as_default:?}"
+        );
+        let list = "state xs = list(capacity: 5)\nxs.push(close)\nlet a = xs.";
+        for name in ["removed_method", "removd_method"] {
+            assert_eq!(
+                messages(&alloc::format!("{list}{name}()")),
+                [alloc::format!(
+                    "a list has no `{name}`; its methods are `push`, `at`, `set`, `remove`, `size` \
+                     and `clear`"
+                )],
+                "a method"
+            );
+        }
     }
 
     // LANGUAGE.md §4, BUILTINS.md §3: functions, values and reserved names can't be declared

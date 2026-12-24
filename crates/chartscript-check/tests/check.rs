@@ -538,4 +538,45 @@ mod tests {
             "LANGUAGE.md has `{message}`"
         );
     }
+
+    // LANGUAGE.md §2, ADR 0016: a script for a newer version gets that error alone, and no warning,
+    // however much in it this version doesn't know or would refuse.
+    #[test]
+    fn a_script_for_a_newer_version_has_one_error() {
+        let mut code = String::from(
+            "indicator \"x\" across 3 panes\nselect a where b => c ### @\nlet line = hl2\n\
+             plot(line, \"L\", kind: line)\nlet a = zz + 1 + \"t\"\nalert(\"x\")\n",
+        );
+        for line in 0..150 {
+            writeln!(code, "let a{line} = 1_\nplot(zz{line}, \"Z\")").unwrap();
+        }
+        code.push_str("let b = {\n");
+        let newer = format!("chartscript 9\n{code}");
+        let tree = parse(&newer).unwrap();
+        let checked = check(&tree);
+        let messages: Vec<(&str, String)> = checked
+            .errors()
+            .iter()
+            .map(|error| (error.span().text(&newer), error.message(&newer).to_string()))
+            .collect();
+        assert_eq!(
+            messages,
+            [(
+                "9",
+                String::from(
+                    "this script is written for ChartScript 9, and this app supports only \
+                     ChartScript 1; update the app to run it"
+                )
+            )]
+        );
+        assert_eq!(checked.more_errors(), 0, "none counted");
+        assert_eq!(checked.warnings(), [], "no warning");
+        assert_eq!(checked.more_warnings(), 0, "none counted");
+        assert!(checked.has_errors(), "it can't be compiled");
+        assert_eq!(tree.to_string(), newer, "its text is kept");
+
+        let supported = format!("chartscript 1\n{code}");
+        let same = parse(&supported).unwrap();
+        assert_eq!(check(&same).errors().len(), MAX_ERRORS, "in version 1");
+    }
 }
