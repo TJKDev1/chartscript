@@ -58,7 +58,8 @@ change.
 `{x:20}` of 1.8e308 makes 330 bytes, which cost a script 22 units, and takes 37 µs on WASM, so a run
 could spend 1.7 s on such texts. We now keep a number from 2^53 up in chunks of nine digits and double
 them all, 29 times in one go. That gives the same digits in 2.3 µs, about 0.1 µs a unit. The test
-compares them with `core`'s for every power of two and of ten.
+compares them with `core`'s for every power of two and of ten. The times are the same on
+`wasm32-unknown-unknown`, which releases build for, and on `wasm32-wasip1`, to within 5%.
 
 ## Consequences
 
