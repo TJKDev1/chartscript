@@ -227,7 +227,7 @@ data goes gives the type's empty value: `na` for numbers and colours, `false` fo
 further back than the script keeps gives the empty value too. The script keeps 5,000 bars when the
 compiler can't bound the index ([ADR 0006](adr/0006-state-and-loops-in-functions.md)). A `state`'s
 history before the first bar is its initial value. Dashes, kinds, timeframes and the other types
-that only come from literals and inputs have no history
+that only come from literals and inputs have no history, so `value_when` doesn't keep them either
 ([ADR 0005](adr/0005-values-of-every-type.md)). A record has history field by field, so one with a
 field of those types is read a field at a time, as in `p[1].price`. The fields of a record that are read
 with history all keep as many bars as the furthest of those reads. A name declared inside an `if`,
@@ -287,6 +287,8 @@ The errors for history and `na`:
 | `pivots[1]`, for a list `pivots` | a list has no history, so `[…]` can't read it; read an item with `pivots.at(1)`, or keep a value in a `state` to read it on later bars |
 | `tf[1]`, for `input tf = 1h` | a timeframe is a setting, which has no history; remove `[1]` |
 | `p[1]`, for `let p = record(price: high, style: dashed)` | this record's `style` is a dash, a setting with no history; read the history of a field that has it, as in `p[1].price` |
+| `value_when(close > open, dashed)` | a dash is a setting, which has no history; pass `value_when` a number, bool, text, colour or side |
+| `value_when(close > open, p)`, for the same `p` | this record's `style` is a dash, a setting with no history; pass `value_when` a record without it |
 | `y[1]`, for a `let y` inside an `if` block | `y` is declared inside `if`, so it has no history; declare it above the `if` with `let`, and assign it in the block |
 | `y[1]`, for a `let y` after `if c { return 0 }` | `y` is declared after an `if` with a `return` in it, which ends the function on some bars, so `y` has no history; declare it above that `if` |
 | `i[1]`, for `for i in 0..3` | `i` is a loop variable, which has no history; use it as an index instead, as in `close[i]` |

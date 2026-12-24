@@ -247,6 +247,47 @@ mod tests {
         );
     }
 
+    // ADR 0005: `value_when` reads the past too, so its `src` can't be a setting either, or a record with
+    // one. A call can make it one after the `value_when`.
+    #[test]
+    fn value_when_keeps_no_setting() {
+        checks("let a = value_when(close > open, record(price: close, side: long, tint: up))");
+        // The other arguments keep nothing, and other built-ins take a setting.
+        checks("plot(close, \"C\", dash: dashed)");
+        for (code, at, name) in [
+            (
+                "let a = value_when(close > open, dashed)",
+                "dashed",
+                "a dash",
+            ),
+            ("let a = value_when(close > open, 1h)", "1h", "a timeframe"),
+            ("let a = value_when(close > open, 10%)", "10%", "a fraction"),
+            (
+                "fn keep(v) = value_when(close > open, v)\nlet k = keep(dashed)",
+                "v",
+                "a dash",
+            ),
+        ] {
+            let message = format!(
+                "{name} is a setting, which has no history; pass `value_when` a number, bool, \
+                 text, colour or side"
+            );
+            fails(code, at, &message);
+        }
+        fails(
+            "let p = record(price: high, style: dashed)\nlet a = value_when(close > open, p)",
+            "p",
+            "this record's `style` is a dash, a setting with no history; pass `value_when` a \
+             record without it",
+        );
+        fails(
+            "let a = value_when(close > open, record(inner: record(style: dashed)))",
+            "record(inner: record(style: dashed))",
+            "this record's `inner.style` is a dash, a setting with no history; pass \
+             `value_when` a record without it",
+        );
+    }
+
     // GRAMMAR.md §5, "History and data": `x[n]` isn't allowed on a name declared inside an `if`,
     // `when` or `for` block.
     #[test]

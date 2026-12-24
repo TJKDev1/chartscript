@@ -771,7 +771,7 @@ mod tests {
             ),
             ("let x = position.side", "x", "Side"),
             ("let x = supertrend().side", "x", "Side"),
-            ("let x = value_when(close > open, 1h)", "x", "Timeframe"),
+            ("let x = value_when(close > open, up)", "x", "Color"),
             (
                 "let x = list(capacity: 2)\nlet y = x.at(0)",
                 "x",
@@ -1315,8 +1315,8 @@ mod tests {
         );
     }
 
-    // BUILTINS.md §9: `value_when`'s `src` is any type but a list, which a call can make it
-    // after the `value_when`.
+    // BUILTINS.md §9: `value_when`'s `src` has a type with a history, so it's no list. A call can
+    // make it one after the `value_when`.
     #[test]
     fn value_when_keeps_no_list() {
         checks("let r = value_when(close > open, record(price: close, bar: bar_index))");
