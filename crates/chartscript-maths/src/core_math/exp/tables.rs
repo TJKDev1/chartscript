@@ -143,112 +143,28 @@ pub(super) const FINE: [[u64; 2]; 64] = [
 ];
 
 /// CORE-MATH's `db`: the inputs its accurate calculation gets wrong in at least one rounding mode, in
-/// increasing order. Four of them matter only in modes we don't use. Each row is the input, and two numbers
-/// whose sum rounds to `e^x` before its power of two.
-pub(super) const EXCEPTIONS: [[u64; 3]; 21] = [
-    [
-        0xC038_F80E_06F3_A04C,
-        0x3FFF_80AA_FA92_B498,
-        0xB951_9159_5B7E_88ED,
-    ],
-    [
-        0xC01D_AF3A_FEE5_1991,
-        0x3FF3_9C62_40F7_8D70,
-        0xB962_B74A_3833_BF10,
-    ],
-    [
-        0xBFD0_7E05_E6E0_3B83,
-        0x3FF8_BB0D_03B3_6F1C,
-        0x3C9F_FFFF_FFFF_FFFE,
-    ],
-    [
-        0xBFBD_AF69_3D64_FADA,
-        0x3FFC_7F14_AF0A_08EB,
-        0xB932_AA7E_4EF7_0195,
-    ],
-    [
-        0xBFBA_8F78_3D74_9A8F,
-        0x3FFC_D8AB_D4DE_5C33,
-        0x3C9F_FFFF_FFFF_FFFF,
-    ],
-    [
-        0xBF94_0A99_0279_C2C0,
-        0x3FFF_613A_44B9_3CDC,
-        0x3C9F_FFFF_FFFF_FFFD,
-    ],
-    [
-        0xBF2A_2FEF_EFD5_80DF,
-        0x3FFF_FE5D_0BB7_EABF,
-        0x3908_1905_A57D_6A44,
-    ],
-    [
-        0xBF16_6471_6B68_A409,
-        0x3FFF_FF4C_DE6A_0BFB,
-        0xBC9F_FFFF_FFFF_FFFF,
-    ],
-    [
-        0xBE30_401A_E484_09B5,
-        0x3FEF_FFFF_FDF7_FCA3,
-        0x3C8F_FFFF_FFFF_FFFF,
-    ],
-    [
-        0xBE1F_F171_507F_8BA5,
-        0x3FEF_FFFF_FF00_7475,
-        0x3C8F_FFFF_FFFF_FFFF,
-    ],
-    [
-        0xBE18_5E60_704A_3A9C,
-        0x3FEF_FFFF_FF3D_0CFD,
-        0xBC8F_FFFF_FFFF_FFFF,
-    ],
-    [
-        0xBE04_BD46_601A_E1EF,
-        0x3FEF_FFFF_FFAD_0AE7,
-        0xBC8F_FFFF_FFFF_FFFF,
-    ],
-    [
-        0x3CA0_0000_0000_0000,
-        0x3FF0_0000_0000_0001,
-        0xBC9F_FFFF_FFFF_FFFF,
-    ],
-    [
-        0x3DBF_FFF7_FFFE_0001,
-        0x3FF0_0000_0001_FFFF,
-        0x3C9F_FFFF_FFFF_FFFF,
-    ],
-    [
-        0x3DD8_CD99_FFFB_319C,
-        0x3FF0_0000_0006_3367,
-        0xBC9F_FFFF_FFFF_FFFF,
-    ],
-    [
-        0x3E04_13F3_3FE6_CE07,
-        0x3FF0_0000_0028_27E7,
-        0xBC9F_FFFF_FFFF_FFFF,
-    ],
-    [
-        0x3E1F_8E16_5F83_88F7,
-        0x3FF0_0000_007E_3859,
-        0x3C9F_FFFF_FFFF_FFFF,
-    ],
-    [
-        0x3EB2_82AA_E316_9EE7,
-        0x3FF0_0001_282A_B8E7,
-        0xBC9F_FFFF_FFFF_FFFF,
-    ],
-    [
-        0x3EBE_5BA9_2AA9_B1EF,
-        0x3FF0_0001_E5BA_AF77,
-        0x3C9F_FFFF_FFFF_FFFE,
-    ],
-    [
-        0x3F76_A4D1_AF9C_C989,
-        0x3FF0_16B4_DF32_99D7,
-        0x3C9F_FFFF_FFFF_FFFE,
-    ],
-    [
-        0x3FFA_CA7A_E8DA_5A7B,
-        0x3FF5_57D4_ACD7_E557,
-        0xBC9F_FFFF_FFFF_FFFF,
-    ],
+/// increasing order. Four of them matter only in modes we don't use. Each row is the input, and the number
+/// nearest `e^x` before its power of two. CORE-MATH adds a third, which only counts in the other modes.
+pub(super) const EXCEPTIONS: [[u64; 2]; 21] = [
+    [0xC038_F80E_06F3_A04C, 0x3FFF_80AA_FA92_B498],
+    [0xC01D_AF3A_FEE5_1991, 0x3FF3_9C62_40F7_8D70],
+    [0xBFD0_7E05_E6E0_3B83, 0x3FF8_BB0D_03B3_6F1C],
+    [0xBFBD_AF69_3D64_FADA, 0x3FFC_7F14_AF0A_08EB],
+    [0xBFBA_8F78_3D74_9A8F, 0x3FFC_D8AB_D4DE_5C33],
+    [0xBF94_0A99_0279_C2C0, 0x3FFF_613A_44B9_3CDC],
+    [0xBF2A_2FEF_EFD5_80DF, 0x3FFF_FE5D_0BB7_EABF],
+    [0xBF16_6471_6B68_A409, 0x3FFF_FF4C_DE6A_0BFB],
+    [0xBE30_401A_E484_09B5, 0x3FEF_FFFF_FDF7_FCA3],
+    [0xBE1F_F171_507F_8BA5, 0x3FEF_FFFF_FF00_7475],
+    [0xBE18_5E60_704A_3A9C, 0x3FEF_FFFF_FF3D_0CFD],
+    [0xBE04_BD46_601A_E1EF, 0x3FEF_FFFF_FFAD_0AE7],
+    [0x3CA0_0000_0000_0000, 0x3FF0_0000_0000_0001],
+    [0x3DBF_FFF7_FFFE_0001, 0x3FF0_0000_0001_FFFF],
+    [0x3DD8_CD99_FFFB_319C, 0x3FF0_0000_0006_3367],
+    [0x3E04_13F3_3FE6_CE07, 0x3FF0_0000_0028_27E7],
+    [0x3E1F_8E16_5F83_88F7, 0x3FF0_0000_007E_3859],
+    [0x3EB2_82AA_E316_9EE7, 0x3FF0_0001_282A_B8E7],
+    [0x3EBE_5BA9_2AA9_B1EF, 0x3FF0_0001_E5BA_AF77],
+    [0x3F76_A4D1_AF9C_C989, 0x3FF0_16B4_DF32_99D7],
+    [0x3FFA_CA7A_E8DA_5A7B, 0x3FF5_57D4_ACD7_E557],
 ];

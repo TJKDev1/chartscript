@@ -110,11 +110,11 @@ the small ones a little, so that fewer inputs need [`EXCEPTIONS`]. In C it's `t0
         )
         + table(
             """CORE-MATH's `db`: the inputs its accurate calculation gets wrong in at least one rounding mode, in
-increasing order. Four of them matter only in modes we don't use. Each row is the input, and two numbers
-whose sum rounds to `e^x` before its power of two.""",
+increasing order. Four of them matter only in modes we don't use. Each row is the input, and the number
+nearest `e^x` before its power of two. CORE-MATH adds a third, which only counts in the other modes.""",
             "EXCEPTIONS",
-            "[u64; 3]",
-            [row_of(*map(double, row)) for row in c.rows("db")],
+            "[u64; 2]",
+            [row_of(*map(double, row[:2])) for row in c.rows("db")],
         )
     )
 

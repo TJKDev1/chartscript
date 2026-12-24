@@ -160,8 +160,8 @@ impl Reduced {
 
 /// `e^x` before its power of two, if `x` is one of the [`EXCEPTIONS`].
 fn exception(x: f64) -> Option<f64> {
-    let found = EXCEPTIONS.iter().find(|[input, ..]| *input == x.to_bits());
-    found.map(|[_, high, low]| f64::from_bits(*high) + f64::from_bits(*low))
+    let found = EXCEPTIONS.iter().find(|[input, _]| *input == x.to_bits());
+    found.map(|[_, result]| f64::from_bits(*result))
 }
 
 #[cfg(test)]
