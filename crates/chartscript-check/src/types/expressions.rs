@@ -483,12 +483,11 @@ impl<'a> Checker<'a> {
     /// Checks the two sides of `==` or `!=` have one type that it compares (LANGUAGE.md §7).
     fn check_equality_sides(&mut self, operator: BinaryOperator, left: Spanned, right: Spanned) {
         let rule = Rule::Compares(operator.named());
-        // Two types that aren't known yet become one below, so looking at the left one again is enough.
-        let share_a_type = self.table.is_var(left.typed.ty) && self.table.is_var(right.typed.ty);
-        let is_broken = self.breaks(rule, left.typed.ty, left.span)
-            || (!share_a_type && self.breaks(rule, right.typed.ty, right.span));
-        if !is_broken {
-            self.unify_sides(operator, left, right);
+        let is_broken = self.breaks_now(rule, left.typed.ty, left.span)
+            || self.breaks_now(rule, right.typed.ty, right.span);
+        // They're of one type now, so looking at the left side again is enough.
+        if !is_broken && self.unify_sides(operator, left, right) {
+            self.breaks(rule, left.typed.ty, left.span);
         }
     }
 

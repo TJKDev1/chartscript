@@ -1196,6 +1196,11 @@ pub chartscript_check::TypeError::ListItemType
 pub chartscript_check::TypeError::ListItemType::found: chartscript_check::TypeName
 pub chartscript_check::TypeError::ListItemType::holds: chartscript_check::TypeName
 pub chartscript_check::TypeError::ListNotDeclared
+pub chartscript_check::TypeError::ListOfRecordsWithSetting
+pub chartscript_check::TypeError::ListOfRecordsWithSetting::field: chartscript_check::ScriptText
+pub chartscript_check::TypeError::ListOfRecordsWithSetting::found: chartscript_check::builtins::ValueType
+pub chartscript_check::TypeError::ListOfSettings
+pub chartscript_check::TypeError::ListOfSettings::found: chartscript_check::builtins::ValueType
 pub chartscript_check::TypeError::ListParameterChanged
 pub chartscript_check::TypeError::MethodNotCalled
 pub chartscript_check::TypeError::MissingArgument
@@ -1265,12 +1270,19 @@ pub chartscript_check::TypeError::RangeEndNotNumber
 pub chartscript_check::TypeError::RangeEndNotNumber::found: chartscript_check::TypeName
 pub chartscript_check::TypeError::RecordFieldsUnnamed
 pub chartscript_check::TypeError::RecordTooLarge
+pub chartscript_check::TypeError::RecordWithSettingInList
+pub chartscript_check::TypeError::RecordWithSettingInList::field: chartscript_check::ScriptText
+pub chartscript_check::TypeError::RecordWithSettingInList::found: chartscript_check::builtins::ValueType
+pub chartscript_check::TypeError::RecordWithSettingInList::method: &'static str
 pub chartscript_check::TypeError::ReturnTypeDiffers
 pub chartscript_check::TypeError::ReturnTypeDiffers::found: chartscript_check::TypeName
 pub chartscript_check::TypeError::ReturnTypeDiffers::returns: chartscript_check::TypeName
 pub chartscript_check::TypeError::RiskOutsideOrder
 pub chartscript_check::TypeError::RiskWithoutStop
 pub chartscript_check::TypeError::ScriptNameNotWrittenOut
+pub chartscript_check::TypeError::SettingInList
+pub chartscript_check::TypeError::SettingInList::found: chartscript_check::builtins::ValueType
+pub chartscript_check::TypeError::SettingInList::method: &'static str
 pub chartscript_check::TypeError::SidesDiffer
 pub chartscript_check::TypeError::SidesDiffer::left: chartscript_check::TypeName
 pub chartscript_check::TypeError::SidesDiffer::operator: chartscript_check::Operator
