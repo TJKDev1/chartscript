@@ -107,13 +107,6 @@ fn check_growth(name: &str, pieces: &[Piece]) {
     let (small_bytes, small) = measured(pieces, SMALL);
     let (large_bytes, large) = measured(pieces, SMALL.saturating_mul(TIMES));
     assert!(small > SMALL, "{name}: {small} steps counted");
-    if std::env::var("SURVEY").is_ok() {
-        std::eprintln!(
-            "{name}: {small_bytes} {small} {large_bytes} {large} {:.2}",
-            large as f64 * small_bytes as f64 / (small as f64 * large_bytes as f64)
-        );
-        return;
-    }
     assert!(
         large.saturating_mul(small_bytes).saturating_mul(2)
             <= small.saturating_mul(large_bytes).saturating_mul(3),
@@ -122,15 +115,17 @@ fn check_growth(name: &str, pieces: &[Piece]) {
     );
 }
 
+/// A record of 64 fields, `a0` to `a63`, each `value`.
+fn wide(value: &str) -> String {
+    let fields: Vec<String> = (0..64).map(|at| format!("a{at}: {value}")).collect();
+    format!("record({})", fields.join(", "))
+}
+
 #[test]
 fn scripts_that_once_took_far_longer_than_their_size() {
     let end = "return 1\n}\n";
     let deep = |inside: &str| format!("{}{inside}{}", "record(a: ".repeat(60), ")".repeat(60));
-    let wide = |value: &str| {
-        let fields: Vec<String> = (0..64).map(|at| format!("a{at}: {value}")).collect();
-        format!("record({})", fields.join(", "))
-    };
-    let cases: [(&str, Vec<Piece>); 17] = [
+    let cases: [(&str, Vec<Piece>); 21] = [
         (
             "reads beside a long field name",
             Vec::from([once("let p = record(b: 1, L: 2)\n"), up("let yN = p.b\n")]),
@@ -176,6 +171,20 @@ fn scripts_that_once_took_far_longer_than_their_size() {
             ]),
         ),
         (
+            "two parameters that differ in the last of many fields",
+            Vec::from([
+                once("fn f(p, q) {\n"),
+                up("let xN = p.aO.bI\nlet yN = q.aO.bI\n"),
+                up("let vN = p.z.bI\nlet wN = q.z.cI\n"),
+                up("let zN = p == q\n"),
+                once(end),
+            ]),
+        ),
+        (
+            "many fields of an unknown parameter",
+            Vec::from([once("fn f(p) {\n"), up("let xN = p.aN\n"), once(end)]),
+        ),
+        (
             "records that double through lists",
             Vec::from([
                 up("state lN = list(capacity: 1)\n"),
@@ -201,6 +210,26 @@ fn scripts_that_once_took_far_longer_than_their_size() {
                 Piece::Once(format!("let r1 = {}\n", wide("1"))),
                 once("l2.push(r2)\nl1.push(r1)\n"),
                 up("let xN = r3 and r3\nlet hN = r3[1]\n"),
+            ]),
+        ),
+        (
+            "assignments of a large type that doesn't fit",
+            Vec::from([
+                once("state l1 = list(capacity: 1)\nstate m1 = list(capacity: 1)\n"),
+                Piece::Once(format!("state r2 = {}\n", wide("l1.at(0)"))),
+                Piece::Once(format!("let s2 = {}\n", wide("m1.at(0)"))),
+                Piece::Once(format!("let r1 = {}\n", wide("1"))),
+                Piece::Once(format!("let s1 = {}\n", wide("\"t\""))),
+                once("l1.push(r1)\nm1.push(s1)\n"),
+                up("r2 = s2\n"),
+            ]),
+        ),
+        (
+            "assignments of a record to one of its fields",
+            Vec::from([
+                Piece::Once(format!("state r = {}\n", wide("1"))),
+                Piece::Once(format!("let s = {}\n", wide("r"))),
+                up("r = s\n"),
             ]),
         ),
         (
@@ -258,6 +287,51 @@ fn scripts_that_once_took_far_longer_than_their_size() {
     for (name, pieces) in cases {
         check_growth(name, &pieces);
     }
+}
+
+/// How many steps each line more of `line` takes, after `before`.
+fn steps_for_each(before: &str, line: &str) -> usize {
+    let pieces = [once(before), up(line)];
+    let (_, small) = measured(&pieces, SMALL);
+    let (_, large) = measured(&pieces, SMALL.saturating_mul(TIMES));
+    large
+        .checked_sub(small)
+        .unwrap()
+        .checked_div(SMALL.saturating_mul(TIMES.saturating_sub(1)))
+        .unwrap()
+}
+
+// ADR 0001, "Hostile input": a record's fields are checked once, not on every read of its history.
+#[test]
+fn a_read_of_a_large_record_takes_no_longer() {
+    let large = format!("let p = {}\n", wide("close"));
+    let line = "let qN = p[1]\n";
+    let small = steps_for_each("let p = record(a: close)\n", line);
+    assert_eq!(steps_for_each(&large, line), small);
+}
+
+// ADR 0001, "Hostile input": two types of 64 records of 64 records of 64 fields are compared as
+// far as the step limit, and not all through.
+#[test]
+fn comparing_large_types_stops_at_a_limit() {
+    let mut lists = String::new();
+    let mut records = String::new();
+    let mut pushes = String::new();
+    for name in ["r", "s"] {
+        lists.push_str(&format!(
+            "state {name}1 = list(capacity: 1)\nstate {name}2 = list(capacity: 1)\n"
+        ));
+        let [inner, middle, outer] = [
+            wide("1"),
+            wide(&format!("{name}1.at(0)")),
+            wide(&format!("{name}2.at(0)")),
+        ];
+        records.push_str(&format!("let {name}3 = {outer}\n"));
+        pushes.push_str(&format!("{name}2.push({middle})\n{name}1.push({inner})\n"));
+    }
+    let before = [lists, records, pushes].concat();
+    let steps = steps_for_each(&before, "let eN = if true then r3 else s3\n");
+    assert!(steps < 5_000, "{steps} steps for each line");
 }
 
 /// A small xorshift generator, so every run checks the same scripts.
@@ -505,8 +579,13 @@ fn check_random(seeds: core::ops::Range<u64>) {
     }
 }
 
+// Two tests, so they run at the same time.
 #[test]
 fn random_scripts() {
-    let end: u64 = std::env::var("SURVEY").map_or(12, |n| n.parse().unwrap());
-    check_random(1..end);
+    check_random(1..13);
+}
+
+#[test]
+fn more_random_scripts() {
+    check_random(13..25);
 }
