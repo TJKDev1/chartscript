@@ -270,8 +270,8 @@ fn every_kind_of_constant_is_checked_with_the_settings() {
 fn what_is_missing_says_so() {
     for (code, expected) in [
         (
-            "let x = exp(close)",
-            "Line 3, column 9: ChartScript can't run `exp` yet",
+            "let x = intrabar_delta(1m)",
+            "Line 3, column 9: ChartScript can't run `intrabar_delta` yet",
         ),
         (
             "marker(true, \"m\", text: \"C {close}\")",
@@ -280,10 +280,6 @@ fn what_is_missing_says_so() {
         (
             "let row = \"r\"\nshow(row, \"c\", 1)",
             "Line 3, column 11: ChartScript can't run this use of text yet",
-        ),
-        (
-            "let x = pow(close, 2)",
-            "Line 3, column 9: ChartScript can't run `pow` yet",
         ),
         (
             "let x = list(capacity: 5)\nx.push(1)",
@@ -327,8 +323,8 @@ fn what_is_missing_is_found_where_it_is_read() {
             "Line 4, column 9: ChartScript can't run this use of text yet",
         ),
         (
-            "fn f(a) = exp(a)\nlet x = f(close)",
-            "Line 3, column 11 (in f, called on line 4): ChartScript can't run `exp` yet",
+            "fn f(a) = intrabar_delta(1m) + a\nlet x = f(close)",
+            "Line 3, column 11 (in f, called on line 4): ChartScript can't run `intrabar_delta` yet",
         ),
     ] {
         assert_eq!(error_of(code), expected, "{code}");
@@ -445,7 +441,7 @@ fn a_missing_kind_of_script_says_so() {
 // What isn't called or read doesn't need to compile, so it isn't missing.
 #[test]
 fn a_function_that_nothing_calls_is_left_out() {
-    let source = script("fn f(a) = exp(a)\ninput tf = 1h \"T\"\nlet x = 1");
+    let source = script("fn f(a) = intrabar_delta(1m) + a\ninput tf = 1h \"T\"\nlet x = 1");
     assert!(compile_source(&source, &[]).is_ok(), "`f` isn't called");
 }
 

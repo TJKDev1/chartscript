@@ -613,7 +613,7 @@ impl Writer {
             let value = self.given(functions);
             writeln!(out, "return {value}").unwrap();
             if self.random.below(3) == 0 {
-                out.push_str("let unused = exp(close)\n");
+                out.push_str("let unused = intrabar_delta(1m)\n");
             }
         }
         self.known = kept;
@@ -703,7 +703,7 @@ impl Writer {
         if self.random.below(1_000) < self.missing {
             return String::from(
                 self.random
-                    .pick(&["exp(close)", "log(close)", "pow(close, 2)"]),
+                    .pick(&["intrabar_delta(1m)", "intrabar_high_time(1m)"]),
             );
         }
         if self.room == 0 {
@@ -723,10 +723,14 @@ impl Writer {
                 format!("({a} {op} {b})")
             }
             3 => format!("-({a})"),
-            4 => format!("{}({a}, {b})", self.random.pick(&["min", "max", "round"])),
+            4 => format!(
+                "{}({a}, {b})",
+                self.random.pick(&["min", "max", "round", "pow"])
+            ),
             5 => format!(
                 "{}({a})",
-                self.random.pick(&["abs", "sqrt", "floor", "ceil"])
+                self.random
+                    .pick(&["abs", "sqrt", "floor", "ceil", "exp", "log"])
             ),
             6 => format!("(if {} then {a} else {b})", self.bool()),
             7 => format!("{}.x", self.record(functions)),
