@@ -4,6 +4,7 @@
 use crate::MAX_NESTING;
 use crate::errors::{Nesting, SyntaxError, SyntaxErrorKind};
 use crate::span::Span;
+use crate::work::count_steps;
 
 /// Counts a script's levels of nesting in the language's terms: brackets, `if`, operator chains,
 /// and `-` and `not` (GRAMMAR.md §7, "Limits"). [`Parser::nested`](super::Parser::nested) calls
@@ -139,7 +140,9 @@ impl Progress {
     /// # Errors
     ///
     /// [`Stuck`] if there have been [`LIMIT`](Self::LIMIT) looks since the last token.
+    #[cfg_attr(test, track_caller)]
     pub(crate) fn look(&mut self) -> Result<(), Stuck> {
+        count_steps(1);
         if self.looks >= Self::LIMIT {
             return Err(Stuck);
         }

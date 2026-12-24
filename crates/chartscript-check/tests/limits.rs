@@ -3,9 +3,9 @@
 //! after the names are resolved, so the types are checked too.
 //!
 //! These check the results at full size, and that each check ends. That the work grows in step with
-//! the script is what `src/work/growth.rs` checks. They run in `PLUGIN_STACK_SIZE` bytes of stack,
-//! the stack the plugin is linked with: the program's own on WASM (`scripts/check-no-std.sh
-//! --wasm-tests`), and a thread's elsewhere.
+//! the script is what the growth tests check (`src/work.rs`). They run in `PLUGIN_STACK_SIZE` bytes
+//! of stack, the stack the plugin is linked with: the program's own on WASM
+//! (`scripts/check-no-std.sh --wasm-tests`), and a thread's elsewhere.
 
 // Clippy's `tests_outside_test_module` wants tests in a `#[cfg(test)]` module, and inside it the
 // helpers may use `unwrap`, `panic!` and indexing, as clippy.toml allows in tests.
@@ -47,7 +47,8 @@ mod tests {
         assert_ne!(
             receiver.recv_timeout(HANG),
             Err(RecvTimeoutError::Timeout),
-            "still running after {HANG:?}: see src/work/growth.rs for work that grows too fast"
+            "still running after {HANG:?}: see src/work.rs for how to find work that grows too \
+             fast"
         );
         worker.join().unwrap()
     }
@@ -719,7 +720,7 @@ mod tests {
 
     // ADR 0001, "Hostile input": a record of 63 fields, nested ones included, read with history
     // on every line of 1 MiB. The history pass checks its fields once, not on every read, which
-    // `src/work/growth.rs` counts.
+    // `src/work/passes.rs` counts.
     #[test]
     fn a_mebibyte_of_reads_of_a_large_record() {
         let inner: Vec<String> = (0..31).map(|n| format!("b{n}: close")).collect();
@@ -1401,9 +1402,9 @@ mod tests {
     }
 
     /// Checks `line` after `before`, again and again up to `bytes`, with each `N` in it a number of
-    /// its own, then `after`. It has to parse, and every pass to finish. `src/work/growth.rs` counts
-    /// the work of the same scripts, so the slowest are only large enough here to pass the
-    /// checker's limits.
+    /// its own, then `after`. It has to parse, and every pass to finish. The growth tests
+    /// (`src/work.rs`) count the work of the same scripts, so the slowest are only large enough here
+    /// to pass the checker's limits.
     fn check_repeated(before: &str, line: &str, after: &str, bytes: usize) {
         let mut source = format!("chartscript 1\nindicator \"x\"\n{before}");
         for count in 0..bytes {
