@@ -20,7 +20,7 @@ let wide = bbands(close, length: length, mult: length / 2).upper - keltner(close
 let stop = supertrend(factor: 1, atr_length: length)
 let goes_up = stop[1].side == long
 let cloud = ichimoku(conversion: 1, base: 2, span_b: length)
-let ends = highest(high, length) - lowest(low, 2) + sum(close, 3) + change(close) + linreg(close, length, offset: 1)
+let ends = highest(high, length) - lowest(low, 2) + sum(close, 3) + change(close) + linreg(close, length + 1, offset: 1)
 let recent = bars_since(cross(close, bands.mid)) + adx(length: 2).plus + heikin_ashi().open
 let rises = rising(close, 2)
 let falls = falling(m.hist, 1)
