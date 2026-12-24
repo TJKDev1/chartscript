@@ -10,6 +10,8 @@
 //!   in its range, an offset a whole number, a constant list place or index `x[n]` a whole number,
 //!   0 or more, `mix`'s share from 0% to 100%, and none of them, nor the other constant arguments,
 //!   `na` where that's no value (LANGUAGE.md §3, BUILTINS.md §12);
+//! - that no input contradicts itself, such as with a default outside its own `from … to`
+//!   (LANGUAGE.md §6);
 //! - each input passed as a length, an offset, an index, a place or a share: its default and its
 //!   `from … to` fit the range, and unless it's a share its default, `from`, `to` and `step` are
 //!   whole numbers (BUILTINS.md §2);
@@ -34,6 +36,7 @@
 //! [`check_placement`]: crate::check_placement
 
 pub(crate) mod fold;
+mod inputs;
 mod value;
 mod walker;
 

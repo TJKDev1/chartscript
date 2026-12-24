@@ -557,10 +557,24 @@ impl core::marker::UnsafeUnpin for chartscript_check::CheckWarningKind
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::CheckWarningKind
 impl core::panic::unwind_safe::UnwindSafe for chartscript_check::CheckWarningKind
 #[non_exhaustive] pub enum chartscript_check::ConstantError
+pub chartscript_check::ConstantError::InputDefaultNotAChoice
+pub chartscript_check::ConstantError::InputDefaultNotAChoice::default: chartscript_syntax::span::Span
+pub chartscript_check::ConstantError::InputDefaultOutside
+pub chartscript_check::ConstantError::InputDefaultOutside::default: alloc::string::String
+pub chartscript_check::ConstantError::InputDefaultOutside::from: alloc::string::String
+pub chartscript_check::ConstantError::InputDefaultOutside::to: alloc::string::String
 pub chartscript_check::ConstantError::InputNotWholeNumber
 pub chartscript_check::ConstantError::InputNotWholeNumber::part: chartscript_check::InputPart
 pub chartscript_check::ConstantError::InputNotWholeNumber::used: chartscript_check::ConstantUse
 pub chartscript_check::ConstantError::InputNotWholeNumber::value: alloc::string::String
+pub chartscript_check::ConstantError::InputRangeReversed
+pub chartscript_check::ConstantError::InputRangeReversed::from: alloc::string::String
+pub chartscript_check::ConstantError::InputRangeReversed::from_written: chartscript_syntax::span::Span
+pub chartscript_check::ConstantError::InputRangeReversed::to: alloc::string::String
+pub chartscript_check::ConstantError::InputRangeReversed::to_written: chartscript_syntax::span::Span
+pub chartscript_check::ConstantError::InputStepNotAboveZero
+pub chartscript_check::ConstantError::InputStepNotAboveZero::example: alloc::string::String
+pub chartscript_check::ConstantError::InputStepNotAboveZero::step: alloc::string::String
 pub chartscript_check::ConstantError::InputTooHigh
 pub chartscript_check::ConstantError::InputTooHigh::most: chartscript_check::Bound
 pub chartscript_check::ConstantError::InputTooHigh::part: chartscript_check::InputPart
@@ -1143,6 +1157,7 @@ pub chartscript_check::TypeError::InOrderAfterNamed::named: chartscript_check::S
 pub chartscript_check::TypeError::IndexNotNumber
 pub chartscript_check::TypeError::IndexNotNumber::found: chartscript_check::TypeName
 pub chartscript_check::TypeError::InputDefaultNotWrittenOut
+pub chartscript_check::TypeError::InputFieldHasNoLimits
 pub chartscript_check::TypeError::InputHasNoChoices
 pub chartscript_check::TypeError::InputHasNoChoices::input: chartscript_check::builtins::ValueType
 pub chartscript_check::TypeError::InputHasNoRange
@@ -1152,6 +1167,9 @@ pub chartscript_check::TypeError::InputLimitType::found: chartscript_check::Type
 pub chartscript_check::TypeError::InputLimitType::input: chartscript_check::builtins::ValueType
 pub chartscript_check::TypeError::InputLimitType::part: chartscript_check::InputPart
 pub chartscript_check::TypeError::InputLimitType::written: chartscript_check::WrittenAs
+pub chartscript_check::TypeError::InputPartNotWrittenOut
+pub chartscript_check::TypeError::InputPartNotWrittenOut::input: chartscript_check::builtins::ValueType
+pub chartscript_check::TypeError::InputPartNotWrittenOut::part: chartscript_check::InputPart
 pub chartscript_check::TypeError::LabelNeedsAt
 pub chartscript_check::TypeError::LibraryAsValue
 pub chartscript_check::TypeError::ListAsSeries

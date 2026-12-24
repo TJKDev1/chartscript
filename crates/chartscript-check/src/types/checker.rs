@@ -6,8 +6,8 @@ use alloc::vec::Vec;
 
 use chartscript_syntax::ast::{
     Arg, AssignOp, AssignStmt, AstNode, Block, Expr, FnBody, FnDecl, ForStmt, Header, IfStmt,
-    InputDecl, InputDefault, InputFrom, InputStep, InputTo, Item, Placement, PostfixExpr, Script,
-    Stmt, Suffix, UnaryOp,
+    InputChoices, InputDecl, InputDefault, InputFrom, InputStep, InputTo, Item, Placement,
+    PostfixExpr, Script, Stmt, Suffix, TextPart, UnaryOp,
 };
 use chartscript_syntax::{LanguageVersion, NodeId, Span, SyntaxKind, SyntaxToken, SyntaxTree};
 
@@ -23,6 +23,7 @@ use crate::kept::Kept;
 use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
 use crate::walk::is_broken;
 use crate::work::{Counted as _, count_steps};
+use crate::written::is_literal;
 
 /// A value's type, and whether it's a constant: a literal, an input with one as its default, or
 /// arithmetic on them (BUILTINS.md §2). A fraction times a constant stays a fraction
@@ -563,25 +564,27 @@ impl<'a> Checker<'a> {
             }
             Typed::unknown()
         };
-        let parts = [
+        let bounds = [
             (InputPart::From, input.from().and_then(InputFrom::value)),
             (InputPart::To, input.to().and_then(InputTo::value)),
             (InputPart::Step, input.step().and_then(InputStep::value)),
         ];
-        // An input with no range or choices gets one error, at the first.
-        let mut reported = false;
-        for (part, value) in parts {
-            if value.is_some() {
+        let choices = input.choices().into_iter().flat_map(InputChoices::values);
+        let mut parts = bounds
+            .into_iter()
+            .filter_map(|(part, value)| Some((part, value?)))
+            .chain(choices.map(|choice| (InputPart::Choice, choice)))
+            .counted();
+        if default.is_some_and(is_bar_field) {
+            if let Some((_, first)) = parts.next() {
+                self.type_error(first.syntax().span(), TypeError::InputFieldHasNoLimits);
+            }
+        } else {
+            // An input with no range or choices gets one error, at the first.
+            let mut reported = false;
+            for (part, value) in parts {
                 self.input_limit(typed.ty, part, value, &mut reported);
             }
-        }
-        for choice in input
-            .choices()
-            .iter()
-            .flat_map(|choices| choices.values())
-            .counted()
-        {
-            self.input_limit(typed.ty, InputPart::Choice, Some(choice), &mut reported);
         }
         let constant = default.is_some_and(is_literal);
         self.declare(
@@ -593,19 +596,14 @@ impl<'a> Checker<'a> {
         );
     }
 
-    /// Checks an input's bound, step or choice has the type of its default, `input`. A number, a
-    /// fraction or a risk input has a range, and a number, a text or a risk input choices.
-    fn input_limit(
-        &mut self,
-        input: Type,
-        part: InputPart,
-        value: Option<Expr<'a>>,
-        reported: &mut bool,
-    ) {
-        let typed = self.expr(value, RISK_ALLOWED);
+    /// Checks an input's bound, step or choice is written out and has the type of its default,
+    /// `input`. A number, a fraction or a risk input has a range, and a number, a text or a risk
+    /// input choices. A part with an error gets no type, so no later pass gives it a second one.
+    fn input_limit(&mut self, input: Type, part: InputPart, value: Expr<'a>, reported: &mut bool) {
         if self.table.is_unknown(input) {
             return;
         }
+        let span = value.syntax().span();
         let input_type = self.value_type(input);
         let allowed = match part {
             // Every input has a default, which gives its type.
@@ -620,14 +618,22 @@ impl<'a> Checker<'a> {
             ),
         };
         match input_type {
+            Some(expected) if allowed && !is_written_part(value) => {
+                let error = TypeError::InputPartNotWrittenOut {
+                    part,
+                    input: expected,
+                };
+                self.type_error(span, error);
+            }
             Some(expected) if allowed => {
+                let typed = self.expr(Some(value), RISK_ALLOWED);
                 if !self.accepts(typed.ty, expected) {
-                    let written = if value.is_some_and(is_number_literal) {
+                    let written = if is_number_literal(value) {
                         WrittenAs::Number
                     } else {
                         WrittenAs::Other
                     };
-                    self.type_error_with(span_of(value), |table, kept| TypeError::InputLimitType {
+                    self.type_error_with(span, |table, kept| TypeError::InputLimitType {
                         part,
                         input: expected,
                         found: table.describe(typed.ty, kept),
@@ -643,7 +649,7 @@ impl<'a> Checker<'a> {
                 } else {
                     TypeError::InputHasNoRange { input: has_none }
                 };
-                self.type_error(span_of(value), error);
+                self.type_error(span, error);
             }
             None => {}
         }
@@ -835,14 +841,13 @@ pub(super) fn span_of(expr: Option<Expr<'_>>) -> Span {
 /// Whether an input's default is written out (LANGUAGE.md §6): a literal or text, a negative
 /// number, a built-in constant, a bar field such as `close`, or `symbol("…")`.
 fn is_written_out(default: Expr<'_>, version: LanguageVersion) -> bool {
-    if is_literal(default) || matches!(default, Expr::Text(_)) {
+    if is_written_part(default) || is_bar_field(default) {
         return true;
     }
     match default {
         Expr::Name(name) => name.name().is_some_and(|token| {
-            builtin(token.text(), version).is_some_and(|found| {
-                matches!(found.kind, BuiltinKind::Constant(_)) || BAR_FIELDS.contains(&found.name)
-            })
+            builtin(token.text(), version)
+                .is_some_and(|found| matches!(found.kind, BuiltinKind::Constant(_)))
         }),
         Expr::Postfix(call) => is_symbol_call(call),
         Expr::Binary(_)
@@ -854,6 +859,35 @@ fn is_written_out(default: Expr<'_>, version: LanguageVersion) -> bool {
         | Expr::Text(_)
         | _ => false,
     }
+}
+
+/// Whether an input's bound, step or choice is written out (LANGUAGE.md §6): a literal, a negative
+/// number, or text without a `{…}`.
+fn is_written_part(value: Expr<'_>) -> bool {
+    match value {
+        Expr::Text(text) => text
+            .parts()
+            .counted()
+            .all(|part| matches!(part, TextPart::Chunk(_))),
+        Expr::Binary(_)
+        | Expr::Unary(_)
+        | Expr::IsNa(_)
+        | Expr::If(_)
+        | Expr::Postfix(_)
+        | Expr::Paren(_)
+        | Expr::Name(_)
+        | Expr::Literal(_)
+        | _ => is_literal(value),
+    }
+}
+
+/// Whether an input's `default` is a bar field, which lets the user pick another one.
+fn is_bar_field(default: Expr<'_>) -> bool {
+    let Expr::Name(name) = default else {
+        return false;
+    };
+    name.name()
+        .is_some_and(|token| BAR_FIELDS.contains(&token.text()))
 }
 
 /// The bar fields an input may take as its default, which let the user pick a column.
@@ -868,26 +902,6 @@ fn is_symbol_call(call: PostfixExpr<'_>) -> bool {
     let suffixes: Vec<_> = call.suffixes().collect();
     let one_call = matches!(suffixes.as_slice(), [Suffix::Call(_)]);
     named_symbol && one_call
-}
-
-/// Whether `expr` is a literal, or `-` before a number literal.
-fn is_literal(expr: Expr<'_>) -> bool {
-    match expr {
-        Expr::Literal(literal) => literal
-            .token()
-            .is_some_and(|token| token.kind() != SyntaxKind::NaKw),
-        Expr::Unary(unary) => {
-            unary.op() == Some(UnaryOp::Negate) && unary.operand().is_some_and(is_literal)
-        }
-        Expr::Binary(_)
-        | Expr::IsNa(_)
-        | Expr::If(_)
-        | Expr::Postfix(_)
-        | Expr::Paren(_)
-        | Expr::Name(_)
-        | Expr::Text(_)
-        | _ => false,
-    }
 }
 
 /// Whether `expr` is a number, a fraction or a multiple of R written out, or `-` before one.

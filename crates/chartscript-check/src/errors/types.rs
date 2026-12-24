@@ -260,6 +260,17 @@ pub enum TypeError {
     LabelNeedsAt,
     /// An input's default that isn't written out.
     InputDefaultNotWrittenOut,
+    /// An input's bound, step or choice that isn't written out, such as `na`, a name or `2 * 5`
+    /// (LANGUAGE.md §6).
+    InputPartNotWrittenOut {
+        /// Which it is.
+        part: InputPart,
+        /// The input's type.
+        input: ValueType,
+    },
+    /// A range, a step or choices on an input whose default is a bar field, such as `close`
+    /// (LANGUAGE.md §6).
+    InputFieldHasNoLimits,
     /// An input's bound, step or choice of another type than its default.
     InputLimitType {
         /// Which it is.
@@ -717,6 +728,29 @@ impl TypeError {
                 "an input's default is written out, such as `14`, `25%`, `\"EMA\"`, `up` or \
                  `close`; work out other values in a `let` below the input",
             ),
+            Self::InputPartNotWrittenOut { part, input } => {
+                let example = if *input == ValueType::Fraction {
+                    "`25%`"
+                } else if *input == ValueType::Risk {
+                    "`3R`"
+                } else if *input == ValueType::Text {
+                    "`\"EMA\"`"
+                } else {
+                    "`14`"
+                };
+                write!(
+                    f,
+                    "{} {} of a {} input is written out, such as {example}; write the value \
+                     itself, without a name, brackets or arithmetic",
+                    article_of(*part),
+                    part.name(),
+                    input_name(*input),
+                )
+            }
+            Self::InputFieldHasNoLimits => f.write_str(
+                "an input whose default is a bar field lets the user pick another one, so it has \
+                 no range, step or choices; leave them out",
+            ),
             Self::InputLimitType {
                 part,
                 input,
@@ -724,11 +758,7 @@ impl TypeError {
                 written,
             } => {
                 let part_text = part.name();
-                let article = if *part == InputPart::Choice {
-                    "each"
-                } else {
-                    "the"
-                };
+                let article = article_of(*part);
                 match (input, written) {
                     (ValueType::Risk, WrittenAs::Number) => write!(
                         f,
@@ -798,6 +828,15 @@ impl TypeError {
             ),
             Self::UnknownType { suggestion } => write_unknown_type(f, text, *suggestion),
         }
+    }
+}
+
+/// "each" for a choice, of which an input has several, and "the" for another part.
+fn article_of(part: InputPart) -> &'static str {
+    if part == InputPart::Choice {
+        "each"
+    } else {
+        "the"
     }
 }
 

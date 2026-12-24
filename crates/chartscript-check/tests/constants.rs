@@ -351,35 +351,184 @@ mod tests {
         );
     }
 
-    // BUILTINS.md §2: a default the built-in doesn't take is one error at the input, though the
-    // input's own `from … to` fits and it's passed twice.
+    /// The message for the input `name`, whose default is outside its own range.
+    fn outside(name: &str, default: &str, from: &str, to: &str) -> String {
+        format!(
+            "`{name}` defaults to {default}, but it goes from {from} to {to}; write a default in \
+             that range"
+        )
+    }
+
+    // LANGUAGE.md §6: an input's default is inside its own `from … to`, both ends included.
     #[test]
-    fn a_default_is_checked_beside_a_from_and_to_that_fit() {
+    fn a_default_is_inside_the_input_s_own_range() {
+        for input in [
+            "input n = 10 from 10 to 20 \"N\"",
+            "input n = 20 from 10 to 20 \"N\"",
+            "input n = 5 from 5 to 5 \"N\"",
+            "input n = 14 from 2 to 200 step 5 \"N\"",
+            "input n = -3 from -5 to -1 \"N\"",
+            "input s = 25% from 0% to 25% \"S\"",
+            "input r = 3R from 0.5R to 3R step 0.5R \"R\"",
+        ] {
+            checks(input);
+        }
+        fails(
+            "input n = 5 from 10 to 20 \"N\"",
+            "n",
+            &outside("n", "5", "10", "20"),
+        );
+        fails(
+            "input n = 20.5 from 10 to 20 \"N\"",
+            "n",
+            &outside("n", "20.5", "10", "20"),
+        );
+        fails(
+            "input s = 30% from 5% to 25% \"S\"",
+            "s",
+            &outside("s", "30%", "5%", "25%"),
+        );
+        fails(
+            "input r = 11R from 1R to 10R \"R\"",
+            "r",
+            &outside("r", "11R", "1R", "10R"),
+        );
+        fails(
+            "group \"G\" {\ninput n = 5 from 10 to 20 \"N\"\n}",
+            "n",
+            &outside("n", "5", "10", "20"),
+        );
+    }
+
+    // LANGUAGE.md §6: the error for a default outside the input's own range is the only one, however
+    // often the input is passed on, and comes before any about what a built-in takes.
+    #[test]
+    fn a_default_outside_its_range_is_one_error() {
         fails(
             "input length = 0 from 1 to 100 \"Length\"\nlet a = sma(close, length)\nlet b = \
              ema(close, length)",
             "length",
-            "`length` defaults to 0, but `sma` on line 4 needs at least 1; write `= 1`",
+            &outside("length", "0", "1", "100"),
+        );
+        // Nor does a value worked out from it get an error of its own.
+        fails(
+            "input length = 0 from 1 to 100 \"Length\"\nlet l = length\nlet a = sma(close, l * 2)",
+            "length",
+            &outside("length", "0", "1", "100"),
         );
         fails(
             "input length = 20_000 from 1 to 100 \"Length\"\nlet a = sma(close, length)\nlet b = \
              ema(close, length)",
             "length",
-            "`length` defaults to 20,000, but `sma` on line 4 takes at most 10,000; write \
-             `= 10_000`",
+            &outside("length", "20,000", "1", "100"),
         );
         fails(
             "input s = 150% from 0% to 100% \"S\"\nlet c = mix(down, up, s)\nlet d = mix(up, \
              down, s)",
             "s",
-            "`s` defaults to 150%, but `mix` on line 4 takes at most 100%; write `= 100%`",
+            &outside("s", "150%", "0%", "100%"),
         );
-        // A bound that doesn't fit comes first.
+        // A bound that doesn't fit the built-in comes before the default.
         fails(
             "input s = 150% from 0% to 200% \"S\"\nlet c = mix(down, up, s)",
             "s",
             "`s` goes to 200%, but `mix` on line 4 takes at most 100%; write `to 100%`",
         );
+    }
+
+    // LANGUAGE.md §6: `from` isn't above `to`, and that error comes before the default's.
+    #[test]
+    fn a_range_isn_t_the_wrong_way_round() {
+        fails(
+            "input n = 15 from 20_000 to 10 step 0 \"N\"\nlet a = sma(close, n)",
+            "n",
+            "`n` goes from 20,000 to 10, so no value fits; write `from 10 to 20_000`",
+        );
+        fails(
+            "input s = 5% from 25% to 5% \"S\"",
+            "s",
+            "`s` goes from 25% to 5%, so no value fits; write `from 5% to 25%`",
+        );
+    }
+
+    // LANGUAGE.md §6: a `step` is above 0, with or without a range.
+    #[test]
+    fn a_step_is_above_0() {
+        checks("input n = 14 step 0.1 \"N\"");
+        let step = |name: &str, size: &str, example: &str| {
+            format!(
+                "`{name}` has a `step` of {size}, and a step has to be above 0; write one such as \
+                 `step {example}`"
+            )
+        };
+        fails("input n = 14 step 0 \"N\"", "n", &step("n", "0", "1"));
+        fails(
+            "input n = 14 from 2 to 200 step -1 \"N\"",
+            "n",
+            &step("n", "-1", "1"),
+        );
+        fails("input s = 5% step 0% \"S\"", "s", &step("s", "0%", "1%"));
+        fails(
+            "input r = 3R from 1R to 10R step -0.5R \"R\"",
+            "r",
+            &step("r", "-0.5R", "1R"),
+        );
+    }
+
+    // LANGUAGE.md §6: an input with choices has one of them as its default.
+    #[test]
+    fn a_default_is_one_of_the_choices() {
+        for input in [
+            "input kind = \"EMA\" from [\"SMA\", \"EMA\"] \"Kind\"",
+            "input n = 10 from [5, 10.0] \"N\"",
+            "input r = 2R from [1R, 2R, 3R] \"R\"",
+            // The same text, written in other ways.
+            "input kind = \"\\u{41}\\t\\\"{{\" from [\"A\\u{9}\\u{22}\\u{7b}\"] \"Kind\"",
+        ] {
+            checks(input);
+        }
+        let missing = |name: &str, default: &str| {
+            format!(
+                "`{name}` defaults to {default}, which isn't one of its choices; add it to them, or \
+                 make one of them the default"
+            )
+        };
+        fails(
+            "input kind = \"EMA\" from [\"SMA\", \"WMA\"] \"Kind\"",
+            "kind",
+            &missing("kind", "\"EMA\""),
+        );
+        fails(
+            "input kind = \"a\\n\" from [\"a\\\\n\", \"an\", \"a}}\"] \"Kind\"",
+            "kind",
+            &missing("kind", "\"a\\n\""),
+        );
+        fails(
+            "input kind = \"\\u{41}\" from [\"\\u{42}\", \"u41\"] \"Kind\"",
+            "kind",
+            &missing("kind", "\"\\u{41}\""),
+        );
+        fails(
+            "input n = 7_000 from [5, 10] \"N\"",
+            "n",
+            &missing("n", "7_000"),
+        );
+        fails("input r = 4R from [1R, 2R] \"R\"", "r", &missing("r", "4R"));
+    }
+
+    // GRAMMAR.md §7, "No knock-on errors": a part of another type has the type checker's error
+    // alone.
+    #[test]
+    fn a_part_of_the_wrong_type_is_one_error() {
+        for input in [
+            "input n = 14 from 10% to 20 \"N\"",
+            "input n = 14 from 1 to 20 step 0% \"N\"",
+            "input n = 14 from [\"a\", 3] \"N\"",
+            "input kind = \"EMA\" from [1, \"SMA\"] \"Kind\"",
+        ] {
+            let found = errors(input);
+            assert_eq!(found.len(), 1, "{input}: {found:?}");
+        }
     }
 
     // GRAMMAR.md §7, "No knock-on errors": a value of the wrong type for a function's parameter
@@ -1292,6 +1441,10 @@ mod tests {
             "let length = 14\nlength = 20\nlet a = ema(close, length)",
             "let a = sma(close, 0.1 * 3 * 10)",
             "hline(1e300 * 1e300, \"H\")",
+            "input n = 5 from 10 to 20 \"N\"",
+            "input n = 15 from 20 to 10 \"N\"",
+            "input n = 14 step 0 \"N\"",
+            "input kind = \"EMA\" from [\"SMA\", \"WMA\"] \"Kind\"",
             "let c = mix(down, up, 150%)",
             "let c = mix(down, up, 100% - 90% - 10%)",
             "input s = 60% \"S\"\nlet c = mix(down, up, s * 2)",

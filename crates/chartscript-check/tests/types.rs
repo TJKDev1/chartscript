@@ -501,6 +501,18 @@ mod tests {
              work out other values in a `let` below the input",
         ),
         (
+            "let lo = 10\ninput n = 15 from lo to 20 \"N\"",
+            "lo",
+            "the `from` of a number input is written out, such as `14`; write the value itself, \
+             without a name, brackets or arithmetic",
+        ),
+        (
+            "input src = close from [1, 2] \"Source\"",
+            "1",
+            "an input whose default is a bar field lets the user pick another one, so it has no \
+             range, step or choices; leave them out",
+        ),
+        (
             "input n = 14 from 1% to 50 \"N\"",
             "1%",
             "the `from` of a number input is a number; this is a fraction",
@@ -1407,11 +1419,118 @@ mod tests {
         let message = "an input's default is written out, such as `14`, `25%`, `\"EMA\"`, `up` or \
                        `close`; work out other values in a `let` below the input";
         fails("input n = rsi \"N\"", "rsi", message);
+        fails("input t = \"at {close}\" \"T\"", "\"at {close}\"", message);
         fails("input n = rsi(close, 14) \"N\"", "rsi(close, 14)", message);
         fails(
             "input n = symbol(\"ETH/USD\").x \"N\"",
             "symbol(\"ETH/USD\").x",
             message,
+        );
+    }
+
+    /// The message for `part`, as in "the `from`", of an input of a type, such as `number`, that
+    /// isn't written out.
+    fn not_written_out(part: &str, ty: &str, example: &str) -> String {
+        format!(
+            "{part} of a {ty} input is written out, such as `{example}`; write the value itself, \
+             without a name, brackets or arithmetic"
+        )
+    }
+
+    // LANGUAGE.md §6: an input's bounds, step and choices are written out, and one that isn't is
+    // the input's only error.
+    #[test]
+    fn the_parts_of_an_input_are_written_out() {
+        checks(
+            "input n = -2 from -5 to 10 step 0.5 \"N\"\ninput s = 5% from 1% to 9% step 1% \"S\"",
+        );
+        checks(
+            "input kind = \"EMA\" from [\"SMA\", \"EMA {{x}}\", \"EMA\"] \"K\"\ninput r = 1R from [1R, 2R] \"R\"",
+        );
+        for (input, part, message) in [
+            (
+                "input n = 5 from na to 10 \"N\"",
+                "na",
+                not_written_out("the `from`", "number", "14"),
+            ),
+            (
+                "let lo = 10\ninput n = 15 from lo to 20 \"N\"",
+                "lo",
+                not_written_out("the `from`", "number", "14"),
+            ),
+            (
+                "input n = 5 from 1 to (3) \"N\"",
+                "(3)",
+                not_written_out("the `to`", "number", "14"),
+            ),
+            (
+                "input n = 50 from 1 to close \"N\"",
+                "close",
+                not_written_out("the `to`", "number", "14"),
+            ),
+            (
+                "input s = 5% from 1% to 9% step 1% / 2 \"S\"",
+                "1% / 2",
+                not_written_out("the `step`", "fraction", "25%"),
+            ),
+            (
+                "input r = 3R from 1R to 10R step not 1 \"R\"",
+                "not 1",
+                not_written_out("the `step`", "risk", "3R"),
+            ),
+            (
+                "input n = 10 from [5, 2 * 5] \"N\"",
+                "2 * 5",
+                not_written_out("each choice", "number", "14"),
+            ),
+            (
+                "input kind = \"EMA\" from [(\"SMA\"), \"WMA\"] \"K\"",
+                "(\"SMA\")",
+                not_written_out("each choice", "text", "\"EMA\""),
+            ),
+            (
+                "let a = \"SMA\"\ninput kind = \"EMA\" from [a, \"WMA\"] \"K\"",
+                "a",
+                not_written_out("each choice", "text", "\"EMA\""),
+            ),
+            (
+                "input kind = \"EMA\" from [\"{close}\", \"WMA\"] \"K\"",
+                "\"{close}\"",
+                not_written_out("each choice", "text", "\"EMA\""),
+            ),
+        ] {
+            fails(input, part, &message);
+        }
+    }
+
+    // LANGUAGE.md §6: an input whose default is a bar field has no range, step or choices, and gets
+    // one error, at the first.
+    #[test]
+    fn a_bar_field_input_has_no_range_or_choices() {
+        checks("input src = close \"Source\"");
+        let message = "an input whose default is a bar field lets the user pick another one, so \
+                       it has no range, step or choices; leave them out";
+        for (parts, first) in [
+            ("from [1, 2]", "1"),
+            ("from 10 to 20", "10"),
+            ("from 20 to 10 step 0", "20"),
+            ("step 0", "0"),
+        ] {
+            fails(
+                &format!("input src = close {parts} \"Source\""),
+                first,
+                message,
+            );
+        }
+    }
+
+    // LANGUAGE.md §6: a fraction input takes no choices, and that's its only error.
+    #[test]
+    fn a_fraction_input_has_no_choices() {
+        fails(
+            "input s = 5% from [1%, 2%] \"S\"",
+            "1%",
+            "a fraction input has no choices",
         );
     }
 
@@ -1427,22 +1546,6 @@ mod tests {
             "input r = 3R from 1R to 10R step 1% \"R\"",
             "1%",
             "the `step` of a risk input is a multiple of the stop; this is a fraction",
-        );
-        assert_eq!(
-            errors("input r = 3R from 1R to 10R step not 1 \"R\""),
-            [
-                (
-                    String::from("not 1"),
-                    String::from(
-                        "the `step` of a risk input is a multiple of the stop; this is a bool"
-                    )
-                ),
-                (
-                    String::from("1"),
-                    String::from("`not` takes bools, such as `close > open`; this is a number")
-                ),
-            ],
-            "no `R` after `not 1`"
         );
     }
 

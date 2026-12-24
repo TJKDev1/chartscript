@@ -249,6 +249,27 @@ fn constants_passed_on() {
 }
 
 #[test]
+fn choices_of_inputs() {
+    check_all([
+        (
+            "an input with many choices",
+            Vec::from([
+                chain("input n = 1 from [", &["N, "], "1] \"n\"\n"),
+                up("let aN = sma(close, n)\n"),
+            ]),
+        ),
+        (
+            "an input whose default isn't one of its choices",
+            Vec::from([
+                chain("input s = \"L\" from [", &["\"tN\", "], "\"t\"] \"s\"\n"),
+                chain("input n = 14.Z from [", &["N, "], "1] \"n\"\n"),
+                up("let aN = sma(close, n)\n"),
+            ]),
+        ),
+    ]);
+}
+
+#[test]
 fn inputs_passed_on() {
     check_all([
         (

@@ -322,7 +322,14 @@ peak = max(peak[1] ?? high, high)
   `#7c5cff`, a negative number, a built-in constant such as `up`, a bar field (`open`, `high`,
   `low`, `close`, `volume`, `hl2`, `hlc3` or `ohlc4`), or `symbol("…")`. Only a number, a fraction
   or a risk input has `from … to` and `step`, and only a number, a text or a risk input has choices.
-  Each bound, step and choice has the default's type.
+  Each bound, step and choice has the default's type, and is written out too: a literal, a negative
+  number, or text without a `{…}`. A name, brackets, arithmetic and `na` aren't. An input whose default
+  is a bar field has no range, step or choices.
+- An input can't contradict itself: `from` isn't above `to`, `step` is above 0, and the default is in
+  the range, or one of the choices. The default needn't be a whole number of steps from `from`:
+  `14 from 2 to 200 step 5` starts at 14. Nor does `step` limit the value. It's what the settings
+  window offers, so with `step 1` a host may still set 14.5, and an input passed as a length has to
+  be whole all the same ([BUILTINS.md](BUILTINS.md) §2).
 - **`let`** declares a variable that starts fresh on every bar. It can be assigned later in the same
   bar, which loops need.
 - **`state`** starts at its initial value on the first bar and carries what it was assigned over to the
@@ -338,6 +345,16 @@ peak = max(peak[1] ?? high, high)
   nothing assigns keeps its initial value on every bar, so reading it bare is fine:
   `state first = time` is the first bar's time.
 - A name can't be declared twice in one scope, and inner scopes can't hide outer names.
+
+The errors for an input that contradicts itself, one at most for each input. They come before any
+about what a built-in it's passed to takes ([BUILTINS.md](BUILTINS.md) §2):
+
+| Script | Message |
+|---|---|
+| `input n = 5 from 10 to 20` | `n` defaults to 5, but it goes from 10 to 20; write a default in that range |
+| `input n = 15 from 20 to 10` | `n` goes from 20 to 10, so no value fits; write `from 10 to 20` |
+| `input n = 14 step 0` | `n` has a `step` of 0, and a step has to be above 0; write one such as `step 1` |
+| `input kind = "EMA" from ["SMA", "WMA"]` | `kind` defaults to "EMA", which isn't one of its choices; add it to them, or make one of them the default |
 
 **Scopes.** The script is a scope, each function's parameters and body are one, and so is each
 block. A name is visible from its declaration to the end of its scope, so a use goes below the
@@ -506,6 +523,8 @@ The errors for types and calls:
 | `enter(long, size: 25%, stop: 10, stop_price: 90)` | `stop:` and `stop_price:` are two ways to set one thing; keep one |
 | `label("Up")` in a script `in pane` | `label` in a pane needs `at:`, because its default, `close`, is on the chart's price scale |
 | `input n = 2 * 7 "N"` | an input's default is written out, such as `14`, `25%`, `"EMA"`, `up` or `close`; work out other values in a `let` below the input |
+| `input n = 15 from lo to 20 "N"`, for `let lo = 10` | the `from` of a number input is written out, such as `14`; write the value itself, without a name, brackets or arithmetic |
+| `input src = close from [1, 2] "Source"` | an input whose default is a bar field lets the user pick another one, so it has no range, step or choices; leave them out |
 | `input n = 14 from 1% to 50 "N"` | the `from` of a number input is a number; this is a fraction |
 | `input reward = 3R from 1R to 10R step 0.5 "Target"` | the `step` of a risk input is a multiple of R; write `0.5R` |
 | `input reward = 3R from 1R to 10R step 1% "Target"` | the `step` of a risk input is a multiple of the stop; this is a fraction |
