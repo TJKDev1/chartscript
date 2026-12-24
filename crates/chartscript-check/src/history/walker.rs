@@ -18,7 +18,7 @@ use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
 use crate::returns::EarlyReturns;
 use crate::types::table::MAX_FIELDS;
 use crate::types::{Type, TypeKind, Types};
-use crate::walk::{Visitor, block_keyword, is_skipped, walk};
+use crate::walk::{Visitor, is_skipped, walk};
 use crate::written::{bare_na, plain_name};
 
 pub(super) struct Walker<'a> {
@@ -27,9 +27,9 @@ pub(super) struct Walker<'a> {
     types: &'a Types,
     /// The `if`, `when` and `for` blocks open now, innermost last, by their `Block` node.
     blocks: Vec<(NodeId, Keyword)>,
-    /// Why each `let` and `state` doesn't get a value on every bar, if it doesn't, by the
-    /// declaration's index.
-    skipped_on: Vec<Option<SkippedBy>>,
+    /// What keeps each `let` and `state` from running on every bar, by the declaration's index.
+    /// `None` if it always runs.
+    skipped_by: Vec<Option<SkippedBy>>,
     returns: EarlyReturns<'a>,
     /// The names the walk will meet as the base of a history read, `x` in `x[1]`, `(x)[1]` or
     /// `x.a[1]`, which aren't bare reads.
@@ -161,7 +161,7 @@ impl<'a> Walker<'a> {
             names,
             types,
             blocks: Vec::new(),
-            skipped_on: core::iter::repeat_n(None, count).collect(),
+            skipped_by: core::iter::repeat_n(None, count).collect(),
             returns: EarlyReturns::of(tree),
             history_bases: BTreeSet::new(),
             first_assignments: core::iter::repeat_n(None, count).collect(),
@@ -195,7 +195,7 @@ impl<'a> Visitor<'a> for Walker<'a> {
         } else if kind == SyntaxKind::Block {
             self.open_block(node, parent);
         } else if kind == SyntaxKind::LetDecl || kind == SyntaxKind::StateDecl {
-            self.note_declared_in(node);
+            self.note_declaration(node);
         } else if kind == SyntaxKind::AssignStmt {
             self.note_first_assignment(node);
         } else if kind == SyntaxKind::PostfixExpr {
@@ -228,19 +228,22 @@ impl<'a> Walker<'a> {
         }
     }
 
-    /// Notes the block that the `let` or `state` `node` is declared in, or the early `return` it's
-    /// declared after, if any, and the name of a `state`.
-    fn note_declared_in(&mut self, node: SyntaxNode<'a>) {
-        let after_return = || {
-            let returned = self.returns.before(self.function?, node.id());
-            returned.map(SkippedBy::Return)
-        };
+    /// Notes what keeps the `let` or `state` `node` from running on every bar, if anything does,
+    /// and the name of a `state`.
+    fn note_declaration(&mut self, node: SyntaxNode<'a>) {
+        // The early `return` comes first: moving this out of its own block would still leave it
+        // after the `return`.
+        let returned = self
+            .function
+            .and_then(|function| self.returns.block_before(function, node.id()));
         let block = self.blocks.last().map(|(_, keyword)| *keyword);
-        let skipped_by = block.map(SkippedBy::Block).or_else(after_return);
+        let skipped_by = returned
+            .map(SkippedBy::Return)
+            .or(block.map(SkippedBy::Block));
         let Some(id) = self.names.declared_by(node.id()) else {
             return;
         };
-        if let Some(slot) = self.skipped_on.get_mut(id.index()) {
+        if let Some(slot) = self.skipped_by.get_mut(id.index()) {
             *slot = skipped_by;
         }
         if let Some(declaration) = self.names.declaration(id)
@@ -587,7 +590,7 @@ impl<'a> Walker<'a> {
         if declaration.kind == DeclarationKind::LoopVariable {
             return Some(HistoryError::HistoryOfLoopVariable);
         }
-        let error = match self.skipped_on.get(id.index()).copied().flatten()? {
+        let error = match self.skipped_by.get(id.index()).copied().flatten()? {
             SkippedBy::Block(keyword) => HistoryError::HistoryOfBlockName { keyword },
             // The placement pass refuses the `state` itself.
             SkippedBy::Return(_) if declaration.kind == DeclarationKind::State => return None,
@@ -748,6 +751,25 @@ fn field_path<'t>(met: &[(&'t str, Option<usize>)], place: usize) -> Vec<&'t str
     }
     names.reverse();
     names
+}
+
+/// The kinds of node whose `Block` child is an `if`, `when` or `for` block, and its keyword. A
+/// function's body is no such block. A table, because clippy wants every kind of the syntax
+/// crate's `SyntaxKind` named in a `match`.
+const BLOCK_KEYWORDS: [(SyntaxKind, Keyword); 4] = [
+    (SyntaxKind::IfBranch, Keyword::If),
+    (SyntaxKind::ElseBranch, Keyword::If),
+    (SyntaxKind::WhenStmt, Keyword::When),
+    (SyntaxKind::ForStmt, Keyword::For),
+];
+
+/// The keyword of a block whose parent is of kind `parent`, if it's an `if`, `when` or `for`
+/// block.
+fn block_keyword(parent: SyntaxKind) -> Option<Keyword> {
+    BLOCK_KEYWORDS
+        .iter()
+        .find(|(kind, _)| *kind == parent)
+        .map(|(_, keyword)| *keyword)
 }
 
 /// Whether the name `node` is what `statement` assigns.

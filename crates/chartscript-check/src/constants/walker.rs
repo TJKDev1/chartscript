@@ -16,7 +16,7 @@ use super::{Constants, FoldedConstant};
 use crate::builtins::{Builtin, Constancy, Param, ParamType, ValueType};
 use crate::errors::{
     CheckError, CheckErrorKind, ConstantError, ConstantUse, InputPart, KeptErrors, NeedsConstant,
-    Passed, shown, shown_percent,
+    Passed, shown_number, shown_percent,
 };
 use crate::history::{Depth, History};
 use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
@@ -641,9 +641,9 @@ fn contradiction_error(
         if unit == ValueType::Fraction {
             shown_percent(value)
         } else if unit == ValueType::Risk {
-            alloc::format!("{}R", shown(value))
+            alloc::format!("{}R", shown_number(value))
         } else {
-            shown(value)
+            shown_number(value)
         }
     };
     match found {

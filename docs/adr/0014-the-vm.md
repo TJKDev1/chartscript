@@ -95,7 +95,7 @@ on every machine. A language version also promises the same outputs on every app
 ## Decision
 
 A register machine with one register file for each kind of value, colours as indexes into a capped
-table, carried state that a tick copies back, every function call expanded in place, and fuel and
+table, carried state that only a run that closes the bar writes, every function call expanded in place, and fuel and
 limits counted in operations and storage of the source. The sections below fix the rest.
 
 ### Values
@@ -195,7 +195,7 @@ when the node is built and nothing writes.
 | Moves and choices | `move_num d, a`, `select_num d, cond, a, b` |
 | Control | `jump t`, `jump_if_false c, t`, `loop_start i, from, to, t`, `loop_next i, t` |
 | History | `history_num d, series, n` with a constant or register `n`; `bar_field d, column, n` |
-| State | `load_state_num d, slot`, `store_state_num slot, a`, `load_prev_num d, slot` |
+| State | `load_state_num d, slot`, `store_state_num slot, a` |
 | Built-ins | `call_builtin id, args, results, kernel` |
 | Lists | `list_push list, item`, `list_at d, list, i`, `list_set list, i, item`, `list_remove list, i`, `list_size d, list`, `list_clear list`, `list_next item, list, t` |
 | Text | `text_join d, a, b`, `format_num d, a, decimals` |
@@ -221,9 +221,10 @@ Memory is laid out when the node is built. It has four areas:
 
 - **Registers,** for the values of the run in progress. The compiler may reuse a register once its
   value is dead, except a register whose series has history.
-- **Carried state:** `state` variables, each `when`'s condition from the last closed bar, and the
-  `state` lists. During a run the VM works on a copy, the working state; the carried state holds
-  what the last closed bar left.
+- **Carried state:** a slot for each number or word of a `state` and for each `when`'s condition, and
+  the `state` lists. It holds what the last closed bar left. A run reads a `state`'s slots into
+  registers where the `state` is declared and works on it there. Only a run that closes the bar
+  writes the slots, so a tick has nothing to put back.
 - **Kernels,** one for each stateful built-in call. A kernel keeps its own window of `Option<f64>`
   values, 16 bytes each, and states the most memory it holds (ADR 0012). A tick calls `peek` and the
   final pass calls `push`, so a tick never changes a kernel and kernels need no copy.
@@ -245,10 +246,11 @@ Nothing allocates after the node is built except text: each join or interpolatio
 Each text value lives in a register, a slot, a ring entry or a list item, and is at most 1,024
 bytes, so the limits below bound it.
 
-**Slots are numbered** in one walk over the expanded program, in source order: each `state`, each
-stateful built-in call, each `when` and each series with history takes the next free slots, kernel
-or ring. Numbering only has to be stable within one compiled script, because an edited script starts
-from the first bar again. Source order is the simplest stable order.
+**Slots are numbered** in the order the copies of the functions are made, and within a copy in
+source order: each `state`, each stateful built-in call and each `when` takes the next free slots or
+kernel. A ring is numbered where its series is kept: at the end of its copy, at the read for a computed
+value, and at the end of the script for an input. Numbering only has to be stable within one compiled
+script, because an edited script starts from the first bar again.
 
 **History reads.** On bar `t`, `x[n]` with `n` of 1 or more reads the ring at `(t - n) mod D`, a
 position from 0 to `D - 1`. Rings start filled with the empty value, so a read from before the first
@@ -258,11 +260,11 @@ the empty value. A constant `n` that is negative or not a whole number, such as 
 
 A `state` gives its initial value before the first bar instead (ADR 0003):
 
-- On the first bar, `x[n]` is the initial value for any `n`. The declaration writes it into the
-  carried slot as well as the working one, and every `x[n]` reads the carried slot.
-- When the first bar closes, the ring is filled with the initial value, and then gets the bar's own
-  value.
-- From the second bar on, `x[1]` reads the carried slot, and `x[n]` for `n` of 2 or more reads the
+- On the first bar, `x[n]` is the initial value for any `n` the script keeps. The declaration writes
+  it into the slot, on a tick too, and every such `x[n]` reads the slot.
+- When the first bar closes, the ring is filled with the initial value from the slot, and then gets
+  the bar's own value. Only after that does the slot get this bar's value.
+- From the second bar on, `x[1]` reads the slot, and `x[n]` for `n` of 2 or more reads the
   ring. A `state` read only as `x[1]` needs no ring.
 
 The bar's own fields and the other values the engine supplies are read from the node's copy of its
@@ -274,19 +276,25 @@ that's read with history gets a ring on that clock (Clocks, below).
 
 `run(bar, pass)` runs the program once, where `pass` is `tick` or `close`:
 
-1. Copy the carried state over the working state, restore every `state` list the last run changed
-   (Lists), and take back the drawings the bar's earlier runs made (Drawings).
+1. Restore every `state` list the last run changed (Lists), and take back the drawings the bar's
+   earlier runs made (Drawings).
 2. Run each clock's passes (Clocks), then the chart's code from its first instruction. A built-in
-   call calls `peek` on a tick and `push` on `close`.
-3. On `close` only: on the first bar, fill each `state`'s ring with its initial value. Then copy the
-   working state over the carried state, write each series' register into its ring at position
-   `bar mod D`, save the changed lists, and clear the fired flags of alerts and orders.
+   call calls `peek` on a tick and `push` on `close`. On `close` only, the end of each body, a
+   function's or the script's own, writes each series it declares into its ring at position
+   `bar mod D`, and then each of its `state`s into its slots. On the first bar it fills a `state`'s
+   ring with the initial value before that. It can't wait for the end of the run, because later code
+   uses the body's registers again.
+3. On `close` only: save the changed lists, and clear the fired flags of alerts and orders.
 
 A run's outputs, its effects, its drawings and the fired flags it sets take effect only when it
 finishes.
 
-A tick leaves the carried state, the kernels and the rings alone, so starting over costs a copy of
-the carried state: a few hundred values for a typical script. A `let` holds nothing between runs,
+A closing run that fails stops the script for good, so nothing reads the slots and rings it has half
+written.
+
+A tick leaves the carried state, the kernels and the rings alone, so starting over costs nothing for
+them. The one exception is the first bar's initial values, which every run of that bar writes again.
+A `let` holds nothing between runs,
 because the checker makes sure it is assigned before it is read. A new bar runs `close` on the bar
 that just closed and then `tick` on the new one (LANGUAGE.md §12). A revise of history resets the
 memory and runs from the first bar.
@@ -357,7 +365,7 @@ the block runs (ADR 0002):
 | `on every bar` | `pass` is `close` and the condition holds |
 | `on every tick` | The condition holds |
 
-Every run writes the condition into the working slot, and `close` carries it over.
+Only a run that closes the bar writes the condition into the slot, after `when_check` has read it.
 
 The `on tick` row amends ADR 0002, which ran the block on the first such tick only. Here it runs on
 every tick where the condition holds and didn't on the last closed bar, and in the final pass, while
@@ -465,7 +473,7 @@ Besides the 250,000 operations, the script's storage must fit in 32 MiB. The com
 the script declares, not what it compiles the script to, so a compiler change never moves a script
 across the limit. A number counts 8 bytes, a `word` 4 and a text 1,024, and the compiler adds up:
 
-- each `state` and each `when`'s condition, twice, because a run works on a copy;
+- each `state` and each `when`'s condition, twice, for the slot and the value a run works on;
 - each ring, its length times its value's size;
 - each list, its capacity times its item's size, twice for a `state` list;
 - each kernel, the most memory its docs state;
@@ -502,8 +510,8 @@ node's to decide (#33).
 
 - The VM has no call stack, no frames and no recursion. Every address is fixed when the node is
   built, and the hot loop is a `match` on the instruction.
-- Starting a tick over costs a copy of the carried state, so a live chart's ticks stay cheap
-  however much history the script keeps.
+- Starting a tick over puts back only the `state` lists and drawings the last run changed, so a live
+  chart's ticks stay cheap however much history the script keeps.
 - A script can hit three errors while it runs: running out of fuel, text that's too long, and a
   timeframe below the chart's (ADR 0019). A final pass that hits one of the first two stops the
   script for good; a tick that hits one is thrown away. A timeframe below the chart's stops the

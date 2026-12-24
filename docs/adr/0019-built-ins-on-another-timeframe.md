@@ -118,7 +118,7 @@ daily bars make `sma(htf.close, 20)` cost `k × 21`.
 **On the open chart bar** the passes run on every tick, and a tick mustn't keep what they did. When
 a tick has a complete `tf` bar to pass over, the clock works on a second copy of its block, kernels
 included, and logs each ring entry its passes overwrite. The next run throws the copy away and puts
-the logged entries back, as it copies back the carried state (LANGUAGE.md §3). For the chart's own
+the logged entries back, as it restores the `state` lists (LANGUAGE.md §3). For the chart's own
 market that's rare, because a `tf` bar mostly arrives with the close of a chart bar. It happens when
 `tf` isn't a whole multiple of the chart's timeframe, and with another market whose bars arrive
 while this one is closed. In the chart bar's final pass the clock keeps what its passes did, and

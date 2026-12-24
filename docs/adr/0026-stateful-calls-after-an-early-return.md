@@ -16,9 +16,9 @@ fn f(x, c) {
 }
 ```
 
-`ema` misses each bar where `c` is true, and gives other values than the script seems to ask for.
-The checker accepted it. A `let` below such a `return` has no value on those bars, so its history
-has gaps, which is why a `let` in a block has no history at all.
+`ema` misses each bar where `c` is true, so it averages only the other bars, though the script reads
+as an average of them all. Until now the checker accepted it. A `let` below such a `return` has no
+value on those bars, so its history has gaps, which is why a `let` in a block has no history at all.
 
 ## Options
 
@@ -39,16 +39,18 @@ doesn't run on every bar:
 - A `state` can't be declared there. It would start on whichever bar first gets past the `return`,
   the reason it can't be declared in a block. Assigning one there is fine: it keeps its value on the
   bars where the line doesn't run.
-- A `for` with a `return` in it may end after any pass, so a stateful call anywhere in that loop is
-  an error, above the `return` too.
+- A `for` with a `return` in it may end after any pass, so a stateful call anywhere in its body is an
+  error, above the `return` too. Its own header is read before the first pass, so it may hold one.
+
+For the function above, below a script's two header lines, the error is:
 
 ```
-Line 5, column 12: `ema` keeps state, so it can't be called after a `return` inside `if`, which ends the function on some bars; put it in a `let` above the `if`
+Line 5, column 12: `ema` has to run on every bar, so it can't be called after an `if` with a `return` in it, which ends the function on some bars; put it in a `let` above that `if`
 ```
 
 ## Consequences
 
-- A function with an early `return` calls what keeps state first, in `let`s at the top.
+- A function with an early `return` makes its stateful calls first, in `let`s at the top.
 - A `return` that isn't in a block changes nothing: it ends the function on every bar.
-- The checker works out the early `return`s once, and the passes for history and for stateful calls
-  both read them.
+- The history pass and the placement pass both find early `return`s with `EarlyReturns`, so they
+  agree on what comes after one.

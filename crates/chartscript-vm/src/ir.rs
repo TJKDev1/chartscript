@@ -14,7 +14,7 @@ use chartscript_syntax::Span;
 
 use crate::instruction::Instruction;
 use crate::missing::Missing;
-use crate::program::BarField;
+use crate::program::{BarField, NameKind};
 use crate::registers::{Num, Registers, Size};
 
 /// A script, ready to expand.
@@ -28,6 +28,19 @@ pub(crate) struct Script {
     pub(crate) nums: Vec<Global<f64>>,
     /// What fills each global register of the `word` file.
     pub(crate) words: Vec<Global<u32>>,
+    /// The numbers, bools and sides of the script's own names, outside its blocks.
+    pub(crate) names: Vec<Named>,
+    /// The inputs whose history something reads, in the script's own code or in a function.
+    pub(crate) input_histories: Vec<History>,
+}
+
+/// A name of the script's own code that holds one value.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Named {
+    /// The name in its declaration.
+    pub(crate) at: Span,
+    pub(crate) kind: NameKind,
+    pub(crate) value: Registers<Address>,
 }
 
 /// The code of the script itself or of one function.
@@ -40,6 +53,67 @@ pub(crate) struct Body {
     pub(crate) args: Vec<Registers<Address>>,
     /// How many labels it has outside unrolled loops.
     pub(crate) labels: u32,
+    /// How many slots its `state`s take. Each copy has its own.
+    pub(crate) state: Size,
+    /// Its names whose history something reads. Each copy keeps its own.
+    pub(crate) histories: Vec<History>,
+}
+
+/// A name or an input whose history is read.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct History {
+    /// Where its value of this bar is.
+    pub(crate) now: Registers<Address>,
+    /// Its first slot in each file, among the body's, if it's a `state`.
+    pub(crate) state: Option<Size>,
+}
+
+/// A read of history: `size` values from `offset` on in a value, `back` bars ago.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct HistoryRead {
+    pub(crate) of: ReadOf,
+    pub(crate) offset: Size,
+    pub(crate) size: Size,
+    pub(crate) back: Num<Address>,
+    pub(crate) to: Registers<Address>,
+}
+
+/// What a read of history reads.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ReadOf {
+    /// A name of the body, an index of [`Body::histories`].
+    Name(usize),
+    /// An input that's a constant, an index of [`Script::input_histories`].
+    Input(usize),
+    /// A bar field the user picked for an input, an index of [`Script::inputs`].
+    Column(usize),
+    /// A value of the bar.
+    Bar(BarField),
+    /// A value worked out just before, which each copy of the read keeps for itself.
+    Computed(Registers<Address>),
+}
+
+/// What a step does with what lasts from bar to bar.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Lasting {
+    /// Starts a `state` with this value on the first bar, and with what the last closed bar left on
+    /// every other.
+    Start(State, Registers<Address>),
+    /// Leaves the value of a `state` for the next bar.
+    Save(State),
+    /// Reads history.
+    Read(HistoryRead),
+    /// Keeps this bar's value of the history at this index of [`Body::histories`].
+    Keep(usize),
+}
+
+/// A `state` of a body.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct State {
+    /// Its first slot in each file, among the body's.
+    pub(crate) slot: Size,
+    pub(crate) size: Size,
+    pub(crate) variable: Registers<Address>,
 }
 
 /// One step of a [`Body`]: what it costs, where it comes from, and what it does after paying.
@@ -74,6 +148,15 @@ pub(crate) enum Op {
         builtin: &'static Builtin,
         param: &'static Param,
     },
+    /// Checks a constant index, `n` in `x[n]`, that depends on them.
+    CheckIndex(Num<Address>),
+    /// Forgets which numbers are in these registers: a name that a statement assigns again, or a
+    /// value that an `if` or a call chose.
+    Forget(Num<Address>, u32),
+    /// Starts, reads or keeps what lasts from bar to bar.
+    Lasting(Lasting),
+    /// The end of the body, where a `return` goes. What it keeps from bar to bar is saved after it.
+    Exit,
     /// Something the compiler can't translate yet.
     Missing(Missing),
 }

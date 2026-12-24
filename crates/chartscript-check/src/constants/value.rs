@@ -7,7 +7,9 @@ use alloc::string::String;
 use super::InputLimits;
 use super::fold::{ROUNDING, is_nearly_whole, is_whole};
 use crate::builtins::{Builtin, Constancy, Param, ValueType};
-use crate::errors::{Bound, ConstantError, HistoryError, Passed, ValueFrom, shown, shown_percent};
+use crate::errors::{
+    Bound, ConstantError, HistoryError, Passed, ValueFrom, shown_number, shown_percent,
+};
 
 /// The values a constant argument or an index takes, if they have a range.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,7 +68,7 @@ impl Range {
     /// `value` as a message writes it: `20,000`, or `150%` for a share.
     pub(super) fn shown(self, value: f64) -> String {
         match self {
-            Self::Whole(_) => shown(value),
+            Self::Whole(_) => shown_number(value),
             Self::Share => shown_percent(value),
         }
     }

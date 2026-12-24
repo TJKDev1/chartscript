@@ -1,0 +1,13 @@
+//! The VM, from a script's text to what its names hold on each bar (ADR 0014, "A run").
+
+// Clippy's `tests_outside_test_module` wants tests in a `#[cfg(test)]` module, and inside it the
+// helpers may use `unwrap`, `panic!` and indexing, as clippy.toml allows in tests.
+#[cfg(test)]
+mod against_reference;
+#[cfg(test)]
+#[path = "../compiler/generator.rs"]
+mod generator;
+#[cfg(test)]
+mod reference;
+#[cfg(test)]
+mod runs;

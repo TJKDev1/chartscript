@@ -329,9 +329,11 @@ impl<'a> Walker<'a> {
             .frames
             .iter()
             .find_map(|frame| block_keyword(&frame.place));
-        let error = match (found, self.returned_before(node.id())) {
-            (Some(block), _) => PlacementError::StateInBlock { block },
-            (None, Some(block)) => PlacementError::StateAfterReturn { block },
+        // The early `return` comes first: moving this out of its own block would still leave it
+        // after the `return`.
+        let error = match (self.returned_before(node.id()), found) {
+            (Some(block), _) => PlacementError::StateAfterReturn { block },
+            (None, Some(block)) => PlacementError::StateInBlock { block },
             (None, None) => return,
         };
         self.push_error(keyword_span(node, SyntaxKind::StateKw), error);
@@ -539,10 +541,11 @@ impl<'a> Walker<'a> {
         }
     }
 
-    /// The keyword of the outermost block of a `return` that may end the function the walk is in
-    /// before it reaches `node` (ADR 0026).
+    /// The keyword of the outermost block around the early `return` that `node` comes after, in the
+    /// function the walk is in, if there is one (ADR 0026).
     fn returned_before(&self, node: NodeId) -> Option<Keyword> {
-        self.returns.before(self.current.as_ref()?.node?, node)
+        self.returns
+            .block_before(self.current.as_ref()?.node?, node)
     }
 
     /// Checks that the output at `span` is at the top level of the script (BUILTINS.md §13).

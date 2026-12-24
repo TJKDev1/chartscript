@@ -75,7 +75,7 @@ pub use constants::{
 pub use errors::{
     Arity, Assigned, Bound, Brackets, CheckError, CheckErrorKind, ConstantError, ConstantUse,
     Enclosing, HistoryError, InputPart, Keyword, NameKind, NeedsConstant, Operator, Passed,
-    PlacementError, ScriptValue, Skipped, TypeError, TypeName, ValueFrom, WrittenAs, shown,
+    PlacementError, ScriptValue, Skipped, TypeError, TypeName, ValueFrom, WrittenAs, shown_number,
     shown_percent,
 };
 pub use history::{Depth, History, HistoryOf, HistoryRead, check_history};

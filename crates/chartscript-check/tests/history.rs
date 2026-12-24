@@ -731,28 +731,34 @@ mod tests {
     // function ended, so it has no history. One above it has, and so has a `state`.
     #[test]
     fn a_name_declared_after_an_early_return_has_no_history() {
-        let message = |keyword: &str| {
+        let message = |a: &str, keyword: &str| {
             format!(
-                "`y` is declared after a `return` inside `{keyword}`, which ends the function on \
-                 some bars, so it has no history; declare it above the `{keyword}`"
+                "`y` is declared after {a} `{keyword}` with a `return` in it, which ends the \
+                 function on some bars, so `y` has no history; declare it above that `{keyword}`"
             )
         };
         fails(
             "fn f(x, c) {\nif c { return 0 }\nlet y = x\nreturn y[1]\n}",
             "y",
-            &message("if"),
+            &message("an", "if"),
         );
         fails(
             "fn f(x, c) {\nfor i in 0..3 {\nif c { return 0 }\n}\nlet y = x\nreturn y[1]\n}",
             "y",
-            &message("for"),
+            &message("a", "for"),
         );
         checks("fn f(x, c) {\nlet y = x\nif c { return 0 }\nreturn y[1]\n}");
         checks("fn f(x, c) {\nstate y = x\nif c { return 0 }\ny = y[1] + 1\nreturn y\n}");
         checks("fn f(x, c) {\nif c { return 0 }\nreturn x\n}\nlet y = close\nlet z = y[1]");
-        // In a block after it, the block is what to move it out of.
+        // In a block after it, moving `y` out of the block would still leave it after the `return`.
         fails(
             "fn f(x, c) {\nif c { return 0 }\nif x > 1 {\nlet y = x\nlet z = y[1]\n}\nreturn 1\n}",
+            "y",
+            &message("an", "if"),
+        );
+        // The `else` of the `if` that returns isn't after it, only in a block.
+        fails(
+            "fn f(x, c) {\nif c { return 0 } else {\nlet y = x + 1\nlet z = y[1]\n}\nreturn 1\n}",
             "y",
             "`y` is declared inside `if`, so it has no history; declare it above the `if` with \
              `let`, and assign it in the block",

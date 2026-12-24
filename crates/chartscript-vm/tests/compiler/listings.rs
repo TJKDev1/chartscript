@@ -5,7 +5,7 @@ use chartscript_vm::{BarField, InputValue, Side};
 use crate::scripts::{compile_code, compile_source, script};
 
 /// Checks the listing of `code`. What stands after a `#` in `expected` is a note for the reader.
-fn check_listing(code: &str, expected: &str) {
+pub(crate) fn check_listing(code: &str, expected: &str) {
     let listing = compile_code(code).listing().to_string();
     let lines: Vec<&str> = expected
         .lines()
@@ -274,10 +274,31 @@ fn outer(a) = first(a, 2) * a
 let x = outer(close)";
     let expected = "\
 n0 = close
-n1 = 2
 0: charge 9
+1: copy n2, n0
+2: multiply n1, n2, n0
+";
+    check_listing(code, expected);
+}
+
+// ADR 0023: only the constants that instructions read take a register, and a value of the bar takes
+// one however often it's read, by its own name or as an input.
+#[test]
+fn registers_filled_before_a_run() {
+    let code = "\
+input src = close \"S\"
+input other = close \"O\"
+fn first(a, b) = a
+let x = first(src, 5) + other + close
+for i in 3..3 { x = first(other, x)[1] + 7 }";
+    let expected = "\
+n0 = close
+n1 = 3
+0: charge 8
 1: copy n3, n0
-2: multiply n2, n3, n0
+2: add n2, n3, n0
+3: add n2, n2, n0
+4: copy n4, n1             # where the loop starts, which makes no pass
 ";
     check_listing(code, expected);
 }

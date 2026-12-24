@@ -81,6 +81,6 @@ a revision, the node sends the set that stands after the last bar once.
 - A loop that draws without a key adds drawings on every bar it runs, as in Pine. Over a long
   history, the cap of 500 per kind keeps the newest.
 - The VM keeps one undo log for the drawings made on the open bar, at most 1,000 entries per kind.
-  A run of the VM (ADR 0014) starts by undoing it, as it starts by copying back the carried state.
+  A run of the VM (ADR 0014) starts by undoing it, as it starts by restoring the `state` lists.
 - The rule "each effect fires at most once per bar" now covers alerts and orders only.
   LANGUAGE.md §3 and §8 and BUILTINS.md §14 say so.

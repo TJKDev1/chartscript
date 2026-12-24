@@ -257,35 +257,35 @@ mod tests {
         fails(
             "if close > open {\n    let a = ema(close, 10)\n}",
             "ema",
-            "`ema` keeps state, so it can't be called inside `if`, which doesn't run on every bar; \
-             put it in a `let` above the `if`",
+            "`ema` has to run on every bar, so it can't be called inside `if`, which doesn't run \
+             on every bar; put it in a `let` above the `if`",
         );
         fails(
             "if close > open {\n    let a = 1\n} else {\n    let b = sma(close, 5)\n}",
             "sma",
-            "`sma` keeps state, so it can't be called inside `if`, which doesn't run on every bar; \
-             put it in a `let` above the `if`",
+            "`sma` has to run on every bar, so it can't be called inside `if`, which doesn't run \
+             on every bar; put it in a `let` above the `if`",
         );
         // LANGUAGE.md §11: `atr(14)` sits in a `let` above the `when`.
         fails(
             "when close > open {\n    enter(long, size: 25%, stop: atr(14) * 2)\n}",
             "atr",
-            "`atr` keeps state, so it can't be called inside `when`, which doesn't run on every \
-             bar; put it in a `let` above the `when`",
+            "`atr` has to run on every bar, so it can't be called inside `when`, which doesn't run \
+             on every bar; put it in a `let` above the `when`",
         );
         // The outermost block is the one to move above.
         fails(
             "when close > open {\n    if volume > 0 {\n        let a = ema(close, 10)\n    }\n}",
             "ema",
-            "`ema` keeps state, so it can't be called inside `when`, which doesn't run on every \
-             bar; put it in a `let` above the `when`",
+            "`ema` has to run on every bar, so it can't be called inside `when`, which doesn't run \
+             on every bar; put it in a `let` above the `when`",
         );
         // An `if` inside a block is in a branch, condition and all.
         fails(
             "if close > open {\n    if crossover(close, open) {\n    }\n}",
             "crossover",
-            "`crossover` keeps state, so it can't be called inside `if`, which doesn't run on \
-             every bar; put it in a `let` above the `if`",
+            "`crossover` has to run on every bar, so it can't be called inside `if`, which doesn't \
+             run on every bar; put it in a `let` above the `if`",
         );
     }
 
@@ -296,8 +296,9 @@ mod tests {
             "state trend = flat\nif crossover(close, open) {\n    trend = long\n} else if \
              crossunder(close, open) {\n    trend = short\n}",
             "crossunder",
-            "`crossunder` keeps state, so it can't be called in an `else if` condition, which \
-             only runs when the conditions before it were false; put it in a `let` above the `if`",
+            "`crossunder` has to run on every bar, so it can't be called in an `else if` \
+             condition, which only runs when the conditions before it were false; put it in a \
+             `let` above the `if`",
         );
     }
 
@@ -308,26 +309,26 @@ mod tests {
         fails(
             "let a = if close > open then ema(close, 5) else 0",
             "ema",
-            "`ema` keeps state, so it can't be called in a branch of `if … then … else`, which \
-             only runs when it's chosen; put it in a `let` above this line",
+            "`ema` has to run on every bar, so it can't be called in a branch of `if … then … \
+             else`, which only runs when it's chosen; put it in a `let` above this line",
         );
         fails(
             "let a = if close > open then 1 else if rising(close, 3) then 2 else 0",
             "rising",
-            "`rising` keeps state, so it can't be called in a branch of `if … then … else`, which \
-             only runs when it's chosen; put it in a `let` above this line",
+            "`rising` has to run on every bar, so it can't be called in a branch of `if … then … \
+             else`, which only runs when it's chosen; put it in a `let` above this line",
         );
         fails(
             "let a = close > open and crossover(close, open)",
             "crossover",
-            "`crossover` keeps state, so it can't be called on the right of `and`, which only \
-             runs when the left side is true; put it in a `let` above this line",
+            "`crossover` has to run on every bar, so it can't be called on the right of `and`, \
+             which only runs when the left side is true; put it in a `let` above this line",
         );
         fails(
             "let a = close > open or crossover(close, open)",
             "crossover",
-            "`crossover` keeps state, so it can't be called on the right of `or`, which only runs \
-             when the left side is false; put it in a `let` above this line",
+            "`crossover` has to run on every bar, so it can't be called on the right of `or`, \
+             which only runs when the left side is false; put it in a `let` above this line",
         );
         checks("let a = crossover(close, open) and close > open");
     }
@@ -390,8 +391,8 @@ mod tests {
         fails(
             "if close > open {\n    let a = ema(rsi(close, 14), 5)[1]\n}",
             "ema",
-            "`ema` keeps state, so it can't be called inside `if`, which doesn't run on every bar; \
-             put it in a `let` above the `if`",
+            "`ema` has to run on every bar, so it can't be called inside `if`, which doesn't run \
+             on every bar; put it in a `let` above the `if`",
         );
     }
 
@@ -403,14 +404,14 @@ mod tests {
         fails(
             &format!("if volume > 0 {{\n    let a = {inner}\n}}"),
             "ema",
-            "`ema` keeps state, so it can't be called inside `if`, which doesn't run on every bar; \
-             put it in a `let` above the `if`",
+            "`ema` has to run on every bar, so it can't be called inside `if`, which doesn't run \
+             on every bar; put it in a `let` above the `if`",
         );
         fails(
             &format!("let a = {inner}"),
             "rsi",
-            "`rsi` keeps state, so it can't be called in a branch of `if … then … else`, which \
-             only runs when it's chosen; put it in a `let` above this line",
+            "`rsi` has to run on every bar, so it can't be called in a branch of `if … then … \
+             else`, which only runs when it's chosen; put it in a `let` above this line",
         );
     }
 
@@ -450,8 +451,8 @@ mod tests {
                 [(
                     name.to_owned(),
                     format!(
-                        "`{name}` keeps state, so it can't be called inside `if`, which doesn't \
-                         run on every bar; put it in a `let` above the `if`"
+                        "`{name}` has to run on every bar, so it can't be called inside `if`, \
+                         which doesn't run on every bar; put it in a `let` above the `if`"
                     )
                 )],
                 "for {code}"
@@ -474,26 +475,26 @@ mod tests {
         fails(
             "let n = bar_index\nlet total = 0\nfor i in 0..n {\n    total += ema(close, 3)\n}",
             "ema",
-            "`ema` keeps state, so it can't be called inside a `for` whose bounds aren't \
-             constants, which can't be unrolled; put it in a `let` above the `for`, or make the \
-             bounds constants",
+            "`ema` has to run on every bar, so it can't be called inside a `for` whose bounds \
+             aren't constants, which can't be unrolled; put it in a `let` above the `for`, or make \
+             the bounds constants",
         );
         // An input whose default is a series is a column, not a constant.
         fails(
             "input src = close \"Source\"\nlet total = 0\nfor i in 0..src {\n    total += \
              ema(close, 3)\n}",
             "ema",
-            "`ema` keeps state, so it can't be called inside a `for` whose bounds aren't \
-             constants, which can't be unrolled; put it in a `let` above the `for`, or make the \
-             bounds constants",
+            "`ema` has to run on every bar, so it can't be called inside a `for` whose bounds \
+             aren't constants, which can't be unrolled; put it in a `let` above the `for`, or make \
+             the bounds constants",
         );
         fails(
             "state xs = list(capacity: 5)\nlet total = 0\nfor x in xs {\n    total += ema(x, \
              3)\n}",
             "ema",
-            "`ema` keeps state, so it can't be called inside a `for` over a list, whose number of \
-             items changes from bar to bar; put it in a `let` above the `for`, or loop over a \
-             range with constant bounds",
+            "`ema` has to run on every bar, so it can't be called inside a `for` over a list, \
+             whose number of items changes from bar to bar; put it in a `let` above the `for`, or \
+             loop over a range with constant bounds",
         );
     }
 
@@ -631,10 +632,11 @@ mod tests {
     // it keeps state, wherever in the function the block is.
     #[test]
     fn no_stateful_calls_after_an_early_return() {
-        let after = |keyword: &str| {
+        let after = |a: &str, keyword: &str| {
             format!(
-                "`ema` keeps state, so it can't be called after a `return` inside `{keyword}`, which \
-                 ends the function on some bars; put it in a `let` above the `{keyword}`"
+                "`ema` has to run on every bar, so it can't be called after {a} `{keyword}` with a \
+                 `return` in it, which ends the function on some bars; put it in a `let` above \
+                 that `{keyword}`"
             )
         };
         for body in [
@@ -645,20 +647,22 @@ mod tests {
             // After the `return`, a block changes nothing: above the first `if` is what helps.
             "if c { return 0 }\nif x > 1 {\nlet a = ema(x, 5)\n}\nreturn 1",
             "if c { return 0 }\nlet a = if x > 1 then ema(x, 5) else 0\nreturn a",
+            // The first of two early `return`s counts.
+            "if c { return 0 }\nlet a = ema(x, 5)\nif a > 1 { return 1 }\nreturn a",
         ] {
-            fails(&with_body(body), "ema", &after("if"));
+            fails(&with_body(body), "ema", &after("an", "if"));
         }
         fails(
             &with_body("for i in 0..3 {\nif c { return 0 }\n}\nreturn ema(x, 5)"),
             "ema",
-            &after("for"),
+            &after("a", "for"),
         );
         fails(
             &with_body("if c { return 0 }\nreturn (x + 1)[1]"),
             "(x + 1)[1]",
             "`(x + 1)[1]` reads the history of a computed value, which is kept from bar to bar, so \
-             it can't be read after a `return` inside `if`, which ends the function on some bars; \
-             put the value in a `let` above the `if`, and read that name's history",
+             it can't be read after an `if` with a `return` in it, which ends the function on some \
+             bars; put the value in a `let` above that `if`, and read that name's history",
         );
         fails(
             &format!(
@@ -666,7 +670,26 @@ mod tests {
                 with_body("if c { return 0 }\nreturn age()")
             ),
             "age",
-            &after("if").replace("`ema`", "`age`"),
+            &after("an", "if").replace("`ema`", "`age`"),
+        );
+    }
+
+    // ADR 0026: another branch of the `if` that returns isn't after it. It only runs on some bars, as
+    // any branch does.
+    #[test]
+    fn stateful_calls_in_the_other_branches() {
+        fails(
+            &with_body("if c { return 0 } else {\nlet a = ema(x, 5)\n}\nreturn 1"),
+            "ema",
+            "`ema` has to run on every bar, so it can't be called inside `if`, which doesn't run \
+             on every bar; put it in a `let` above the `if`",
+        );
+        fails(
+            &with_body("if c { return 0 } else if ema(x, 5) > 1 { return 1 }\nreturn 2"),
+            "ema",
+            "`ema` has to run on every bar, so it can't be called in an `else if` condition, which \
+             only runs when the conditions before it were false; put it in a `let` above the \
+             `if`",
         );
     }
 
@@ -681,8 +704,9 @@ mod tests {
             "return ema(x, 5)",
             "for i in 0..3 {\nlet t = ema(close, 5)\n}\nif c { return 0 }\nreturn x",
             "let a = x[1]\nif c { return 0 }\nreturn a + x[2]",
-            // A loop's range is read before its first pass, so no `return` in it comes first.
+            // A loop's header is read before its first pass, so no `return` in the loop comes first.
             "for i in 0..ema(x, 5) {\nif c { return 0 }\n}\nreturn x",
+            "for i in 0..3 {\nif x[i] > 1 { return x[i] }\n}\nreturn 0",
         ] {
             checks(&with_body(body));
         }
@@ -696,14 +720,16 @@ mod tests {
     // `return` misses bars too.
     #[test]
     fn no_stateful_calls_in_a_loop_with_a_return() {
-        let message = "`ema` keeps state, so it can't be called inside a `for` with a `return` in \
-                       it, which ends the loop early on some bars; put it in a `let` above the \
-                       `for`, or move the `return` below the `for`";
+        let message = "`ema` has to run on every bar, so it can't be called inside a `for` with a \
+                       `return` in it, which ends the loop early on some bars; put it in a `let` \
+                       above the `for`, or assign the result to a `let` declared above the `for`, \
+                       and `return` it below the loop";
         for body in [
             "for i in 0..3 {\nlet a = ema(x, 5)\nif a > 1 { return a }\n}\nreturn 0",
             "for i in 0..3 {\nif c { return 0 }\nlet a = ema(x, 5)\n}\nreturn 0",
             "for i in 0..3 {\nreturn ema(x, 5)\n}\nreturn 0",
             "for i in 0..3 {\nfor j in 0..3 {\nlet a = ema(x, 5)\n}\nif c { return 0 }\n}\nreturn 0",
+            "for i in 0..3 {\nfor j in 0..ema(x, 5) {\nlet a = j\n}\nif c { return 0 }\n}\nreturn 0",
         ] {
             fails(&with_body(body), "ema", message);
         }
@@ -717,16 +743,44 @@ mod tests {
     // it may be assigned after it.
     #[test]
     fn state_and_an_early_return() {
+        let message = "`state` can't be declared after an `if` with a `return` in it, because it \
+                       would only start on the first bar that gets past the `return`; declare it \
+                       above that `if`";
         fails(
             &with_body("if c { return 0 }\nstate s = 0\ns = s[1] + 1\nreturn s"),
             "state",
-            "`state` goes above a `return` inside `if`, because it would start on whichever bar \
-             first gets past the `return`; declare it above the `if`",
+            message,
+        );
+        // Moving it out of its own block would still leave it after the `return`.
+        fails(
+            &with_body("if c { return 0 }\nif x > 1 {\nstate s = 0\n}\nreturn 1"),
+            "state",
+            message,
         );
         checks(&with_body(
             "state s = 0\nif c { return 0 }\ns = s[1] + 1\nreturn s",
         ));
         checks(&with_body("return 1\nstate s = 0"));
+    }
+
+    // GRAMMAR.md §7, "No knock-on errors": a `return` outside a function is an error of its own, and
+    // ends nothing.
+    #[test]
+    fn a_return_outside_a_function_is_one_error() {
+        for code in [
+            "for i in 0..3 {\nlet a = ema(close, 3)\nif a > 1 { return a }\n}",
+            "if close > open { return 1 }\nlet a = ema(close, 3)\nstate s = 0",
+        ] {
+            let source = format!("chartscript 1\nindicator \"x\"\n{code}\n");
+            let tree = parse(&source).unwrap();
+            let checked = check(&tree);
+            let texts: Vec<&str> = checked
+                .errors()
+                .iter()
+                .map(|error| error.span().text(&source))
+                .collect();
+            assert_eq!(texts, ["return"], "{code}");
+        }
     }
 
     // GRAMMAR.md §7, "No knock-on errors": a `return` that couldn't be read ends nothing.
@@ -914,14 +968,14 @@ mod tests {
         fails(
             &format!("{own}if close > open {{\n    let a = h(close)\n}}"),
             "h",
-            "`h` keeps state, so it can't be called inside `if`, which doesn't run on every bar; \
-             put it in a `let` above the `if`",
+            "`h` has to run on every bar, so it can't be called inside `if`, which doesn't run on \
+             every bar; put it in a `let` above the `if`",
         );
         fails(
             "fn h2() {\n    let y = close * 2\n    return y[1]\n}\nlet a = close > open and h2() > 1",
             "h2",
-            "`h2` keeps state, so it can't be called on the right of `and`, which only runs when \
-             the left side is true; put it in a `let` above this line",
+            "`h2` has to run on every bar, so it can't be called on the right of `and`, which only \
+             runs when the left side is true; put it in a `let` above this line",
         );
         checks(
             "input n = 5 \"N\"\nfn f(a) = a + n[1] + close[1]\nif close > open {\n    let c = \
@@ -940,7 +994,7 @@ mod tests {
     // BUILTINS.md §2: only arithmetic keeps a constant a constant, so `??` and `not` don't.
     #[test]
     fn only_arithmetic_keeps_a_bound_constant() {
-        let message = "`ema` keeps state, so it can't be called inside a `for` whose bounds \
+        let message = "`ema` has to run on every bar, so it can't be called inside a `for` whose bounds \
                        aren't constants, which can't be unrolled; put it in a `let` above the \
                        `for`, or make the bounds constants";
         fails(

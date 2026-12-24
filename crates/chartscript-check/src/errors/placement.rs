@@ -190,8 +190,10 @@ impl PlacementError {
             ),
             Self::StateAfterReturn { block } => write!(
                 f,
-                "`state` goes above a `return` inside `{block}`, because it would start on \
-                 whichever bar first gets past the `return`; declare it above the `{block}`",
+                "`state` can't be declared after {statement} with a `return` in it, because it \
+                 would only start on the first bar that gets past the `return`; declare it above \
+                 that `{block}`",
+                statement = block.statement(),
                 block = block.text()
             ),
             Self::AllOutsideExit => {
@@ -236,7 +238,7 @@ fn write_skipped(
 ) -> fmt::Result {
     let verb = match kind {
         StatefulKind::Builtin(_) | StatefulKind::Function(_) => {
-            write!(f, "`{text}` keeps state")?;
+            write!(f, "`{text}` has to run on every bar")?;
             "called"
         }
         StatefulKind::ComputedHistory => {
@@ -257,9 +259,11 @@ fn write_skipped(
         }
         StatefulKind::ComputedHistory => f.write_str("put the value in a `let` above ")?,
     }
-    match above(place) {
-        Some(keyword) => write!(f, "the `{}`", keyword.text())?,
-        None => f.write_str("this line")?,
+    match (above(place), place) {
+        // The call isn't in the block, and the function may have others.
+        (Some(keyword), Skipped::AfterReturn(_)) => write!(f, "that `{}`", keyword.text())?,
+        (Some(keyword), _) => write!(f, "the `{}`", keyword.text())?,
+        (None, _) => f.write_str("this line")?,
     }
     if kind == StatefulKind::ComputedHistory {
         f.write_str(", and read that name's history")?;
@@ -267,7 +271,10 @@ fn write_skipped(
     match place {
         Skipped::LoopWithoutConstantBounds => f.write_str(", or make the bounds constants"),
         Skipped::LoopOverList => f.write_str(", or loop over a range with constant bounds"),
-        Skipped::LoopWithReturn => f.write_str(", or move the `return` below the `for`"),
+        Skipped::LoopWithReturn => f.write_str(
+            ", or assign the result to a `let` declared above the `for`, and `return` it below \
+             the loop",
+        ),
         Skipped::Block(_)
         | Skipped::ElseIfCondition
         | Skipped::IfExpression
@@ -291,7 +298,7 @@ fn write_place(f: &mut fmt::Formatter<'_>, place: Skipped) -> fmt::Result {
         Skipped::LoopOverList => f.write_str("inside a `for` over a list"),
         Skipped::LoopWithReturn => f.write_str("inside a `for` with a `return` in it"),
         Skipped::AfterReturn(keyword) => {
-            write!(f, "after a `return` inside `{}`", keyword.text())
+            write!(f, "after {} with a `return` in it", keyword.statement())
         }
     }
 }

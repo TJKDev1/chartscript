@@ -6,8 +6,6 @@ use alloc::vec::Vec;
 
 use chartscript_syntax::{Children, NodeId, SyntaxKind, SyntaxNode, SyntaxTree};
 
-use crate::errors::Keyword;
-
 /// A pass that handles each node on the way in, before its children, and on the way out.
 pub(crate) trait Visitor<'a> {
     /// Handles `node`, a child of `parent`, before its children, and says whether to walk into
@@ -47,23 +45,4 @@ pub(crate) fn is_broken(tree: &SyntaxTree, node: NodeId) -> bool {
 /// read.
 pub(crate) fn is_skipped(tree: &SyntaxTree, node: SyntaxNode<'_>) -> bool {
     node.kind() == SyntaxKind::Error || is_broken(tree, node.id())
-}
-
-/// The kinds of node whose `Block` child is an `if`, `when` or `for` block, and its keyword. A
-/// function's body is no such block. A table, because clippy wants every kind of the syntax
-/// crate's `SyntaxKind` named in a `match`.
-const BLOCK_KEYWORDS: [(SyntaxKind, Keyword); 4] = [
-    (SyntaxKind::IfBranch, Keyword::If),
-    (SyntaxKind::ElseBranch, Keyword::If),
-    (SyntaxKind::WhenStmt, Keyword::When),
-    (SyntaxKind::ForStmt, Keyword::For),
-];
-
-/// The keyword of a block whose parent is of kind `parent`, if it's an `if`, `when` or `for`
-/// block.
-pub(crate) fn block_keyword(parent: SyntaxKind) -> Option<Keyword> {
-    BLOCK_KEYWORDS
-        .iter()
-        .find(|(kind, _)| *kind == parent)
-        .map(|(_, keyword)| *keyword)
 }
