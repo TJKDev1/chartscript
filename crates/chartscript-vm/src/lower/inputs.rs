@@ -83,7 +83,7 @@ impl<'a> Lowerer<'a> {
     }
 
     /// The built-in that `expr` names, if it names one.
-    fn written_name(&self, expr: Expr<'a>) -> Option<&'static str> {
+    pub(super) fn written_name(&self, expr: Expr<'a>) -> Option<&'static str> {
         let Expr::Name(name) = without_brackets(expr)? else {
             return None;
         };

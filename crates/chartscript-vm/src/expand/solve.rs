@@ -1,17 +1,19 @@
 //! Which colours each value of the expanded code can have, and the table of all of them (ADR 0027).
 //!
-//! The values and their inputs make a graph. [`solve`] visits it depth first, with Tarjan's algorithm in
-//! the form that needs the least memory (Pearce, 2016). It gives the values that lead back to each other
-//! as one group, after every group they get colours from. So the set of each value is worked out once,
-//! from finished ones.
+//! The values and their inputs make a graph. [`solve`] visits it depth first and gives the values that lead
+//! back to each other as one group, a strongly connected component, after every group they get colours
+//! from. So the set of each value is worked out once, from finished ones. The search is Tarjan's in the form
+//! of Pearce, "A Space-Efficient Algorithm for Finding Strongly Connected Components" (2016), which keeps
+//! one number for each value and two lists.
 
 use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::ops::Range;
 
 use chartscript_syntax::Span;
 
-use super::colors::{ColorValue, Colors, Made};
+use super::colors::{ColorValue, Colors, Made, NOTHING};
 use crate::colors::{Color, ColorId, ColorSet, ColorTable, MAX_COLORS};
 use crate::error::CompileErrorKind;
 use crate::program::Origin;
@@ -22,6 +24,9 @@ pub(super) struct Solved {
     pub(super) table: ColorTable,
     /// By value.
     pub(super) sets: Vec<ColorSet>,
+    /// The bytes of everything the search kept, which the tests check.
+    #[cfg(test)]
+    pub(super) bytes_kept: usize,
 }
 
 /// Why the colours of a script can't be worked out, and where.
@@ -33,25 +38,34 @@ pub(super) struct Refused {
 
 /// Works out the colours of every value of `colors`.
 pub(super) fn solve(colors: &Colors) -> Result<Solved, Refused> {
+    let count = colors.values.len();
     let mut solver = Solver {
         colors,
         solved: Solved {
             table: ColorTable::default(),
-            sets: vec![ColorSet::default(); colors.values.len()],
+            sets: vec![ColorSet::default(); count],
+            #[cfg(test)]
+            bytes_kept: 0,
         },
-        lowest: vec![0; colors.values.len()],
+        lowest: vec![0; count],
+        // A search has each value in one of the two lists, and one inside a group has the group's again.
+        path: Vec::with_capacity(count),
+        left: Vec::with_capacity(count.saturating_mul(2)),
         fades: BTreeMap::new(),
         too_many: None,
         feeds_back: None,
     };
     solver.write_written();
-    let every = 0..u32::try_from(colors.values.len()).unwrap_or(u32::MAX);
-    solver.search(every, Solver::finish);
+    solver.search(&Starts::Every, Solver::finish);
     if let Some(from) = solver.feeds_back {
         return Err(solver.refused(from, CompileErrorKind::MixFeedsBack));
     }
     if let Some(from) = solver.too_many {
         return Err(solver.refused(from, CompileErrorKind::TooManyColors));
+    }
+    #[cfg(test)]
+    {
+        solver.solved.bytes_kept = solver.bytes();
     }
     Ok(solver.solved)
 }
@@ -59,9 +73,15 @@ pub(super) fn solve(colors: &Colors) -> Result<Solved, Refused> {
 struct Solver<'a> {
     colors: &'a Colors,
     solved: Solved,
-    /// For each value 0 until a search gets to it, then the smallest number of a value that it's known to
-    /// lead to, and [`DONE`] once it has its set.
+    /// 0 until a search gets to the value. Then the lowest number of a value it's known to lead to, where
+    /// values are numbered in the order the search gets to them. [`DONE`] once it has its set.
     lowest: Vec<u32>,
+    /// The values from the start of the search to where it is. A search inside a group goes on after the
+    /// path of the one around it.
+    path: Vec<Visit>,
+    /// The values the search has left, whose group isn't finished. A value is here or on the path. A search
+    /// inside a group leaves its own after that group, which is at the end.
+    left: Vec<u32>,
     /// The colour that each colour of the table is at an opacity, by the bits of the opacity.
     fades: BTreeMap<u64, Vec<Option<ColorId>>>,
     /// The maker of the first colour that didn't fit in the table.
@@ -72,25 +92,32 @@ struct Solver<'a> {
 
 const DONE: u32 = u32::MAX;
 
-/// A value on the way from the start of a search to where it is.
+/// A value on the path of a search.
 #[derive(Clone, Copy, Debug)]
 struct Visit {
     value: u32,
-    /// What to ask with for its next input.
-    after: u32,
+    /// Where [`Colors::input`] goes on.
+    cursor: u32,
     /// Whether it leads to no value that the search got to before it.
     is_first: bool,
 }
 
-/// Where a search is.
+/// Where a search starts.
+enum Starts {
+    /// At every value.
+    Every,
+    /// At the values of the group at these places of [`Solver::left`].
+    Group(Range<usize>),
+}
+
+/// A search that's going on.
 struct Search<'a> {
-    way: Vec<Visit>,
-    /// The values it has left, whose group isn't finished. A value is here or on the way.
-    left: Vec<u32>,
     /// How many values it has got to.
     visited: u32,
-    /// What it gives each group to, which leaves the group's values done.
-    finish: fn(&mut Solver<'a>, &[u32]),
+    /// Where its values start in [`Solver::left`].
+    first_left: usize,
+    /// What it gives each group to, as places of [`Solver::left`]. It leaves the group's values done.
+    finish: fn(&mut Solver<'a>, Range<usize>),
 }
 
 impl<'a> Solver<'a> {
@@ -118,41 +145,48 @@ impl<'a> Solver<'a> {
     }
 
     /// Goes from each of `starts` to every value it leads to, and gives each group of values that lead back
-    /// to each other to `finish`, after the groups it gets colours from. `finish` leaves them done. Those
-    /// that are done already are left out.
-    fn search(&mut self, starts: impl Iterator<Item = u32>, finish: fn(&mut Self, &[u32])) {
+    /// to each other to `finish`, after the groups it gets colours from. Values that are done are left out.
+    fn search(&mut self, starts: &Starts, finish: fn(&mut Self, Range<usize>)) {
         let mut search = Search {
-            way: Vec::new(),
-            left: Vec::new(),
             visited: 0,
+            first_left: self.left.len(),
             finish,
         };
-        for start in starts {
+        let first_visit = self.path.len();
+        let every = match starts {
+            Starts::Every => 0..self.colors.values.len(),
+            Starts::Group(group) => group.clone(),
+        };
+        for place in every {
+            let start = match starts {
+                Starts::Every => u32::try_from(place).unwrap_or(u32::MAX),
+                Starts::Group(_) => self.member(place),
+            };
             if self.lowest_of(start) == 0 {
                 self.visit(&mut search, start);
             }
-            while let Some(visit) = search.way.last().copied() {
-                self.go_on(&mut search, visit);
+            while let Some(visit) = self.path.get(first_visit..).and_then(<[Visit]>::last) {
+                self.go_on(&mut search, *visit);
             }
         }
     }
 
-    /// Puts `value` at the end of the way.
+    /// Puts `value` at the end of the path.
     fn visit(&mut self, search: &mut Search<'a>, value: u32) {
         search.visited = search.visited.saturating_add(1);
         self.set_lowest(value, search.visited);
-        search.way.push(Visit {
+        self.path.push(Visit {
             value,
-            after: Colors::first_input(self.value(value)),
+            cursor: Colors::first_input(self.value(value)),
             is_first: true,
         });
     }
 
-    /// Looks at the next input of `visit`, the last on the way, or leaves it after the last input.
+    /// Looks at the next input of `visit`, the last on the path, or leaves it after the last input.
     fn go_on(&mut self, search: &mut Search<'a>, visit: Visit) {
         let Visit { value, .. } = visit;
         let known = self.lowest_of(value);
-        if let Some((input, after)) = self.colors.input(self.value(value), visit.after) {
+        if let Some((input, cursor)) = self.colors.input(self.value(value), visit.cursor) {
             let lowest = self.lowest_of(input);
             if lowest == 0 {
                 // It asks for the same input again once that has been visited.
@@ -163,40 +197,42 @@ impl<'a> Solver<'a> {
             if leads_back {
                 self.set_lowest(value, lowest);
             }
-            if let Some(last) = search.way.last_mut() {
-                last.after = after;
+            if let Some(last) = self.path.last_mut() {
+                last.cursor = cursor;
                 last.is_first = visit.is_first && !leads_back;
             }
             return;
         }
-        search.way.pop();
-        search.left.push(value);
+        self.path.pop();
+        self.left.push(value);
         if visit.is_first {
             // The values that lead back to this one were left after it was visited, and so have a number
             // that isn't lower.
-            let others = search
-                .left
-                .iter()
-                .rposition(|other| self.lowest_of(*other) < known);
-            let group = search
-                .left
-                .split_off(others.map_or(0, |last| last.saturating_add(1)));
-            (search.finish)(self, &group);
+            let own = self.left.get(search.first_left..).unwrap_or_default();
+            let others = own.iter().rposition(|other| self.lowest_of(*other) < known);
+            let before = others.map_or(0, |last| last.saturating_add(1));
+            let start = search.first_left.saturating_add(before);
+            (search.finish)(self, start..self.left.len());
+            self.left.truncate(start);
         }
     }
 
-    /// Works out the sets of `group`, whose inputs outside it are done.
-    fn finish(&mut self, group: &[u32]) {
-        if let [alone] = group {
+    /// Works out the sets of `group`, whose inputs outside it are done. Once the table is full, the search
+    /// only looks for a `mix` that feeds back, because that error comes first.
+    fn finish(&mut self, group: Range<usize>) {
+        // A value alone can't lead to itself: only a name gets colours from later values, and
+        // `Colors::add_link` leaves out a link from a name to itself.
+        if group.len() == 1 {
             if self.too_many.is_none() {
-                let set = self.set_of(*alone);
-                self.put(*alone, set);
+                let alone = self.member(group.start);
+                let set = self.set_of(alone);
+                self.put(alone, set);
             }
-        } else if !self.find_mix(group) && self.too_many.is_none() {
-            self.finish_fades(group);
+        } else if !self.find_mix(group.clone()) && self.too_many.is_none() {
+            self.finish_fades(group.clone());
         }
-        for value in group {
-            self.set_lowest(*value, DONE);
+        for place in group {
+            self.set_lowest(self.member(place), DONE);
         }
     }
 
@@ -222,12 +258,12 @@ impl<'a> Solver<'a> {
     }
 
     /// Notes the first `mix` of `group` as one that feeds back, and says whether there's one.
-    fn find_mix(&mut self, group: &[u32]) -> bool {
-        let makers = group.iter().filter_map(|value| match self.value(*value) {
-            ColorValue::Made(from) => Some(from),
-            ColorValue::Nothing | ColorValue::Either(..) | ColorValue::Name { .. } => None,
-        });
-        let first = makers
+    fn find_mix(&mut self, group: Range<usize>) -> bool {
+        let first = group
+            .filter_map(|place| match self.value(self.member(place)) {
+                ColorValue::Made(from) => Some(from),
+                ColorValue::Nothing | ColorValue::Either(..) | ColorValue::Name { .. } => None,
+            })
             .filter(|from| matches!(self.made(*from), Some(Made::Mix { .. })))
             .min();
         if let Some(from) = first {
@@ -240,37 +276,45 @@ impl<'a> Solver<'a> {
     /// in from outside reaches all of them, but only at the opacity of a `fade` if it can't get past one. So
     /// each `fade` has all of those colours at its opacity, and the others get colours from outside and from
     /// the `fade`s that lead to them without another between.
-    fn finish_fades(&mut self, group: &[u32]) {
+    ///
+    /// With `a = fade(b[1], 50%)` and `b = a[1]`, where `a` starts as `up` and `b` as `down`, the colours from
+    /// outside are `up` and `down`. The `fade` has both at 50%. `a` has those and `up`, and `b` has what `a`
+    /// has and `down`.
+    fn finish_fades(&mut self, group: Range<usize>) {
         let mut outside = ColorSet::default();
-        for value in group {
-            outside.add_all(self.union_of_done(*value));
+        for place in group.clone() {
+            outside.add_all(self.union_of_done(self.member(place)));
         }
-        for value in group {
-            let fade = match self.value(*value) {
+        for place in group.clone() {
+            let value = self.member(place);
+            let fade = match self.value(value) {
                 ColorValue::Made(from) => self.made(from).map(|made| (made, from)),
                 ColorValue::Nothing | ColorValue::Either(..) | ColorValue::Name { .. } => None,
             };
             if let Some((Made::Fade { opacity, .. }, from)) = fade {
                 let set = self.faded(outside, opacity, from);
-                self.put(*value, set);
-                self.set_lowest(*value, DONE);
+                self.put(value, set);
+                self.set_lowest(value, DONE);
             } else {
-                self.set_lowest(*value, 0);
+                self.set_lowest(value, 0);
             }
         }
-        // The `fade`s are done, so this finds the values that lead back to each other without one.
-        self.search(group.iter().copied(), Solver::finish_equal);
+        // The `fade`s are done, so this finds the values that lead back to each other without one. It counts
+        // from 1 again inside the first search, whose numbers it can't meet: everything the group leads to
+        // outside it is done.
+        self.search(&Starts::Group(group), Self::finish_equal);
     }
 
     /// Gives each value of `group` the same set: everything that comes in from outside it.
-    fn finish_equal(&mut self, group: &[u32]) {
+    fn finish_equal(&mut self, group: Range<usize>) {
         let mut all = ColorSet::default();
-        for value in group {
-            all.add_all(self.union_of_done(*value));
+        for place in group.clone() {
+            all.add_all(self.union_of_done(self.member(place)));
         }
-        for value in group {
-            self.put(*value, all);
-            self.set_lowest(*value, DONE);
+        for place in group {
+            let value = self.member(place);
+            self.put(value, all);
+            self.set_lowest(value, DONE);
         }
     }
 
@@ -278,12 +322,12 @@ impl<'a> Solver<'a> {
     fn union_of_done(&self, value: u32) -> ColorSet {
         let kind = self.value(value);
         let mut set = ColorSet::default();
-        let mut after = Colors::first_input(kind);
-        while let Some((input, next)) = self.colors.input(kind, after) {
+        let mut cursor = Colors::first_input(kind);
+        while let Some((input, next)) = self.colors.input(kind, cursor) {
             if self.lowest_of(input) == DONE {
                 set.add_all(self.set(input));
             }
-            after = next;
+            cursor = next;
         }
         set
     }
@@ -357,6 +401,20 @@ impl<'a> Solver<'a> {
         place
     }
 
+    /// The bytes that its lists have room for: a set and a number for each value, and the two lists of the
+    /// search. The colours at each opacity aren't here, because the table bounds them: at most 256 opacities
+    /// with 256 colours each.
+    #[cfg(test)]
+    const fn bytes(&self) -> usize {
+        self.solved
+            .sets
+            .capacity()
+            .strict_mul(size_of::<ColorSet>())
+            .strict_add(self.lowest.capacity().strict_mul(size_of::<u32>()))
+            .strict_add(self.path.capacity().strict_mul(size_of::<Visit>()))
+            .strict_add(self.left.capacity().strict_mul(size_of::<u32>()))
+    }
+
     fn made(&self, maker: u32) -> Option<Made> {
         self.colors.makers.get(index(maker)).map(|found| found.made)
     }
@@ -364,6 +422,11 @@ impl<'a> Solver<'a> {
     fn value(&self, place: u32) -> ColorValue {
         let found = self.colors.values.get(index(place));
         found.copied().unwrap_or(ColorValue::Nothing)
+    }
+
+    /// The value at `place` of [`Self::left`]. One that isn't there is [`NOTHING`].
+    fn member(&self, place: usize) -> u32 {
+        self.left.get(place).copied().unwrap_or(NOTHING)
     }
 
     fn set(&self, value: u32) -> ColorSet {

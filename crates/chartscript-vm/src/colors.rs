@@ -24,7 +24,8 @@ pub enum Color {
         b: ColorId,
         /// From 0 to 1.
         share: f64,
-        /// The opacity that a `fade` of the mix gives it, from 0 to 1. Without one it's mixed as well.
+        /// The opacity a `fade` gives the mix, from 0 to 1. `None` if none does, and then the opacity is
+        /// mixed too: `share` of the way from `a`'s to `b`'s.
         opacity: Option<f64>,
     },
 }
@@ -72,6 +73,9 @@ pub enum Role {
 
 /// A colour of a [`Program`](crate::Program): its place in
 /// [`Program::colors`](crate::Program::colors).
+///
+/// Compiling again, even with only other settings, can number the colours differently. So save a user's
+/// choice by how the colour is built, and not by this.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ColorId(u32);
 
@@ -248,14 +252,16 @@ impl ColorTable {
         found
     }
 
-    /// The word that `fade(color, opacity)` gives. `na` stays `na`.
-    pub(crate) fn fade(&self, color: u32, opacity: f64) -> u32 {
+    /// The word that `fade(color, opacity)` gives. `na` stays `na`. `None` for a colour that isn't in the
+    /// table, as for [`Self::word_of`].
+    pub(crate) fn fade(&self, color: u32, opacity: f64) -> Option<u32> {
         let faded = ColorId::of_word(color).and_then(|id| self.faded(id, opacity));
         self.word_of(faded)
     }
 
-    /// The word that `mix(a, b, share)` gives: `na` if one of them is.
-    pub(crate) fn mix(&self, a: u32, b: u32, share: f64) -> u32 {
+    /// The word that `mix(a, b, share)` gives: `na` if one of them is. `None` for a colour that isn't in the
+    /// table.
+    pub(crate) fn mix(&self, a: u32, b: u32, share: f64) -> Option<u32> {
         let pair = ColorId::of_word(a).zip(ColorId::of_word(b));
         self.word_of(pair.map(|(first, second)| Color::Mix {
             a: first,
@@ -265,11 +271,13 @@ impl ColorTable {
         }))
     }
 
-    /// The word of `color`. The compiler puts every colour a run can make in the table, so one that
-    /// isn't there is a bug, and draws nothing.
-    pub(crate) fn word_of(&self, color: Option<Color>) -> u32 {
-        let place = color.and_then(|found| self.places.get(&Recipe::of(found)));
-        place.map_or(0, |id| id.word())
+    /// The word of `color`, or 0 for `na`. The compiler puts every colour a run can make in the table, so
+    /// `None`, for one that isn't there, is a bug.
+    pub(crate) fn word_of(&self, color: Option<Color>) -> Option<u32> {
+        let Some(found) = color else {
+            return Some(0);
+        };
+        self.places.get(&Recipe::of(found)).map(|id| id.word())
     }
 }
 
@@ -405,16 +413,29 @@ mod tests {
         }
         assert_eq!(table.place(mix(up, faded, 0.5, None)), Some(mixed));
         assert_eq!(table.colors().len(), 6);
-        assert_eq!(table.mix(up.word(), faded.word(), 0.5), mixed.word());
-        assert_eq!(table.mix(0, up.word(), 0.5), 0, "`na` in, `na` out");
-        assert_eq!(table.mix(up.word(), 0, 0.5), 0, "on either side");
-        assert_eq!(table.fade(up.word(), 0.0), faded.word());
-        assert_eq!(table.fade(faded.word(), 1.0), up.word(), "it replaces");
-        assert_eq!(table.fade(0, 1.0), 0);
-        assert_eq!(table.fade(up.word(), -0.5), faded.word(), "0% at least");
-        assert_eq!(table.fade(faded.word(), 1.5), up.word(), "100% at most");
-        assert_eq!(table.fade(up.word(), f64::NAN), 0, "no opacity, no colour");
-        assert_eq!(table.fade(up.word(), 0.7), 0, "one the script can't make");
+        assert_eq!(table.mix(up.word(), faded.word(), 0.5), Some(mixed.word()));
+        assert_eq!(table.mix(0, up.word(), 0.5), Some(0), "`na` in, `na` out");
+        assert_eq!(table.mix(up.word(), 0, 0.5), Some(0), "on either side");
+        assert_eq!(table.fade(0, 1.0), Some(0));
+        for (from, opacity, to, why) in [
+            (up, 0.0, faded, "it fades"),
+            (faded, 1.0, up, "it replaces"),
+            (up, -0.5, faded, "0% at least"),
+            (faded, 1.5, up, "100% at most"),
+        ] {
+            assert_eq!(table.fade(from.word(), opacity), Some(to.word()), "{why}");
+        }
+        assert_eq!(
+            table.fade(up.word(), f64::NAN),
+            Some(0),
+            "no opacity, no colour"
+        );
+        assert_eq!(
+            table.fade(up.word(), 0.7),
+            None,
+            "one the script can't make"
+        );
+        assert_eq!(table.mix(up.word(), up.word(), 0.5), None, "nor this one");
     }
 
     // ADR 0027: at most 256.

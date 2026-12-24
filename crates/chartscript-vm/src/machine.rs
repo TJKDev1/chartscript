@@ -26,6 +26,7 @@ use crate::error::{Caller, write_position};
 use crate::outputs::{Drawn, Values};
 use crate::program::{BarField, Fill, NameKind, Program, callers};
 use crate::settings::Side;
+use crate::strategy::{Account, AccountField};
 use firing::Firing;
 use memory::Memory;
 
@@ -43,11 +44,16 @@ pub const UNITS_PER_RUN: u32 = 1_000_000;
 /// - **Revise a closed bar, or add older bars:** a machine can't go back, so
 ///   [`restart`](Self::restart) it and load history again.
 /// - **Change an input:** compile again, and load history on a new machine.
+/// - **Alerts and orders:** after each run, take what it [`fired`](Self::fired). Say
+///   [which bars are live](Self::set_live_from) once history is loaded, and send only what's live. For a
+///   strategy, give each run [the account](Self::set_account) first.
 ///
 /// ```
 /// use chartscript_check::check;
 /// use chartscript_syntax::parse;
-/// use chartscript_vm::{Bars, Drawn, Machine, OutputKind, Pass, RunError, Settings, compile};
+/// use chartscript_vm::{
+///     Bars, Color, Drawn, Machine, OutputKind, Pass, Role, RunError, Settings, WrittenColor, compile,
+/// };
 ///
 /// let source = "\
 /// chartscript 1
@@ -66,6 +72,13 @@ pub const UNITS_PER_RUN: u32 = 1_000_000;
 /// // What stays the same on every bar, such as a title, is there before the first run.
 /// let plot = &machine.program().outputs()[0];
 /// assert!(matches!(&plot.kind, OutputKind::Plot { title, .. } if title == "Total"));
+///
+/// // Every colour the plot can have. The host knows what `accent` looks like in its theme.
+/// let colors = machine.program().colors();
+/// for id in &plot.colors {
+///     let place = usize::try_from(id.index()).expect("at most 256 colours");
+///     assert_eq!(colors[place], Color::Written(WrittenColor::role(Role::Accent)));
+/// }
 ///
 /// // What the chart shows on the bar of the last run that finished. A run that fails leaves it.
 /// let shown = |machine: &Machine| match machine.drawn().next() {
@@ -113,13 +126,18 @@ pub struct Machine {
     words: Memory<u32>,
     /// The registers that hold a value of the bar, at most one for each field, and which it is.
     bar_values: Vec<(u32, BarField)>,
+    /// The same for the values of the account.
+    account_values: Vec<(u32, AccountField)>,
     /// What the outputs draw: in the run in progress, and in the last one that finished.
     drawing: Values,
     drawn: Values,
     /// Whether a run has finished since the start.
     has_drawn: bool,
-    /// Which alerts have fired.
+    /// Which alerts and orders have fired, and the values they last did with.
     firing: Firing,
+    effects: Values,
+    /// What a strategy reads of its account.
+    account: Account,
     /// The bar of the most recent run, whose [`Firing::fired`] this is.
     last_bar: usize,
     /// The first bar that arrived live.
@@ -130,6 +148,8 @@ pub struct Machine {
     pass: Pass,
     /// The units the most recent run used.
     spent: u32,
+    /// How many colours runs made that the table lacks.
+    missed_colors: u32,
     /// The error of a closing run, which stops the script for good, because it may have written only
     /// some of the slots and rings.
     stopped: Option<RunError>,
@@ -191,9 +211,14 @@ impl Machine {
         let registers = program.registers;
         let nums = Memory::new(registers.nums, program.slots.nums, &program.num_rings);
         let words = Memory::new(registers.words, program.slots.words, &program.word_rings);
-        let bar_values = bar_values(&program.nums)
-            .chain(bar_values(&program.words))
+        let bar_values = values_among(&program.nums, bar_field)
+            .chain(values_among(&program.words, bar_field))
             .collect();
+        let account_values = values_among(&program.nums, account_field)
+            .chain(values_among(&program.words, account_field))
+            .collect();
+        let effects = Values::new(program.fires);
+        let account = first_account(&program);
         let values = Values::new(program.draws);
         let firing = Firing::new(program.statements.len());
         let mut machine = Self {
@@ -201,15 +226,19 @@ impl Machine {
             nums,
             words,
             bar_values,
+            account_values,
             drawing: values.clone(),
             drawn: values,
             has_drawn: false,
             firing,
+            effects,
+            account,
             last_bar: 0,
             live_from: usize::MAX,
             closed: 0,
             pass: Pass::Tick,
             spent: 0,
+            missed_colors: 0,
             stopped: None,
         };
         machine.set_constants();
@@ -217,19 +246,21 @@ impl Machine {
     }
 
     /// Goes back to before the first bar, as if the machine were new. It also starts a script again
-    /// that an error had stopped, and forgets [which bars are live](Self::set_live_from). It allocates
-    /// nothing.
+    /// that an error had stopped, and forgets [which bars are live](Self::set_live_from) and the
+    /// [account](Self::set_account). It allocates nothing.
     pub fn restart(&mut self) {
         self.nums.clear();
         self.words.clear();
         self.set_constants();
         self.has_drawn = false;
         self.firing.clear();
+        self.account = first_account(&self.program);
         self.last_bar = 0;
         self.live_from = usize::MAX;
         self.closed = 0;
         self.pass = Pass::Tick;
         self.spent = 0;
+        self.missed_colors = 0;
         self.stopped = None;
     }
 
@@ -278,8 +309,8 @@ impl Machine {
     /// A [`RunError`] if the script runs out of fuel. After a failed [`Pass::Tick`] the bar can run
     /// again, and the next run starts as if the tick hadn't happened. A failed [`Pass::Close`] stops
     /// the script for good: every later run gives the same error and does nothing. After either,
-    /// [`values`](Self::values) mixes what the run gave before it stopped with what the run before it
-    /// left, so keep showing the values of the last run that finished.
+    /// [`drawn`](Self::drawn) still gives the last run that finished. [`values`](Self::values) mixes what
+    /// the run gave before it stopped with what the run before it left.
     ///
     /// Also if no column of `bars` has a row for this bar. Such a run changes nothing, whichever pass
     /// it is.
@@ -318,8 +349,8 @@ impl Machine {
         result
     }
 
-    /// Puts the bar's values in the registers the program reads them from. That's at most 11, however
-    /// large the script is, because nothing pays for it.
+    /// Puts the values of the bar and of the account in the registers the program reads them from. That's at
+    /// most 16, however large the script is, because nothing pays for it.
     fn fill_from(&mut self, bars: &Bars<'_>) {
         for (register, field) in &self.bar_values {
             if *field == BarField::IsClosed {
@@ -327,6 +358,13 @@ impl Machine {
                 self.words.set(*register, is_closed);
             } else {
                 self.nums.set(*register, bars.num(*field, self.closed));
+            }
+        }
+        for (register, field) in &self.account_values {
+            if *field == AccountField::Side {
+                self.words.set(*register, self.account.side.word());
+            } else {
+                self.nums.set(*register, field.num(&self.account));
             }
         }
     }
@@ -365,6 +403,13 @@ impl Machine {
         })
     }
 
+    /// How many colours the runs since the start made that aren't in [`Program::colors`]. It's 0, unless the
+    /// compiler has a bug: such a colour draws nothing. For tests, which can't see that otherwise.
+    #[must_use]
+    pub const fn missed_colors(&self) -> u32 {
+        self.missed_colors
+    }
+
     /// What each of the program's [`outputs`](Program::outputs) draws, in the same order, on the bar of
     /// the last run that finished. A run that fails leaves it as it was, so a host can always show it.
     /// It's empty until the first run has finished, and after a [`restart`](Self::restart).
@@ -383,8 +428,50 @@ impl Machine {
         self.live_from = row;
     }
 
-    /// The alerts that the most recent run fired, in the order it got to them. A run that failed, or was
-    /// refused, fired none, and the next run on the bar can still fire them.
+    /// Gives a strategy the account it reads in the runs from here on (BUILTINS.md §15). Before a host gives
+    /// one, and after a [`restart`](Self::restart), it has no position, and its equity is the `capital:` of
+    /// the header, or `na` if the header leaves that out. An indicator reads none of it.
+    pub const fn set_account(&mut self, account: Account) {
+        self.account = account;
+    }
+
+    /// The alerts and orders that the most recent run fired, in the order it got to them. A run that failed,
+    /// or was refused, fired none, and the next run on the bar can still fire them.
+    ///
+    /// ```
+    /// use chartscript_check::check;
+    /// use chartscript_syntax::parse;
+    /// use chartscript_vm::{Bars, Effect, Machine, Pass, RunError, Settings, compile};
+    ///
+    /// let source = "\
+    /// chartscript 1
+    /// indicator \"x\"
+    /// when close > 3 on tick { alert(\"Above 3\") }
+    /// ";
+    /// let tree = parse(source).expect("the script is under 1 MiB");
+    /// let program = compile(&check(&tree), &Settings::new()).expect("the script compiles");
+    /// let mut machine = Machine::new(program);
+    ///
+    /// // The messages to send after a run.
+    /// let run = |machine: &mut Machine, close: &[f64], pass| -> Result<Vec<String>, RunError> {
+    ///     machine.run(&Bars { close, ..Bars::default() }, pass)?;
+    ///     let live = machine.fired().filter(|fired| fired.is_live);
+    ///     Ok(live
+    ///         .filter_map(|fired| match fired.effect {
+    ///             Effect::Alert { message } => Some(message.to_owned()),
+    ///             _ => None,
+    ///         })
+    ///         .collect())
+    /// };
+    /// let nothing: [&str; 0] = [];
+    /// // One bar of history, and then one that arrives.
+    /// assert_eq!(run(&mut machine, &[4.0], Pass::Close)?, nothing, "it's history");
+    /// machine.set_live_from(1);
+    /// assert_eq!(run(&mut machine, &[4.0, 2.0], Pass::Close)?, nothing);
+    /// assert_eq!(run(&mut machine, &[4.0, 2.0, 5.0], Pass::Tick)?, ["Above 3"]);
+    /// assert_eq!(run(&mut machine, &[4.0, 2.0, 6.0], Pass::Tick)?, nothing, "once a bar");
+    /// # Ok::<(), RunError>(())
+    /// ```
     pub fn fired(&self) -> impl Iterator<Item = Fired<'_>> + '_ {
         let is_live = self.last_bar >= self.live_from;
         let statements = self.firing.fired().iter().filter_map(|statement| {
@@ -394,18 +481,39 @@ impl Machine {
         statements.map(move |statement| Fired {
             span: statement.span,
             is_live,
-            effect: statement.effect(),
+            effect: statement.effect(&self.effects),
         })
     }
 }
 
-/// The registers that `fills`, the filled ones of a file, take from the bar, and the field of each.
-fn bar_values<V>(fills: &[Fill<V>]) -> impl Iterator<Item = (u32, BarField)> + '_ {
+/// The registers among `fills`, the filled ones of a file, that a run fills with a value that `field_of`
+/// picks, and which it is.
+fn values_among<V, F>(
+    fills: &[Fill<V>],
+    field_of: impl Fn(&Fill<V>) -> Option<F>,
+) -> impl Iterator<Item = (u32, F)> {
     let filled = (0_u32..).zip(fills);
-    filled.filter_map(|(register, fill)| match fill {
-        Fill::Bar(field) => Some((register, *field)),
-        Fill::Constant(_) => None,
-    })
+    filled.filter_map(move |(register, fill)| Some((register, field_of(fill)?)))
+}
+
+const fn bar_field<V>(fill: &Fill<V>) -> Option<BarField> {
+    match fill {
+        Fill::Bar(field) => Some(*field),
+        Fill::Constant(_) | Fill::Account(_) => None,
+    }
+}
+
+const fn account_field<V>(fill: &Fill<V>) -> Option<AccountField> {
+    match fill {
+        Fill::Account(field) => Some(*field),
+        Fill::Constant(_) | Fill::Bar(_) => None,
+    }
+}
+
+/// The account of the strategy `program` before its first order.
+fn first_account(program: &Program) -> Account {
+    let capital = program.strategy.and_then(|options| options.capital);
+    Account::flat(capital.unwrap_or(chartscript_maths::NA))
 }
 
 impl RunError {

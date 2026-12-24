@@ -129,8 +129,8 @@ feeds back. A `fade` may feed back, because it replaces the opacity.
 [ADR 0027](0027-which-colours-a-script-can-make.md) says which colours count:
 
 ```
-Line 6, column 9: this `mix` can take a colour it made itself, through a name that's assigned again; give the mixed colour a name of its own, as in `let mixed = mix(…)`
-Line 9, column 13: this script can make more than 256 colours, the most it can have; it passes the limit here
+Line 6, column 9: this `mix` can take a colour it made itself, because its result goes back into a name it reads; keep the result in a name of its own, as in `let mixed = mix(…)`, and don't assign that back
+Line 9, column 13: this script can make more than 256 colours, the most it can have; it passes the limit here; a `mix` makes one for each pair of colours it can be given
 ```
 
 **Records** have at most 64 fields, counting the fields of the records inside them. Each field is a
@@ -383,6 +383,14 @@ statement, the kind, its evaluated arguments, and whether the run is live. The h
 that whether an alert or order is sent (LANGUAGE.md §3). So a run records at most one effect per
 statement.
 
+A run is live if its bar arrived after the script was added. The host says from which row on that is, and
+until it does, no run is live. So a mistake in a host sends too little, and never an alert or an order for
+history. A machine that starts over, because a bar was revised, starts without live bars again.
+
+A strategy reads its account, `position` and `equity`, as the host gave it before the run. Before the first
+order it has no position, and its equity is the header's `capital:`. The script keeps the history it reads
+of them in rings, as for any value, because the engine doesn't keep it.
+
 ### Drawings
 
 Labels, segments and boxes have no flags: each draws every time it runs (ADR 0018). The VM keeps the
@@ -523,8 +531,8 @@ node's to decide (#33).
   came from.
 - A script with many calls of a large function compiles to a large program. The 250,000-operation
   limit bounds it, and the state-per-call rule already costs memory per call.
-- A script can't build a colour from numbers, and a colour that feeds back through history is an
-  error.
+- A script can't build a colour from numbers, and a `mix` that can take a colour it made itself is an
+  error ([ADR 0027](0027-which-colours-a-script-can-make.md)).
 - Loading history can take several engine steps, and the engine needs a way for a node to continue
   in the next step (TJKDev1/achartengine#459).
 - Kernels must state their memory and their most work (ADR 0012). The VM's tests check each against

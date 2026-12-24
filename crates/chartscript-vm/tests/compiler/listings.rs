@@ -657,3 +657,52 @@ w0 = 1
 ";
     check_listing(code, expected);
 }
+
+// ADR 0014: an order takes its values side by side, in the order of the parameters, and `na` for one that's
+// left out. Reading a field of `position` copies nothing, and `position` itself its four values.
+#[test]
+fn an_order_and_the_account() {
+    let source = "\
+chartscript 1
+strategy \"t\"
+let p = position
+when position.side == flat {
+    enter(long, limit: equity, size: 1)
+    exit(all)
+    cancel()
+}
+";
+    let expected = "\
+n0 = position.entry
+n1 = position.pnl
+n2 = position.size
+n3 = equity
+n4 = 1
+n5 = na
+w0 = position.side
+w1 = 0
+w2 = 1
+0: copy n6, n0
+1: copy n7, n1
+2: copy n8, n2
+3: copy w3, w0
+4: charge 3
+5: equal w4, w0, w1
+6: when_close w4, sw0, 20
+7: copy w4, w2
+8: copy n15, n3
+9: copy n9, n4
+10: copy n10, n5
+11: copy n11, n5
+12: copy n12, n5
+13: copy n13, n5
+14: copy n14, n5
+15: charge 7
+16: fire e0, n9, 7, w4
+17: copy n9, n4
+18: fire e1, n9
+19: fire e2
+";
+    let program = compile_source(source, &[]).unwrap();
+    assert_eq!(program.listing().to_string(), expected);
+}

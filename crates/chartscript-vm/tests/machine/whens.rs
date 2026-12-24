@@ -24,7 +24,7 @@ fn run(machine: &mut Machine, close: f64, pass: Pass) -> Result<(), RunError> {
 fn messages(machine: &Machine) -> String {
     let fired = machine.fired().map(|fired| match fired.effect {
         Effect::Alert { message } => message,
-        _ => panic!("an effect the tests don't know"),
+        Effect::Enter(_) | Effect::Exit { .. } | Effect::Cancel | _ => panic!("only alerts"),
     });
     fired.collect::<Vec<_>>().join(" ")
 }
@@ -43,8 +43,8 @@ fn timeline(code: &str) -> String {
     let source = script(code);
     let mut machine = machine_of(&source);
     let mut runs = Vec::new();
-    let mut note = |machine: &Machine, before: &str| {
-        let fired = messages(machine);
+    let mut note = |after: &Machine, before: &str| {
+        let fired = messages(after);
         let shown = if fired.is_empty() { "." } else { &fired };
         runs.push(format!("{before}{shown}"));
     };
@@ -153,10 +153,9 @@ when close > 0 on every bar {
 #[test]
 fn only_bars_that_arrive_live_send_alerts() {
     let mut machine = machine_of(&script("when true on every tick { alert(\"a\") }"));
-    let is_live = |machine: &Machine| machine.fired().next().map(|fired| fired.is_live);
-    let mut close = |machine: &mut Machine| {
-        run(machine, 1.0, Pass::Close).unwrap();
-        is_live(machine)
+    let close = |running: &mut Machine| {
+        run(running, 1.0, Pass::Close).unwrap();
+        running.fired().next().map(|fired| fired.is_live)
     };
     assert_eq!(close(&mut machine), Some(false), "history");
     machine.set_live_from(2);

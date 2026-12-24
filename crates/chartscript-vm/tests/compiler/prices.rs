@@ -194,3 +194,55 @@ fn an_output_costs_what_a_call_does() {
         assert_eq!(units("", code), expected, "`{code}`");
     }
 }
+
+// LANGUAGE.md §8 and ADR 0023: the condition of a `when` costs 1 besides its operations, and an alert or an
+// order is a call.
+#[test]
+fn a_when_costs_its_condition() {
+    let strategy = |code: &str| {
+        let source = format!("chartscript 1\nstrategy \"t\"\n{code}\n");
+        crate::scripts::compile_source(&source, &[])
+            .unwrap()
+            .operations()
+    };
+    for (code, expected) in [
+        ("when true { }", 1),
+        ("when close > 1 on every tick { }", 2),
+        ("when true { alert(\"a\") }", 3),
+        ("when true { cancel() }", 2),
+        ("when true { exit(all) }", 3),
+        ("when true { enter(long, size: 1) }", 4),
+        (
+            "when true { enter(long, size: 1, stop: close * 2, take: 3R) }",
+            7,
+        ),
+        ("let s = position.side", 1),
+        ("let e = equity[1]", 2),
+        ("let p = position[1]", 2),
+    ] {
+        assert_eq!(strategy(code), expected, "{code}");
+    }
+}
+
+// ADR 0023, "Keeping state": one value for each `when`, and one for each value of the account that's read
+// with history, however often.
+#[test]
+fn a_when_and_the_account_are_kept() {
+    let keeping = |code: &str| {
+        let source = format!("chartscript 1\nstrategy \"t\"\n{code}\n");
+        crate::scripts::compile_source(&source, &[])
+            .unwrap()
+            .units_for_keeping()
+    };
+    assert_eq!(keeping(&"when true { }\n".repeat(7)), 1);
+    assert_eq!(keeping(&"when true { }\n".repeat(8)), 2);
+    let fields = "let a = equity[1]\nlet b = position[1]\nlet c = position.size[2]\n";
+    let two = "when true { }\n".repeat(2);
+    assert_eq!(keeping(&format!("{two}{fields}")), 1, "7 values");
+    assert_eq!(
+        keeping(&format!("{two}when true {{ }}\n{fields}")),
+        2,
+        "8 values"
+    );
+    assert_eq!(keeping("let a = equity + position.pnl"), 1, "no history");
+}

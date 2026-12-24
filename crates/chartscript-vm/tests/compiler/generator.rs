@@ -50,6 +50,14 @@ impl Names {
     }
 }
 
+/// What the function being written gives.
+#[derive(Clone, Copy, Debug)]
+enum Gives {
+    Number,
+    Color,
+    Record,
+}
+
 /// Writes scripts whose types fit, so the checker takes nearly all of them.
 #[derive(Debug)]
 pub(crate) struct Writer {
@@ -66,6 +74,9 @@ pub(crate) struct Writer {
     in_function: bool,
     /// Whether the code is in a `when`, which can fire alerts.
     in_when: bool,
+    /// Whether the script is a strategy, which can place orders and read its account.
+    is_strategy: bool,
+    gives: Gives,
     /// How often a part that's missing is written, out of 1,000.
     missing: usize,
 }
@@ -88,40 +99,25 @@ impl Writer {
             room: 3,
             in_function: false,
             in_when: false,
+            is_strategy: false,
+            gives: Gives::Number,
             missing,
         }
     }
 
     pub(crate) fn script(&mut self) -> String {
-        let mut out = String::from("chartscript 1\nindicator \"g\"\n");
+        self.is_strategy = self.random.below(3) == 0;
+        let header = if self.is_strategy {
+            "strategy \"g\", capital: 1_000"
+        } else {
+            "indicator \"g\""
+        };
+        let mut out = format!("chartscript 1\n{header}\n");
         out.push_str(
             "input n = 5 from 1 to 9 \"N\"\ninput flag = true \"F\"\ninput src = close \"S\"\n\
              input tint = accent \"T\"\n",
         );
-        self.in_function = true;
-        for function in 0..3 {
-            self.known = Names::new(
-                &["a", "n", "src"],
-                &["b", "flag"],
-                &["r.z", "muted"],
-                &["r"],
-            );
-            // Any other history would make the function stateful, and it's called in branches.
-            self.historic = Names::new(
-                &["close", "src", "n"],
-                &["is_closed", "flag"],
-                &["tint", "warning"],
-                &[],
-            );
-            let body = self.block(function);
-            let result = self.number(function);
-            writeln!(
-                out,
-                "fn f{function}(a: number, b: bool, r) {{\n{body}let last = r.y\nreturn {result}\n}}"
-            )
-            .unwrap();
-        }
-        self.in_function = false;
+        out.push_str(&self.functions());
         for function in 0..2 {
             out.push_str(&self.stateful_function(function));
         }
@@ -137,6 +133,13 @@ impl Writer {
             &["tint", "muted"],
             &[],
         );
+        if self.is_strategy {
+            for names in [&mut self.known, &mut self.historic] {
+                let numbers = ["equity", "position.size", "position.pnl"];
+                names.numbers.extend(numbers.map(String::from));
+                names.sides.push(String::from("position.side"));
+            }
+        }
         for _ in 0..7 {
             let statement = match self.random.below(7) {
                 6 => self.when(),
@@ -167,6 +170,70 @@ impl Writer {
         let block: String = (0..3).map(|_| self.block(3)).collect();
         self.in_when = false;
         format!("when {condition}{timing} {{\n{block}}}\n")
+    }
+
+    /// An alert, or an order in a strategy.
+    fn effect(&mut self, name: &str) -> String {
+        if self.is_strategy && self.random.below(3) > 0 {
+            self.order()
+        } else {
+            format!("alert(\"{name}\")\n")
+        }
+    }
+
+    /// An order, with some of what it can leave out.
+    fn order(&mut self) -> String {
+        let (toward, amount, other) = (self.side(), self.number(0), self.number_name());
+        let call = match self.random.below(6) {
+            0 => format!("enter({toward}, size: {amount})"),
+            1 => format!("enter({toward}, stop: {other}, take: 2R, size: 25%)"),
+            2 => format!(
+                "enter({toward}, size: {other}, take_price: {amount}, trail: 5%, limit: na)"
+            ),
+            3 => format!("exit(all, size: {amount})"),
+            4 => String::from("exit(long)"),
+            _ => String::from("cancel()"),
+        };
+        format!("{call}\n")
+    }
+
+    /// The functions that keep nothing: three that give a number, one a colour and one a record.
+    fn functions(&mut self) -> String {
+        let mut out = String::new();
+        self.in_function = true;
+        let functions = [
+            ("f0", Gives::Number),
+            ("f1", Gives::Number),
+            ("f2", Gives::Number),
+            ("c0", Gives::Color),
+            ("p0", Gives::Record),
+        ];
+        for (function, (name, gives)) in functions.into_iter().enumerate() {
+            self.gives = gives;
+            self.known = Names::new(
+                &["a", "n", "src"],
+                &["b", "flag"],
+                &["r.z", "muted"],
+                &["r"],
+            );
+            // Any other history would make the function stateful, and it's called in branches.
+            self.historic = Names::new(
+                &["close", "src", "n"],
+                &["is_closed", "flag"],
+                &["tint", "warning"],
+                &[],
+            );
+            // Each can call the numbered ones before it.
+            let body = self.block(function.min(3));
+            let result = self.given(function.min(3));
+            writeln!(
+                out,
+                "fn {name}(a: number, b: bool, r) {{\n{body}let last = r.y\nreturn {result}\n}}"
+            )
+            .unwrap();
+        }
+        self.in_function = false;
+        out
     }
 
     /// A function that keeps `state` and reads the history of its parameters. The second one calls the
@@ -361,13 +428,26 @@ impl Writer {
         out
     }
 
+    /// A value of the type the function being written gives.
+    fn given(&mut self, functions: usize) -> String {
+        match self.gives {
+            Gives::Number => self.number(functions),
+            Gives::Color => self.color(),
+            // One that `r` isn't, so that the type of `r` doesn't depend on what this gives.
+            Gives::Record => {
+                let (x, y, z) = (self.number(functions), self.bool(), self.color());
+                format!("record(x: {x} + 0, y: {y}, z: {z})")
+            }
+        }
+    }
+
     /// Statements whose names end with them.
     fn block(&mut self, functions: usize) -> String {
         let kept = self.known.clone();
         let count = self.random.below(4);
         let mut out: String = (0..count).map(|_| self.statement(functions)).collect();
         if self.in_function && self.room < 3 && self.random.below(4) == 0 {
-            let value = self.number(functions);
+            let value = self.given(functions);
             writeln!(out, "return {value}").unwrap();
             if self.random.below(3) == 0 {
                 out.push_str("let unused = exp(close)\n");
@@ -431,9 +511,9 @@ impl Writer {
                 self.room = self.room.strict_add(1);
                 format!("for {name} in {from}{dots}{to} {{\n{body}}}\n")
             }
-            _ if self.in_when => format!("alert(\"{name}\")\n"),
+            _ if self.in_when => self.effect(&name),
             _ if self.in_function => {
-                let (test, value) = (self.bool(), self.number(functions));
+                let (test, value) = (self.bool(), self.given(functions));
                 format!("if {test} {{ return {value} }}\n")
             }
             _ => String::new(),
@@ -572,7 +652,11 @@ impl Writer {
             return name;
         }
         self.room = self.room.strict_sub(1);
-        let out = match self.random.below(8) {
+        let out = match self.random.below(9) {
+            8 if !self.in_function => {
+                let (a, b) = (self.number_name(), self.bool_name());
+                format!("c0({a}, {b}, {})", self.record(0))
+            }
             0 => format!(
                 "fade({}, {})",
                 self.color(),
@@ -628,6 +712,13 @@ impl Writer {
     fn record(&mut self, functions: usize) -> String {
         if !self.known.records.is_empty() && (self.room == 0 || self.random.below(2) == 0) {
             return self.choose(|writer| &writer.known.records);
+        }
+        if !self.in_function && self.room > 0 && self.random.below(4) == 0 {
+            self.room = self.room.strict_sub(1);
+            let (a, b) = (self.number_name(), self.bool_name());
+            let call = format!("p0({a}, {b}, {})", self.record(0));
+            self.room = self.room.strict_add(1);
+            return call;
         }
         let z = self.color();
         let (x, y) = if self.room == 0 {

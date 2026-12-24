@@ -16,8 +16,6 @@ pub enum Missing {
     Libraries,
     /// Lists.
     Lists,
-    /// Strategies.
-    Strategies,
     /// Values of a type, such as text.
     Values(ValueType),
 }
@@ -28,7 +26,6 @@ impl fmt::Display for Missing {
             Self::Builtin(builtin) => return write!(f, "`{}`", builtin.name),
             Self::Libraries => "libraries",
             Self::Lists => "lists",
-            Self::Strategies => "strategies",
             Self::Values(ty) => values(*ty),
         };
         f.write_str(what)

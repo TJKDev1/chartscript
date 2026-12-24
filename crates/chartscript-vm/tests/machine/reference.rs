@@ -22,7 +22,7 @@ use chartscript_syntax::ast::{
     IfStmt, Item, PostfixExpr, Script, Stmt, Suffix, UnaryOp, WhenStmt,
 };
 use chartscript_syntax::{Span, SyntaxKind, SyntaxTree};
-use chartscript_vm::{Bars, Pass, Side, UNITS_PER_RUN};
+use chartscript_vm::{Account, Bars, Pass, Side, UNITS_PER_RUN};
 
 /// A value. `na` is NaN.
 #[derive(Clone, Debug)]
@@ -62,6 +62,10 @@ impl Color {
         Self::Written(color.to_owned(), f64::from(alpha) / 255.0)
     }
 }
+
+/// What an alert or an order fires: its name, with the message of an alert or the side of an `exit`, and each
+/// of its values in the order of BUILTINS.md §14, `na` for one that's left out.
+pub(crate) type Fired = (String, Vec<Value>);
 
 /// What an output draws: its name, and each argument that changes from bar to bar with its value, in
 /// the order of BUILTINS.md §13.
@@ -140,6 +144,8 @@ pub(crate) struct Reference<'a> {
     tree: &'a SyntaxTree,
     bars: Bars<'a>,
     pass: Pass,
+    /// The account of each run: the one now last, after those of the closed bars.
+    accounts: Vec<Account>,
     row: usize,
     /// The value of each name and computed read on every closed bar. Whatever is read with history is
     /// worked out on every bar (LANGUAGE.md §9), so its value at `n` is that of bar `n`.
@@ -156,9 +162,9 @@ pub(crate) struct Reference<'a> {
     stopped: Option<Stop>,
     /// What this run has drawn.
     drawn: Vec<Drawn>,
-    /// The messages of the alerts this run has fired, each with its place.
-    fired: Vec<(Span, String)>,
-    /// The alerts that earlier runs on this bar fired.
+    /// What this run has fired, each with its place.
+    fired: Vec<(Span, Fired)>,
+    /// The statements that earlier runs on this bar fired.
     fired_before: Vec<Span>,
     /// The paths of the values the script keeps, while [`Reference::price_of_keeping`] looks for them.
     looking: Option<BTreeSet<Path>>,
@@ -181,8 +187,8 @@ pub(crate) struct Outcome {
     /// The values of all the script's names.
     pub(crate) names: BTreeMap<String, Value>,
     pub(crate) drawn: Vec<Drawn>,
-    /// The messages of the alerts it fires, in order.
-    pub(crate) fired: Vec<String>,
+    /// What it fires, in order.
+    pub(crate) fired: Vec<Fired>,
     pub(crate) units: u32,
     pub(crate) stopped: Option<Stop>,
 }
@@ -238,6 +244,7 @@ impl<'a> Reference<'a> {
             tree,
             bars,
             pass: Pass::Close,
+            accounts: vec![Account::flat(1_000.0)],
             row: 0,
             kept: BTreeMap::new(),
             now: BTreeMap::new(),
@@ -274,7 +281,9 @@ impl<'a> Reference<'a> {
     }
 
     /// Runs the bar at the row after the last one closed, with `bars`.
-    pub(crate) fn run(&mut self, bars: Bars<'a>, pass: Pass) -> Outcome {
+    pub(crate) fn run(&mut self, bars: Bars<'a>, account: Account, pass: Pass) -> Outcome {
+        self.accounts.truncate(self.row);
+        self.accounts.push(account);
         self.bars = bars;
         self.pass = pass;
         self.units = self.keeping;
@@ -298,7 +307,7 @@ impl<'a> Reference<'a> {
         Outcome {
             names,
             drawn: core::mem::take(&mut self.drawn),
-            fired: self.fired.drain(..).map(|(_, message)| message).collect(),
+            fired: self.fired.drain(..).map(|(_, fired)| fired).collect(),
             units: self.units,
             stopped: self.stopped.take(),
         }
@@ -474,7 +483,7 @@ impl<'a> Reference<'a> {
         self.now.insert(path, Value::Bool(holds));
         let form = event
             .timing()
-            .map_or_else(String::new, |written| written.syntax().text().to_string());
+            .map_or_else(String::new, |written| written.syntax().text().to_owned());
         let is_time = self.pass == Pass::Close || form.ends_with("tick");
         let is_new = !held || form.starts_with("on every");
         if holds && is_time && is_new {
@@ -482,17 +491,54 @@ impl<'a> Reference<'a> {
         }
     }
 
-    /// Fires the alert `call`, at `at`, unless it has fired on this bar.
-    fn alert(&mut self, call: CallSuffix<'a>, at: Span) {
-        self.pay(2, at);
+    /// Fires the alert or the order `call` of `name`, at `at`, unless it has fired on this bar.
+    fn effect(&mut self, name: &str, call: CallSuffix<'a>, at: Span, frame: &mut Frame) {
+        let mut fired = name.to_owned();
+        let mut in_order = Vec::new();
+        let mut named = BTreeMap::new();
+        for arg in call.args() {
+            let written = arg.value().unwrap();
+            match (written, arg.name()) {
+                (Expr::Text(text), _) => {
+                    fired = format!("alert {}", text.syntax().text().trim_matches('"'));
+                }
+                // The side of an `exit` isn't a value: `all` is none.
+                (_, None) if name == "exit" => {
+                    fired = format!("exit {}", written.syntax().text());
+                }
+                (_, None) => in_order.push(self.eval(written, frame)),
+                (_, Some(param)) => {
+                    drop(named.insert(param.text(), self.eval(written, frame)));
+                }
+            }
+        }
+        let count = u32::try_from(call.args().count()).unwrap();
+        self.pay(count.strict_add(1), at);
+        let params: &[(&str, f64)] = match name {
+            "enter" => &[
+                ("size", f64::NAN),
+                ("stop", f64::NAN),
+                ("take", f64::NAN),
+                ("stop_price", f64::NAN),
+                ("take_price", f64::NAN),
+                ("trail", f64::NAN),
+                ("limit", f64::NAN),
+            ],
+            "exit" => &[("size", 1.0)],
+            _ => &[],
+        };
+        let mut values = in_order;
+        values.extend(params.iter().map(|(param, default)| {
+            let given = named.get(param).cloned();
+            given.unwrap_or(Value::Num(*default))
+        }));
         let is_at = |known: &Span| *known == at;
         let has_fired =
             self.fired_before.iter().any(is_at) || self.fired.iter().any(|(known, _)| is_at(known));
         if self.looking.is_some() || self.stopped.is_some() || has_fired {
             return;
         }
-        let written = call.args().next().unwrap().syntax().text().to_string();
-        self.fired.push((at, written.trim_matches('"').to_owned()));
+        self.fired.push((at, (fired, values)));
     }
 
     fn if_statement(&mut self, choice: IfStmt<'a>, frame: &mut Frame) -> Flow {
@@ -566,7 +612,7 @@ impl<'a> Reference<'a> {
             Expr::Name(name) => self.name(name.name().unwrap().text(), frame),
             Expr::Unary(unary) => {
                 let value = self.eval(unary.operand().unwrap(), frame);
-                self.pay(1, at);
+                self.pay(1, unary.operator().unwrap().span());
                 if unary.op() == Some(UnaryOp::Not) {
                     Value::Bool(!value.bool())
                 } else {
@@ -649,6 +695,18 @@ impl<'a> Reference<'a> {
             "long" => return Value::Side(Side::Long),
             "short" => return Value::Side(Side::Short),
             "flat" => return Value::Side(Side::Flat),
+            "equity" => self.accounts[row].equity,
+            "position" => {
+                let account = self.accounts[row];
+                let fields = [
+                    ("side", Value::Side(account.side)),
+                    ("size", Value::Num(account.size)),
+                    ("entry", Value::Num(account.entry)),
+                    ("pnl", Value::Num(account.pnl)),
+                ];
+                let named = fields.map(|(field, value)| (field.to_owned(), value));
+                return Value::Record(named.into_iter().collect());
+            }
             "close" => price(bars.close),
             "low" => price(bars.low),
             "hl2" => finite(price(bars.high) + price(bars.low)) / 2.0,
@@ -663,7 +721,11 @@ impl<'a> Reference<'a> {
     }
 
     fn postfix(&mut self, postfix: PostfixExpr<'a>, frame: &mut Frame) -> Value {
-        let base = postfix.base().unwrap();
+        // `(x)[1]` is `x[1]`: brackets change nothing about what's kept.
+        let mut base = postfix.base().unwrap();
+        while let Expr::Paren(inner) = base {
+            base = inner.expr().unwrap();
+        }
         let mut suffixes = postfix.suffixes().peekable();
         // The name the next index reads: `x[1][2]` reads the history of `x`, and then of `x[1]`.
         let mut named = match base {
@@ -746,20 +808,31 @@ impl<'a> Reference<'a> {
         let then = usize::try_from(row.strict_sub(bars_back)).unwrap();
         match read.name {
             // A name is the script's or a parameter's before it's a built-in's.
-            Some(found) if !frame.names.contains_key(found) => self.builtin(found, then),
+            Some(found) if !frame.names.contains_key(found) => {
+                read.field_of(&self.builtin(found, then))
+            }
             _ => read.field_of(&self.kept[&path][then]),
         }
     }
 
     /// Notes the values that `read` keeps at `path`, while this looks for them. `now` is one of them.
     fn look_at(&mut self, read: &Read<'_>, path: &str, now: &Value, frame: &Frame) {
+        let of_account = read
+            .name
+            .filter(|name| matches!(*name, "equity" | "position"));
         // Values of the bar and constants aren't kept.
         let is_free = read.name.is_some_and(|name| {
             !frame.names.contains_key(name) || self.input_is_column(name) == Some(true)
         });
-        if let Some(paths) = self.looking.as_mut().filter(|_| !is_free) {
+        if let Some(paths) = self
+            .looking
+            .as_mut()
+            .filter(|_| !is_free || of_account.is_some())
+        {
             let fields = read.fields.iter();
-            let whole = fields.fold(path.to_owned(), |of, field| format!("{of}.{field}"));
+            // The whole script shares its account.
+            let start = of_account.unwrap_or(path).to_owned();
+            let whole = fields.fold(start, |of, field| format!("{of}.{field}"));
             now.add_paths(&whole, paths);
         }
     }
@@ -822,7 +895,7 @@ impl<'a> Reference<'a> {
         }
     }
 
-    /// Draws the output `postfix` calls, or fires its alert.
+    /// Draws the output `postfix` calls, or fires its alert or its order.
     fn output(&mut self, postfix: PostfixExpr<'a>, frame: &mut Frame) {
         let (Some(Expr::Name(called)), Some(Suffix::Call(call))) =
             (postfix.base(), postfix.suffixes().next())
@@ -830,8 +903,8 @@ impl<'a> Reference<'a> {
             panic!("a call");
         };
         let name = called.name().unwrap().text();
-        if name == "alert" {
-            self.alert(call, up_to(postfix, call));
+        if matches!(name, "alert" | "enter" | "exit" | "cancel") {
+            self.effect(name, call, up_to(postfix, call), frame);
             return;
         }
         let mut in_order = Vec::new();
@@ -858,6 +931,7 @@ impl<'a> Reference<'a> {
                 ("width", "1"),
                 ("kind", "line"),
                 ("dash", "solid"),
+                ("offset", "0"),
             ],
             "hline" => &[("price", ""), ("color", "muted"), ("dash", "dashed")],
             "marker" => &[
@@ -866,6 +940,7 @@ impl<'a> Reference<'a> {
                 ("place", "above"),
                 ("at", "na"),
                 ("color", "accent"),
+                ("offset", "0"),
             ],
             "fill" => &[
                 ("a", ""),
@@ -882,6 +957,10 @@ impl<'a> Reference<'a> {
         let values = defaults.iter().map(|(param, default)| {
             let value = match *default {
                 "" => given.next().unwrap(),
+                _ if *param == "width" && named.contains_key(param) => {
+                    let width = named[param].num();
+                    Value::Num(if width > 0.0 { width } else { 0.0 })
+                }
                 _ if *param == "opacity" && named.contains_key(param) => {
                     let opacity = named[param].num();
                     // `na` draws nothing, as 0% does.

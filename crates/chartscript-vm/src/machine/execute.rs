@@ -10,6 +10,7 @@ use super::{Machine, Pass, RunError, UNITS_PER_RUN};
 use crate::bars::Bars;
 use crate::instruction::{BinaryOp, Comparison, Equality, Final, Instruction, UnaryOp};
 use crate::program::Ring;
+use crate::registers::{Size, Word};
 
 /// What a run does after an instruction.
 enum Next {
@@ -227,7 +228,7 @@ impl Machine {
             Instruction::Fade { to, x, opacity } => {
                 let table = &self.program.colors;
                 let faded = table.fade(self.words.get(x.0), self.nums.get(opacity.0));
-                self.words.set(to.0, faded);
+                self.set_color(to, faded);
             }
             Instruction::Mix { to, a, b, share } => {
                 let (first, second) = (self.words.get(a.0), self.words.get(b.0));
@@ -235,7 +236,7 @@ impl Machine {
                     .program
                     .colors
                     .mix(first, second, self.nums.get(share.0));
-                self.words.set(to.0, mixed);
+                self.set_color(to, mixed);
             }
             Instruction::DrawNum { place, from } => {
                 put(&mut self.drawing.nums, place, self.nums.get(from.0));
@@ -258,11 +259,40 @@ impl Machine {
                     return Next::At(done);
                 }
             }
-            Instruction::Fire { statement } => {
-                self.firing.fire(statement, self.closed);
+            Instruction::Fire {
+                statement,
+                nums,
+                words,
+                size,
+            } => {
+                if self.firing.fire(statement, self.closed) {
+                    let index = usize::try_from(statement).unwrap_or(usize::MAX);
+                    let found = self.program.statements.get(index);
+                    let first = found.map_or(Size::default(), |fired| fired.first);
+                    for by in 0..size.nums {
+                        let value = self.nums.get(nums.0.saturating_add(by));
+                        put(&mut self.effects.nums, first.nums.saturating_add(by), value);
+                    }
+                    for by in 0..size.words {
+                        let value = self.words.get(words.0.saturating_add(by));
+                        put(
+                            &mut self.effects.words,
+                            first.words.saturating_add(by),
+                            value,
+                        );
+                    }
+                }
             }
         }
         Next::Onward
+    }
+
+    /// Puts the colour `made` in `to`. One that the table lacks draws nothing, and is counted.
+    fn set_color(&mut self, to: Word<u32>, made: Option<u32>) {
+        if made.is_none() {
+            self.missed_colors = self.missed_colors.saturating_add(1);
+        }
+        self.words.set(to.0, made.unwrap_or(0));
     }
 
     const fn is_first_bar(&self) -> bool {

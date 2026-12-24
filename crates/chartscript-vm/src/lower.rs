@@ -27,6 +27,7 @@ mod history;
 mod inputs;
 mod outputs;
 mod statements;
+mod strategies;
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
@@ -47,6 +48,7 @@ use crate::missing::Missing;
 use crate::outputs::Output;
 use crate::program::NameKind;
 use crate::registers::{Num, Registers, Size, Word};
+use crate::strategy::{AccountField, StrategyOptions};
 use colors::BodyColors;
 use globals::Globals;
 
@@ -77,6 +79,9 @@ pub(crate) fn lower_unrolling(
         outputs: Vec::new(),
         draws: Size::default(),
         statements: Vec::new(),
+        fires: Size::default(),
+        strategy: None,
+        account_history_at: BTreeMap::new(),
         body: BodyWriter::default(),
     };
     lowerer.run()?;
@@ -90,6 +95,8 @@ pub(crate) fn lower_unrolling(
         outputs: lowerer.outputs,
         draws: lowerer.draws,
         statements: lowerer.statements,
+        fires: lowerer.fires,
+        strategy: lowerer.strategy,
     })
 }
 
@@ -127,8 +134,13 @@ struct Lowerer<'a> {
     outputs: Vec<Output>,
     /// How many values of each file the outputs so far draw.
     draws: Size,
-    /// The alerts so far.
+    /// The alerts and orders so far, and how many values of each file they fire with.
     statements: Vec<Statement>,
+    fires: Size,
+    /// The options of the header, for a strategy.
+    strategy: Option<StrategyOptions>,
+    /// Where the values of the account whose history something reads are among `input_histories`.
+    account_history_at: BTreeMap<AccountField, usize>,
     body: BodyWriter,
 }
 
@@ -177,7 +189,7 @@ impl Lowerer<'_> {
                 return self.missing(Missing::Libraries, header.syntax().span());
             }
             Some(Header::Strategy(header)) => {
-                return self.missing(Missing::Strategies, header.syntax().span());
+                self.strategy = Some(strategies::options_of(header)?);
             }
             Some(Header::Indicator(_) | _) | None => {}
         }

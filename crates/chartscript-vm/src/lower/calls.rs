@@ -21,10 +21,13 @@ use crate::ir::{Address, Call, Op};
 use crate::missing::Missing;
 use crate::prices;
 use crate::registers::{Num, Registers, Size, Word};
+use crate::strategy::AccountField;
 
 /// What a postfix expression starts with: a value, or the call of a name.
 enum Start<'a> {
     Value(Expr<'a>),
+    /// A field of `position`, which is read without the others.
+    Account(AccountField),
     Call(Callee, Called<'a>),
 }
 
@@ -101,6 +104,7 @@ impl<'a> Lowerer<'a> {
         let for_call = if others == 0 { hint } else { None };
         let found = match &start {
             Start::Value(base) => self.value(Some(*base), base.syntax().span()),
+            Start::Account(field) => Ok(self.account_value(*field)),
             Start::Call(Callee::Function(id), call) => self.function_call(*id, call, for_call),
             Start::Call(Callee::Record, call) => self.record(call, for_call),
             Start::Call(Callee::Maths(function), call) => {
@@ -130,6 +134,9 @@ impl<'a> Lowerer<'a> {
         let span = postfix.syntax().span();
         let base = postfix.base().ok_or(Stop::Bug(span))?;
         let count = postfix.suffixes().count();
+        if let Some(field) = self.position_field(base, postfix) {
+            return Ok((Start::Account(field), count.saturating_sub(1)));
+        }
         let Some(Suffix::Call(arguments)) = postfix.suffixes().next() else {
             return Ok((Start::Value(base), count));
         };
@@ -151,6 +158,16 @@ impl<'a> Lowerer<'a> {
         Ok((Start::Call(callee, call), count.saturating_sub(1)))
     }
 
+    /// The field that `postfix`, which starts with `base`, reads of `position`, if it's `position.field`.
+    fn position_field(&self, base: Expr<'a>, postfix: PostfixExpr<'a>) -> Option<AccountField> {
+        let Some(Suffix::Field(field)) = postfix.suffixes().next() else {
+            return None;
+        };
+        let is_position = self.written_name(base) == Some("position");
+        let name = field.name().filter(|_| is_position)?;
+        AccountField::named(name.text())
+    }
+
     /// What the suffixes of `postfix` give after `value`, which is what it starts with.
     fn suffixes(
         &mut self,
@@ -162,6 +179,7 @@ impl<'a> Lowerer<'a> {
         let of_type = |ty: Option<Type>| ty.map_or(Shape::Scalar(Size::NUM), Shape::Type);
         let (mut shape, done) = match start {
             Start::Value(base) => (of_type(types.of_expression(base.syntax().id())), 0),
+            Start::Account(field) => (Shape::Scalar(field.size()), 1),
             Start::Call(Callee::Function(id), _) => (of_type(types.of_declaration(*id)), 1),
             Start::Call(Callee::Record, call) => (Shape::Made(call.arguments), 1),
             Start::Call(Callee::Fade | Callee::Mix, _) => (Shape::Scalar(Size::WORD), 1),
@@ -173,6 +191,7 @@ impl<'a> Lowerer<'a> {
         let mut place = value;
         let mut of = match start {
             Start::Value(base) => self.name_read(*base),
+            Start::Account(field) => Some(HistoryOf::Account(*field)),
             Start::Call(..) => None,
         };
         let mut offset = Size::default();
@@ -546,7 +565,7 @@ fn count(args: &[Registers<Address>]) -> u32 {
 }
 
 /// `at`, moved `by` registers in each file.
-const fn moved(at: Registers<Address>, by: Size) -> Registers<Address> {
+pub(super) const fn moved(at: Registers<Address>, by: Size) -> Registers<Address> {
     Registers {
         num: Num(at.num.0.after(by.nums)),
         word: Word(at.word.0.after(by.words)),

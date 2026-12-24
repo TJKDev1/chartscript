@@ -1,15 +1,21 @@
 //! `when` blocks, and the calls that only they may make (LANGUAGE.md §8, BUILTINS.md §14).
 
-use chartscript_check::builtins::Builtin;
+use alloc::collections::BTreeSet;
+
+use chartscript_check::BuiltinParam;
+use chartscript_check::builtins::{Builtin, Param, ParamType, Passing, ValueType};
+use chartscript_maths::{NA, read_literal};
 use chartscript_syntax::Span;
 use chartscript_syntax::ast::{self, AstNode, CallSuffix, WhenStmt, WhenTiming};
 
+use super::calls::moved;
+use super::expressions::Goal;
 use super::{Lowered, Lowerer, Stop};
-use crate::effects::{Statement, StatementKind};
+use crate::effects::{EnterUnits, ExitSide, Statement, StatementKind, Unit};
 use crate::instruction::{Instruction, Timing};
-use crate::ir::{Lasting, Op, When};
+use crate::ir::{Address, Lasting, Op, When};
 use crate::prices;
-use crate::registers::Size;
+use crate::registers::{Registers, Size};
 
 impl<'a> Lowerer<'a> {
     /// `when condition on … { … }`. The condition is worked out on every run, and a slot keeps what it was
@@ -39,32 +45,150 @@ impl<'a> Lowerer<'a> {
         Ok(())
     }
 
-    /// The call `arguments` of the effect `builtin`, at `at`.
+    /// The call `arguments` of the effect `builtin`, at `at`: works out its arguments in the order they're
+    /// written, pays, and fires with their values in the order of its parameters.
     pub(super) fn effect(
         &mut self,
         builtin: &'static Builtin,
         arguments: CallSuffix<'a>,
         at: Span,
     ) -> Lowered<()> {
-        let bug = Stop::Bug(at);
-        let mut args = arguments.args();
-        let message = args.next().and_then(ast::Arg::value).ok_or(bug)?;
-        let kind = match builtin.name {
-            "alert" => StatementKind::Alert {
-                message: self.literal_text(message)?,
-            },
-            _ => return Err(bug),
+        let kind = self.statement_kind(builtin.name, arguments, at)?;
+        let size = kind.size();
+        let mark = self.mark();
+        let values = self.fresh(size);
+        self.amounts(arguments, values, at)?;
+        let args = u32::try_from(arguments.args().count()).unwrap_or(u32::MAX);
+        let fire = Instruction::Fire {
+            statement: u32::try_from(self.statements.len()).unwrap_or(u32::MAX),
+            nums: values.num,
+            words: values.word,
+            size,
         };
-        let statement = u32::try_from(self.statements.len()).unwrap_or(u32::MAX);
-        self.statements.push(Statement { span: at, kind });
-        self.emit(prices::call(1), at, Instruction::Fire { statement });
+        self.emit(prices::call(args), at, fire);
+        self.release(mark);
+        self.statements.push(Statement {
+            span: at,
+            kind,
+            first: self.fires,
+        });
+        self.fires = self.fires.plus(size);
+        Ok(())
+    }
+
+    /// What the effect `name` is, with what `arguments` say of it before the first bar.
+    fn statement_kind(
+        &mut self,
+        name: &str,
+        arguments: CallSuffix<'a>,
+        at: Span,
+    ) -> Lowered<StatementKind> {
+        let bug = Stop::Bug(at);
+        let first = arguments.args().next().and_then(ast::Arg::value);
+        Ok(match name {
+            "alert" => StatementKind::Alert {
+                message: self.literal_text(first.ok_or(bug)?)?,
+            },
+            "enter" => StatementKind::Enter(EnterUnits {
+                size: self.unit_of("size", arguments).ok_or(bug)?,
+                stop: self.unit_of("stop", arguments).unwrap_or(Unit::Number),
+                take: self.unit_of("take", arguments).unwrap_or(Unit::Number),
+                trail: self.unit_of("trail", arguments).unwrap_or(Unit::Number),
+            }),
+            "exit" => StatementKind::Exit {
+                side: first
+                    .and_then(|side| self.written_name(side))
+                    .and_then(ExitSide::named)
+                    .ok_or(bug)?,
+                // Its default is `100%`.
+                size: self.unit_of("size", arguments).unwrap_or(Unit::Fraction),
+            },
+            "cancel" => StatementKind::Cancel,
+            _ => return Err(bug),
+        })
+    }
+
+    /// The unit of the argument for the parameter `name`, if there is one.
+    fn unit_of(&self, name: &str, arguments: CallSuffix<'a>) -> Option<Unit> {
+        let types = self.checked.types();
+        let mut args = arguments.args();
+        let found = args.find(|arg| {
+            let passed = types.parameter(arg.syntax().id());
+            passed.is_some_and(|to| to.param.name == name)
+        })?;
+        Some(match self.type_of(found.value()?) {
+            Some(ValueType::Fraction) => Unit::Fraction,
+            Some(ValueType::Risk) => Unit::Risk,
+            // A bare `na` too.
+            _ => Unit::Number,
+        })
+    }
+
+    /// Works out the numbers and the side among `arguments`, and puts each at its place from `values` on. An
+    /// amount that's left out is `na`, and for the size of an `exit` all of the position.
+    fn amounts(
+        &mut self,
+        arguments: CallSuffix<'a>,
+        values: Registers<Address>,
+        at: Span,
+    ) -> Lowered<()> {
+        let bug = Stop::Bug(at);
+        let mut given = BTreeSet::new();
+        let mut params: &[Param] = &[];
+        for arg in arguments.args() {
+            let found = self.checked.types().parameter(arg.syntax().id());
+            let BuiltinParam { builtin, param, .. } = found.ok_or(bug)?;
+            params = builtin.signature.ok_or(bug)?.params;
+            given.insert(param.name);
+            let Some((place, size)) = place_of(param, params) else {
+                continue;
+            };
+            let goal = Goal::part(moved(values, place), size);
+            let mark = self.mark();
+            self.value_into(arg.value(), at, goal)?;
+            self.release(mark);
+        }
+        for param in params.iter().filter(|param| !given.contains(param.name)) {
+            if let Some((place, size)) = place_of(param, params) {
+                let Passing::Optional { default } = param.passing else {
+                    return Err(bug);
+                };
+                let number = if default == "na" {
+                    NA
+                } else {
+                    read_literal(default).map_err(|_error| bug)?
+                };
+                let from = self.constant_num(number);
+                self.copy(moved(values, place), from, size, at);
+            }
+        }
         Ok(())
     }
 }
 
+/// Where the value of `param`, one of `params`, is among the values of its effect, and its size. `None` for a
+/// text and for the side of an `exit`, which are the same on every bar.
+fn place_of(param: &Param, params: &[Param]) -> Option<(Size, Size)> {
+    let mut place = Size::default();
+    for other in params {
+        let size = match other.ty {
+            ParamType::Value(ValueType::Text) | ParamType::Constant(_) => None,
+            ParamType::Value(ValueType::Side) => Some(Size::WORD),
+            ParamType::Value(_) | ParamType::OneOf(_) | ParamType::Series | ParamType::Item | _ => {
+                Some(Size::NUM)
+            }
+        };
+        if other.name == param.name {
+            return size.map(|found| (place, found));
+        }
+        place = place.plus(size.unwrap_or_default());
+    }
+    None
+}
+
 /// Whether `name` is an effect that compiles.
 pub(super) fn is_effect(name: &str) -> bool {
-    name == "alert"
+    matches!(name, "alert" | "enter" | "exit" | "cancel")
 }
 
 /// The timing that the words `on …` name.

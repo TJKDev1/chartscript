@@ -5,7 +5,7 @@
 //! each name that a statement assigns again. A copy is the same value again. [`solve`](super::solve) goes
 //! through all of them once the script is expanded.
 //!
-//! An operation adds fewer than 8 values and 8 ways for each unit it costs, because it costs 1 more for
+//! An operation adds fewer than 8 values and 8 links for each unit it costs, because it costs 1 more for
 //! every 8 values that it copies (ADR 0023). So the 250,000 operations bound the memory.
 
 use alloc::vec::Vec;
@@ -20,8 +20,8 @@ use crate::settings::InputValue;
 /// The value without colours: a number's register, a bool, or `na`.
 pub(super) const NOTHING: u32 = 0;
 
-/// No way.
-const NONE: u32 = u32::MAX;
+/// The end of a name's links.
+const NO_LINK: u32 = u32::MAX;
 
 /// What a colour value gets its colours from. Other values are places in [`Colors::values`].
 #[derive(Clone, Copy, Debug)]
@@ -31,9 +31,9 @@ pub(super) enum ColorValue {
     Made(u32),
     /// Either of two values.
     Either(u32, u32),
-    /// A name that a statement assigns again: its declaration and each assignment are a [`Way`].
+    /// A name that a statement assigns again: its declaration and each assignment are a [`Link`].
     Name {
-        first_way: u32,
+        newest_link: u32,
     },
 }
 
@@ -60,9 +60,9 @@ pub(super) enum Made {
     },
 }
 
-/// A value that a name is given, and the way after this one.
+/// A value that a name is given, and the link noted before this one.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Way {
+pub(super) struct Link {
     from: u32,
     next: u32,
 }
@@ -72,7 +72,7 @@ pub(super) struct Way {
 pub(super) struct Colors {
     pub(super) values: Vec<ColorValue>,
     pub(super) makers: Vec<Maker>,
-    pub(super) ways: Vec<Way>,
+    pub(super) links: Vec<Link>,
     /// The value in each word register.
     held: Vec<u32>,
     /// The colour of each global word register, if it has one that no expanded code has read yet.
@@ -86,7 +86,9 @@ pub(super) struct Colors {
 
 impl ColorValue {
     /// A name that has no value yet.
-    pub(super) const NAME: Self = Self::Name { first_way: NONE };
+    pub(super) const NAME: Self = Self::Name {
+        newest_link: NO_LINK,
+    };
 }
 
 impl Colors {
@@ -98,12 +100,12 @@ impl Colors {
                 Some(InputValue::Color(color)) => Some(color),
                 _ => None,
             },
-            Global::Constant(_) | Global::Bar(_) => None,
+            Global::Constant(_) | Global::Bar(_) | Global::Account(_) => None,
         });
         Self {
             values: Vec::from([ColorValue::Nothing]),
             makers: Vec::new(),
-            ways: Vec::new(),
+            links: Vec::new(),
             held: Vec::new(),
             unread: unread.collect(),
             places: Vec::new(),
@@ -146,7 +148,8 @@ impl Colors {
         if let Instruction::Fade { x, opacity, .. } = instruction {
             let made = Made::Fade {
                 x: self.in_register(x.0),
-                opacity: constant(opacity.0),
+                // As the table does, so that every opacity past an end is one opacity.
+                opacity: constant(opacity.0).clamp(0.0, 1.0),
             };
             return self.make(made, origin);
         }
@@ -176,12 +179,12 @@ impl Colors {
             match step {
                 ColorStep::Name { .. } => {
                     let name = self.add(ColorValue::NAME);
-                    self.add_way(name, value);
+                    self.add_link(name, value);
                     put(&mut self.places, at_place, name);
                     self.set(at_register, name);
                 }
                 ColorStep::Assign { .. } => {
-                    self.add_way(known, value);
+                    self.add_link(known, value);
                     self.set(at_register, known);
                 }
                 ColorStep::Clear { .. } => put(&mut self.places, at_place, NOTHING),
@@ -204,16 +207,17 @@ impl Colors {
         at(&self.held, register)
     }
 
-    /// The next value that `value` gets colours from, and what to ask with for the one after it: `after`
-    /// is [`Self::first_input`] for the first.
-    pub(super) fn input(&self, value: ColorValue, after: u32) -> Option<(u32, u32)> {
+    /// The next value that `value` gets colours from, and the cursor for the one after it. The cursor of
+    /// the first is [`Self::first_input`]. For a name it's the place of its next link, and for anything
+    /// else how many inputs it has given.
+    pub(super) fn input(&self, value: ColorValue, cursor: u32) -> Option<(u32, u32)> {
         #[cfg(test)]
         self.asked.update(|asked| asked.strict_add(1));
         let inputs = match value {
             ColorValue::Nothing => return None,
             ColorValue::Name { .. } => {
-                let way = self.ways.get(index(after))?;
-                return Some((way.from, way.next));
+                let link = self.links.get(index(cursor))?;
+                return Some((link.from, link.next));
             }
             ColorValue::Either(a, b) => [Some(a), Some(b)],
             ColorValue::Made(maker) => match self.makers.get(index(maker))?.made {
@@ -222,14 +226,14 @@ impl Colors {
                 Made::Mix { a, b, .. } => [Some(a), Some(b)],
             },
         };
-        let input = inputs.get(index(after)).copied().flatten()?;
-        Some((input, after.saturating_add(1)))
+        let input = inputs.get(index(cursor)).copied().flatten()?;
+        Some((input, cursor.saturating_add(1)))
     }
 
-    /// Where the inputs of `value` start, for [`Self::input`].
+    /// The cursor of the first input of `value`, for [`Self::input`].
     pub(super) const fn first_input(value: ColorValue) -> u32 {
         match value {
-            ColorValue::Name { first_way } => first_way,
+            ColorValue::Name { newest_link } => newest_link,
             ColorValue::Nothing | ColorValue::Made(_) | ColorValue::Either(..) => 0,
         }
     }
@@ -268,15 +272,27 @@ impl Colors {
     }
 
     /// Notes that the name at `name` is given the value `from`.
-    pub(super) fn add_way(&mut self, name: u32, from: u32) {
+    pub(super) fn add_link(&mut self, name: u32, from: u32) {
         if from == NOTHING || from == name {
             return;
         }
-        let way = length(&self.ways);
-        if let Some(ColorValue::Name { first_way }) = self.values.get_mut(index(name)) {
-            let next = core::mem::replace(first_way, way);
-            self.ways.push(Way { from, next });
+        let link = length(&self.links);
+        if let Some(ColorValue::Name { newest_link }) = self.values.get_mut(index(name)) {
+            let next = core::mem::replace(newest_link, link);
+            self.links.push(Link { from, next });
         }
+    }
+
+    /// The bytes that its lists have room for.
+    #[cfg(test)]
+    pub(super) const fn bytes(&self) -> usize {
+        self.values
+            .capacity()
+            .strict_mul(size_of::<ColorValue>())
+            .strict_add(self.links.capacity().strict_mul(size_of::<Link>()))
+            .strict_add(self.makers.capacity().strict_mul(size_of::<Maker>()))
+            .strict_add(self.held.capacity().strict_mul(size_of::<u32>()))
+            .strict_add(self.places.capacity().strict_mul(size_of::<u32>()))
     }
 
     fn set(&mut self, register: u32, value: u32) {

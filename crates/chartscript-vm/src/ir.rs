@@ -20,6 +20,7 @@ use crate::outputs::Output;
 use crate::program::{BarField, NameKind};
 use crate::registers::{Num, Registers, Size, Word};
 use crate::settings::InputValue;
+use crate::strategy::{AccountField, StrategyOptions};
 
 /// A script, ready to expand.
 #[derive(Clone, Debug)]
@@ -34,16 +35,21 @@ pub(crate) struct Script {
     pub(crate) words: Vec<Global<u32>>,
     /// The numbers, bools and sides of the script's own names, outside its blocks.
     pub(crate) names: Vec<Named>,
-    /// The inputs whose history something reads, in the script's own code or in a function.
+    /// The inputs that are constants, and the values of the account, whose history something reads, in the
+    /// script's own code or in a function.
     pub(crate) input_histories: Vec<History>,
     /// The outputs, in source order, without their colours and with 0 for a number that a setting can
     /// change.
     pub(crate) outputs: Vec<Output>,
     /// How many values of each file they draw.
     pub(crate) draws: Size,
-    /// The alerts, in source order. Each is only in the script's own code, outside every loop that's
+    /// The alerts and orders, in source order. Each is only in the script's own code, outside every loop that's
     /// unrolled, so the program has it once.
     pub(crate) statements: Vec<Statement>,
+    /// How many values of each file they fire with.
+    pub(crate) fires: Size,
+    /// The options of the header, for a strategy.
+    pub(crate) strategy: Option<StrategyOptions>,
 }
 
 /// A name of the script's own code that holds one value.
@@ -97,7 +103,7 @@ pub(crate) struct HistoryRead {
 pub(crate) enum ReadOf {
     /// A name of the body, an index of [`Body::histories`].
     Name(usize),
-    /// An input that's a constant, an index of [`Script::input_histories`].
+    /// An input that's a constant, or a value of the account: an index of [`Script::input_histories`].
     Input(usize),
     /// A bar field the user picked for an input, an index of [`Script::inputs`].
     Column(usize),
@@ -324,6 +330,8 @@ pub(crate) enum Global<V> {
     /// The value of the input at this index of [`Script::inputs`].
     Input(usize),
     Bar(BarField),
+    /// A value of a strategy's account.
+    Account(AccountField),
     /// A colour the script writes, whose word is known once the colour table is made. Only the `word`
     /// file has these.
     Color(WrittenColor),

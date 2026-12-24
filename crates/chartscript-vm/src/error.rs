@@ -196,15 +196,17 @@ impl CompileError {
             CompileErrorKind::TooManyColors => write!(
                 f,
                 "this script can make more than {MAX_COLORS} colours, the most it can have; it \
-                 passes the limit here"
+                 passes the limit here; a `mix` makes one for each pair of colours it can be given"
             ),
             CompileErrorKind::TooManyOutputColors => f.write_str(
-                "the outputs of this script can have more than 4,096 colours in all; they pass the \
-                 limit here",
+                "the colours of this script's outputs, counted again for each output, can come to more \
+                 than 4,096, the most they can; they pass the limit here; use fewer outputs, or give \
+                 them fewer colours",
             ),
             CompileErrorKind::MixFeedsBack => f.write_str(
-                "this `mix` can take a colour it made itself, through a name that's assigned again; give \
-                 the mixed colour a name of its own, as in `let mixed = mix(…)`",
+                "this `mix` can take a colour it made itself, because its result goes back into a name \
+                 it reads; keep the result in a name of its own, as in `let mixed = mix(…)`, and don't \
+                 assign that back",
             ),
             CompileErrorKind::Missing(missing) => {
                 write!(f, "ChartScript can't run {missing} yet")

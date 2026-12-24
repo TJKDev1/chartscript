@@ -68,9 +68,10 @@ impl<'a> Expander<'a> {
     }
 }
 
-/// The whole number `value` as bars, or the end of an `i64` for one past it.
+/// The whole number `value` as bars, or the nearest that an offset can be: 4,294,967,295 either way. So a
+/// host can add it to a row.
 fn whole(value: f64) -> i64 {
-    let bars = whole_index(value.abs()).map_or(i64::MAX, i64::from);
+    let bars = i64::from(whole_index(value.abs()).unwrap_or(u32::MAX));
     if value < 0.0 {
         bars.saturating_neg()
     } else {

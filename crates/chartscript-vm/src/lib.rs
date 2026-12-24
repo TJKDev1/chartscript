@@ -9,7 +9,8 @@
 //!
 //! A [`Machine`] runs the program, once for each bar and for each tick of the open one. What the script
 //! draws is in two parts: [`Program::outputs`] has what stays the same on every bar, and
-//! [`Machine::drawn`] the values of the last run.
+//! [`Machine::drawn`] the values of the last run. A colour in either is a [`ColorId`], a place in
+//! [`Program::colors`]. [`Machine::fired`] has the alerts and orders of the last run.
 //!
 //! Not all of the language is here yet: what the compiler can't translate gives
 //! [`CompileErrorKind::Missing`].
@@ -59,19 +60,21 @@ mod prices;
 mod program;
 mod registers;
 mod settings;
+mod strategy;
 
 use chartscript_check::{Checked, ScriptError};
 use chartscript_syntax::Span;
 
 pub use bars::Bars;
 pub use colors::{Color, ColorId, MAX_COLORS, Paint, Role, WrittenColor};
-pub use effects::{Effect, Fired};
+pub use effects::{Amount, Effect, Entry, ExitSide, Fired};
 pub use error::{Caller, CompileError, CompileErrorKind, LimitPassed, SettingError, StoragePart};
 pub use machine::{Machine, Pass, RunError, RunErrorKind, UNITS_PER_RUN, Value};
 pub use missing::Missing;
 pub use outputs::{Dash, Drawn, Output, OutputKind, Place, PlotKind, Shape, Shown};
 pub use program::{BarField, Program};
 pub use settings::{InputType, InputValue, Settings, Side};
+pub use strategy::{Account, StrategyOptions};
 
 /// The most operations a script has once its calls are expanded and its loops that keep state are
 /// unrolled (ADR 0014, ADR 0023).
@@ -87,7 +90,8 @@ pub const MAX_STORAGE: u64 = 33_554_432;
 /// The bars a script keeps of a value when nothing bounds how far back it's read (ADR 0006).
 pub const FALLBACK_BARS: u32 = 5_000;
 
-/// The most colours the outputs have, added up over all of them (ADR 0023, "Colours").
+/// The most colours the outputs have, added up over all of them (ADR 0023, "Colours"). A colour counts
+/// once for each output that can have it.
 pub const MAX_OUTPUT_COLORS: u32 = 4_096;
 
 /// Compiles `checked`, with the values `settings` gives its inputs.

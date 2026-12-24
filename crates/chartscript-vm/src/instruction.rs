@@ -10,7 +10,7 @@ use chartscript_maths::{RangeEnd, Shortest};
 
 use crate::machine::Pass;
 use crate::program::BarField;
-use crate::registers::{Num, Word};
+use crate::registers::{Num, Size, Word};
 
 /// An instruction of a [`Program`](crate::Program).
 pub(crate) type Final = Instruction<u32, u32>;
@@ -201,8 +201,14 @@ pub(crate) enum Instruction<P, T> {
         slot: u32,
         done: T,
     },
-    /// Fires the alert or the order at `statement` among the program's, unless it has fired on this bar.
-    Fire { statement: u32 },
+    /// Fires the alert or the order at `statement` among the program's, unless it has fired on this bar. It
+    /// takes `size` values, side by side from `nums` and `words` on.
+    Fire {
+        statement: u32,
+        nums: Num<P>,
+        words: Word<P>,
+        size: Size,
+    },
 }
 
 /// When the block of a `when` runs (LANGUAGE.md §8).
@@ -529,7 +535,17 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
                 slot,
                 done: target_at(done),
             },
-            Self::Fire { statement } => Instruction::Fire { statement },
+            Self::Fire {
+                statement,
+                nums,
+                words,
+                size,
+            } => Instruction::Fire {
+                statement,
+                nums: num(nums),
+                words: word(words),
+                size,
+            },
         }
     }
 
@@ -594,10 +610,13 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
         None
     }
 
-    /// The statement the instruction fires, if it fires one.
-    pub(crate) const fn statement(self) -> Option<u32> {
-        if let Self::Fire { statement } = self {
-            return Some(statement);
+    /// The statement the instruction fires, if it fires one, and how many values it gives it.
+    pub(crate) const fn fired(self) -> Option<(u32, Size)> {
+        if let Self::Fire {
+            statement, size, ..
+        } = self
+        {
+            return Some((statement, size));
         }
         None
     }
@@ -637,7 +656,18 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
         let words =
             |access, first: Word<P>, count| Some(Use::new(File::Word, first.0, count, access));
         let uses = match self {
-            Self::Charge { .. } | Self::Jump { .. } | Self::Fire { .. } => [None, None, None, None],
+            Self::Charge { .. } | Self::Jump { .. } => [None, None, None, None],
+            Self::Fire {
+                nums: first_num,
+                words: first_word,
+                size,
+                ..
+            } => [
+                nums(Read, first_num, size.nums).filter(|used| used.count > 0),
+                words(Read, first_word, size.words).filter(|used| used.count > 0),
+                None,
+                None,
+            ],
             Self::Unary { to, x, .. } => [nums(Read, x, 1), nums(Write, to, 1), None, None],
             Self::Binary { to, a, b, .. } => {
                 [nums(Read, a, 1), nums(Read, b, 1), nums(Write, to, 1), None]
@@ -931,7 +961,21 @@ impl fmt::Display for Final {
                 slot,
                 done,
             } => write!(f, "when_{} {condition}, sw{slot}, {done}", timing.name()),
-            Self::Fire { statement } => write!(f, "fire e{statement}"),
+            Self::Fire {
+                statement,
+                nums,
+                words,
+                size,
+            } => {
+                write!(f, "fire e{statement}")?;
+                if size.nums > 0 {
+                    write_counted(f, format_args!(", {nums}"), size.nums)?;
+                }
+                if size.words > 0 {
+                    write_counted(f, format_args!(", {words}"), size.words)?;
+                }
+                Ok(())
+            }
         }
     }
 }

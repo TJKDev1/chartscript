@@ -22,6 +22,7 @@ use crate::prices;
 use crate::program::BarField;
 use crate::registers::{Num, Registers, Size, Word};
 use crate::settings::Side;
+use crate::strategy::AccountField;
 
 /// The file an operand of a comparison is in, or what's missing for its type.
 enum Compared {
@@ -104,7 +105,7 @@ impl<'a> Lowerer<'a> {
             Expr::IsNa(test) => self.is_na(test, hint),
             Expr::If(choice) => self.if_expression(choice, hint),
             Expr::Postfix(postfix) => self.postfix(postfix, hint),
-            Expr::Name(name) => self.name(name),
+            Expr::Name(name) => self.name(name, hint),
             Expr::Literal(literal) => self.literal(literal),
             Expr::Text(text) => {
                 self.missing(Missing::Values(ValueType::Text), text.syntax().span())
@@ -156,7 +157,12 @@ impl<'a> Lowerer<'a> {
         all_at(self.globals.word(Global::Constant(value)).0)
     }
 
-    fn name(&mut self, name: NameExpr<'a>) -> Lowered<Registers<Address>> {
+    /// Where the value of a name is. Only `position`, which is worked out, uses the hint.
+    fn name(
+        &mut self,
+        name: NameExpr<'a>,
+        hint: Option<Registers<Address>>,
+    ) -> Lowered<Registers<Address>> {
         let span = name.syntax().span();
         let bug = Stop::Bug(span);
         match self.checked.meaning(name.syntax().id()) {
@@ -167,6 +173,9 @@ impl<'a> Lowerer<'a> {
                     Some(DeclarationKind::Library) => self.missing(Missing::Libraries, span),
                     _ => self.body.names.get(&id).copied().ok_or(bug),
                 }
+            }
+            Some(Resolution::Builtin(builtin)) if builtin.name == "position" => {
+                Ok(self.position(hint, span))
             }
             Some(Resolution::Builtin(builtin)) => self.builtin_name(builtin, span),
             Some(Resolution::Unresolved | _) | None => Err(bug),
@@ -201,6 +210,7 @@ impl<'a> Lowerer<'a> {
                 Ok(all_at(self.globals.word(global).0))
             }
             Some(field) => Ok(all_at(self.globals.num(Global::Bar(field)).0)),
+            None if builtin.name == "equity" => Ok(self.account_value(AccountField::Equity)),
             None => self.missing(Missing::Builtin(builtin), span),
         }
     }
