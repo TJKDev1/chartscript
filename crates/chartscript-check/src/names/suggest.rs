@@ -1,5 +1,7 @@
 //! "Did you mean" for an unknown name: the candidate a few edits away.
 
+use crate::work::Counted as _;
+
 /// Names longer than this get no suggestion, which bounds the work on one comparison to
 /// `MAX_LENGTH²` steps. The longest built-in is 18 letters.
 const MAX_LENGTH: usize = 32;
@@ -18,7 +20,7 @@ pub(crate) fn closest<'c>(
     }
     let mut limit = name.len().max(3).checked_div(3).unwrap_or(1);
     let mut best = None;
-    for candidate in candidates {
+    for candidate in candidates.counted() {
         if candidate.len().abs_diff(name.len()) > limit {
             continue;
         }

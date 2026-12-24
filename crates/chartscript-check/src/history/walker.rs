@@ -19,6 +19,7 @@ use crate::returns::EarlyReturns;
 use crate::types::table::MAX_FIELDS;
 use crate::types::{Type, TypeKind, Types};
 use crate::walk::{Visitor, is_skipped, walk};
+use crate::work::{Counted as _, count_steps};
 use crate::written::{bare_na, plain_name};
 
 pub(super) struct Walker<'a> {
@@ -258,7 +259,11 @@ impl<'a> Walker<'a> {
     /// before `=`, `+=` or the like, or before the `:=` of other languages.
     fn note_skipped_assignments(&mut self, node: SyntaxNode<'a>) {
         let mut name = None;
-        for token in node.tokens().filter(|token| !token.kind().is_trivia()) {
+        for token in node
+            .tokens()
+            .counted()
+            .filter(|token| !token.kind().is_trivia())
+        {
             let kind = token.kind();
             if kind == SyntaxKind::Ident {
                 name = Some(token.text());
@@ -352,7 +357,7 @@ impl<'a> Walker<'a> {
             Some(Some(Resolution::Unresolved) | None) => return,
         };
         let name_span = name.map_or(base_span, |found| found.syntax().span());
-        let suffixes: Vec<Suffix<'a>> = postfix.suffixes().collect();
+        let suffixes: Vec<Suffix<'a>> = postfix.suffixes().counted().collect();
         let mut on_base = true;
         // The value the next suffix applies to ends here.
         let mut operand_end = base_span.end;
@@ -511,7 +516,7 @@ impl<'a> Walker<'a> {
     /// record's, which has an error of its own.
     fn type_after_fields(&self, record: Type, rest: &[Suffix<'a>]) -> Option<Type> {
         let mut ty = record;
-        for suffix in rest {
+        for suffix in rest.iter().counted() {
             let Suffix::Field(field) = suffix else {
                 break;
             };
@@ -521,6 +526,7 @@ impl<'a> Walker<'a> {
             let name = field.name()?;
             ty = fields
                 .iter()
+                .counted()
                 .find(|found| found.name() == name.text())?
                 .ty();
         }
@@ -552,6 +558,7 @@ impl<'a> Walker<'a> {
         let mut stack: Vec<(&str, Type, Option<usize>)> = Vec::new();
         push_fields(&mut stack, types.kind(record), None);
         while let Some((name, ty, parent)) = stack.pop() {
+            count_steps(1);
             let place = met.len();
             if place == MAX_FIELDS {
                 return RecordHistory::TooLarge;
@@ -605,7 +612,7 @@ impl<'a> Walker<'a> {
             return;
         };
         let mut left = binary.first();
-        for step in binary.steps() {
+        for step in binary.steps().counted() {
             let right = step.operand;
             if let (Some(a), Some(b), Some(operator)) =
                 (left, right, step.op().and_then(comparison))
@@ -665,7 +672,7 @@ impl<'a> Walker<'a> {
     /// Reports the bare reads of each `state` before its first assignment, then gives back what
     /// the walk found.
     fn finish(mut self) -> History {
-        for read in core::mem::take(&mut self.early_reads) {
+        for read in core::mem::take(&mut self.early_reads).into_iter().counted() {
             if self.maybe_assigned.contains(&read.id) {
                 continue;
             }
@@ -696,6 +703,7 @@ impl<'a> Walker<'a> {
         let (errors, more_errors) = self.errors.into_sorted();
         // A postfix expression's reads come before those inside its indexes, which the walk
         // meets later.
+        count_steps(self.reads.len());
         self.reads.sort_by_key(|read| read.suffix);
         History {
             reads: self.reads,
@@ -735,7 +743,8 @@ fn push_fields<'t>(
             fields
                 .iter()
                 .rev()
-                .map(|field| (field.name(), field.ty(), parent)),
+                .map(|field| (field.name(), field.ty(), parent))
+                .counted(),
         );
     }
 }
@@ -746,6 +755,7 @@ fn field_path<'t>(met: &[(&'t str, Option<usize>)], place: usize) -> Vec<&'t str
     let mut names = Vec::new();
     let mut next = Some(place);
     while let Some((name, parent)) = next.and_then(|at| met.get(at)) {
+        count_steps(1);
         names.push(*name);
         next = *parent;
     }

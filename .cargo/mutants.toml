@@ -5,6 +5,9 @@
 # lints, but not cargo's own `build.warnings`, so CI's mutants job also sets that to `warn`.
 cap_lints = true
 
+# Builds in the `mutants` profile of Cargo.toml, whose tests run faster.
+profile = "mutants"
+
 # Add a mutant here only when no test can tell it from the real code, with a comment that says
 # why. A mutant that survives because a test is missing gets the test instead.
 exclude_re = [

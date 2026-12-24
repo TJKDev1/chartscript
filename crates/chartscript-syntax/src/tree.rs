@@ -109,7 +109,8 @@ impl SyntaxTree {
     /// The errors the lexer and the parser found, in the order of their spans' starts, as
     /// GRAMMAR.md §7, "How many errors", limits them: the first in each statement, and the first
     /// [`MAX_ERRORS`](crate::MAX_ERRORS) of those. An internal error, a bug in ChartScript, is
-    /// kept past them, so it's never hidden.
+    /// kept past them, so it's never hidden. A script written for a newer language version than this
+    /// compiler's has only that error (LANGUAGE.md §2).
     #[must_use]
     pub fn errors(&self) -> &[SyntaxError] {
         &self.errors

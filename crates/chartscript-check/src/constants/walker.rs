@@ -22,6 +22,7 @@ use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
 use crate::placement::Placement;
 use crate::types::{BuiltinParam, Type, TypeKind, Types};
 use crate::walk::{Visitor, is_skipped, walk};
+use crate::work::{Counted as _, count_steps};
 
 pub(super) struct Walker<'a> {
     tree: &'a SyntaxTree,
@@ -69,7 +70,12 @@ struct Need {
 impl Need {
     /// Adds `used` to the uses, unless one with the same range is there already.
     fn add(&mut self, used: ConstantUse) {
-        if !self.uses.iter().any(|found| found.range() == used.range()) {
+        if !self
+            .uses
+            .iter()
+            .counted()
+            .any(|found| found.range() == used.range())
+        {
             self.uses.push(used);
         }
     }
@@ -80,8 +86,18 @@ impl Need {
 struct PassedInput {
     /// What every use takes.
     range: Range,
+    numbers: InputNumbers,
     /// Whether it has an error already, so each input gets one at most.
     reported: Reported,
+}
+
+/// The numbers written in an input: its default, its range and its step.
+#[derive(Clone, Copy, Debug)]
+struct InputNumbers {
+    default: Option<f64>,
+    from: Option<f64>,
+    to: Option<f64>,
+    step: Option<f64>,
 }
 
 /// Whether a check gave an error.
@@ -152,6 +168,7 @@ impl<'a> Walker<'a> {
     fn open_function(&mut self, function: FnDecl<'a>) {
         let params = function
             .params()
+            .counted()
             .map(|param| self.names.declared_by(param.syntax().id()))
             .collect();
         self.current = Some(Function {
@@ -185,7 +202,7 @@ impl<'a> Walker<'a> {
         let base = postfix.base();
         // The span of the name each call is of: the base, or a method's name after `.`.
         let mut callee = base.map(|found| found.syntax().span());
-        for (at, suffix) in postfix.suffixes().enumerate() {
+        for (at, suffix) in postfix.suffixes().counted().enumerate() {
             match suffix {
                 Suffix::Call(call) => {
                     if let (0, Some(Expr::Name(name))) = (at, base)
@@ -211,7 +228,7 @@ impl<'a> Walker<'a> {
     /// Checks each argument of `call`, of the built-in or list method named at `callee`, that
     /// takes a constant.
     fn check_arguments(&mut self, call: CallSuffix<'a>, callee: Span) {
-        for arg in call.args() {
+        for arg in call.args().counted() {
             let Some(BuiltinParam { builtin, param }) = self.types.parameter(arg.syntax().id())
             else {
                 continue;
@@ -282,6 +299,7 @@ impl<'a> Walker<'a> {
     fn check_index(&mut self, index: IndexSuffix<'a>) {
         let node = index.syntax().id();
         let reads = self.history.reads();
+        count_steps(1);
         let computed = reads
             .binary_search_by_key(&node, |read| read.suffix)
             .ok()
@@ -316,6 +334,7 @@ impl<'a> Walker<'a> {
         // Every parameter is passed in order (LANGUAGE.md §7). A named one has an error already.
         let needed: Vec<(Expr<'a>, DeclarationId, Need)> = call
             .args()
+            .counted()
             .map_while(|arg| arg.name().is_none().then(|| arg.value()))
             .zip(&function.params)
             .filter_map(|(value, declared)| {
@@ -324,7 +343,7 @@ impl<'a> Walker<'a> {
                 Some((value?, param, need.clone()))
             })
             .collect();
-        for (value, param, need) in needed {
+        for (value, param, need) in needed.into_iter().counted() {
             self.check_passed(value, id, param, &need);
         }
     }
@@ -386,8 +405,9 @@ impl<'a> Walker<'a> {
         let Some(function) = &mut self.current else {
             return;
         };
-        let mut pending: Vec<DeclarationId> = reads.iter().copied().collect();
+        let mut pending: Vec<DeclarationId> = reads.iter().counted().copied().collect();
         while let Some(id) = pending.pop() {
+            count_steps(1);
             let kind = self.names.declaration(id).map(|found| found.kind);
             if kind == Some(DeclarationKind::Let) {
                 if function.required_lets.insert(id)
@@ -452,15 +472,21 @@ impl<'a> Walker<'a> {
             return Reported::No;
         };
         let name = declaration.name;
+        // Read once, because a number may be as long as the script.
+        let numbers = match self.inputs.get(&id) {
+            Some(known) => known.numbers,
+            None => self.numbers_of(input),
+        };
         let entry = self.inputs.entry(id).or_insert(PassedInput {
             range,
+            numbers,
             reported: Reported::No,
         });
         entry.range = entry.range.and(range);
         if entry.reported == Reported::Yes {
             return Reported::Yes;
         }
-        let Some(error) = self.input_error(input, range, used) else {
+        let Some(error) = Self::input_error(numbers, range, used) else {
             return Reported::No;
         };
         self.push_error(name, error);
@@ -468,6 +494,16 @@ impl<'a> Walker<'a> {
             found.reported = Reported::Yes;
         }
         Reported::Yes
+    }
+
+    /// The numbers written in `input`.
+    fn numbers_of(&self, input: InputDecl<'a>) -> InputNumbers {
+        InputNumbers {
+            default: self.number_in(input.default().and_then(InputDefault::value)),
+            from: self.number_in(input.from().and_then(InputFrom::value)),
+            to: self.number_in(input.to().and_then(InputTo::value)),
+            step: self.number_in(input.step().and_then(InputStep::value)),
+        }
     }
 
     /// The number `part` of an input is, if it's one. A default, a bound and a step are written
@@ -482,17 +518,18 @@ impl<'a> Walker<'a> {
         }
     }
 
-    /// The error in the input `input`, passed as `used`, which takes `range`, if it has one.
+    /// The error in an input of `numbers`, passed as `used`, which takes `range`, if it has one.
     fn input_error(
-        &self,
-        input: InputDecl<'a>,
+        numbers: InputNumbers,
         range: Range,
         used: ConstantUse,
     ) -> Option<ConstantError> {
-        let default = self.number_in(input.default().and_then(InputDefault::value));
-        let from = self.number_in(input.from().and_then(InputFrom::value));
-        let to = self.number_in(input.to().and_then(InputTo::value));
-        let step = self.number_in(input.step().and_then(InputStep::value));
+        let InputNumbers {
+            default,
+            from,
+            to,
+            step,
+        } = numbers;
         let too_low = |part, written: Option<f64>| {
             let (number, least) = written.zip(range.least())?;
             (number < least.value()).then(|| ConstantError::InputTooLow {
@@ -588,6 +625,7 @@ impl<'a> Walker<'a> {
     /// Gives back what the walk found.
     fn finish(mut self) -> Constants {
         let (errors, more_errors) = self.errors.into_sorted();
+        count_steps(self.values.len());
         self.values.sort_by_key(|value| value.node);
         self.values.dedup_by_key(|value| value.node);
         Constants {

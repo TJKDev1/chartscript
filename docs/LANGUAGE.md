@@ -70,6 +70,9 @@ The rest of a script whose version line is wrong or missing is still read, so it
 reported too. It's read with the rules of the version the line's fix writes, so fixing the line
 doesn't change them, or with the newest rules if the app doesn't support that version.
 
+A script written for a newer version than the app supports gets that one error and no other, and no
+warnings. What else looks wrong in it may be right in the newer version.
+
 A released version never changes, and every change to the language comes in a new one. These docs
 describe the newest version. At each release that ships a new version, the docs are tagged
 `language-N`, and the table links the tag. Each version and what it changed:

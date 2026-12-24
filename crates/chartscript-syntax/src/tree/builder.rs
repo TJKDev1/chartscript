@@ -505,7 +505,7 @@ struct Kept {
 ///
 /// The errors go in source order, the lexer's first at a tie. Of those, the first in each statement
 /// is kept, and of those the first [`MAX_ERRORS`]. An internal error is kept past them, so a bug is
-/// never hidden.
+/// never hidden. A script written for a newer language version keeps no other (LANGUAGE.md §2).
 fn keep_errors(mut found: Vec<Found>, nodes: usize) -> Kept {
     found.sort_by_key(|error| (error.error.span.start, !error.from_lexer));
     let mut has_error = vec![false; nodes];
@@ -532,6 +532,11 @@ fn keep_errors(mut found: Vec<Found>, nodes: usize) -> Kept {
         } else {
             more_errors = more_errors.saturating_add(1);
         }
+    }
+    // A script for a newer version gets that error alone, but for a bug here.
+    if errors.iter().any(|error| error.kind.is_too_new()) {
+        errors.retain(|error| error.kind.is_too_new() || error.kind == SyntaxErrorKind::Internal);
+        more_errors = 0;
     }
     let broken_statements = has_error
         .iter()
