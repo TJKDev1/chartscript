@@ -506,8 +506,8 @@ impl<'a> Checker<'a> {
             }
             (Rule::NoSettingAsItem { .. } | Rule::NoSettingInList, Slot::Record(_)) => {
                 match record_history(&self.table, ty) {
-                    RecordHistory::Kept { is_open: true } => return Verdict::Open,
-                    RecordHistory::Kept { is_open: false } | RecordHistory::TooLarge => true,
+                    RecordHistory::Kept { is_open: true, .. } => return Verdict::Open,
+                    RecordHistory::Kept { .. } | RecordHistory::TooLarge => true,
                     RecordHistory::Setting(_) => false,
                 }
             }
@@ -592,7 +592,10 @@ impl<'a> Checker<'a> {
             .counted()
             .collect();
         for (rule, ty, span) in core::mem::take(&mut self.undecided).into_iter().counted() {
-            if self.breaks_now(rule, ty, span)
+            if matches!(rule, Rule::Called) && self.verdict(rule, ty) == Verdict::Open {
+                // No type makes this right, so it needn't be known.
+                self.report_broken(rule, ty, span);
+            } else if self.breaks_now(rule, ty, span)
                 && let Rule::NoListInList { items } | Rule::NoSettingAsItem { items, .. } = rule
             {
                 reported.insert(self.table.find(items));
@@ -602,10 +605,43 @@ impl<'a> Checker<'a> {
             let shared = self.table.find(items);
             if !reported.contains(&shared)
                 && (self.breaks_now(Rule::NoListInList { items }, items, span)
-                    || self.breaks_now(Rule::NoSettingInList, items, span))
+                    || self.breaks_now(Rule::NoSettingInList, items, span)
+                    || self.reads_wrong_field(items, span))
             {
                 reported.insert(shared);
             }
+        }
+    }
+
+    /// Reports the new list at `span` if nothing says what its items are, of type `items`, but the script reads a field
+    /// of them that no item can have: a setting or a list.
+    fn reads_wrong_field(&mut self, items: Type, span: Span) -> bool {
+        if !self.table.is_var(items) {
+            return false;
+        }
+        let rule = match record_history(&self.table, items) {
+            RecordHistory::Setting(_) => Rule::NoSettingInList,
+            RecordHistory::Kept {
+                holds_list: true, ..
+            } => Rule::NoListInRecord,
+            RecordHistory::Kept { .. } | RecordHistory::TooLarge => return false,
+        };
+        self.report_broken(rule, items, span);
+        true
+    }
+
+    /// What a value of type `ty` gives that had to have a history. A setting has none, which is an error of its own, so
+    /// what comes of it isn't known.
+    pub(super) fn with_history(&self, ty: Type) -> Type {
+        match self.table.slot(ty) {
+            Slot::Value(value) if !has_history(*value) => TypeTable::unknown(),
+            Slot::Value(_)
+            | Slot::Record(_)
+            | Slot::List(_)
+            | Slot::Nothing
+            | Slot::Unknown
+            | Slot::Var { .. }
+            | Slot::Link(_) => ty,
         }
     }
 

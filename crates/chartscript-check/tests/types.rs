@@ -1444,6 +1444,25 @@ mod tests {
             "list(capacity: 2)",
             "a list can't hold a record whose `look.style` is a dash, which is a setting without history",
         );
+        // Reading a field says that the items are records that have it.
+        fails(
+            &format!("{list}plot(close, \"C\", dash: xs.at(0).style)"),
+            "list(capacity: 2)",
+            "a list can't hold a record whose `style` is a dash, which is a setting without history",
+        );
+        fails(
+            &format!(
+                "{list}plot(close, \"C\", dash: xs.at(0).look.style, color: xs.at(0).look.tint)"
+            ),
+            "list(capacity: 2)",
+            "a list can't hold a record whose `look.style` is a dash, which is a setting without history",
+        );
+        fails(
+            &format!("{list}let n = xs.at(0).items.size()"),
+            "list(capacity: 2)",
+            "a record's field can't hold a list",
+        );
+        checks(&format!("{list}let n = xs.at(0).price + 1"));
         // The error is at the `push` if there's one, before the use or after it.
         for code in [
             "xs.push(dashed)\nplot(close, \"C\", dash: xs.at(0))",
@@ -1549,6 +1568,22 @@ mod tests {
             "p.price(0)",
             "this is a number, so it can't be called",
         );
+        // No type makes such a call right, so it's an error too if nothing ever says what the field is.
+        for (code, call, found) in [
+            ("let r = record(x: na)\nlet n = r.x(1)", "r.x(1)", "`na`"),
+            (
+                "let xs = list(capacity: 2)\nlet n = xs.at(0).first(0)",
+                "xs.at(0).first(0)",
+                "a value",
+            ),
+            ("fn f(p) = p.price(0)", "p.price(0)", "a value"),
+        ] {
+            fails(
+                code,
+                call,
+                &format!("this is {found}, so it can't be called"),
+            );
+        }
     }
 
     // LANGUAGE.md §5: the field that holds a list by mistake is still a field.

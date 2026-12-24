@@ -476,7 +476,7 @@ impl<'a> Checker<'a> {
     /// What the suffix that read `values` gives, now they're all checked.
     pub(super) fn suffix_result(&mut self, values: Values<'a>) -> Operand {
         let typed = match values {
-            Values::Index { ty, .. } => Typed::of(ty),
+            Values::Index { ty, .. } => Typed::of(self.with_history(ty)),
             Values::Unmatched(_) => Typed::unknown(),
             Values::Record(record) => self.record(*record),
             Values::Arguments(arguments) => self.call_result(&arguments),
@@ -862,9 +862,11 @@ impl<'a> Checker<'a> {
         }
         Typed::of(match returns {
             Returns::Item => arguments.item.unwrap_or(TypeTable::unknown()),
-            Returns::SameAsArgument(index) => given
-                .get(&index)
-                .map_or(TypeTable::unknown(), |argument| argument.ty),
+            Returns::SameAsArgument(index) => {
+                given.get(&index).map_or(TypeTable::unknown(), |argument| {
+                    self.with_history(argument.ty)
+                })
+            }
             Returns::Nothing
             | Returns::Value(_)
             | Returns::Record(_)
