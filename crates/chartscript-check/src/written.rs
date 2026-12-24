@@ -4,6 +4,7 @@
 //! Each is a loop, so brackets nested to the limit need no deep native stack.
 
 use alloc::string::String;
+use core::ops::Neg as _;
 
 use chartscript_syntax::SyntaxKind;
 use chartscript_syntax::ast::{AstNode as _, Expr, NameExpr, PostfixExpr, Suffix, UnaryOp};
@@ -49,6 +50,25 @@ pub(crate) fn is_literal(expr: Expr<'_>) -> bool {
         | Expr::Name(_)
         | Expr::Text(_)
         | _ => false,
+    }
+}
+
+/// The number `expr` is, if it's a number literal or `-` before one: 0.25 for `25%`.
+pub(crate) fn written_number(expr: Expr<'_>) -> Option<f64> {
+    match expr {
+        Expr::Literal(literal) => literal.number(),
+        Expr::Unary(unary) if unary.op() == Some(UnaryOp::Negate) => {
+            unary.operand().and_then(written_number).map(f64::neg)
+        }
+        Expr::Binary(_)
+        | Expr::Unary(_)
+        | Expr::IsNa(_)
+        | Expr::If(_)
+        | Expr::Postfix(_)
+        | Expr::Paren(_)
+        | Expr::Name(_)
+        | Expr::Text(_)
+        | _ => None,
     }
 }
 

@@ -49,11 +49,9 @@ pub(super) struct Resolver<'a> {
     /// Whether the walk is in a function's body. Functions are only declared at the top level, so
     /// they never nest.
     in_function: bool,
-    /// Whether the walk is in the script's header, whose options take constants only.
-    in_header: bool,
-    /// Whether the walk is in an input's default, bound, step or choice. Each is written out, so
-    /// the type checker refuses an undeclared name in one (LANGUAGE.md §6).
-    in_input: bool,
+    /// The script's header, or the input's default, bound, step or choice, that the walk is in. Each is
+    /// written out, so the type checker refuses an undeclared name in one (LANGUAGE.md §2 and §6).
+    written_part: Option<NodeId>,
     /// The name of the `let`, `state`, `input` or `use` being walked, whose value can't read it.
     declaring: Option<&'a str>,
 
@@ -141,8 +139,7 @@ impl<'a> Resolver<'a> {
             declared_names: Vec::new(),
             open: Vec::new(),
             in_function: false,
-            in_header: false,
-            in_input: false,
+            written_part: None,
             declaring: None,
             scopes: Vec::new(),
             first_in_scope: BTreeMap::new(),
@@ -172,11 +169,8 @@ impl<'a> Visitor<'a> for Resolver<'a> {
             false
         } else if kind == SyntaxKind::Error {
             false
-        } else if is_header(node) {
-            self.in_header = true;
-            true
-        } else if is_input_part(kind) {
-            self.in_input = true;
+        } else if is_written_out(kind) {
+            self.written_part = Some(node.id());
             true
         } else if kind == SyntaxKind::FnDecl {
             if let Some(name) = FnDecl::cast(node).and_then(FnDecl::name) {
@@ -210,11 +204,8 @@ impl<'a> Visitor<'a> for Resolver<'a> {
     /// Handles `node` after its children: declares the name of a `let`, `state`, `input` or
     /// `use`, whose value is resolved by now, and closes the scope `node` opened.
     fn leave(&mut self, node: SyntaxNode<'a>) {
-        if is_header(node) {
-            self.in_header = false;
-        }
-        if is_input_part(node.kind()) {
-            self.in_input = false;
+        if self.written_part == Some(node.id()) {
+            self.written_part = None;
         }
         if let Some((name, kind)) = statement_name(node) {
             self.declaring = None;
@@ -395,10 +386,7 @@ impl<'a> Resolver<'a> {
                 self.error(name.span(), CheckErrorKind::NotAssignable { what });
             }
             Resolution::Builtin(found)
-        } else if self.in_header {
-            self.error(name.span(), CheckErrorKind::NameInHeader);
-            Resolution::Unresolved
-        } else if self.in_input {
+        } else if self.written_part.is_some() {
             // The type checker says the whole part has to be written out. The resolver gives that
             // error only for a default that's one name, which may be a built-in's, misspelt.
             if parent.kind() == SyntaxKind::InputDefault {
@@ -629,19 +617,14 @@ fn statement_name(node: SyntaxNode<'_>) -> Option<(SyntaxToken<'_>, DeclarationK
     }
 }
 
-/// Whether `node` is a header that takes options: an indicator's or a strategy's.
-fn is_header(node: SyntaxNode<'_>) -> bool {
-    matches!(
-        node.kind(),
-        SyntaxKind::IndicatorHeader | SyntaxKind::StrategyHeader
-    )
-}
-
-/// Whether a node of `kind` is a part of an input that's written out (LANGUAGE.md §6).
-const fn is_input_part(kind: SyntaxKind) -> bool {
+/// Whether a node of `kind` is written out: a header, or a part of an input (LANGUAGE.md §2 and §6).
+const fn is_written_out(kind: SyntaxKind) -> bool {
     matches!(
         kind,
-        SyntaxKind::InputDefault
+        SyntaxKind::IndicatorHeader
+            | SyntaxKind::StrategyHeader
+            | SyntaxKind::LibraryHeader
+            | SyntaxKind::InputDefault
             | SyntaxKind::InputFrom
             | SyntaxKind::InputTo
             | SyntaxKind::InputStep

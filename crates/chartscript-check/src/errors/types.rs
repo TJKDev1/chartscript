@@ -8,7 +8,7 @@ use chartscript_syntax::{LanguageVersion, Span};
 
 use super::type_names::{Articled, Names, Plural, Shown, TypeName, value_name};
 use super::{line_of, quoted};
-use crate::builtins::{Builtin, BuiltinKind, TYPE_KEYWORDS, ValueType, list_methods};
+use crate::builtins::{Builtin, BuiltinKind, Param, TYPE_KEYWORDS, ValueType, list_methods};
 use crate::kept::ScriptText;
 
 /// An error in the types of a script, or in a call's arguments.
@@ -267,6 +267,21 @@ pub enum TypeError {
         part: InputPart,
         /// The input's type.
         input: ValueType,
+    },
+    /// A script's name with a `{…}` in it (LANGUAGE.md §2).
+    ScriptNameNotWrittenOut,
+    /// An option of a strategy's header that isn't written out, such as `close` or `2 * 5`
+    /// (LANGUAGE.md §2).
+    OptionNotWrittenOut {
+        /// The option.
+        param: &'static Param,
+    },
+    /// An option of a strategy's header outside its range (LANGUAGE.md §2).
+    OptionOutOfRange {
+        /// The option.
+        param: &'static Param,
+        /// The value, as a message writes it: `-5` or `150%`.
+        value: String,
     },
     /// A range, a step or choices on an input whose default is a bar field, such as `close`
     /// (LANGUAGE.md §6).
@@ -728,6 +743,38 @@ impl TypeError {
                 "an input's default is written out, such as `14`, `25%`, `\"EMA\"`, `up` or \
                  `close`; work out other values in a `let` below the input",
             ),
+            Self::ScriptNameNotWrittenOut => f.write_str(
+                "a script's name can't change, so it has no `{…}`; for a plain brace, write `{{`",
+            ),
+            Self::OptionNotWrittenOut { param } => {
+                let option = param.name;
+                let example = match option {
+                    "capital" => "10_000",
+                    "pyramiding" => "2",
+                    _ => "0.05%",
+                };
+                write!(
+                    f,
+                    "`{option}:` is written out, such as `{example}`; write the value itself, \
+                     without a name, brackets or arithmetic"
+                )
+            }
+            Self::OptionOutOfRange { param, value } => match param.name {
+                "capital" => write!(
+                    f,
+                    "`capital:` has to be above 0, because the account starts with it; this one is \
+                     {value}"
+                ),
+                "pyramiding" => write!(
+                    f,
+                    "`pyramiding:` has to be a whole number from 1, because it's the most entries a \
+                     position can have; this one is {value}"
+                ),
+                option => write!(
+                    f,
+                    "`{option}:` has to be from 0% to 100%; this one is {value}"
+                ),
+            },
             Self::InputPartNotWrittenOut { part, input } => {
                 let example = if *input == ValueType::Fraction {
                     "`25%`"

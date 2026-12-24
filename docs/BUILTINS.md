@@ -541,7 +541,8 @@ turns it into an ordinary drawing ([ADR 0009](adr/0009-lines-and-boxes.md)).
   `take_price:` are prices. Each side takes a distance or a price, not both.
 - `limit:` makes it a limit order at that price. Without it, it's a market order.
 - `enter` on the side opposite the position closes the position first. `enter` on the same side is
-  ignored unless the header allows more entries with `pyramiding: n`.
+  ignored unless the header allows more entries with `pyramiding: n`: the most a position can have, the
+  first one included, so `pyramiding: 2` lets a position grow once.
 
 ## 15. Strategy values
 

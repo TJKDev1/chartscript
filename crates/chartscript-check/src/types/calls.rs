@@ -751,6 +751,13 @@ impl<'a> Checker<'a> {
             };
             self.parameters.push((arg.syntax().id(), matched_to));
         }
+        if arguments.call.is_none()
+            && let (Some(option), Some(value)) = (found.builtin, arg.value())
+            && !self.is_option_written(option, value)
+        {
+            // It isn't typed, so it gets no second error.
+            return Some((None, Expect::default()));
+        }
         let expect = if self.is_untyped_na(found, arg.value()) {
             Expect::default()
         } else {
@@ -780,6 +787,12 @@ impl<'a> Checker<'a> {
             Some(param) => self.argument(&callee, param, (value, typed), arguments.item),
             None => typed,
         };
+        let option = callee.params.get(index).and_then(|param| param.builtin);
+        if arguments.call.is_none()
+            && let (Some(param), Some(written)) = (option, value)
+        {
+            self.option_range(param, written, checked);
+        }
         let argument = GivenArgument {
             ty: checked.ty,
             argument: arg.syntax().span(),

@@ -86,8 +86,19 @@ describe the newest version. At each release that ships a new version, the docs 
 | Header | Is | Options |
 |---|---|---|
 | `indicator "name"` | Draws and alerts | `on chart` (over price) or `in pane` (a pane below) |
-| `strategy "name"` | Places orders: in backtests and on paper, and live after an opt-in | `on chart` or `in pane`, then `capital:`, `fees:`, `slippage:` |
+| `strategy "name"` | Places orders: in backtests and on paper, and live after an opt-in | `on chart` or `in pane`, then `capital:`, `fees:`, `slippage:` and `pyramiding:` |
 | `library "name" version 1.0` | Functions for other scripts | none |
+
+All of the header is written out, because a host reads it before the first bar. The name has no `{…}`,
+and each option of a strategy is a literal, with no name, brackets or arithmetic. A strategy may leave
+any of them out, and the host then decides:
+
+| Option | What it is | Takes |
+|---|---|---|
+| `capital: 10_000` | What the account starts with | A number above 0 |
+| `fees: 0.05%` | The fee on each fill, as a part of its value | 0% to 100% |
+| `slippage: 0.02%` | How much worse than its price a market order fills | 0% to 100% |
+| `pyramiding: 2` | The most entries a position can have, the first one included | A whole number, 1 or more |
 
 A library has no inputs, outputs or effects. It only defines functions with `export fn`.
 
@@ -363,7 +374,7 @@ declaration. A `let`, `state` or `input` is declared at the end of its statement
 itself. A function's name is visible from the `fn` on, and a `for` loop's variable only inside its
 block. A function can't see the script's `let` and `state` (§9), so its own parameters and locals
 may use their names, and in it such a name means the built-in if there is one. The header comes
-before every declaration, so its options take constants only. Only a `let` or a `state` can be
+before every declaration, and takes no names (§2). Only a `let` or a `state` can be
 assigned.
 
 The errors for names:
@@ -387,7 +398,6 @@ The errors for names:
 | `streak += 1` as the first assignment of `state streak` | `streak` is a `state`, and `+=` reads it before it's first assigned; write `streak = streak[1] + 1` |
 | `length = 3`, for `input length` | `length` is an input, so it can't be assigned; declare a `let` for the new value |
 | `close = 3` | `close` is built in, so it can't be assigned; declare a `let` for the new value |
-| `strategy "s", capital: cap` | `cap` isn't built in, and the header's options take constants only; write the value itself, as in `capital: 10_000` |
 
 Assigning a parameter, a loop variable, a function or a library gives the same message as an input,
 with `a parameter`, `a loop variable`, `a function` or `a library` in place of `an input`. The
@@ -523,6 +533,11 @@ The errors for types and calls:
 | `enter(long, size: 25%, take: 3R)` | `3R` is a multiple of the stop, so this call needs `stop:` or `stop_price:` too |
 | `enter(long, size: 25%, stop: 10, stop_price: 90)` | `stop:` and `stop_price:` are two ways to set one thing; keep one |
 | `label("Up")` in a script `in pane` | `label` in a pane needs `at:`, because its default, `close`, is on the chart's price scale |
+| `indicator "RSI {n}"` | a script's name can't change, so it has no `{…}`; for a plain brace, write `{{` |
+| `strategy "s", capital: cap` | `capital:` is written out, such as `10_000`; write the value itself, without a name, brackets or arithmetic |
+| `strategy "s", capital: 0` | `capital:` has to be above 0, because the account starts with it; this one is 0 |
+| `strategy "s", slippage: -1%` | `slippage:` has to be from 0% to 100%; this one is -1% |
+| `strategy "s", pyramiding: 0` | `pyramiding:` has to be a whole number from 1, because it's the most entries a position can have; this one is 0 |
 | `input n = 2 * 7 "N"` | an input's default is written out, such as `14`, `25%`, `"EMA"`, `up` or `close`; work out other values in a `let` below the input |
 | `input n = 15 from lo to 20 "N"`, for `let lo = 10` | the `from` of a number input is written out, such as `14`; write the value itself, without a name, brackets or arithmetic |
 | `input src = close from [1, 2] "Source"` | an input whose default is a bar field lets the user pick another one, so it has no range, step or choices; leave them out |

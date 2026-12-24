@@ -20,7 +20,8 @@ mod tests {
 
     /// `code` after a version line, and after an indicator's header unless it has a header.
     fn script(code: &str) -> String {
-        if code.starts_with("strategy ") || code.starts_with("indicator ") {
+        let headers = ["indicator ", "strategy ", "library "];
+        if headers.iter().any(|header| code.starts_with(header)) {
             format!("chartscript 1\n{code}\n")
         } else {
             format!("chartscript 1\nindicator \"x\"\n{code}\n")
@@ -492,6 +493,34 @@ mod tests {
             "3R",
             "`3R` is a multiple of the stop, so this call needs `stop:` or `stop_price:` \
              too",
+        ),
+        // LANGUAGE.md §2: the header.
+        (
+            "indicator \"RSI {n}\"",
+            "\"RSI {n}\"",
+            "a script's name can't change, so it has no `{…}`; for a plain brace, write `{{`",
+        ),
+        (
+            "strategy \"s\", capital: cap",
+            "cap",
+            "`capital:` is written out, such as `10_000`; write the value itself, without a name, \
+             brackets or arithmetic",
+        ),
+        (
+            "strategy \"s\", capital: 0",
+            "0",
+            "`capital:` has to be above 0, because the account starts with it; this one is 0",
+        ),
+        (
+            "strategy \"s\", slippage: -1%",
+            "-1%",
+            "`slippage:` has to be from 0% to 100%; this one is -1%",
+        ),
+        (
+            "strategy \"s\", pyramiding: 0",
+            "0",
+            "`pyramiding:` has to be a whole number from 1, because it's the most entries a position \
+             can have; this one is 0",
         ),
         // LANGUAGE.md §6: inputs.
         (
@@ -1426,6 +1455,126 @@ mod tests {
             "symbol(\"ETH/USD\").x",
             message,
         );
+    }
+
+    // LANGUAGE.md §2: a strategy's options are written out, and one that isn't has one error.
+    #[test]
+    fn a_strategys_options_are_written_out() {
+        for (option, example, values) in [
+            (
+                "capital",
+                "10_000",
+                [
+                    "close",
+                    "max(1, 2)",
+                    "if true then 1 else 2",
+                    "(5)",
+                    "2 * 5",
+                    "na",
+                    "cap",
+                    "up",
+                ]
+                .as_slice(),
+            ),
+            ("fees", "0.05%", ["0.1% / 2", "equity * 1%"].as_slice()),
+            ("slippage", "0.05%", ["(1%)"].as_slice()),
+            ("pyramiding", "2", ["1 + 1", "bar_index"].as_slice()),
+        ] {
+            for value in values {
+                let message = format!(
+                    "`{option}:` is written out, such as `{example}`; write the value itself, without \
+                     a name, brackets or arithmetic"
+                );
+                assert_eq!(
+                    errors(&format!("strategy \"s\", {option}: {value}")),
+                    [((*value).to_owned(), message)],
+                    "{option}: {value}"
+                );
+            }
+        }
+        // An option that's wrong in another way has that error alone.
+        let twice = "`capital:` is given twice; remove one";
+        assert_eq!(
+            errors("strategy \"s\", capital: 5, capital: close"),
+            [("capital".to_owned(), twice.to_owned())]
+        );
+        let text = "`strategy`'s `capital:` takes a number; this is text";
+        assert_eq!(
+            errors("strategy \"s\", capital: \"a\""),
+            [("\"a\"".to_owned(), text.to_owned())]
+        );
+    }
+
+    // LANGUAGE.md §2: what each option of a strategy takes.
+    #[test]
+    fn a_strategys_options_have_a_range() {
+        for options in [
+            "capital: 0.01, fees: 0%, slippage: 0%, pyramiding: 1",
+            "capital: 1e300, fees: 100%, slippage: 100%, pyramiding: 1e300",
+            "capital: 10_000, fees: 0.05%, slippage: 0.02%, pyramiding: 2.0",
+            "slippage: -0%",
+        ] {
+            assert_eq!(
+                errors(&format!("strategy \"s\", {options}")),
+                [],
+                "{options}"
+            );
+        }
+        let capital =
+            "`capital:` has to be above 0, because the account starts with it; this one is ";
+        let entries = "`pyramiding:` has to be a whole number from 1, because it's the most entries a \
+                       position can have; this one is ";
+        for (option, value, message) in [
+            ("capital", "0", format!("{capital}0")),
+            ("capital", "-10_000", format!("{capital}-10,000")),
+            (
+                "fees",
+                "-0.1%",
+                "`fees:` has to be from 0% to 100%; this one is -0.1%".to_owned(),
+            ),
+            (
+                "fees",
+                "150%",
+                "`fees:` has to be from 0% to 100%; this one is 150%".to_owned(),
+            ),
+            (
+                "slippage",
+                "-1%",
+                "`slippage:` has to be from 0% to 100%; this one is -1%".to_owned(),
+            ),
+            ("pyramiding", "0", format!("{entries}0")),
+            ("pyramiding", "-1", format!("{entries}-1")),
+            ("pyramiding", "1.5", format!("{entries}1.5")),
+        ] {
+            assert_eq!(
+                errors(&format!("strategy \"s\", {option}: {value}")),
+                [(value.to_owned(), message)],
+                "{option}: {value}"
+            );
+        }
+    }
+
+    // LANGUAGE.md §2: a script's name is written out.
+    #[test]
+    fn a_scripts_name_is_written_out() {
+        let message =
+            "a script's name can't change, so it has no `{…}`; for a plain brace, write `{{`";
+        for (before, after) in [
+            ("indicator", " on chart"),
+            ("strategy", ", capital: 5"),
+            ("library", " version 1.0"),
+        ] {
+            assert_eq!(
+                errors(&format!("{before} \"a {{{{b}}}}\"{after}")),
+                [],
+                "{before}"
+            );
+            assert_eq!(
+                errors(&format!("{before} \"a {{close}}\"{after}")),
+                [("\"a {close}\"".to_owned(), message.to_owned())],
+                "{before}"
+            );
+        }
     }
 
     /// The message for `part`, as in "the `from`", of an input of a type, such as `number`, that
