@@ -610,6 +610,24 @@ mod tests {
              `push`, `set`, `remove` or `clear`",
         ),
         (
+            "let xs = list(capacity: 5)\nfor x in xs {\n    xs.push(x)\n}",
+            "xs",
+            "`xs` can't change inside a `for` over its own items; loop over its places with `at` \
+             instead",
+        ),
+        (
+            "fn f(xs) {\n    xs.push(1)\n    return 0\n}",
+            "xs",
+            "`xs` is a parameter, and a function can't change a list it's passed; change a copy, as \
+             in `let copy = xs`",
+        ),
+        (
+            "list(capacity: 5).push(1)",
+            "push",
+            "`push` only changes a list declared with `let` or `state`, by its name; a `let` of this one \
+             is a new list, so changing it changes no other",
+        ),
+        (
             "for i in close {\n}",
             "close",
             "`for` goes over a range, as in `0..length`, or over a list; this is a number",
@@ -1230,13 +1248,14 @@ mod tests {
             ("list(capacity: 2).push(1)", "push"),
             ("pick(xs).clear()", "clear"),
             ("(if close > 1 then xs else xs).remove(0)", "remove"),
+            ("xs[1].clear()", "clear"),
         ] {
             fails(
                 &format!("fn pick(a) = a\nlet xs = list(capacity: 2)\nxs.set(0, 1)\n{call}"),
                 method,
                 &format!(
-                    "`{method}` only changes a list declared with `let` or `state`; declare this one first, and \
-                     call `{method}` on its name"
+                    "`{method}` only changes a list declared with `let` or `state`, by its name; a `let` of \
+                     this one is a new list, so changing it changes no other"
                 ),
             );
         }

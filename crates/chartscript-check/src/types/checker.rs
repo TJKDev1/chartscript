@@ -286,21 +286,31 @@ impl<'a> Checker<'a> {
     /// Checks that `method`, called on `list`, may change it, for a method that changes a list (GRAMMAR.md §5,
     /// ADR 0017).
     pub(super) fn check_list_change(&mut self, list: Option<Expr<'a>>, method: SyntaxToken<'a>) {
-        let named = list.and_then(|value| self.declared_by_name(value));
-        let kind = named.and_then(|(id, _)| self.names.declaration(id));
-        let (span, error) = match (named, kind.map(|found| found.kind)) {
-            (Some((id, name)), Some(DeclarationKind::Let | DeclarationKind::State)) => {
-                if !self.looped_over.contains(&id) {
-                    return;
-                }
-                (name, TypeError::ListChangedInItsLoop)
-            }
-            (Some((_, name)), Some(DeclarationKind::Parameter)) => {
-                (name, TypeError::ListParameterChanged)
-            }
-            (_, _) => (method.span(), TypeError::ListNotDeclared),
+        let Some((id, name)) = list.and_then(|value| self.declared_by_name(value)) else {
+            self.type_error(method.span(), TypeError::ListNotDeclared);
+            return;
         };
-        self.type_error(span, error);
+        match self
+            .names
+            .declaration(id)
+            .map(|declaration| declaration.kind)
+        {
+            Some(DeclarationKind::Let | DeclarationKind::State) => {
+                if self.looped_over.contains(&id) {
+                    self.type_error(name, TypeError::ListChangedInItsLoop);
+                }
+            }
+            Some(DeclarationKind::Parameter) => {
+                self.type_error(name, TypeError::ListParameterChanged);
+            }
+            Some(
+                DeclarationKind::Input
+                | DeclarationKind::Function
+                | DeclarationKind::LoopVariable
+                | DeclarationKind::Library,
+            )
+            | None => self.type_error(method.span(), TypeError::ListNotDeclared),
+        }
     }
 
     /// The declaration that `value` names, in brackets or not, and the name.

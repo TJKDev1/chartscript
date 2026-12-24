@@ -560,7 +560,7 @@ The errors for types and calls:
 | `xs = list(capacity: 5)`, for a list `xs` | `xs` is a list, so it can't be assigned after its declaration; change it with `push`, `set`, `remove` or `clear` |
 | `xs.push(x)` in `for x in xs { … }` | `xs` can't change inside a `for` over its own items; loop over its places with `at` instead |
 | `xs.push(1)`, for a parameter `xs` | `xs` is a parameter, and a function can't change a list it's passed; change a copy, as in `let copy = xs` |
-| `list(capacity: 5).push(1)` | `push` only changes a list declared with `let` or `state`; declare this one first, and call `push` on its name |
+| `list(capacity: 5).push(1)` | `push` only changes a list declared with `let` or `state`, by its name; a `let` of this one is a new list, so changing it changes no other |
 | `for i in close {` | `for` goes over a range, as in `0..length`, or over a list; this is a number |
 | `for i in 0.."a" {` | the ends of a range are numbers; this is text |
 | `close["a"]` | `[…]` counts bars back with a number; this is text |

@@ -885,8 +885,8 @@ impl TypeError {
             ),
             Self::ListNotDeclared => write!(
                 f,
-                "`{text}` only changes a list declared with `let` or `state`; declare this one first, and \
-                 call `{text}` on its name"
+                "`{text}` only changes a list declared with `let` or `state`, by its name; a `let` of this one \
+                 is a new list, so changing it changes no other"
             ),
             Self::ForOverNonList { found } => write!(
                 f,
