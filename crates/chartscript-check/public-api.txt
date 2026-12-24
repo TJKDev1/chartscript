@@ -1193,6 +1193,7 @@ pub chartscript_check::TypeError::NoField::found: chartscript_check::TypeName
 pub chartscript_check::TypeError::NoField::suggestion: core::option::Option<chartscript_check::ScriptText>
 pub chartscript_check::TypeError::NoMethod
 pub chartscript_check::TypeError::NoMethod::suggestion: core::option::Option<&'static str>
+pub chartscript_check::TypeError::NoMethod::version: chartscript_syntax::version_line::LanguageVersion
 pub chartscript_check::TypeError::NoValue
 pub chartscript_check::TypeError::NoValue::function: chartscript_check::ScriptText
 pub chartscript_check::TypeError::NotAList

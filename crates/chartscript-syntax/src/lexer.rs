@@ -1,10 +1,11 @@
 //! The lexer: source text to tokens (GRAMMAR.md §2, ADR 0015).
 //!
 //! It reads the version line first, because the version decides which words are keywords. The rest
-//! runs in three steps, in [`Lexer::lex_script`]. [`Lexer`] reads the tokens as written, turning anything it can't read
-//! into an `Error` token with an error. [`brackets`] then closes brackets left open where
-//! GRAMMAR.md §7 says, and [`statement_ends`] turns the line ends that end a statement into
-//! `Newline` tokens. `literals` and `text` hold the first step's readers for numbers and text.
+//! runs in three steps, in [`Lexer::lex_script`]. [`Lexer`] reads the tokens as written, turning
+//! anything it can't read into an `Error` token with an error. [`brackets`] then closes brackets
+//! left open where GRAMMAR.md §7 says, and [`statement_ends`] turns the line ends that end a
+//! statement into `Newline` tokens. `literals` and `text` hold the first step's readers for numbers
+//! and text.
 
 mod brackets;
 mod literals;

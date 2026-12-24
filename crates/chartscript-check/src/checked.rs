@@ -34,7 +34,11 @@ pub fn check(tree: &SyntaxTree) -> Checked<'_> {
         (constants.errors(), constants.more_errors()),
     ];
     let (errors, more_errors) = merged_errors(tree, passes);
-    let (warnings, more_warnings) = find_warnings(tree, &names, &types);
+    let (warnings, more_warnings) = if is_too_new(tree) {
+        (Vec::new(), 0)
+    } else {
+        find_warnings(tree, &names, &types)
+    };
     Checked {
         tree,
         names,
@@ -235,6 +239,10 @@ fn merged_errors(
         .cloned()
         .map(ScriptError::Syntax)
         .collect();
+    // What the passes find in a script for a newer version may be right there (LANGUAGE.md §2).
+    if is_too_new(tree) {
+        return capped(all);
+    }
     let mut more = tree.more_errors();
     for (errors, more_errors) in passes {
         all.extend(errors.iter().cloned().map(ScriptError::Check));
@@ -242,6 +250,11 @@ fn merged_errors(
     }
     let (kept, left_out) = capped(all);
     (kept, more.saturating_add(left_out))
+}
+
+/// Whether the script is written for a newer language version than this compiler's.
+fn is_too_new(tree: &SyntaxTree) -> bool {
+    tree.errors().iter().any(|error| error.kind.is_too_new())
 }
 
 /// The first [`MAX_ERRORS`] of `errors` in the order of their spans' starts, then the internal
