@@ -14,6 +14,7 @@ use super::{Field, Type};
 use crate::builtins::{Builtin, BuiltinKind, Returns, ValueType};
 use crate::errors::{Arity, Keyword, Operator, TypeError};
 use crate::names::{DeclarationId, DeclarationKind, Resolution};
+use crate::work::{Counted as _, count_steps};
 
 /// A value and the source it spans, for an error about it.
 #[derive(Clone, Copy, Debug)]
@@ -70,6 +71,7 @@ impl<'a> Checker<'a> {
     /// The type of `value`, or unknown when it's missing. A call that gives no value is an error
     /// here, as everywhere a value is needed.
     pub(super) fn expr(&mut self, value: Option<Expr<'a>>, expect: Expect) -> Typed {
+        count_steps(1);
         let Some(expr) = value else {
             return Typed::unknown();
         };
@@ -232,7 +234,7 @@ impl<'a> Checker<'a> {
     /// Text, and the values put in it (LANGUAGE.md §4).
     fn text(&mut self, text: Text<'a>) -> Typed {
         let mut constant = true;
-        for part in text.parts() {
+        for part in text.parts().counted() {
             let TextPart::Interpolation(interpolation) = part else {
                 continue;
             };
@@ -330,7 +332,7 @@ impl<'a> Checker<'a> {
 
     fn if_expr(&mut self, choice: IfExpr<'a>, expect: Expect) -> Typed {
         let mut values: Vec<Option<Expr<'a>>> = Vec::new();
-        for branch in choice.branches() {
+        for branch in choice.branches().counted() {
             self.condition(branch.condition(), Keyword::If);
             values.push(branch.value());
         }
@@ -396,7 +398,7 @@ impl<'a> Checker<'a> {
     }
 
     fn binary(&mut self, binary: BinaryExpr<'a>) -> Typed {
-        let steps: Vec<BinaryStep<'a>> = binary.steps().collect();
+        let steps: Vec<BinaryStep<'a>> = binary.steps().counted().collect();
         let first = binary.first();
         if let [step] = steps.as_slice()
             && let Some(operator @ (BinaryOperator::Equal | BinaryOperator::NotEqual)) =

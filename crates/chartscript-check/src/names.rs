@@ -31,6 +31,7 @@ use chartscript_syntax::{NodeId, Span, SyntaxTree};
 
 use crate::builtins::Builtin;
 use crate::errors::CheckError;
+use crate::work::count_steps;
 
 /// Resolves every name in `tree` (LANGUAGE.md §6).
 ///
@@ -66,14 +67,18 @@ impl Names {
 
     /// The declaration with this id.
     #[must_use]
+    #[cfg_attr(test, track_caller)]
     pub fn declaration(&self, id: DeclarationId) -> Option<&Declaration> {
+        count_steps(1);
         self.declarations.get(id.index())
     }
 
     /// The declaration a node makes: a `let`, `state`, `input`, `fn`, parameter, `for` loop or
     /// `use`.
     #[must_use]
+    #[cfg_attr(test, track_caller)]
     pub fn declared_by(&self, node: NodeId) -> Option<DeclarationId> {
+        count_steps(1);
         let found = self
             .declared_by
             .binary_search_by_key(&node, |(declaring, _)| *declaring);
@@ -89,7 +94,9 @@ impl Names {
     /// Where a constant wins over the script's declaration (ADR 0004), this is still the
     /// declaration. [`Checked::meaning`](crate::Checked::meaning) gives what the name means.
     #[must_use]
+    #[cfg_attr(test, track_caller)]
     pub fn resolution(&self, name: NodeId) -> Option<Resolution> {
+        count_steps(1);
         let found = self
             .uses
             .binary_search_by_key(&name, |(use_node, _)| *use_node);

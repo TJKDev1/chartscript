@@ -8,6 +8,7 @@ use chartscript_syntax::{NodeId, SyntaxKind, SyntaxNode, SyntaxTree};
 
 use crate::errors::Keyword;
 use crate::walk::{Visitor, is_skipped, walk};
+use crate::work::count_steps;
 
 /// Every `return` in a script's functions that's inside an `if` or a `for`.
 #[derive(Debug)]
@@ -66,7 +67,9 @@ impl<'a> EarlyReturns<'a> {
     }
 
     /// The first early return after the node `node` starts.
+    #[cfg_attr(test, track_caller)]
     fn first_after(&self, node: NodeId) -> Option<EarlyReturn> {
+        count_steps(1);
         let next = self.returns.partition_point(|found| found.node <= node);
         self.returns.get(next).copied()
     }

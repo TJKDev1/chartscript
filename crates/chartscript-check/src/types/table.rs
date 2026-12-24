@@ -22,6 +22,7 @@ use super::{Field, Type};
 use crate::builtins::{TYPE_KEYWORDS, ValueType};
 use crate::errors::TypeName;
 use crate::kept::Kept;
+use crate::work::{Counted as _, count_steps};
 
 /// The most fields a record may have, counting those of the records inside it (ADR 0014).
 pub(crate) const MAX_FIELDS: usize = 64;
@@ -167,6 +168,7 @@ impl TypeTable {
 
     /// A record of `fields`, whose names are all different.
     pub(super) fn record(&mut self, mut fields: Vec<Field>) -> Type {
+        count_steps(fields.len());
         fields.sort_by(|a, b| a.name.cmp(&b.name));
         self.push(Slot::Record(fields))
     }
@@ -179,6 +181,7 @@ impl TypeTable {
     }
 
     /// The slot `ty` stands for, after its links.
+    #[cfg_attr(test, track_caller)]
     pub(super) fn slot(&self, ty: Type) -> &Slot {
         self.slots
             .get(self.find(ty).index())
@@ -186,11 +189,13 @@ impl TypeTable {
     }
 
     /// The type `ty` stands for, following links.
+    #[cfg_attr(test, track_caller)]
     pub(super) fn find(&self, ty: Type) -> Type {
         let mut found = ty;
         // Each link points at a slot made later or bound later, so this ends; the bound keeps a
         // bug from looping.
         for _ in 0..self.slots.len() {
+            count_steps(1);
             match self.slots.get(found.index()) {
                 Some(Slot::Link(next)) => found = *next,
                 _ => break,
@@ -225,11 +230,25 @@ impl TypeTable {
             .map(|field| field.ty)
     }
 
+    /// The field `name` of the record `ty`, as [`field`](Self::field) finds it. The names are shared,
+    /// so they're compared by their `Arc`: a call may compare a name as long as the script again.
+    fn field_shared(&self, ty: Type, name: &Arc<str>) -> Option<Type> {
+        let Slot::Record(fields) = self.slot(ty) else {
+            return None;
+        };
+        fields
+            .iter()
+            .counted()
+            .find(|field| Arc::ptr_eq(&field.name, name))
+            .map(|field| field.ty)
+    }
+
     /// `text` as the name of a field, shared with every other field of that name.
     pub(super) fn field_name(&mut self, text: &str) -> Arc<str> {
         if let Some(known) = self.names.get(text) {
             return Arc::clone(known);
         }
+        count_steps(text.len());
         let name = Arc::<str>::from(text);
         self.names.insert(Arc::clone(&name));
         name
@@ -270,8 +289,9 @@ impl TypeTable {
     pub(super) fn missing_fields(&self) -> impl Iterator<Item = (Span, &str, Type)> {
         self.reads
             .iter()
+            .counted()
             .filter(|read| match self.slot(read.of) {
-                Slot::Record(_) => self.field(read.of, &read.name).is_none(),
+                Slot::Record(_) => self.field_shared(read.of, &read.name).is_none(),
                 Slot::Value(_) | Slot::List(_) | Slot::Nothing => true,
                 Slot::Unknown | Slot::Var { .. } | Slot::Link(_) => false,
             })
@@ -438,6 +458,9 @@ impl TypeTable {
     /// Keeps what the slot of `ty` holds, to put back if the unification fails.
     fn save(&mut self, ty: Type) {
         if let Some(slot) = self.slots.get(ty.index()) {
+            if let Slot::Var { fields, .. } = slot {
+                count_steps(fields.len());
+            }
             self.trail.push((ty, slot.clone()));
         }
     }
@@ -452,7 +475,7 @@ impl TypeTable {
         if self.is_unknown(ty) {
             return Ok(());
         }
-        if let Some(found) = self.field(ty, &field.name) {
+        if let Some(found) = self.field_shared(ty, &field.name) {
             return self.unify_at(found, field.result, depth.saturating_add(1));
         }
         self.unify_at(field.result, UNKNOWN, depth.saturating_add(1))
@@ -577,7 +600,7 @@ impl TypeTable {
     /// Settles every type left unknown: one from `na` is a number (ADR 0005), and any other, such
     /// as a parameter of a function never called, stays unknown.
     pub(super) fn settle(&mut self) {
-        for index in 0..self.slots.len() {
+        for index in (0..self.slots.len()).counted() {
             if let Some(slot) = self.slots.get_mut(index)
                 && let Slot::Var { na, .. } = slot
             {
@@ -606,6 +629,7 @@ fn same_fields(a: &[Field], b: &[Field]) -> Option<Vec<(Type, Type)>> {
     }
     a.iter()
         .zip(b)
+        .counted()
         .map(|(x, y)| Arc::ptr_eq(&x.name, &y.name).then_some((x.ty, y.ty)))
         .collect()
 }
@@ -614,6 +638,7 @@ fn same_fields(a: &[Field], b: &[Field]) -> Option<Vec<(Type, Type)>> {
 fn pending(fields: &[PendingField], name: &Arc<str>) -> Option<Type> {
     fields
         .iter()
+        .counted()
         .find(|field| Arc::ptr_eq(&field.name, name))
         .map(|field| field.result)
 }
