@@ -130,6 +130,7 @@ fn the_deepest_nesting_fits_the_plugin_stack() {
         ("sums in brackets", around("(1 + ", "close", ")")),
         ("calls", around("abs(", "close", ")")),
         ("calls of a function", around("f(", "close", ")")),
+        ("indicators", around("ema(", "close", ", 3)")),
         ("fields of records", around("record(a: ", "close", ").a")),
         ("bools", around("not (true and ", "true", ")")),
         ("choices", around("if true then 1 else (", "close", ")")),

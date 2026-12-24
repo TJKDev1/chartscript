@@ -25,6 +25,7 @@ mod expressions;
 mod globals;
 mod history;
 mod inputs;
+mod kernels;
 mod outputs;
 mod statements;
 mod strategies;

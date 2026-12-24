@@ -12,6 +12,7 @@ use crate::colors::{Color, ColorTable};
 use crate::effects::Statement;
 use crate::error::{Caller, write_position};
 use crate::instruction::Final;
+use crate::kernels::{Kernel, KernelCall};
 use crate::outputs::Output;
 use crate::registers::Size;
 use crate::strategy::{AccountField, StrategyOptions};
@@ -60,6 +61,11 @@ pub struct Program {
     /// What each run pays first, for what the script keeps from bar to bar.
     pub(crate) keeping: u32,
     pub(crate) operations: u32,
+    /// The units that the operations cost and that don't count as operations, such as the length of a window
+    /// (ADR 0023).
+    pub(crate) extras: u32,
+    /// The kernels, one for each copy of a call.
+    pub(crate) kernels: Vec<KernelCall>,
 }
 
 /// What fills a register before the first instruction of a run.
@@ -281,6 +287,10 @@ impl Program {
             size_of_val(self.names.as_slice()),
             size_of_val(self.outputs.as_slice()),
             size_of_val(self.statements.as_slice()),
+            size_of_val(self.kernels.as_slice()),
+            self.kernels
+                .len()
+                .saturating_mul(size_of::<Option<Kernel>>()),
             // The bar it last fired on, and its place in the list of what a run fired.
             self.statements
                 .len()
@@ -294,8 +304,8 @@ impl Program {
     }
 
     /// The program as text, for tests and for reading: a line for each register that's filled
-    /// before a run, one for each ring with the bars it keeps, and then one for each
-    /// instruction, with its index. `n0` is a register of the `num` file, `sn0` a slot of `state` in
+    /// before a run, one for each ring with the bars it keeps, one for each kernel with its lengths, and then
+    /// one for each instruction, with its index. `n0` is a register of the `num` file, `sn0` a slot of `state` in
     /// it and `hn0` a ring, and `w0`, `sw0` and `hw0` are those of the `word` file.
     #[must_use]
     pub fn listing(&self) -> impl fmt::Display + '_ {
@@ -316,6 +326,13 @@ impl Program {
             }
             write_rings(f, 'n', &self.num_rings)?;
             write_rings(f, 'w', &self.word_rings)?;
+            for (index, kernel) in self.kernels.iter().enumerate() {
+                write!(f, "k{index}: {}", kernel.kind.name())?;
+                for length in kernel.lengths.iter().filter(|length| **length > 0) {
+                    write!(f, " {length}")?;
+                }
+                writeln!(f)?;
+            }
             for (index, instruction) in self.instructions.iter().enumerate() {
                 writeln!(f, "{index}: {instruction}")?;
             }

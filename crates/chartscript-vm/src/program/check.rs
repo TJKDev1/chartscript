@@ -3,10 +3,11 @@
 //! - every register, slot, ring, output's value, alert, jump target, cost and call that's named exists, each
 //!   filled register has a value of its file, and no instruction writes one;
 //! - each of the outputs' values is drawn, and each colour they can have is in the table;
+//! - each kernel takes its lengths, and one instruction runs it;
 //! - each ring starts where the one before it ends, and the memory a machine allocates is within the
 //!   limits;
 //! - each charge is for something and is the sum of its operations' costs, and all of them add up to
-//!   the program's operations;
+//!   the program's operations and what they cost extra;
 //! - everything an operation pays for stands after a charge in its own stretch, and every way back to
 //!   the start of a loop goes through a charge, so nothing runs for free and nothing runs forever;
 //! - each call is expanded from one before it, so the calls that led somewhere come to an end.
@@ -34,6 +35,7 @@ impl Program {
             && self.names_exist()
             && self.outputs_fit()
             && self.statements_fit()
+            && self.kernels_fit()
             && self.colors_exist()
             && self.calls_end()
             && self.costs_add_up()
@@ -77,7 +79,10 @@ impl Program {
             nums: places(&self.num_rings),
             words: places(&self.word_rings),
         };
-        let kept = self.slots.bytes().saturating_add(rings.bytes());
+        let kernels = self.kernels.iter().map(|call| call.window_bytes());
+        let kept = kernels
+            .fold(self.slots.bytes(), u64::saturating_add)
+            .saturating_add(rings.bytes());
         let most = BYTES_PER_OPERATION.saturating_mul(u64::from(MAX_OPERATIONS));
         self.registers.bytes() <= most && kept <= MAX_STORAGE
     }
@@ -89,6 +94,14 @@ impl Program {
             (statement.first == next).then(|| next.plus(statement.size()))
         });
         end == Some(self.fires)
+    }
+
+    /// Whether each kernel takes its lengths, and one instruction runs it, which is of its kind. A kernel that
+    /// ran twice on a bar would count it as two.
+    fn kernels_fit(&self) -> bool {
+        let run = self.instructions.iter().filter_map(|found| found.kernel());
+        let own = (0..).zip(self.kernels.iter().map(|call| call.kind));
+        run.eq(own) && self.kernels.iter().all(|call| call.start().is_ok())
     }
 
     /// Whether each colour that an output can have is in the table, and those of a `mix` come before it.
@@ -187,7 +200,7 @@ impl Program {
             }
             total = total.saturating_add(paid);
         }
-        costs.next().is_none() && total == self.operations
+        costs.next().is_none() && total == self.operations.saturating_add(self.extras)
     }
 
     /// Whether every stretch has at most one charge, before all that's paid for, and every jump back
@@ -389,6 +402,8 @@ mod tests {
             }],
             keeping: 1,
             operations: units.iter().sum(),
+            extras: 0,
+            kernels: vec![],
         }
     }
 

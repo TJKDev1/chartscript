@@ -260,8 +260,41 @@ impl Writer {
         )
     }
 
+    /// An indicator, which gives a number or a bool.
+    fn indicator(&mut self) -> String {
+        self.made = self.made.strict_add(1);
+        let name = format!("v{}", self.made);
+        let (a, b) = (self.number(0), self.number_name());
+        let length = self.random.pick(&["1", "2", "3", "n", "n * 2 - 1"]);
+        let is_bool = self.random.below(3) == 0;
+        let call = if is_bool {
+            let cross = self.random.pick(&["crossover", "crossunder"]);
+            format!("{cross}({a}, {b})")
+        } else {
+            match self.random.below(4) {
+                0 => format!("atr({length})"),
+                1 => format!("sma({a}, {length})"),
+                2 => format!("rsi({a}, {length})"),
+                _ => format!("ema({a}, {length})"),
+            }
+        };
+        let names = |of: &mut Names| {
+            if is_bool {
+                of.bools.push(name.clone());
+            } else {
+                of.numbers.push(name.clone());
+            }
+        };
+        names(&mut self.known);
+        names(&mut self.historic);
+        format!("let {name} = {call}\n")
+    }
+
     /// Statements outside every block that keep something from bar to bar.
     fn keeping(&mut self, functions: usize) -> String {
+        if self.random.below(4) == 0 {
+            return self.indicator();
+        }
         self.made = self.made.strict_add(1);
         let name = format!("v{}", self.made);
         let back = self.index();
@@ -542,7 +575,7 @@ impl Writer {
                 "exp(close)",
                 "log(close)",
                 "pow(close, 2)",
-                "ema(close, 3)",
+                "hma(close, 3)",
             ]));
         }
         if self.room == 0 {

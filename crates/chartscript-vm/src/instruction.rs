@@ -8,6 +8,7 @@ use core::fmt;
 
 use chartscript_maths::{RangeEnd, Shortest};
 
+use crate::kernels::KernelKind;
 use crate::machine::Pass;
 use crate::program::BarField;
 use crate::registers::{Num, Size, Word};
@@ -192,6 +193,14 @@ pub(crate) enum Instruction<P, T> {
     DrawNum { place: u32, from: Num<P> },
     /// Gives an output a word.
     DrawWord { place: u32, from: Word<P> },
+    /// Runs the kernel `kernel`, which is of this `kind`, and puts what it gives in the registers from `to` on.
+    /// Its arguments are side by side from `args` on. It keeps something only if this run closes the bar.
+    Kernel {
+        kind: KernelKind,
+        kernel: u32,
+        to: (Num<P>, Word<P>),
+        args: (Num<P>, Word<P>),
+    },
     /// Goes on at `done` unless the block of a `when` runs, which `timing` decides from its condition,
     /// what that was on the last closed bar, and the pass. A run that closes the bar then writes the
     /// condition in the slot `slot`.
@@ -524,6 +533,17 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
                 place,
                 from: word(from),
             },
+            Self::Kernel {
+                kind,
+                kernel,
+                to,
+                args,
+            } => Instruction::Kernel {
+                kind,
+                kernel,
+                to: (num(to.0), word(to.1)),
+                args: (num(args.0), word(args.1)),
+            },
             Self::When {
                 timing,
                 condition,
@@ -581,6 +601,7 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
             | Self::Mix { .. }
             | Self::DrawNum { .. }
             | Self::DrawWord { .. }
+            | Self::Kernel { .. }
             | Self::Fire { .. } => None,
         }
     }
@@ -621,6 +642,14 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
         None
     }
 
+    /// The kernel the instruction runs, if it runs one, and its kind.
+    pub(crate) const fn kernel(self) -> Option<(u32, KernelKind)> {
+        if let Self::Kernel { kernel, kind, .. } = self {
+            return Some((kernel, kind));
+        }
+        None
+    }
+
     /// The ring the instruction names, if it names one, and the values of it: the first and how
     /// many.
     pub(crate) fn ring(self) -> Option<(File, u32, u32, u32)> {
@@ -657,6 +686,15 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
             |access, first: Word<P>, count| Some(Use::new(File::Word, first.0, count, access));
         let uses = match self {
             Self::Charge { .. } | Self::Jump { .. } => [None, None, None, None],
+            Self::Kernel { kind, to, args, .. } => {
+                let (given, results) = (kind.args(), kind.results());
+                [
+                    nums(Read, args.0, given.nums).filter(|used| used.count > 0),
+                    words(Read, args.1, given.words).filter(|used| used.count > 0),
+                    nums(Write, to.0, results.nums).filter(|used| used.count > 0),
+                    words(Write, to.1, results.words).filter(|used| used.count > 0),
+                ]
+            }
             Self::Fire {
                 nums: first_num,
                 words: first_word,
@@ -821,6 +859,7 @@ impl<P, T> Instruction<P, T> {
             | Self::DrawNum { .. }
             | Self::DrawWord { .. }
             | Self::When { .. }
+            | Self::Kernel { .. }
             | Self::Fire { .. } => true,
         }
     }
@@ -955,6 +994,17 @@ impl fmt::Display for Final {
             Self::Mix { to, a, b, share } => write!(f, "mix {to}, {a}, {b}, {share}"),
             Self::DrawNum { place, from } => write!(f, "draw dn{place}, {from}"),
             Self::DrawWord { place, from } => write!(f, "draw dw{place}, {from}"),
+            Self::Kernel {
+                kind,
+                kernel,
+                to,
+                args,
+            } => {
+                f.write_str(kind.name())?;
+                write_values(f, to.0, to.1, kind.results())?;
+                write_values(f, args.0, args.1, kind.args())?;
+                write!(f, ", k{kernel}")
+            }
             Self::When {
                 timing,
                 condition,
@@ -968,13 +1018,7 @@ impl fmt::Display for Final {
                 size,
             } => {
                 write!(f, "fire e{statement}")?;
-                if size.nums > 0 {
-                    write_counted(f, format_args!(", {nums}"), size.nums)?;
-                }
-                if size.words > 0 {
-                    write_counted(f, format_args!(", {words}"), size.words)?;
-                }
-                Ok(())
+                write_values(f, nums, words, size)
             }
         }
     }
@@ -1018,6 +1062,22 @@ fn write_counted(
         return Ok(());
     }
     write!(f, ", {count}")
+}
+
+/// Writes the values that an effect or a kernel takes, or that a kernel gives.
+fn write_values(
+    f: &mut fmt::Formatter<'_>,
+    nums: Num<u32>,
+    words: Word<u32>,
+    size: Size,
+) -> fmt::Result {
+    if size.nums > 0 {
+        write_counted(f, format_args!(", {nums}"), size.nums)?;
+    }
+    if size.words > 0 {
+        write_counted(f, format_args!(", {words}"), size.words)?;
+    }
+    Ok(())
 }
 
 impl UnaryOp {

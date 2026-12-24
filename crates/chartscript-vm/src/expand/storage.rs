@@ -27,6 +27,8 @@ pub(super) struct Storage {
     slots: Size,
     histories: Vec<KeptHistory>,
     states: Vec<(Size, Origin)>,
+    /// The bytes of each kernel's windows.
+    kernels: Vec<(u64, Origin)>,
     nums: Rings,
     words: Rings,
 }
@@ -117,6 +119,11 @@ impl Storage {
         self.states.push((size, origin));
     }
 
+    /// Notes a kernel whose windows take `bytes`, at `origin`.
+    pub(super) fn note_kernel(&mut self, bytes: u64, origin: Origin) {
+        self.kernels.push((bytes, origin));
+    }
+
     /// Notes that `size` registers from `offset` on of `history` are read `bars` back, at `origin`.
     pub(super) fn note_read(
         &mut self,
@@ -203,9 +210,11 @@ impl Storage {
                 .saturating_mul(u64::from(kept.ring_bars()));
             Some((ring, StoragePart::History, kept.deepest?))
         });
+        let windows = self.kernels.iter();
+        let kernels = windows.map(|(bytes, origin)| (*bytes, StoragePart::Indicator, *origin));
         let mut total = 0_u64;
         let mut largest: Option<(u64, StoragePart, Origin)> = None;
-        for part in states.chain(rings) {
+        for part in states.chain(rings).chain(kernels) {
             total = total.saturating_add(part.0);
             if largest.is_none_or(|(most, _, _)| part.0 > most) {
                 largest = Some(part);

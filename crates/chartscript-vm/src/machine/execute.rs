@@ -9,6 +9,7 @@ use super::memory::Read;
 use super::{Machine, Pass, RunError, UNITS_PER_RUN};
 use crate::bars::Bars;
 use crate::instruction::{BinaryOp, Comparison, Equality, Final, Instruction, UnaryOp};
+use crate::kernels::Given;
 use crate::program::Ring;
 use crate::registers::{Size, Word};
 
@@ -243,6 +244,27 @@ impl Machine {
             }
             Instruction::DrawWord { place, from } => {
                 put(&mut self.drawing.words, place, self.words.get(from.0));
+            }
+            Instruction::Kernel {
+                kind,
+                kernel,
+                to,
+                args,
+            } => {
+                let first = args.0.0;
+                let given = Given {
+                    nums: [first, first.saturating_add(1)].map(|place| self.nums.get(place)),
+                    bar: bars.whole(self.closed),
+                };
+                let index = usize::try_from(kernel).unwrap_or(usize::MAX);
+                let found = self.kernels.get_mut(index).and_then(Option::as_mut);
+                if let Some(results) = found.map(|own| own.run(&given, self.pass)) {
+                    if kind.results() == Size::NUM {
+                        self.nums.set(to.0.0, results.num);
+                    } else {
+                        self.words.set(to.1.0, results.word);
+                    }
+                }
             }
             Instruction::When {
                 timing,

@@ -1,7 +1,7 @@
 //! A script worked out straight from its syntax tree, one bar after another, to compare the VM with.
 //!
-//! It's written from LANGUAGE.md, and has its own code for everything but two things that are tested
-//! elsewhere: the parser, and `round`, which `chartscript-maths` tests against exact decimals. It
+//! It's written from LANGUAGE.md, and has its own code for everything but three things that are tested
+//! elsewhere: the parser, the indicators, whose kernels the engine tests, and `round`, which `chartscript-maths` tests against exact decimals. It
 //! keeps every value of every bar, looks names up by their text, and counts units as it goes
 //! (LANGUAGE.md §8). It covers what the generator writes, and panics on anything else.
 
@@ -16,6 +16,9 @@ extern crate alloc;
 use alloc::collections::{BTreeMap, BTreeSet};
 use core::cmp::Ordering;
 
+use achart_indicator_maths::{
+    Atr, Bar, CrossInput, Crossover, Crossunder, Ema, Indicator, MAX_LENGTH, Rsi, Sma,
+};
 use chartscript_maths::round;
 use chartscript_syntax::ast::{
     AssignOp, AstNode, BinaryExpr, BinaryOp, Block, CallSuffix, Expr, FnBody, FnDecl, ForStmt,
@@ -152,6 +155,9 @@ pub(crate) struct Reference<'a> {
     kept: BTreeMap<Path, Vec<Value>>,
     /// The same on this bar.
     now: BTreeMap<Path, Value>,
+    /// The arguments of each indicator on every closed bar, and on this one.
+    arguments: BTreeMap<Path, Vec<Vec<f64>>>,
+    arguments_now: BTreeMap<Path, Vec<f64>>,
     /// The first value of each `state`.
     initial: BTreeMap<Path, Value>,
     /// What each run pays first, for what the script keeps.
@@ -248,6 +254,8 @@ impl<'a> Reference<'a> {
             row: 0,
             kept: BTreeMap::new(),
             now: BTreeMap::new(),
+            arguments: BTreeMap::new(),
+            arguments_now: BTreeMap::new(),
             initial: BTreeMap::new(),
             keeping: 0,
             units: 0,
@@ -289,6 +297,7 @@ impl<'a> Reference<'a> {
         self.units = self.keeping;
         self.stopped = None;
         self.now.clear();
+        self.arguments_now.clear();
         self.drawn.clear();
         self.fired.clear();
         let names = self.script();
@@ -300,6 +309,9 @@ impl<'a> Reference<'a> {
         if pass == Pass::Close {
             for (path, value) in core::mem::take(&mut self.now) {
                 self.kept.entry(path).or_default().push(value);
+            }
+            for (path, args) in core::mem::take(&mut self.arguments_now) {
+                self.arguments.entry(path).or_default().push(args);
             }
             self.fired_before.clear();
             self.row = self.row.strict_add(1);
@@ -875,6 +887,9 @@ impl<'a> Reference<'a> {
                     pair.map(|(a, b)| Color::Mix(Box::new(a), Box::new(b), args[2].1.num(), None)),
                 )
             }
+            "ema" | "sma" | "rsi" | "atr" | "crossover" | "crossunder" => {
+                self.indicator((name, call), &nums(&args), at, frame)
+            }
             "min" | "max" => Value::Num(least_or_most(name, &nums(&args))),
             "round" => {
                 let given = nums(&args);
@@ -891,6 +906,58 @@ impl<'a> Reference<'a> {
                 let value = self.function(name, values, path);
                 self.calls.pop();
                 value
+            }
+        }
+    }
+
+    /// The value of the indicator `name` on this bar, from its arguments on every bar so far. A new kernel of
+    /// the engine goes through all of them, so nothing here depends on what the last run left.
+    fn indicator(
+        &mut self,
+        (name, call): (&str, CallSuffix<'a>),
+        args: &[f64],
+        at: Span,
+        frame: &Frame,
+    ) -> Value {
+        let path = format!("{}>{}", frame.pass_path, call.syntax().id().get());
+        let bar = |column: &[f64], row: usize| column.get(row).copied().and_then(known);
+        let bars: Vec<Bar> = (0..=self.row)
+            .map(|row| Bar {
+                open: bar(self.bars.open, row),
+                high: bar(self.bars.high, row),
+                low: bar(self.bars.low, row),
+                close: bar(self.bars.close, row),
+                volume: bar(self.bars.volume, row),
+            })
+            .collect();
+        let mut given = self.arguments.get(&path).cloned().unwrap_or_default();
+        given.push(args.to_vec());
+        if self.looking.is_none() {
+            self.arguments_now.insert(path, args.to_vec());
+        }
+        let first = given
+            .iter()
+            .map(|on_bar| on_bar.first().copied().and_then(known));
+        // The last argument is a length, except of the crosses.
+        let length = || whole(*args.last().unwrap());
+        let number = |found: Option<f64>| Value::Num(found.unwrap_or(f64::NAN));
+        let extra = if name == "sma" { length() } else { 0 };
+        self.pay(extra, at);
+        match name {
+            "sma" => number(last_of(Sma::new(length()).unwrap(), first)),
+            "ema" => number(last_of(Ema::new(length()).unwrap(), first)),
+            "rsi" => number(last_of(Rsi::new(length()).unwrap(), first)),
+            "atr" => number(last_of(Atr::new(length()).unwrap(), bars.into_iter())),
+            _ => {
+                let pairs = given.iter().map(|on_bar| CrossInput {
+                    a: known(on_bar[0]),
+                    b: known(on_bar[1]),
+                });
+                Value::Bool(if name == "crossover" {
+                    last_of(Crossover::new(), pairs)
+                } else {
+                    last_of(Crossunder::new(), pairs)
+                })
             }
         }
     }
@@ -1004,6 +1071,23 @@ impl<'a> Reference<'a> {
         self.keep_names(&frame);
         value
     }
+}
+
+/// What `kernel` gives for the last of `inputs`, after all of those before it.
+fn last_of<K: Indicator>(mut kernel: K, inputs: impl Iterator<Item = K::Input>) -> K::Output {
+    inputs.map(|input| kernel.push(input)).last().unwrap()
+}
+
+/// `number`, unless it's `na`.
+fn known(number: f64) -> Option<f64> {
+    Some(number).filter(|found| found.is_finite())
+}
+
+/// The length `number`.
+fn whole(number: f64) -> u32 {
+    (0..=MAX_LENGTH)
+        .find(|length| same_number(f64::from(*length), number))
+        .unwrap()
 }
 
 /// Whether the pass `pass` of a loop from `from` to `to` runs: whether `from + pass` comes before the

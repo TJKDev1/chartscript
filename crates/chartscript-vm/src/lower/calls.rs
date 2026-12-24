@@ -1,7 +1,7 @@
 //! Calls, and the fields and indexes after a value.
 //!
 //! To add a built-in on numbers, give `UnaryOp` or `BinaryOp` a variant with its name, and `maths` a
-//! line. One that keeps state gets a `Callee` of its own.
+//! line. One that a kernel works out goes in `kernels`.
 
 use alloc::vec::Vec;
 
@@ -18,6 +18,7 @@ use super::outputs::is_output;
 use super::{Lowered, Lowerer, Stop, all_at};
 use crate::instruction::{BinaryOp, Instruction, UnaryOp};
 use crate::ir::{Address, Call, Op};
+use crate::kernels::KernelKind;
 use crate::missing::Missing;
 use crate::prices;
 use crate::registers::{Num, Registers, Size, Word};
@@ -44,6 +45,8 @@ enum Callee {
     Mix,
     /// One that draws, such as `plot`.
     Output(&'static Builtin),
+    /// One that a kernel works out, such as `ema`.
+    Kernel(KernelKind, &'static Builtin),
     /// One that a `when` fires, such as `alert`.
     Effect(&'static Builtin),
     /// A built-in the compiler can't translate yet.
@@ -111,6 +114,9 @@ impl<'a> Lowerer<'a> {
                 self.maths_call(*function, call, for_call)
             }
             Start::Call(Callee::Fade | Callee::Mix, call) => self.color_call(call, for_call),
+            Start::Call(Callee::Kernel(kind, builtin), call) => {
+                self.kernel_call((*kind, builtin), call, for_call)
+            }
             Start::Call(callee, call) => self.statement_call(callee, call),
         };
         let value = found?;
@@ -118,6 +124,21 @@ impl<'a> Lowerer<'a> {
             return Ok(value);
         }
         self.suffixes(value, &start, postfix)
+    }
+
+    /// A call of a built-in that a kernel works out.
+    fn kernel_call(
+        &mut self,
+        called: (KernelKind, &'static Builtin),
+        call: &Called<'a>,
+        hint: Option<Registers<Address>>,
+    ) -> Lowered<Registers<Address>> {
+        let result = self.hint_or_fresh(hint, called.0.results());
+        let mark = self.mark();
+        let args = self.arguments(call.arguments)?;
+        self.kernel(called, (call.arguments, &args), result, call.at)?;
+        self.release(mark);
+        Ok(result)
     }
 
     /// A call that's a statement of its own, so it's never nested in another, or one that's missing. It gives
@@ -134,6 +155,7 @@ impl<'a> Lowerer<'a> {
             Callee::Function(_)
             | Callee::Record
             | Callee::Maths(_)
+            | Callee::Kernel(..)
             | Callee::Fade
             | Callee::Mix => return Err(Stop::Bug(call.at)),
         }
@@ -194,6 +216,7 @@ impl<'a> Lowerer<'a> {
             Start::Call(Callee::Function(id), _) => (of_type(types.of_declaration(*id)), 1),
             Start::Call(Callee::Record, call) => (Shape::Made(call.arguments), 1),
             Start::Call(Callee::Fade | Callee::Mix, _) => (Shape::Scalar(Size::WORD), 1),
+            Start::Call(Callee::Kernel(kind, _), _) => (Shape::Scalar(kind.results()), 1),
             Start::Call(
                 Callee::Maths(_) | Callee::Output(_) | Callee::Effect(_) | Callee::Missing(_),
                 _,
@@ -590,7 +613,11 @@ fn callee_of(builtin: &'static Builtin) -> Callee {
         "mix" => Callee::Mix,
         name if is_output(name) => Callee::Output(builtin),
         name if is_effect(name) => Callee::Effect(builtin),
-        name => maths(name).map_or(Callee::Missing(builtin), Callee::Maths),
+        name => {
+            let kernel = KernelKind::named(name).map(|kind| Callee::Kernel(kind, builtin));
+            let found = kernel.or_else(|| maths(name).map(Callee::Maths));
+            found.unwrap_or(Callee::Missing(builtin))
+        }
     }
 }
 
@@ -603,9 +630,6 @@ fn maths(name: &str) -> Option<Maths> {
         "sqrt" => Maths::Unary(UnaryOp::Sqrt),
         "min" => Maths::Chain(BinaryOp::Min),
         "max" => Maths::Chain(BinaryOp::Max),
-        // One that takes a length, for the tests, until the first real one compiles.
-        #[cfg(test)]
-        "sma" => Maths::Chain(BinaryOp::Max),
         "round" => Maths::Round,
         "clamp" => Maths::Clamp,
         _ => return None,
