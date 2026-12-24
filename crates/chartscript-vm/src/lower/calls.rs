@@ -111,20 +111,33 @@ impl<'a> Lowerer<'a> {
                 self.maths_call(*function, call, for_call)
             }
             Start::Call(Callee::Fade | Callee::Mix, call) => self.color_call(call, for_call),
-            // It gives no value, so nothing reads one there.
-            Start::Call(Callee::Output(builtin), call) => self
-                .output(builtin, call.arguments, call.at)
-                .map(|()| all_at(Address::Local(0))),
-            Start::Call(Callee::Effect(builtin), call) => self
-                .effect(builtin, call.arguments, call.at)
-                .map(|()| all_at(Address::Local(0))),
-            Start::Call(Callee::Missing(builtin), call) => self.missing_call(builtin, call),
+            Start::Call(callee, call) => self.statement_call(callee, call),
         };
         let value = found?;
         if others == 0 {
             return Ok(value);
         }
         self.suffixes(value, &start, postfix)
+    }
+
+    /// A call that's a statement of its own, so it's never nested in another, or one that's missing. It gives
+    /// no value, so nothing reads one there.
+    fn statement_call(
+        &mut self,
+        callee: &Callee,
+        call: &Called<'a>,
+    ) -> Lowered<Registers<Address>> {
+        match callee {
+            Callee::Output(builtin) => self.output(builtin, call.arguments, call.at)?,
+            Callee::Effect(builtin) => self.effect(builtin, call.arguments, call.at)?,
+            Callee::Missing(builtin) => return self.missing_call(builtin, call),
+            Callee::Function(_)
+            | Callee::Record
+            | Callee::Maths(_)
+            | Callee::Fade
+            | Callee::Mix => return Err(Stop::Bug(call.at)),
+        }
+        Ok(all_at(Address::Local(0)))
     }
 
     /// What `postfix` starts with, and how many suffixes come after that.
