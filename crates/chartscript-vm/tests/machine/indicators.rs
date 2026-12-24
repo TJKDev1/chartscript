@@ -277,6 +277,31 @@ fn supertrend() {
             "Flat Short Long Long Short",
         ]
     );
+    // The same fields read straight from the call: one is a number and the other isn't.
+    let from_calls = "\
+let line = supertrend(factor: 1, atr_length: 1).line
+let side = supertrend(factor: 1, atr_length: 1).side
+let last_line = supertrend(factor: 1, atr_length: 1).line[1]
+let last_side = supertrend(factor: 1, atr_length: 1).side[1]";
+    assert_eq!(
+        on_whole_bars(from_calls, &bars),
+        [
+            "12 12 9 13 16",
+            "Short Short Long Long Short",
+            "na 12 12 9 13",
+            "Flat Short Short Long Long",
+        ]
+    );
+}
+
+// ADR 0014, "Values": the fields of a record are values side by side, and a kernel sets only its own.
+#[test]
+fn a_kernel_leaves_the_values_beside_it() {
+    let code = "\
+let made = record(flag: true, avg: sma(close, 2))
+let flag = made.flag
+let avg = made.avg";
+    assert_eq!(on_bars(code, &[1.0, 3.0]), ["true true", "na 2"]);
 }
 
 // BUILTINS.md §8.
