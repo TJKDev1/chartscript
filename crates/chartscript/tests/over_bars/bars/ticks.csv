@@ -1,0 +1,9 @@
+high,low,close,volume,pass
+12,9,12,100,close
+15,12,12,300,close
+12,12,12,50,tick
+18,12,18,200,tick
+18,9,9,400,tick
+18,9,12,400,close
+15,12,15,100,tick
+15,9,9,300,tick

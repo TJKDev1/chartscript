@@ -11,5 +11,10 @@ keywords.workspace = true
 categories.workspace = true
 authors.workspace = true
 
+[dependencies]
+chartscript-check = { path = "../chartscript-check", version = "0.0.0" }
+chartscript-syntax = { path = "../chartscript-syntax", version = "0.0.0" }
+chartscript-vm = { path = "../chartscript-vm", version = "0.0.0" }
+
 [lints]
 workspace = true

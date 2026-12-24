@@ -1,0 +1,15 @@
+chartscript 1
+indicator "Too much work on one bar"
+
+// Bar 3 closes at 99, below the others, and asks for far more passes.
+let passes = if close < 100 then 1000000 else 3
+state total = 0
+total = total[1]
+for i in 0..10000 {
+    if i < passes {
+        for j in 0..100 {
+            total = total + j
+        }
+    }
+}
+plot(total, "Total")

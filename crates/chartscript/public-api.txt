@@ -1,1 +1,100 @@
 pub mod chartscript
+pub use chartscript::Account
+pub use chartscript::Amount
+pub use chartscript::BarField
+pub use chartscript::Bars
+pub use chartscript::Caller
+pub use chartscript::CheckError
+pub use chartscript::CheckErrorKind
+pub use chartscript::CheckWarning
+pub use chartscript::CheckWarningKind
+pub use chartscript::Color
+pub use chartscript::ColorId
+pub use chartscript::CompileError
+pub use chartscript::CompileErrorKind
+pub use chartscript::Dash
+pub use chartscript::Drawn
+pub use chartscript::Effect
+pub use chartscript::Entry
+pub use chartscript::ExitSide
+pub use chartscript::Fired
+pub use chartscript::InputType
+pub use chartscript::InputValue
+pub use chartscript::LimitPassed
+pub use chartscript::LineColumn
+pub use chartscript::LineIndex
+pub use chartscript::MAX_COLORS
+pub use chartscript::Machine
+pub use chartscript::Missing
+pub use chartscript::Output
+pub use chartscript::OutputKind
+pub use chartscript::Paint
+pub use chartscript::Pass
+pub use chartscript::Place
+pub use chartscript::PlotKind
+pub use chartscript::Program
+pub use chartscript::Role
+pub use chartscript::RunError
+pub use chartscript::RunErrorKind
+pub use chartscript::ScriptError
+pub use chartscript::SettingError
+pub use chartscript::Settings
+pub use chartscript::Shape
+pub use chartscript::Shown
+pub use chartscript::Side
+pub use chartscript::Span
+pub use chartscript::StoragePart
+pub use chartscript::StrategyOptions
+pub use chartscript::SyntaxError
+pub use chartscript::SyntaxErrorKind
+pub use chartscript::UNITS_PER_RUN
+pub use chartscript::Value
+pub use chartscript::WrittenColor
+#[non_exhaustive] pub enum chartscript::Error
+pub chartscript::Error::Compile(chartscript_vm::error::CompileError)
+pub chartscript::Error::Run(chartscript_vm::machine::RunError)
+pub chartscript::Error::Script
+pub chartscript::Error::Script::errors: alloc::vec::Vec<chartscript_check::checked::ScriptError>
+pub chartscript::Error::Script::more: usize
+impl chartscript::Error
+pub fn chartscript::Error::located<'a>(&'a self, &'a str) -> impl core::fmt::Display + 'a
+impl core::clone::Clone for chartscript::Error
+pub fn chartscript::Error::clone(&self) -> Self
+impl core::cmp::PartialEq for chartscript::Error
+pub fn chartscript::Error::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript::Error
+pub fn chartscript::Error::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for chartscript::Error
+impl core::marker::Forget for chartscript::Error
+impl core::marker::Freeze for chartscript::Error
+impl core::marker::Move for chartscript::Error
+impl core::marker::Send for chartscript::Error
+impl core::marker::Sync for chartscript::Error
+impl core::marker::Unpin for chartscript::Error
+impl core::marker::UnsafeUnpin for chartscript::Error
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript::Error
+impl core::panic::unwind_safe::UnwindSafe for chartscript::Error
+pub struct chartscript::Script
+impl chartscript::Script
+pub fn chartscript::Script::compile(&str, &chartscript_vm::settings::Settings) -> core::result::Result<Self, chartscript::Error>
+pub fn chartscript::Script::located_warnings<'a>(&'a self, &'a str) -> impl core::fmt::Display + 'a
+pub const fn chartscript::Script::machine(&self) -> &chartscript_vm::machine::Machine
+pub const fn chartscript::Script::more_warnings(&self) -> usize
+pub fn chartscript::Script::restart(&mut self)
+pub fn chartscript::Script::run(&mut self, &chartscript_vm::bars::Bars<'_>, chartscript_vm::machine::Pass) -> core::result::Result<(), chartscript::Error>
+pub const fn chartscript::Script::set_account(&mut self, chartscript_vm::strategy::Account)
+pub fn chartscript::Script::set_live_from(&mut self, usize)
+pub fn chartscript::Script::warnings(&self) -> &[chartscript_check::warnings::CheckWarning]
+impl core::clone::Clone for chartscript::Script
+pub fn chartscript::Script::clone(&self) -> Self
+impl core::fmt::Debug for chartscript::Script
+pub fn chartscript::Script::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for chartscript::Script
+impl core::marker::Freeze for chartscript::Script
+impl core::marker::Move for chartscript::Script
+impl core::marker::Send for chartscript::Script
+impl core::marker::Sync for chartscript::Script
+impl core::marker::Unpin for chartscript::Script
+impl core::marker::UnsafeUnpin for chartscript::Script
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript::Script
+impl core::panic::unwind_safe::UnwindSafe for chartscript::Script

@@ -1,0 +1,15 @@
+chartscript 1
+indicator "Volume-weighted average price"
+
+state traded = 0
+state value = 0
+state runs = 0
+
+let typical = (high + low + close) / 3
+traded = traded[1] + volume
+value = value[1] + typical * volume
+runs = runs[1] + 1
+
+plot(value / traded, "VWAP")
+plot(runs, "Bars")
+marker(is_closed, "Closed")
