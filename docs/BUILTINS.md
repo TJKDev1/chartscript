@@ -78,7 +78,8 @@ the same constants (LANGUAGE.md §9).
 | `occurrence` and `linreg`'s `offset` | A whole number from 0 to 10,000 |
 | `hma`'s `length` | A whole number from 2 to 10,000 |
 | `offset` of `plot`, `marker` and `label` | A whole number |
-| `hline`'s `price` | A constant, not `na` |
+| `hline`'s `price` and `supertrend`'s `factor` | A constant, not `na` |
+| `mult` of `bbands` and `keltner` | A constant, not `na` |
 | `mix`'s `share` and `fade`'s `opacity` | A constant from 0% to 100% |
 | `opacity` of `fill`, `paint_background` and `box` | Any fraction; a constant one is from 0% to 100% (§13) |
 | `title` | A text written out, without a `{…}`, that no other output has (§13) |
@@ -324,6 +325,9 @@ volume so far in the period is 0, it's `na`.
   otherwise 0, and −DM the same the other way round. `plus = 100 × rma(+DM, length) / atr(length)`, and
   `minus` likewise. `adx = 100 × rma(abs(plus − minus) / (plus + minus), smoothing)`, counting the
   fraction as 0 while `plus + minus` is 0. All three are `na` on the first bar.
+- **`bbands` and `keltner`:** the `mult` is one number for every bar. For bands whose width changes, work
+  them out from `mid` and the deviation: `sma(src, length) + m * stdev(src, length)` is the upper band
+  of `bbands` with a `mult` of `m`, and `ema(src, length) + m * atr(atr_length)` that of `keltner`.
 - **`supertrend`:** two bands `factor × atr(atr_length)` above and below `hl2`. The lower band only
   moves up and the upper band only moves down while `close` stays inside them. `side` turns `short`
   when `close` falls below the lower band and `long` when it rises above the upper one, and `line` is

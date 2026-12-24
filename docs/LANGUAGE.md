@@ -928,6 +928,7 @@ first bar ([BUILTINS.md](BUILTINS.md) §2). The errors for constants:
 | Script | Message |
 |---|---|
 | `sma(close, bar_index)` | `sma`'s `length` must be a constant: a literal, an input, or a `let` or arithmetic on them; `bar_index` isn't one |
+| `bbands(close, mult: volume / 1000)` | `bbands`'s `mult` must be a constant, such as a literal or an input, and `volume / 1000` isn't one; bands whose width changes from bar to bar are `sma(src, length) + mult * stdev(src, length)` |
 | `ema(close, length)`, for `let length = 14` and `length = 20` on line 4 | `ema`'s `length` must be a constant, and `length` is assigned on line 4, so it isn't one; give the new value its own `let` |
 | `sma(close, 0)` | `sma` needs `length` from 1 to 10,000; this one is 0 |
 | `sma(close, 2.5)` | `sma` needs a whole number for `length`; this one is 2.5 |

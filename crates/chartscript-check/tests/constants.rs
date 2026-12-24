@@ -736,6 +736,50 @@ mod tests {
         );
     }
 
+    // BUILTINS.md §2: the width of the bands is a constant too, of any size.
+    #[test]
+    fn the_width_of_bands_is_a_constant() {
+        checks("input m = 2.5 \"M\"\nlet b = bbands(close, mult: m * 2)");
+        checks("let k = keltner(close, mult: -1)\nlet s = supertrend(factor: 0)");
+        for (call, changing, message) in [
+            (
+                "bbands(close, mult: close / 100)",
+                "close / 100",
+                "`bbands`'s `mult` must be a constant, such as a literal or an input, and `close / 100` \
+                 isn't one; bands whose width changes from bar to bar are \
+                 `sma(src, length) + mult * stdev(src, length)`"
+                    .to_owned(),
+            ),
+            (
+                "keltner(close, mult: volume)",
+                "volume",
+                "`keltner`'s `mult` must be a constant, such as a literal or an input, and `volume` \
+                 isn't one; bands whose width changes from bar to bar are \
+                 `ema(src, length) + mult * atr(atr_length)`"
+                    .to_owned(),
+            ),
+            (
+                "supertrend(factor: volume)",
+                "volume",
+                not_constant("supertrend", "factor", "volume"),
+            ),
+            (
+                "supertrend(factor: na)",
+                "na",
+                "`supertrend`'s `factor` can't be `na`; this one is na".to_owned(),
+            ),
+        ] {
+            fails(&format!("let b = {call}"), changing, &message);
+        }
+        // The way that works, and a `length` of the same call.
+        checks("let upper = sma(close, 20) + volume * stdev(close, 20)");
+        fails(
+            "let b = bbands(close, length: bar_index)",
+            "bar_index",
+            &not_constant("bbands", "length", "bar_index"),
+        );
+    }
+
     const MIX_RANGE: &str = "`mix` needs `share` from 0% to 100%";
 
     // BUILTINS.md §2 and §5: `mix`'s share is a constant from 0% to 100%.
