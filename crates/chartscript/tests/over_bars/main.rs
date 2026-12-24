@@ -5,8 +5,12 @@
 //!
 //! 1. Write `cases/NAME.chartscript`.
 //! 2. Use the bars of a file in `bars/`, or add one. The `history` module has the format.
-//! 3. Add a test to `cases.rs`. The failure shows what the script draws. Check it by hand or against
-//!    other software, and save it as `cases/NAME.txt`. The `report` module has the format.
+//! 3. Make an empty `cases/NAME.txt`, because the test doesn't compile without it.
+//! 4. Add a test named after the case to `cases.rs`: `check!("NAME" over "BARS");`, or for a script whose
+//!    inputs are set, `check!("NAME" over "BARS" with &settings);`.
+//! 5. Run `cargo test -p chartscript --test over_bars NAME`. It fails, and shows what the script draws.
+//!    Check that by hand or against other software, then save it as `cases/NAME.txt`. The `report`
+//!    module has the format.
 //!
 //! A change to what a script draws shows as a diff of its file, which is reviewed like code.
 

@@ -2,80 +2,102 @@
 //!
 //! Each output has a part, in source order. It starts with the output's title and every colour it can
 //! have. Then come its runs, and those that draw the same one after another share a line. What has its
-//! usual value is left out: a width of 1, and a plot's `line` and `solid`. An error ends the text.
+//! usual value is left out: a width of 1, a plot's `line` and `solid`, and a colour's full opacity.
 //!
 //! ```text
-//! plot "Close": accent
+//! plot "Close": accent, muted opacity 0.5
 //!   bar 0: 101.5 accent
-//!   bar 1: 103 accent
+//!   bar 1: 103 muted opacity 0.5
 //!   bar 2, tick 1: 104 accent
 //! marker "Up": up
 //!   bar 0: -
-//!   bar 1 to bar 2, tick 1: up Circle Above
+//!   bar 1 to bar 2, tick 1: up circle above
 //! ```
+//!
+//! - `-` is a marker that isn't on that bar.
+//! - `na` in place of a colour draws nothing, or in a `show` gives the table's own colour.
+//! - `moved 1` is an `offset` of 1.
+//! - A `fill` has its two sides, its colour and its opacity: `104 to 99 up, opacity 0.1`.
+//! - A `show` has its row, column, value and colour: `"Close" "Now" 103 na`.
+//! - `failed` is a run that gave an error. The errors come last, each with its run: `bar 3: Line 10, …`.
+//!   One on a run that closes its bar stops the script.
+//! - Warnings come first. A script that doesn't compile gives only its errors.
 
-use core::fmt::Write as _;
+use core::fmt::{Debug, Write as _};
 
 use chartscript::{
-    Color, ColorId, Dash, Drawn, Error, LineIndex, Machine, Output, OutputKind, Paint, PlotKind,
+    Color, ColorId, Dash, Drawn, Machine, Output, OutputKind, Paint, Pass, Place, PlotKind,
     Program, Script, Settings, Shown, WrittenColor,
 };
 
 use crate::history::History;
 
-/// Runs `source` over the bars of `csv`, and writes what it draws.
-pub(crate) fn report(source: &str, csv: &str, settings: &Settings) -> String {
-    let history = History::read(csv).unwrap();
+/// A run's name, and what each output drew in it, or `None` if it failed.
+type Run = (String, Option<Vec<String>>);
+
+/// Runs `source` over `bars`, the name and the text of a CSV file, and writes what it draws.
+pub(crate) fn report(source: &str, bars: (&str, &str), settings: &Settings) -> String {
+    let (file, csv) = bars;
+    let history = History::read(csv).unwrap_or_else(|error| panic!("{file}, {error}"));
     let mut script = match Script::compile(source, settings) {
         Ok(script) => script,
         Err(error) => return format!("{}\n", error.located(source)),
     };
-    let mut out = warnings(&script, source);
-    let mut runs = Vec::new();
-    let done: Result<(), Error> = history.replay(|bars, name, pass| {
-        script.run(bars, pass)?;
-        runs.push((name.to_owned(), cells(script.machine())));
-        Ok(())
-    });
-    write_outputs(&mut out, script.machine().program(), &runs);
-    if let Err(error) = done {
-        writeln!(out, "{}", error.located(source)).unwrap();
-    }
-    out
-}
-
-fn warnings(script: &Script, source: &str) -> String {
-    let lines = LineIndex::new(source);
     let mut out = String::new();
-    for warning in script.warnings() {
-        let at = lines.line_column(source, warning.span.start);
-        let message = warning.message(source);
-        writeln!(out, "Line {}, column {}: {message}", at.line, at.column).unwrap();
+    if !script.warnings().is_empty() {
+        writeln!(out, "{}", script.located_warnings(source)).unwrap();
     }
+    let mut runs: Vec<Run> = Vec::new();
+    let mut errors = String::new();
+    let stopped = history.replay(|now, name, pass| {
+        let done = script.run(now, pass);
+        let drew = done.is_ok().then(|| cells(script.machine()));
+        runs.push((name.to_owned(), drew));
+        let Err(error) = done else {
+            return Ok(());
+        };
+        writeln!(errors, "{name}: {}", error.located(source)).unwrap();
+        if pass == Pass::Close {
+            Err(error)
+        } else {
+            Ok(())
+        }
+    });
+    assert!(
+        stopped.is_ok() || script.run(&chartscript::Bars::default(), Pass::Tick) == stopped,
+        "a script that stopped gives the same error again"
+    );
+    write_outputs(&mut out, script.machine().program(), &runs);
+    out.push_str(&errors);
     out
 }
 
 /// What each output drew in the last run.
 fn cells(machine: &Machine) -> Vec<String> {
     assert_eq!(machine.missed_colors(), 0, "every colour is in the table");
-    let outputs = machine.drawn();
+    let outputs = machine.program().outputs().iter();
     outputs
-        .map(|drawn| cell(machine.program(), drawn))
+        .zip(machine.drawn())
+        .map(|(output, drawn)| cell(machine.program(), output, drawn))
         .collect()
 }
 
-/// Writes a part for each output, with what it drew in `runs`, each a name and a cell for each output.
-fn write_outputs(out: &mut String, program: &Program, runs: &[(String, Vec<String>)]) {
+/// Writes a part for each output, with what it drew in `runs`.
+fn write_outputs(out: &mut String, program: &Program, runs: &[Run]) {
     for (index, output) in program.outputs().iter().enumerate() {
         out.push_str(&heading(program, output));
         out.push('\n');
-        for same in runs.chunk_by(|(_, a), (_, b)| a[index] == b[index]) {
-            let (first, cells) = &same[0];
+        let drew = |run: &Run| match &run.1 {
+            Some(cells) => cells[index].clone(),
+            None => "failed".to_owned(),
+        };
+        for same in runs.chunk_by(|a, b| drew(a) == drew(b)) {
+            let first = &same[0];
             let to = match same {
                 [_, .., (last, _)] => format!(" to {last}"),
                 _ => String::new(),
             };
-            writeln!(out, "  {first}{to}: {}", cells[index]).unwrap();
+            writeln!(out, "  {}{to}: {}", first.0, drew(first)).unwrap();
         }
     }
 }
@@ -104,8 +126,12 @@ fn moved(offset: i64) -> String {
 }
 
 /// What an output draws in a run.
-fn cell(program: &Program, drawn: Drawn<'_>) -> String {
-    let tinted = |tint| color(program, tint);
+fn cell(program: &Program, output: &Output, drawn: Drawn<'_>) -> String {
+    let tinted = |tint: Option<ColorId>| {
+        let listed = tint.is_none_or(|id| output.colors.contains(&id));
+        assert!(listed, "{tint:?} is in the list of {output:?}");
+        color(program, tint)
+    };
     match drawn {
         Drawn::Plot {
             value,
@@ -119,7 +145,7 @@ fn cell(program: &Program, drawn: Drawn<'_>) -> String {
                 width.to_bits() == 1.0_f64.to_bits(),
                 &format!("width {width}"),
             );
-            let drawn_as = unless(kind == PlotKind::Line, &format!("{kind:?}"));
+            let drawn_as = unless(kind == PlotKind::Line, &word(kind));
             format!("{point}{thick}{drawn_as}{}", dashes(dash))
         }
         Drawn::Hline { color: tint, dash } => format!("{}{}", tinted(tint), dashes(dash)),
@@ -134,13 +160,9 @@ fn cell(program: &Program, drawn: Drawn<'_>) -> String {
             if !shown {
                 return "-".to_owned();
             }
-            let side = if at.is_nan() {
-                format!("{place:?}")
-            } else {
-                format!("at {at}")
-            };
             let label = unless(text.is_empty(), &format!("{text:?}"));
-            format!("{} {shape:?} {side}{label}", tinted(tint))
+            let side = side(at, place);
+            format!("{} {} {side}{label}", tinted(tint), word(shape))
         }
         Drawn::Fill {
             a,
@@ -163,6 +185,15 @@ fn cell(program: &Program, drawn: Drawn<'_>) -> String {
             color: tint,
         } => format!("{row:?} {column:?} {} {}", held(value), tinted(tint)),
         _ => panic!("the report lacks {drawn:?}"),
+    }
+}
+
+/// Where a marker is: `above`, or `at 104` for a price of its own.
+fn side(at: f64, place: Place) -> String {
+    if at.is_nan() {
+        word(place)
+    } else {
+        format!("at {at}")
     }
 }
 
@@ -194,11 +225,23 @@ fn number(value: f64) -> String {
     }
 }
 
-fn dashes(dash: Dash) -> String {
-    unless(dash == Dash::Solid, &format!("{dash:?}"))
+/// The script's own word for `value`: `arrow_up` for `ArrowUp`.
+fn word(value: impl Debug) -> String {
+    let mut text = String::new();
+    for letter in format!("{value:?}").chars() {
+        if letter.is_uppercase() && !text.is_empty() {
+            text.push('_');
+        }
+        text.extend(letter.to_lowercase());
+    }
+    text
 }
 
-/// How the colour `id` is made, with an opacity from 0 to 1 if it isn't opaque.
+fn dashes(dash: Dash) -> String {
+    unless(dash == Dash::Solid, &word(dash))
+}
+
+/// How the colour `id` is made, with its opacity unless that's 1.
 fn color(program: &Program, id: Option<ColorId>) -> String {
     let Some(found) = id else {
         return "na".to_owned();
@@ -207,11 +250,12 @@ fn color(program: &Program, id: Option<ColorId>) -> String {
     let (base, opacity) = match program.colors()[index] {
         Color::Written(WrittenColor { paint, opacity }) => {
             let base = match paint {
-                Paint::Role(role) => format!("{role:?}").to_lowercase(),
+                Paint::Role(role) => word(role),
                 Paint::Rgb([red, green, blue]) => format!("#{red:02x}{green:02x}{blue:02x}"),
                 _ => panic!("the report lacks {paint:?}"),
             };
-            (base, Some(opacity).filter(|share| *share < 1.0))
+            let full = opacity.to_bits() == 1.0_f64.to_bits();
+            (base, (!full).then_some(opacity))
         }
         Color::Mix {
             a,
@@ -224,5 +268,5 @@ fn color(program: &Program, id: Option<ColorId>) -> String {
         }
         other => panic!("the report lacks {other:?}"),
     };
-    opacity.map_or(base.clone(), |share| format!("{base} at {share}"))
+    opacity.map_or(base.clone(), |share| format!("{base} opacity {share}"))
 }

@@ -3,7 +3,10 @@
 // Clippy's `tests_outside_test_module` wants tests in a `#[cfg(test)]` module, even here.
 #[cfg(test)]
 mod tests {
-    use chartscript::{Bars, Drawn, Error, InputValue, Pass, Script, Settings};
+    use chartscript::{
+        Bars, CompileErrorKind, Drawn, Error, InputValue, Missing, Pass, RunErrorKind, Script,
+        Settings,
+    };
 
     fn script(code: &str) -> String {
         format!("chartscript 1\nindicator \"x\"\n{code}\n")
@@ -115,7 +118,10 @@ mod tests {
         );
         let mut compiled = Script::compile(&source, &Settings::new()).unwrap();
         let no_bar = compiled.run(&Bars::default(), Pass::Close).unwrap_err();
-        assert!(matches!(no_bar, Error::Run(_)), "{no_bar:?}");
+        assert!(
+            matches!(&no_bar, Error::Run(error) if error.kind == RunErrorKind::NoBar),
+            "{no_bar:?}"
+        );
         assert_eq!(
             no_bar.located(&source).to_string(),
             "the script can't run on bar 0, because the bars given end before it"
@@ -132,6 +138,31 @@ mod tests {
         );
     }
 
+    // LANGUAGE.md §2: a script for a newer version has that error alone. ADR 0014: a part of the language
+    // that doesn't run yet is named.
+    #[test]
+    fn what_this_version_cannot_run() {
+        let refused_kind = |source: &str| match Script::compile(source, &Settings::new()) {
+            Err(Error::Compile(error)) => Some(error.kind),
+            Ok(_) | Err(_) => None,
+        };
+        let newer = "chartscript 2\nindicator \"x\"\nlet a = zz\n";
+        assert_eq!(
+            refused(newer, &Settings::new()),
+            "Line 1, column 13: this script is written for ChartScript 2, and this app supports only \
+             ChartScript 1; update the app to run it"
+        );
+        let strategy = "chartscript 1\nstrategy \"x\"\nplot(close, \"C\")\n";
+        assert_eq!(
+            refused_kind(strategy),
+            Some(CompileErrorKind::Missing(Missing::Strategies))
+        );
+        assert_eq!(
+            refused(strategy, &Settings::new()),
+            "Line 2, column 1: ChartScript can't run strategies yet"
+        );
+    }
+
     // LANGUAGE.md §12: a script with warnings runs, and keeps them.
     #[test]
     fn warnings_are_kept() {
@@ -144,11 +175,26 @@ mod tests {
             .collect();
         assert_eq!(found, ["line"]);
         assert_eq!(compiled.more_warnings(), 0, "no more");
+        let text = compiled.located_warnings(&source).to_string();
+        assert_eq!(
+            text,
+            "Line 4, column 6: `line` means two things in this call: here it's the `line` this script \
+             declares, and elsewhere the built-in plot kind (BUILTINS.md §3); rename the script's `line`"
+        );
         let kinds: Vec<String> = (0..102)
             .map(|i| format!("plot(line, \"L{i}\", kind: line)"))
             .collect();
         let many = script(&format!("let line = close\n{}", kinds.join("\n")));
         let shown = Script::compile(&many, &Settings::new()).unwrap();
         assert_eq!((shown.warnings().len(), shown.more_warnings()), (100, 2));
+        let lines = shown.located_warnings(&many).to_string();
+        assert_eq!(
+            lines.lines().count(),
+            101,
+            "one for each, and how many more"
+        );
+        assert_eq!(lines.lines().last(), Some("and 2 more warnings"));
+        let none = Script::compile(&script("let a = 1"), &Settings::new()).unwrap();
+        assert_eq!(none.located_warnings("").to_string(), "", "no warnings");
     }
 }

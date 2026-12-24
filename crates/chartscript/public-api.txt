@@ -1,16 +1,25 @@
 pub mod chartscript
 pub use chartscript::BarField
 pub use chartscript::Bars
+pub use chartscript::Caller
+pub use chartscript::CheckError
+pub use chartscript::CheckErrorKind
 pub use chartscript::CheckWarning
+pub use chartscript::CheckWarningKind
 pub use chartscript::Color
 pub use chartscript::ColorId
 pub use chartscript::CompileError
+pub use chartscript::CompileErrorKind
 pub use chartscript::Dash
 pub use chartscript::Drawn
+pub use chartscript::InputType
 pub use chartscript::InputValue
+pub use chartscript::LimitPassed
 pub use chartscript::LineColumn
 pub use chartscript::LineIndex
+pub use chartscript::MAX_COLORS
 pub use chartscript::Machine
+pub use chartscript::Missing
 pub use chartscript::Output
 pub use chartscript::OutputKind
 pub use chartscript::Paint
@@ -20,12 +29,18 @@ pub use chartscript::PlotKind
 pub use chartscript::Program
 pub use chartscript::Role
 pub use chartscript::RunError
+pub use chartscript::RunErrorKind
 pub use chartscript::ScriptError
+pub use chartscript::SettingError
 pub use chartscript::Settings
 pub use chartscript::Shape
 pub use chartscript::Shown
 pub use chartscript::Side
 pub use chartscript::Span
+pub use chartscript::StoragePart
+pub use chartscript::SyntaxError
+pub use chartscript::SyntaxErrorKind
+pub use chartscript::UNITS_PER_RUN
 pub use chartscript::Value
 pub use chartscript::WrittenColor
 #[non_exhaustive] pub enum chartscript::Error
@@ -55,6 +70,7 @@ impl core::panic::unwind_safe::UnwindSafe for chartscript::Error
 pub struct chartscript::Script
 impl chartscript::Script
 pub fn chartscript::Script::compile(&str, &chartscript_vm::settings::Settings) -> core::result::Result<Self, chartscript::Error>
+pub fn chartscript::Script::located_warnings<'a>(&'a self, &'a str) -> impl core::fmt::Display + 'a
 pub const fn chartscript::Script::machine(&self) -> &chartscript_vm::machine::Machine
 pub const fn chartscript::Script::more_warnings(&self) -> usize
 pub fn chartscript::Script::restart(&mut self)

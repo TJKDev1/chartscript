@@ -7,29 +7,29 @@ plot "Average": up, down
   bar 5: 102.25 up width 2
   bar 6: 104.58333333333333 down width 2
   bar 7: 107.66666666666667 up width 2
-plot "Volume" moved 1: muted at 0.5
-  bar 0: 1200 muted at 0.5 Histogram
-  bar 1: 1500 muted at 0.5 Histogram
-  bar 2: 1900 muted at 0.5 Histogram
-  bar 3: 2100 muted at 0.5 Histogram
-  bar 4: 1400 muted at 0.5 Histogram
-  bar 5: 2600 muted at 0.5 Histogram
-  bar 6: 1100 muted at 0.5 Histogram
-  bar 7: 1700 muted at 0.5 Histogram
+plot "Volume" moved 1: muted opacity 0.5
+  bar 0: 1200 muted opacity 0.5 histogram
+  bar 1: 1500 muted opacity 0.5 histogram
+  bar 2: 1900 muted opacity 0.5 histogram
+  bar 3: 2100 muted opacity 0.5 histogram
+  bar 4: 1400 muted opacity 0.5 histogram
+  bar 5: 2600 muted opacity 0.5 histogram
+  bar 6: 1100 muted opacity 0.5 histogram
+  bar 7: 1700 muted opacity 0.5 histogram
 hline "Level" at 105: muted
-  bar 0 to bar 7: muted Dashed
+  bar 0 to bar 7: muted dashed
 marker "Breakout": accent
   bar 0: -
-  bar 1: accent ArrowUp Below "B"
+  bar 1: accent arrow_up below "B"
   bar 2 to bar 4: -
-  bar 5: accent ArrowUp Below "B"
+  bar 5: accent arrow_up below "B"
   bar 6: -
-  bar 7: accent ArrowUp Below "B"
+  bar 7: accent arrow_up below "B"
 marker "Heavy": #7c5cff
   bar 0 to bar 2: -
-  bar 3: #7c5cff Circle at 104
+  bar 3: #7c5cff circle at 104
   bar 4: -
-  bar 5: #7c5cff Circle at 109
+  bar 5: #7c5cff circle at 109
   bar 6 to bar 7: -
 fill: mix(up, down, 0.5)
   bar 0: 104 to 99 mix(up, down, 0.5), opacity 0.1

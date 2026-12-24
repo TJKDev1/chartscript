@@ -58,8 +58,9 @@ impl History {
         })
     }
 
-    /// Calls `run` for each run, with the bars up to its own and its name: `bar 3` for the one that closes
-    /// bar 3, and `bar 3, tick 1` for the first tick on it. Bars count from 0. It stops at the first error.
+    /// Calls `run` for each run, with the bars up to its own and its name: `bar 3` for the only run of
+    /// bar 3. If the bar has ticks, they're `bar 3, tick 1` and so on, and the run that closes it is
+    /// `bar 3, close`. Bars count from 0. It stops at the first error.
     pub(crate) fn replay<E>(
         &self,
         mut run: impl FnMut(&Bars<'_>, &str, Pass) -> Result<(), E>,
@@ -85,7 +86,8 @@ impl History {
                 time: &time,
             };
             if step.pass == Pass::Close {
-                run(&bars, &format!("bar {bar}"), step.pass)?;
+                let closing = if ticks == 0 { "" } else { ", close" };
+                run(&bars, &format!("bar {bar}{closing}"), step.pass)?;
                 (bar, ticks) = (bar.saturating_add(1), 0);
             } else {
                 ticks = ticks.saturating_add(1);
@@ -174,7 +176,7 @@ fn ticks_replace_the_open_bar() {
             run("bar 0", Pass::Close, 1.0, None, 1),
             run("bar 1, tick 1", Pass::Tick, 2.0, None, 2),
             run("bar 1, tick 2", Pass::Tick, 3.0, None, 2),
-            run("bar 1", Pass::Close, 4.0, None, 2),
+            run("bar 1, close", Pass::Close, 4.0, None, 2),
             run("bar 2, tick 1", Pass::Tick, 5.0, None, 3),
         ]
     );
