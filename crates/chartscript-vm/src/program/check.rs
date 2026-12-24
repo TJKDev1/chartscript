@@ -800,6 +800,31 @@ mod tests {
         }
     }
 
+    // A `src` with nothing in a file has no ring there, not one of nothing.
+    #[test]
+    fn value_when_has_no_ring_of_nothing() {
+        let of_nothing = Ring {
+            count: 0,
+            ..ring_of_3(0)
+        };
+        for (words, sound) in [(None, true), (Some(0), false)] {
+            let run = Final::ValueWhen {
+                call: 0,
+                args: at(3, 0),
+                to: at(3, 3),
+                nums: 1,
+                words: 0,
+            };
+            let found = Program {
+                value_whens: vec![keeping_3(Some(0), words)],
+                num_rings: vec![ring_of_3(0)],
+                word_rings: vec![of_nothing],
+                ..program(vec![charge(1, 0), run], &[1])
+            };
+            assert_eq!(found.is_sound(), sound, "{words:?}");
+        }
+    }
+
     const fn keep_num(ring: u32) -> Final {
         Final::KeepNums {
             ring,
