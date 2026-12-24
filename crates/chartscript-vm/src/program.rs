@@ -61,9 +61,6 @@ pub struct Program {
     /// What each run pays first, for what the script keeps from bar to bar.
     pub(crate) keeping: u32,
     pub(crate) operations: u32,
-    /// The units that the operations cost and that don't count as operations, such as the length of a window
-    /// (ADR 0023).
-    pub(crate) extras: u32,
     /// The kernels, one for each copy of a call.
     pub(crate) kernels: Vec<KernelCall>,
 }
@@ -236,6 +233,13 @@ impl Program {
     #[must_use]
     pub fn outputs(&self) -> &[Output] {
         &self.outputs
+    }
+
+    /// The units that the operations cost and that don't count as operations: the lengths of the windows
+    /// (ADR 0023).
+    pub(crate) fn extra_units(&self) -> u32 {
+        let kernels = self.kernels.iter().map(|call| call.extra_units());
+        kernels.fold(0, u32::saturating_add)
     }
 
     /// The options of the script's header if it's a strategy, and `None` for an indicator.

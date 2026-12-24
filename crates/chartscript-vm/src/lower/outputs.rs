@@ -58,7 +58,6 @@ impl<'a> Lowerer<'a> {
                 }
                 Some(GivenValue::At(file, value)) => (*file, *value),
                 None if param.ty == ParamType::Value(ValueType::Text) => continue,
-                None if param.name == "offset" => continue,
                 None => self.default_of(param).ok_or(bug)?,
             };
             if param.name == "offset" || param.name == "price" {

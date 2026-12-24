@@ -134,8 +134,8 @@ pub struct Machine {
     drawn: Values,
     /// Whether a run has finished since the start.
     has_drawn: bool,
-    /// The kernels of the program, each as the last closed bar left it. None is missing, unless the check of
-    /// the program has a mistake.
+    /// The kernels of the program, each as the last closed bar left it. Each is `Some`, because
+    /// `Program::is_sound` has started every one.
     kernels: Vec<Option<Kernel>>,
     /// Which alerts and orders have fired, and the values they last did with.
     firing: Firing,
@@ -224,7 +224,7 @@ impl Machine {
             .collect();
         let effects = Values::new(program.fires);
         let account = first_account(&program);
-        let kernels = started(&program);
+        let kernels = started(&program).collect();
         let values = Values::new(program.draws);
         let firing = Firing::new(program.signals.len());
         let mut machine = Self {
@@ -262,7 +262,9 @@ impl Machine {
         self.set_constants();
         self.has_drawn = false;
         self.firing.clear();
-        self.kernels = started(&self.program);
+        // The old windows go before the new ones come, so that both never take room at once.
+        self.kernels.clear();
+        self.kernels.extend(started(&self.program));
         self.account = first_account(&self.program);
         self.is_live = false;
         self.live_from = usize::MAX;
@@ -539,9 +541,8 @@ const fn account_field<V>(fill: &Fill<V>) -> Option<AccountField> {
 }
 
 /// The kernels of `program` before the first bar.
-fn started(program: &Program) -> Vec<Option<Kernel>> {
-    let calls = program.kernels.iter();
-    calls.map(|call| call.start().ok()).collect()
+fn started(program: &Program) -> impl Iterator<Item = Option<Kernel>> + '_ {
+    program.kernels.iter().map(|call| call.start().ok())
 }
 
 /// The account of the strategy `program` before its first order.
@@ -586,8 +587,31 @@ mod tests {
     use chartscript_check::check;
     use chartscript_syntax::parse;
 
-    use super::Machine;
-    use crate::{Settings, compile};
+    use super::{Machine, Pass};
+    use crate::colors::ColorTable;
+    use crate::{Bars, Settings, compile};
+
+    // A colour that the table lacks is a mistake in the compiler, which the tests see by this count.
+    #[test]
+    fn a_colour_that_is_not_in_the_table_is_counted() {
+        let source = "chartscript 1\nindicator \"t\"\nlet c = fade(up, 40%)\n";
+        let tree = parse(source).unwrap();
+        let program = compile(&check(&tree), &Settings::new()).unwrap();
+        let mut broken = Machine::new(program.clone());
+        broken.program.colors = ColorTable::default();
+        let bars = Bars {
+            close: &[1.0, 2.0],
+            ..Bars::default()
+        };
+        for (mut machine, missed) in [(Machine::new(program), 0), (broken, 1)] {
+            machine.run(&bars, Pass::Close).unwrap();
+            assert_eq!(machine.missed_colors(), missed);
+            machine.run(&bars, Pass::Close).unwrap();
+            assert_eq!(machine.missed_colors(), missed * 2);
+            machine.restart();
+            assert_eq!(machine.missed_colors(), 0);
+        }
+    }
 
     // ADR 0023: the time of a run is at most a fixed multiple of its units. So what a run does before
     // its first charge doesn't grow with the script, here with 5,000 constants it never reads and 100

@@ -1,9 +1,9 @@
 //! A script worked out straight from its syntax tree, one bar after another, to compare the VM with.
 //!
 //! It's written from LANGUAGE.md, and has its own code for everything but three things that are tested
-//! elsewhere: the parser, the indicators, whose kernels the engine tests, and `round`, which `chartscript-maths` tests against exact decimals. It
-//! keeps every value of every bar, looks names up by their text, and counts units as it goes
-//! (LANGUAGE.md §8). It covers what the generator writes, and panics on anything else.
+//! elsewhere: the parser, the indicators' kernels (in the engine), and `round` (in `chartscript-maths`,
+//! against exact decimals). It keeps every value of every bar, looks names up by their text, and counts
+//! units as it goes (LANGUAGE.md §8). It covers what the generator writes, and panics on anything else.
 
 #![expect(
     clippy::wildcard_enum_match_arm,
@@ -978,6 +978,10 @@ impl<'a> Reference<'a> {
         let first = given
             .iter()
             .map(|on_bar| on_bar.first().copied().and_then(known));
+        let pairs = given.iter().map(|on_bar| CrossInput {
+            a: on_bar.first().copied().and_then(known),
+            b: on_bar.get(1).copied().and_then(known),
+        });
         // The last argument is a length, except of the crosses.
         let length = || whole(*args.last().unwrap());
         let number = |found: Option<f64>| Value::Num(found.unwrap_or(f64::NAN));
@@ -988,17 +992,9 @@ impl<'a> Reference<'a> {
             "ema" => number(last_of(Ema::new(length()).unwrap(), first)),
             "rsi" => number(last_of(Rsi::new(length()).unwrap(), first)),
             "atr" => number(last_of(Atr::new(length()).unwrap(), bars.into_iter())),
-            _ => {
-                let pairs = given.iter().map(|on_bar| CrossInput {
-                    a: known(on_bar[0]),
-                    b: known(on_bar[1]),
-                });
-                Value::Bool(if name == "crossover" {
-                    last_of(Crossover::new(), pairs)
-                } else {
-                    last_of(Crossunder::new(), pairs)
-                })
-            }
+            "crossover" => Value::Bool(last_of(Crossover::new(), pairs)),
+            "crossunder" => Value::Bool(last_of(Crossunder::new(), pairs)),
+            _ => panic!("the reference doesn't know the indicator `{name}`"),
         }
     }
 

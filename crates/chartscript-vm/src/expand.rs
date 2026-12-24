@@ -82,8 +82,6 @@ struct Expander<'a> {
     /// The call or unrolled loop in the script's own code that's being expanded.
     outermost: Option<(Span, LimitPassed)>,
     operations: u32,
-    /// What's paid besides the operations.
-    extras: u32,
     /// The kernels of the calls expanded so far.
     kernels: Vec<KernelCall>,
 }
@@ -169,7 +167,6 @@ impl<'a> Expander<'a> {
             outputs: Vec::new(),
             outermost: None,
             operations: 0,
-            extras: 0,
             kernels: Vec::new(),
         })
     }
@@ -570,7 +567,6 @@ impl<'a> Expander<'a> {
             word_rings: layout.word_rings,
             keeping: layout.keeping,
             operations: self.operations,
-            extras: self.extras,
             kernels: self.kernels,
         })
     }

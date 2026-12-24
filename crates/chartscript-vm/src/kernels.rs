@@ -1,8 +1,16 @@
 //! The built-ins that a kernel of the engine works out (ADR 0012): which there are, what each takes and
 //! gives, and a call's own copy of one.
 //!
-//! To add one, give [`KernelKind`] and [`Kernel`] a variant with its name. The compiler finds the matches
-//! that need it, and `calls::callee_of` finds it by its name.
+//! To add one, give [`KernelKind`] and [`Kernel`] a variant, and [`KernelKind::ALL`] its name. The compiler
+//! names the matches that need it. The kernel's docs in the engine say what its windows hold.
+//!
+//! So far this only fits a built-in that takes numbers, the bar and lengths, that pays for all of its lengths
+//! or for none, and that gives a number or a bool. What it can't do yet:
+//!
+//! - give a record, as `macd` does;
+//! - take a bool, as `bars_since` does, or a constant that isn't a length, such as `mult`;
+//! - leave a length out of the price, as `ichimoku`'s `shift` and `linreg`'s `offset` are;
+//! - start again with each day or week, as `vwap` does.
 
 use achart_indicator_maths::{
     Atr, Bar, CrossInput, Crossover, Crossunder, Ema, Indicator, LengthError, Rsi, Sma,
@@ -153,14 +161,14 @@ impl KernelCall {
 impl Kernel {
     /// Works out a bar. A run that closes it leaves it in the kernel, and any other changes nothing.
     pub(crate) fn run(&mut self, given: &Given, pass: Pass) -> Results {
-        let [a, b] = given.nums.map(value);
+        let [a, b] = given.nums.map(unless_na);
         match self {
-            Self::Sma(sma) => number(step(sma, a, pass)),
-            Self::Ema(ema) => number(step(ema, a, pass)),
-            Self::Rsi(rsi) => number(step(rsi, a, pass)),
-            Self::Atr(atr) => number(step(atr, given.bar, pass)),
-            Self::Crossover(cross) => bool(step(cross, CrossInput { a, b }, pass)),
-            Self::Crossunder(cross) => bool(step(cross, CrossInput { a, b }, pass)),
+            Self::Sma(sma) => number_result(step(sma, a, pass)),
+            Self::Ema(ema) => number_result(step(ema, a, pass)),
+            Self::Rsi(rsi) => number_result(step(rsi, a, pass)),
+            Self::Atr(atr) => number_result(step(atr, given.bar, pass)),
+            Self::Crossover(cross) => bool_result(step(cross, CrossInput { a, b }, pass)),
+            Self::Crossunder(cross) => bool_result(step(cross, CrossInput { a, b }, pass)),
         }
     }
 }
@@ -174,18 +182,18 @@ fn step<K: Indicator>(kernel: &mut K, input: K::Input, pass: Pass) -> K::Output 
 }
 
 /// A script's number as a kernel takes it: `None` is `na`.
-pub(crate) fn value(number: f64) -> Option<f64> {
+pub(crate) fn unless_na(number: f64) -> Option<f64> {
     Some(number).filter(|known| !known.is_nan())
 }
 
-fn number(found: Option<f64>) -> Results {
+fn number_result(found: Option<f64>) -> Results {
     Results {
         num: found.unwrap_or(NA),
         word: 0,
     }
 }
 
-fn bool(holds: bool) -> Results {
+fn bool_result(holds: bool) -> Results {
     Results {
         num: NA,
         word: u32::from(holds),
@@ -194,6 +202,7 @@ fn bool(holds: bool) -> Results {
 
 #[cfg(test)]
 mod tests {
+    use alloc::vec;
     use alloc::vec::Vec;
 
     use achart_indicator_maths::MAX_LENGTH;
@@ -273,6 +282,31 @@ mod tests {
                 ValueType::Bool
             };
             assert_eq!(signature.returns, Returns::Value(gives), "`{name}`");
+        }
+    }
+
+    /// How many values a `peek` or a `push` of `kind` reads from its windows, as the engine's docs say. Beside those
+    /// it does a few operations. Read the docs again when the pin of the engine's crate moves.
+    fn values_read(kind: KernelKind, length: u32) -> u32 {
+        match kind {
+            KernelKind::Sma => length,
+            KernelKind::Ema
+            | KernelKind::Rsi
+            | KernelKind::Atr
+            | KernelKind::Crossover
+            | KernelKind::Crossunder => 0,
+        }
+    }
+
+    // ADR 0012, "Fuel", and ADR 0014: the price of a call covers the work of its kernel.
+    #[test]
+    fn a_call_pays_for_the_work_of_its_kernel() {
+        for (kind, name) in KernelKind::ALL {
+            for length in [1, 2, 50, MAX_LENGTH] {
+                let lengths = least_lengths(kind).len();
+                let price = call(kind, &vec![length; lengths]).extra_units();
+                assert!(values_read(kind, length) <= price, "`{name}` of {length}");
+            }
         }
     }
 

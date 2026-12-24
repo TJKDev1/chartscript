@@ -381,11 +381,11 @@ impl<'a> Solver<'a> {
             };
             faded.insert(added);
             let entries = self.fades.entry(opacity.to_bits()).or_default();
-            if entries.len() <= place {
-                entries.resize(place.saturating_add(1), None);
-            }
             if let Some(entry) = entries.get_mut(place) {
                 *entry = Some(added);
+            } else {
+                entries.resize(place, None);
+                entries.push(Some(added));
             }
         }
         faded

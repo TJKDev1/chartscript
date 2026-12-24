@@ -10,7 +10,7 @@ use chartscript_check::builtins::{Builtin, ValueType};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Missing {
-    /// A built-in, such as `ema` or `plot`.
+    /// A built-in, such as `bars`.
     Builtin(&'static Builtin),
     /// Libraries, their functions included.
     Libraries,

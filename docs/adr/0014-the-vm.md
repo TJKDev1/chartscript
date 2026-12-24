@@ -244,7 +244,8 @@ read of its history needs one.
 The few stateful built-ins that ChartScript keeps, `value_when` among them (ADR 0012), compile to
 `state` slots and rings, as a library function would.
 
-Nothing allocates after the node is built except text: each join or interpolation makes a new one.
+Nothing allocates after the node is built except text: each join or interpolation makes a new one. A
+machine that starts over makes its kernels again, and frees the old ones first.
 Each text value lives in a register, a slot, a ring entry or a list item, and is at most 1,024
 bytes, so the limits below bound it.
 

@@ -111,7 +111,9 @@ float operations, and no code looks at a NaN's bits.
 - Ask before adding a dependency, and check that it builds for `wasm32v1-none` first.
 - An engine crate comes from git at a full commit hash, never a branch or a tag, until it's on
   crates.io. `achart-indicator-maths` decides what scripts compute, so its pin only moves in a pull
-  request that says which outputs change ([ADR 0016](adr/0016-language-version-line.md)).
+  request that says which outputs change ([ADR 0016](adr/0016-language-version-line.md)). That request also
+  reads the kernels' docs again: how many values each holds, and how many a `peek` or `push` reads.
+  `kernels.rs` in `chartscript-vm` has both.
 
 ## Changing the language
 

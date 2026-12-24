@@ -206,7 +206,7 @@ impl Program {
             }
             total = total.saturating_add(paid);
         }
-        costs.next().is_none() && total == self.operations.saturating_add(self.extras)
+        costs.next().is_none() && total == self.operations.saturating_add(self.extra_units())
     }
 
     /// Whether every stretch has at most one charge, before all that's paid for, and every jump back
@@ -399,7 +399,6 @@ mod tests {
             }],
             keeping: 1,
             operations: units.iter().sum(),
-            extras: 0,
             kernels: vec![],
         }
     }
@@ -575,6 +574,7 @@ mod tests {
         };
         let (sma, ema) = (KernelKind::Sma, KernelKind::Ema);
         let both = vec![call(sma, 3), call(ema, 3)];
+        // The operation costs 1, and the `sma` its 3 bars.
         for (kernels, instructions, sound) in [
             (both.clone(), vec![run(sma, 0), run(ema, 1)], true),
             (both.clone(), vec![run(ema, 0), run(sma, 1)], false),
@@ -587,13 +587,47 @@ mod tests {
             (both, vec![run(ema, 1), run(sma, 0)], false),
             (vec![call(sma, 0)], vec![run(sma, 0)], false),
         ] {
-            let mut paid = vec![charge(1, 0)];
+            let mut paid = vec![charge(4, 0)];
             paid.extend(&instructions);
             let found = Program {
                 kernels,
-                ..program(paid, &[1])
+                operations: 1,
+                ..program(paid, &[1, 3])
             };
             assert_eq!(found.is_sound(), sound, "{instructions:?}");
+            // A window that nothing pays for.
+            let unpaid = Program {
+                kernels: vec![call(sma, 3)],
+                ..program(vec![charge(1, 0), run(sma, 0)], &[1])
+            };
+            assert!(!unpaid.is_sound());
+        }
+    }
+
+    // An order reads its values, and one that takes none from a file names a register there that means nothing.
+    #[test]
+    fn an_order_reads_registers_that_exist() {
+        for (first, nums, sound) in [(2, 2, true), (3, 2, false), (4, 1, false), (9, 0, true)] {
+            let fire = |size| Final::Fire {
+                signal: 0,
+                nums: Num(first),
+                words: Word(first),
+                size,
+            };
+            let words = Size {
+                nums: 0,
+                words: nums,
+            };
+            for (file, size) in [("nums", Size { nums, words: 0 }), ("words", words)] {
+                let used: Vec<u32> = fire(size).uses().map(|found| found.count).collect();
+                assert_eq!(used.is_empty(), nums == 0, "{file}");
+                let found = program(vec![], &[]);
+                assert_eq!(
+                    found.has_all_of(fire(size)),
+                    sound,
+                    "{file} from {first} on"
+                );
+            }
         }
     }
 

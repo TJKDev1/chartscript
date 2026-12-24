@@ -1,7 +1,8 @@
 //! Calls, and the fields and indexes after a value.
 //!
 //! To add a built-in on numbers, give `UnaryOp` or `BinaryOp` a variant with its name, and `maths` a
-//! line. One that a kernel works out goes in `kernels`.
+//! line. One that a kernel works out goes in the table in
+//! `crate::kernels`.
 
 use alloc::vec::Vec;
 
@@ -54,12 +55,12 @@ enum Callee {
 }
 
 /// A call's arguments and where it is.
-struct Called<'a> {
-    arguments: CallSuffix<'a>,
+pub(super) struct Called<'a> {
+    pub(super) arguments: CallSuffix<'a>,
     /// The name called.
     name: Span,
     /// The whole call.
-    at: Span,
+    pub(super) at: Span,
 }
 
 /// What a value is, for the field after it.
@@ -115,7 +116,7 @@ impl<'a> Lowerer<'a> {
             }
             Start::Call(Callee::Fade | Callee::Mix, call) => self.color_call(call, for_call),
             Start::Call(Callee::Kernel(kind, builtin), call) => {
-                self.kernel_call((*kind, builtin), call, for_call)
+                self.kernel_call(*kind, builtin, call, for_call)
             }
             Start::Call(callee, call) => self.statement_call(callee, call),
         };
@@ -124,21 +125,6 @@ impl<'a> Lowerer<'a> {
             return Ok(value);
         }
         self.suffixes(value, &start, postfix)
-    }
-
-    /// A call of a built-in that a kernel works out.
-    fn kernel_call(
-        &mut self,
-        called: (KernelKind, &'static Builtin),
-        call: &Called<'a>,
-        hint: Option<Registers<Address>>,
-    ) -> Lowered<Registers<Address>> {
-        let result = self.hint_or_fresh(hint, called.0.results());
-        let mark = self.mark();
-        let args = self.arguments(call.arguments)?;
-        self.kernel(called, (call.arguments, &args), result, call.at)?;
-        self.release(mark);
-        Ok(result)
     }
 
     /// A call that's a statement of its own, so it's never nested in another, or one that's missing. It gives
@@ -398,7 +384,7 @@ impl<'a> Lowerer<'a> {
 
     /// Works out each argument of `call`, in order. A loop and not an iterator chain, because each
     /// call nested in another's arguments takes this much more native stack.
-    fn arguments(&mut self, call: CallSuffix<'a>) -> Lowered<Vec<Registers<Address>>> {
+    pub(super) fn arguments(&mut self, call: CallSuffix<'a>) -> Lowered<Vec<Registers<Address>>> {
         let mut args = Vec::new();
         for arg in call.args() {
             let value = self.value(arg.value(), arg.syntax().span())?;

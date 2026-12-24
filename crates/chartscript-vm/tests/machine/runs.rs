@@ -540,6 +540,42 @@ impl Digest {
     }
 }
 
+/// Scripts that use every kind of number: averages by hand, loops, rounding, and the indicators.
+const OF_ALL_KINDS: [&str; 4] = [
+    "\
+state average = na
+average = (average[1] ?? close) + ((close ?? 100) - (average[1] ?? close)) * 2 / 21
+let gap = close - average
+let far = average[bar_index / 3]",
+    "\
+fn deviation(src, length) {
+    let whole = 0
+    let squares = 0
+    for i in 0..length {
+        let x = src[i] ?? 100
+        whole += x
+        squares += x * x
+    }
+    return sqrt(max(squares / length - whole * whole / (length * length), 0))
+}
+let wide = deviation(close, 20)
+let narrow = round(deviation(close / 3, 5), 3)
+let ratio = narrow / wide mod 0.1",
+    "\
+state long_side = true
+if close < close[1] { long_side = not long_side[1] }
+let zero = -0 * (close ?? 1)
+let least = min(close, close[1], hl2 ?? 1e300) * 1e10
+let side = if long_side then long else short",
+    "\
+let fast = ema(close, 5)
+let slow = sma(close, 20)
+let strength = rsi(close, 14)
+let range = atr(7)
+let up = crossover(fast, slow)
+let down = crossunder(fast, slow)",
+];
+
 // ADR 0013: every platform gives the same bits. The tests run on this machine and on WASM, and each
 // checks its own against this hash.
 #[test]
@@ -554,33 +590,7 @@ fn the_bits_of_the_values_are_the_same_everywhere() {
             }
         })
         .collect();
-    for code in [
-        "\
-state average = na
-average = (average[1] ?? close) + ((close ?? 100) - (average[1] ?? close)) * 2 / 21
-let gap = close - average
-let far = average[bar_index / 3]",
-        "\
-fn deviation(src, length) {
-    let whole = 0
-    let squares = 0
-    for i in 0..length {
-        let x = src[i] ?? 100
-        whole += x
-        squares += x * x
-    }
-    return sqrt(max(squares / length - whole * whole / (length * length), 0))
-}
-let wide = deviation(close, 20)
-let narrow = round(deviation(close / 3, 5), 3)
-let ratio = narrow / wide mod 0.1",
-        "\
-state long_side = true
-if close < close[1] { long_side = not long_side[1] }
-let zero = -0 * (close ?? 1)
-let least = min(close, close[1], hl2 ?? 1e300) * 1e10
-let side = if long_side then long else short",
-    ] {
+    for code in OF_ALL_KINDS {
         let source = script(code);
         let mut machine = Machine::new(program_of(&source));
         for _ in 0..closes.len() {
@@ -597,7 +607,7 @@ let side = if long_side then long else short",
             }
         }
     }
-    assert_eq!(format!("{:016x}", digest.0), "e7034ae105eda5b1");
+    assert_eq!(format!("{:016x}", digest.0), "6355137612656b22");
 }
 
 // BUILTINS.md §4: what a script reads of the bars, now and earlier. The digits of `a` are the volume,

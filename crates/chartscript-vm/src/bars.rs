@@ -3,7 +3,7 @@
 use achart_indicator_maths::Bar;
 use chartscript_maths::{NA, add, divide, finite_or_na, multiply};
 
-use crate::kernels::value;
+use crate::kernels::unless_na;
 use crate::program::BarField;
 
 /// The columns of the chart's bars, oldest first, which a host lends for a run.
@@ -63,7 +63,7 @@ impl Bars<'_> {
 
     /// The bar `row` as a kernel takes it.
     pub(crate) fn whole(&self, row: usize) -> Bar {
-        let price = |field| value(self.num(field, row));
+        let price = |field| unless_na(self.num(field, row));
         Bar {
             open: price(BarField::Open),
             high: price(BarField::High),

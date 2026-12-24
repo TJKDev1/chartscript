@@ -47,7 +47,6 @@ impl<'a> Expander<'a> {
     /// they aren't known before the settings are, or don't make the program larger (ADR 0023).
     fn pay_extra(&mut self, units: u32, origin: Origin) {
         if units > 0 {
-            self.extras = self.extras.saturating_add(units);
             self.writer.charge(units, origin);
         }
     }

@@ -51,7 +51,8 @@ fn averages() {
         [
             // The window has an `na` until it has moved past it.
             "na na 5 na na na 3",
-            // It carries on after the `na`, from 6: `a` is 2 / 4.
+            // It carries on from 6 after the `na`. The weight is 2 / (3 + 1), so each value is halfway from the
+            // last one to the close.
             "2 3 6 na 3.5 4.25 3.625",
             "2 4 9 na 1 5 3",
         ]
@@ -62,10 +63,16 @@ fn averages() {
 #[test]
 fn rsi() {
     let code = "let r = rsi(close, 2)";
-    // After two changes the gains average 1 and the losses 0.5. Then 2 and 0.25, and 1 and 2.625.
+    // After two changes the gains average 1 and the losses 0.5. Then 2 and 0.25, and 1 and 2.625. The result is
+    // `100 × gains / (gains + losses)`: 100 × 1 / 1.5, 100 × 2 / 2.25 and 100 × 1 / 3.625.
     assert_eq!(
         on_bars(code, &[10.0, 12.0, 11.0, 14.0, 9.0]),
         ["na na 66.667 88.889 27.586"]
+    );
+    // It carries on after an `na`, with the change from the last close there was.
+    assert_eq!(
+        on_bars(code, &[10.0, 12.0, NONE, 11.0, 14.0]),
+        ["na na na 66.667 88.889"]
     );
 }
 
@@ -73,20 +80,25 @@ fn rsi() {
 #[test]
 fn atr_reads_the_bar() {
     let source = script("let a = atr(2)");
-    let mut machine = Machine::new(program_with(&source, &Settings::new()));
-    let bars = Bars {
-        high: &[10.0, 12.0, 15.0],
-        low: &[8.0, 9.0, 14.0],
-        close: &[9.0, 10.0, 15.0],
-        ..Bars::default()
+    let of_closes = |closes: &[f64]| {
+        let mut machine = Machine::new(program_with(&source, &Settings::new()));
+        let bars = Bars {
+            high: &[10.0, 12.0, 15.0],
+            low: &[8.0, 9.0, 14.0],
+            close: closes,
+            ..Bars::default()
+        };
+        let mut found = Vec::new();
+        for _ in closes {
+            machine.run(&bars, Pass::Close).unwrap();
+            found.extend(values(&machine, &source));
+        }
+        found
     };
-    let mut found = Vec::new();
-    for _ in 0..3 {
-        machine.run(&bars, Pass::Close).unwrap();
-        found.extend(values(&machine, &source));
-    }
-    // The ranges are 2, 3 and `15 − 10`.
-    assert_eq!(found, ["na", "2.5", "3.75"]);
+    // The ranges are 2, 3 and `15 − 10`. Their average starts at (2 + 3) / 2, and then is (2.5 + 5) / 2.
+    assert_eq!(of_closes(&[9.0, 10.0, 15.0]), ["na", "2.5", "3.75"]);
+    // After a bar without a close the range is `15 − 14`.
+    assert_eq!(of_closes(&[9.0, NONE, 15.0]), ["na", "2.5", "1.75"]);
 }
 
 // BUILTINS.md §10: `false`, and never `na`, when a value is `na`.
@@ -94,6 +106,7 @@ fn atr_reads_the_bar() {
 fn crosses() {
     let code = "let over = crossover(close, 3)\nlet under = crossunder(close, 3)\n\
                 let other = crossover(3, close)";
+    // Bar 1 is at 3, not below it. Bar 5 comes after an `na`, so it has nothing to cross from.
     assert_eq!(
         on_bars(code, &[4.0, 3.0, 4.0, 2.0, NONE, 4.0]),
         [
@@ -102,6 +115,18 @@ fn crosses() {
             "false false false true false false",
         ]
     );
+}
+
+// From equal values, and a result that's too large for a number (BUILTINS.md §2 and §10).
+#[test]
+fn the_ends_of_the_rules() {
+    let under = "let under = crossunder(close, 3)\nlet over = crossover(close, 3)";
+    assert_eq!(
+        on_bars(under, &[3.0, 2.0, 3.0, 4.0]),
+        ["false true false false", "false false false true"]
+    );
+    let huge = on_bars("let a = sma(close, 2) is na", &[1.7e308, 1.7e308, 1.0]);
+    assert_eq!(huge, ["true true false"]);
 }
 
 // ADR 0014, "Memory": a tick peeks, and only the close pushes. So ticks change nothing for the runs after them.
@@ -160,7 +185,16 @@ for i in 0..2 { c += sma(close + i, 2) ?? 0 }
 let d = ema(ema(close, 3), 3)";
     assert_eq!(
         on_bars(code, &[1.0, 3.0, 5.0]),
-        ["2 6 10", "20 40 70", "0 5 9", "1 1.5 2.5"]
+        [
+            // `a`: an `ema` over 1 is the close, doubled.
+            "2 6 10",
+            // `b`: the `ema` of 10, 30 and 50 is 10, 20 and 35, doubled.
+            "20 40 70",
+            // `c`: the averages 2 and 4 of the closes, and 3 and 5 of one more.
+            "0 5 9",
+            // `d`: the `ema` is 1, 2 and 3.5, and that of those 1, 1.5 and 2.5.
+            "1 1.5 2.5",
+        ]
     );
 }
 
@@ -172,10 +206,14 @@ fn an_indicator_is_a_value_like_any_other() {
     assert_eq!(
         on_bars(code, &[1.0, 3.0, 2.0, 6.0]),
         [
+            // `a`: the average of each two closes.
             "na 2 2.5 4",
+            // `b` and `c`: the same one bar later.
             "na na 2 2.5",
             "na na 2 2.5",
+            // `d`: 6 is above 4, and 2 was below 2.5.
             "0 0 0 1",
+            // `e`: `n * 2 - 2` is 2 as well, and each close is one more.
             "na 3 3.5 5",
         ]
     );
@@ -199,7 +237,7 @@ fn a_cross_of_averages_sends_an_alert() {
         machine.run(&bars, Pass::Close).unwrap();
         fired.extend(machine.fired().map(|_| bar));
     }
-    // The fast one is 7.38, 7.79, 10.6 and the slow one 8.18, 8.11, 9.66 on bars 3, 4 and 5.
+    // On bars 3, 4 and 5 the fast one is 7.48, 7.83 and 10.61, and the slow one 8.18, 8.11 and 9.66.
     assert_eq!(fired, [5]);
 }
 

@@ -252,8 +252,8 @@ fn every_kind_of_constant_is_checked_with_the_settings() {
 fn what_is_missing_says_so() {
     for (code, expected) in [
         (
-            "let x = hma(close, 5)",
-            "Line 3, column 9: ChartScript can't run `hma` yet",
+            "let x = exp(close)",
+            "Line 3, column 9: ChartScript can't run `exp` yet",
         ),
         (
             "plot(close, \"C {close}\")",
@@ -423,7 +423,7 @@ fn a_missing_kind_of_script_says_so() {
 // What isn't called or read doesn't need to compile, so it isn't missing.
 #[test]
 fn a_function_that_nothing_calls_is_left_out() {
-    let source = script("fn f(a) = hma(a, 5)\ninput tf = 1h \"T\"\nlet x = 1");
+    let source = script("fn f(a) = exp(a)\ninput tf = 1h \"T\"\nlet x = 1");
     assert!(compile_source(&source, &[]).is_ok(), "`f` isn't called");
 }
 
