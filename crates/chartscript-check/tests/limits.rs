@@ -511,7 +511,7 @@ mod tests {
         let start = std::time::Instant::now();
         let done = work();
         let took = start.elapsed();
-        assert!(took < core::time::Duration::from_secs(300), "took {took:?}");
+        assert!(took < core::time::Duration::from_mins(5), "took {took:?}");
         done
     }
 

@@ -34,7 +34,8 @@ const TIMES: usize = 8;
 /// A piece of a script, written out at any size. A capital letter in its text stands for something
 /// that depends on the size or on the round:
 ///
-/// - `N` is the round's number, and `M` the one before.
+/// - `N` is the round's number, and `M` the one before. `B` is the one before too, but `base` in
+///   round 0, for a chain that starts at a declaration of its own.
 /// - `I` and `O` are the round's number in 64s, the rest and the whole ones, for 64 fields in each
 ///   of several values.
 /// - `L` is a name that's longer the larger the size. It never goes in what repeats, because the
@@ -70,6 +71,12 @@ fn chain(texts: [&str; 4]) -> Piece {
 fn in_round(text: &str, round: usize) -> String {
     text.replace('N', &round.to_string())
         .replace('M', &round.saturating_sub(1).to_string())
+        .replace(
+            'B',
+            &round
+                .checked_sub(1)
+                .map_or_else(|| String::from("base"), |before| before.to_string()),
+        )
         .replace('I', &round.checked_rem(64).unwrap().to_string())
         .replace('O', &round.checked_div(64).unwrap().to_string())
 }
@@ -121,26 +128,25 @@ fn wide(value: &str) -> String {
     format!("record({})", fields.join(", "))
 }
 
+/// The end of a function's body.
+const END: &str = "return 1\n}\n";
+
+/// Checks each of `cases`, a name and the pieces of its script.
+fn check_all<const COUNT: usize>(cases: [(&str, Vec<Piece>); COUNT]) {
+    for (name, pieces) in cases {
+        check_growth(name, &pieces);
+    }
+}
+
+// The scripts that once took far longer than their size, and one or more for each limit that bounds
+// the checker's work.
+
 #[test]
-fn scripts_that_once_took_far_longer_than_their_size() {
-    let end = "return 1\n}\n";
-    let deep = |inside: &str| format!("{}{inside}{}", "record(a: ".repeat(60), ")".repeat(60));
-    let cases: [(&str, Vec<Piece>); 21] = [
+fn long_names() {
+    check_all([
         (
             "reads beside a long field name",
             Vec::from([once("let p = record(b: 1, L: 2)\n"), up("let yN = p.b\n")]),
-        ),
-        (
-            "fields of an unknown parameter, compared with another",
-            Vec::from([once("fn f(p, q) {\n"), up("let bN = q == p.a\n"), once(end)]),
-        ),
-        (
-            "fields of an unknown parameter, compared with `na`",
-            Vec::from([
-                once("fn f(p) {\n"),
-                up("let bN = p.a\nlet cN = p is na\n"),
-                once(end),
-            ]),
         ),
         (
             "a call of a call of a long name",
@@ -157,9 +163,27 @@ fn scripts_that_once_took_far_longer_than_their_size() {
                 chain(["let y = L(1", ", 1", "", ")\n"]),
             ]),
         ),
+    ]);
+}
+
+#[test]
+fn fields_of_what_is_not_known_yet() {
+    check_all([
         (
-            "fields of `bars(…)`, then history",
-            Vec::from([chain(["let y = bars(1d)", ".a", "[1]", "\n"])]),
+            "fields of an unknown parameter, compared with another",
+            Vec::from([once("fn f(p, q) {\n"), up("let bN = q == p.a\n"), once(END)]),
+        ),
+        (
+            "fields of an unknown parameter, compared with `na`",
+            Vec::from([
+                once("fn f(p) {\n"),
+                up("let bN = p.a\nlet cN = p is na\n"),
+                once(END),
+            ]),
+        ),
+        (
+            "many fields of an unknown parameter",
+            Vec::from([once("fn f(p) {\n"), up("let xN = p.aN\n"), once(END)]),
         ),
         (
             "two parameters with too many fields to merge",
@@ -167,7 +191,7 @@ fn scripts_that_once_took_far_longer_than_their_size() {
                 once("fn f(p, q) {\n"),
                 up("let xN = p.aO.bI\nlet yN = q.aO.bI\n"),
                 up("let zN = p == q\n"),
-                once(end),
+                once(END),
             ]),
         ),
         (
@@ -177,12 +201,24 @@ fn scripts_that_once_took_far_longer_than_their_size() {
                 up("let xN = p.aO.bI\nlet yN = q.aO.bI\n"),
                 up("let vN = p.z.bI\nlet wN = q.z.cI\n"),
                 up("let zN = p == q\n"),
-                once(end),
+                once(END),
             ]),
         ),
+    ]);
+}
+
+#[test]
+fn large_records() {
+    let deep = |inside: &str| format!("{}{inside}{}", "record(a: ".repeat(60), ")".repeat(60));
+    check_all([
         (
-            "many fields of an unknown parameter",
-            Vec::from([once("fn f(p) {\n"), up("let xN = p.aN\n"), once(end)]),
+            "a record of many fields",
+            Vec::from([chain([
+                "let r = record(",
+                "aN: 1, ",
+                "",
+                "a5: 1, z: 1 + \"a\")\n",
+            ])]),
         ),
         (
             "records that double through lists",
@@ -202,6 +238,20 @@ fn scripts_that_once_took_far_longer_than_their_size() {
             ]),
         ),
         (
+            "list items linked in a row",
+            Vec::from([
+                up("state lN = list(capacity: 1)\n"),
+                up("lN.push(lM.at(0))\n"),
+                down("lN.push(lM.at(0))\n"),
+            ]),
+        ),
+    ]);
+}
+
+#[test]
+fn errors_and_assignments_of_large_types() {
+    check_all([
+        (
             "errors about a large type",
             Vec::from([
                 once("state l1 = list(capacity: 1)\nstate l2 = list(capacity: 1)\n"),
@@ -209,7 +259,9 @@ fn scripts_that_once_took_far_longer_than_their_size() {
                 Piece::Once(format!("let r2 = {}\n", wide("l1.at(0)"))),
                 Piece::Once(format!("let r1 = {}\n", wide("1"))),
                 once("l2.push(r2)\nl1.push(r1)\n"),
-                up("let xN = r3 and r3\nlet hN = r3[1]\n"),
+                once("let r4 = r1\n"),
+                chain(["let y = r3", " and r3", "", "\n"]),
+                up("let xN = r3 and r3\nlet hN = r3[1]\nr3 = r4\n"),
             ]),
         ),
         (
@@ -232,14 +284,12 @@ fn scripts_that_once_took_far_longer_than_their_size() {
                 up("r = s\n"),
             ]),
         ),
-        (
-            "list items linked in a row",
-            Vec::from([
-                up("state lN = list(capacity: 1)\n"),
-                up("lN.push(lM.at(0))\n"),
-                down("lN.push(lM.at(0))\n"),
-            ]),
-        ),
+    ]);
+}
+
+#[test]
+fn long_signatures() {
+    check_all([
         (
             "a long signature",
             Vec::from([
@@ -261,7 +311,7 @@ fn scripts_that_once_took_far_longer_than_their_size() {
                 chain(["fn f(", "aN, ", "", "b) {\n"]),
                 chain(["let m = 0", " + aN", "", "\n"]),
                 up("let tN = ema(close, m)\n"),
-                once(end),
+                once(END),
             ]),
         ),
         (
@@ -271,7 +321,54 @@ fn scripts_that_once_took_far_longer_than_their_size() {
                 chain(["for i in 0..0", " + aN", "", " {\n"]),
                 up("let tN = ema(close, 3)\n"),
                 once("}\n"),
-                once(end),
+                once(END),
+            ]),
+        ),
+    ]);
+}
+
+#[test]
+fn constants_passed_on() {
+    check_all([
+        (
+            "a loop's bound that reads one parameter many times",
+            Vec::from([
+                once("fn f(n) {\n"),
+                chain(["for i in 0..n", " + n", "", " {\n"]),
+                up("let tN = ema(close, 3)\n"),
+                once("}\n"),
+                once(END),
+                once("let a = f(2)\nlet b = f(bar_index)\n"),
+            ]),
+        ),
+        (
+            "functions that each pass a loop's bound to the one before",
+            Vec::from([
+                once("fn fbase(n) {\nfor i in 0..n {\nlet t = ema(close, 3)\n}\nreturn 1\n}\n"),
+                up("fn fN(n) = fB(n + 1)\n"),
+                up("let yN = fN(close)\n"),
+            ]),
+        ),
+        (
+            "lengths that each add 1 to the one before",
+            Vec::from([
+                once("let abase = 1\n"),
+                up("let aN = aB + 1\n"),
+                up("let sN = sma(close, aN)\n"),
+            ]),
+        ),
+        (
+            "an input passed as many lengths",
+            Vec::from([
+                once("input n = 14 from 1 to 20_000 \"n\"\n"),
+                up("let aN = sma(close, n)\n"),
+            ]),
+        ),
+        (
+            "an input passed as many shares",
+            Vec::from([
+                once("input s = 150% \"s\"\n"),
+                up("plot(1, \"p\", color: mix(down, up, s))\n"),
             ]),
         ),
         (
@@ -279,14 +376,47 @@ fn scripts_that_once_took_far_longer_than_their_size() {
             Vec::from([
                 once("fn f0(n) {\n"),
                 up("let tN = ema(close, n) + sma(close, n)\n"),
-                once(end),
+                once(END),
                 up("let yN = f0(N)\n"),
             ]),
         ),
-    ];
-    for (name, pieces) in cases {
-        check_growth(name, &pieces);
-    }
+    ]);
+}
+
+#[test]
+fn history_errors_and_warnings() {
+    check_all([
+        (
+            "fields of `bars(…)`, then history",
+            Vec::from([chain(["let y = bars(1d)", ".a", "[1]", "\n"])]),
+        ),
+        (
+            "reads of history",
+            Vec::from([once("let a = close\n"), up("let bN = a[N] + close[1]\n")]),
+        ),
+        (
+            "stateful calls in blocks",
+            Vec::from([up("if true {\nlet aN = ema(close, 3)\n}\n")]),
+        ),
+        (
+            "strategy values in an indicator",
+            Vec::from([up("let eN = equity\n")]),
+        ),
+        (
+            "an error from each pass",
+            Vec::from([up(
+                "let bN = zz\nlet cN = 1 + \"t\"\nlet dN = close[-1]\nalert(\"x\")\n\
+                 let eN = ema(close, 0)\n",
+            )]),
+        ),
+        (
+            "warnings",
+            Vec::from([
+                once("let line = hl2\n"),
+                up("plot(line, \"lN\", kind: line)\n"),
+            ]),
+        ),
+    ]);
 }
 
 /// How many steps each line more of `line` takes, after `before`.
@@ -314,22 +444,15 @@ fn a_read_of_a_large_record_takes_no_longer() {
 // far as the step limit, and not all through.
 #[test]
 fn comparing_large_types_stops_at_a_limit() {
-    let mut lists = String::new();
-    let mut records = String::new();
-    let mut pushes = String::new();
-    for name in ["r", "s"] {
-        lists.push_str(&format!(
-            "state {name}1 = list(capacity: 1)\nstate {name}2 = list(capacity: 1)\n"
-        ));
-        let [inner, middle, outer] = [
-            wide("1"),
-            wide(&format!("{name}1.at(0)")),
-            wide(&format!("{name}2.at(0)")),
-        ];
-        records.push_str(&format!("let {name}3 = {outer}\n"));
-        pushes.push_str(&format!("{name}2.push({middle})\n{name}1.push({inner})\n"));
-    }
-    let before = [lists, records, pushes].concat();
+    let [first, second] = ["r", "s"].map(|name| {
+        let item = |list: usize| wide(&format!("{name}{list}.at(0)"));
+        let (inner, middle, outer) = (wide("1"), item(1), item(2));
+        format!(
+            "state {name}1 = list(capacity: 1)\nstate {name}2 = list(capacity: 1)\n\
+             let {name}3 = {outer}\n{name}2.push({middle})\n{name}1.push({inner})\n"
+        )
+    });
+    let before = [first, second].concat();
     let steps = steps_for_each(&before, "let eN = if true then r3 else s3\n");
     assert!(steps < 5_000, "{steps} steps for each line");
 }
@@ -459,11 +582,11 @@ impl Maker {
                 "e" if depth == 0 => self.name(repeats),
                 "e" => {
                     let chosen = self.random.pick(&EXPRESSIONS);
-                    self.filled(chosen, repeats, depth - 1)
+                    self.filled(chosen, repeats, depth.saturating_sub(1))
                 }
                 "s" => {
                     let chosen = self.random.pick(&SUFFIXES);
-                    self.filled(chosen, repeats, depth - 1)
+                    self.filled(chosen, repeats, depth.saturating_sub(1))
                 }
                 "v" => self.name(repeats),
                 "f" if repeats => String::from(self.random.pick(&["a", "b", "aN", "aI", "bO"])),
@@ -499,7 +622,7 @@ impl Maker {
 
     /// Declares the new name of a piece, if `text` has one, and puts it in the text.
     fn declared(&mut self, text: &str, repeats: bool) -> String {
-        self.named += 1;
+        self.named = self.named.saturating_add(1);
         let name = format!("v{}{}", self.named, if repeats { "xN" } else { "x" });
         if text.contains("$x") {
             self.names.push(name.clone());
