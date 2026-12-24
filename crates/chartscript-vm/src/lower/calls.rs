@@ -753,6 +753,10 @@ impl<'a> Lowerer<'a> {
                 self.check_constant(arg, value);
             }
         }
+        if builtin.name == "list" {
+            // A new list that no name holds.
+            return self.missing(Missing::Lists, call.at);
+        }
         self.missing(Missing::Builtin(builtin), call.name)
     }
 }

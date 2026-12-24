@@ -1,0 +1,12 @@
+chartscript 1
+indicator "The last closes"
+
+// A tick starts from the list that the last closed bar left, so the open bar is in it once.
+state closes = list(capacity: 3)
+closes.push(close)
+if close > 14 { closes.remove(1) }
+
+let total = 0
+for price in closes { total += price }
+plot(total, "Total")
+plot(closes.size(), "Items")

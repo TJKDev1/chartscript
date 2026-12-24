@@ -790,6 +790,60 @@ m1: value_when 0 hn1 hw0
     check_listing(code, expected);
 }
 
+// ADR 0014, "Lists": a word says which list it is, and what only reads a list takes it from there. A change names
+// the list. Each pass of the loop has the list and the passes made so far side by side.
+#[test]
+fn lists_are_read_through_a_word() {
+    let code = "\
+let xs = list(capacity: 3)
+state rs = list(capacity: 50)
+xs.push(close)
+rs.push(record(a: close, b: is_closed, c: 1))
+rs.set(1, rs.at(0))
+xs.remove(xs.size())
+let c = rs.at(2).c
+let b = rs.at(0).b
+for r in rs { c += r.a }
+xs.clear()";
+    let expected = "\
+n0 = close
+n1 = 1
+n2 = 0
+n3 = 2
+w0 = is_closed
+w1 = 0
+l0: let 3 of 1n
+l1: state 50 of 2n 1w
+0: charge 8
+1: list w2, l0
+2: list w3, l1
+3: list_push l0, n0
+4: copy n4, n0
+5: copy w4, w0
+6: copy n5, n1
+7: charge 6
+8: list_push l1, n4, 2, w4
+9: charge 5
+10: list_at w3, n2, n4, 2, w4
+11: list_set l1, n1, n4, 2, w4
+12: charge 3
+13: list_size n4, w2
+14: list_remove l0, n4
+15: charge 7
+16: list_at w3, n3, n4, +n1   # `c`, after `a`
+17: list_at w3, n2, w4
+18: copy w6, w1   # no pass yet
+19: copy w7, w3
+20: list_next w6, 24, n5, 2, w5
+21: charge 2
+22: add n4, n4, n5
+23: jump 20
+24: charge 1
+25: list_clear l0
+";
+    check_listing(code, expected);
+}
+
 // Reading one field of `position` reads that field alone, also of an earlier bar.
 #[test]
 fn a_field_of_the_position_is_read_alone() {

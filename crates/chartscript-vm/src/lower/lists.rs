@@ -107,6 +107,7 @@ impl<'a> Lowerer<'a> {
             capacity: place.num,
             item: size,
             is_state,
+            made_at: written,
         };
         // The new list is empty, so giving it to the name copies nothing.
         self.step(prices::OPERATION, at, Op::DeclareList(step));

@@ -11,7 +11,7 @@ use chartscript_vm::{
     Shape, Side, WrittenColor, compile,
 };
 
-use crate::scripts::{compile_source, error_of, error_with, script};
+use crate::scripts::{compile_code, compile_source, error_of, error_with, script};
 
 // BUILTINS.md §2: a constant that depends on the inputs is checked with their settings.
 #[test]
@@ -286,8 +286,8 @@ fn what_is_missing_says_so() {
             "Line 3, column 9: ChartScript can't run `pow` yet",
         ),
         (
-            "let x = list(capacity: 5)\nx.push(1)",
-            "Line 3, column 9: ChartScript can't run lists yet",
+            "let x = list(capacity: 5)\nx.push(\"a\")",
+            "Line 3, column 9: ChartScript can't run this use of text yet",
         ),
         (
             "let x = \"a\"",
@@ -312,6 +312,95 @@ fn what_is_missing_says_so() {
     ] {
         assert_eq!(error_of(code), expected, "{code}");
     }
+}
+
+// Only a name that `let` or `state` declares can hold a list yet. Each of these uses one as a value (#24). The last
+// three are for the checker to refuse (#169), and until it does, they can't give a wrong result.
+#[test]
+fn a_list_as_a_value_is_missing() {
+    let missing = "ChartScript can't run this use of a list yet";
+    let lists = "let xs = list(capacity: 5)\nxs.push(1)\n";
+    for (code, place) in [
+        ("let ys = xs", "Line 5, column 10"),
+        (
+            "let ys = (if close > 1 then xs else xs)",
+            "Line 5, column 10",
+        ),
+        (
+            "let n = (if close > 1 then xs else xs).size()",
+            "Line 5, column 10",
+        ),
+        ("let n = list(capacity: 2).size()", "Line 5, column 9"),
+        (
+            "for x in if close > 1 then xs else xs { }",
+            "Line 5, column 10",
+        ),
+        ("fn f(a) = a.size()\nlet n = f(xs)", "Line 6, column 11"),
+        (
+            "fn f(a) = a.size()\nlet n = f(list(capacity: 2))",
+            "Line 6, column 11",
+        ),
+        (
+            "fn f() {\nlet a = list(capacity: 2)\nreturn a\n}\nlet n = f().size()",
+            "Line 9, column 9",
+        ),
+        ("let n = xs[1].at(0)", "Line 5, column 9"),
+        (
+            "fn f(a, c) {\nlet b = a\nb = c\nreturn b.size()\n}\nlet n = f(xs, xs)",
+            "Line 10, column 11",
+        ),
+        (
+            "let zs = list(capacity: 2)\nlet y = zs.at(0)\ny.push(1)",
+            "Line 5, column 10",
+        ),
+    ] {
+        assert_eq!(
+            error_of(&format!("{lists}{code}")),
+            format!("{place}: {missing}"),
+            "{code}"
+        );
+    }
+}
+
+// BUILTINS.md §2 and §12: a capacity and a constant place are checked with the settings, and in each copy of a
+// function. A place that isn't a constant can be anything, also when a function gets it as a parameter.
+#[test]
+fn the_constants_of_lists_are_checked() {
+    let code = "input n = 5 \"N\"\nlet xs = list(capacity: n * 2)\nxs.push(1)\nxs.remove(n - 5)";
+    let set = |value| [("n", InputValue::Number(value))];
+    assert!(
+        compile_source(&script(code), &set(5_000.0)).is_ok(),
+        "at the most"
+    );
+    for (value, expected) in [
+        (
+            5_001.0,
+            "Line 4, column 25: `list` needs `capacity` from 1 to 10,000; these settings make it 10,002",
+        ),
+        (
+            5.5,
+            "Line 6, column 11: `remove` needs a whole number for `i`; these settings make it 0.5",
+        ),
+        (
+            4.0,
+            "Line 6, column 11: `remove` counts places from the newest item, at 0, so `i` can't be below 0; these \
+             settings make it -1",
+        ),
+    ] {
+        assert_eq!(error_with(code, &set(value)), expected);
+    }
+    let in_function = |place: &str| {
+        format!(
+            "fn f(i) {{\nlet xs = list(capacity: 2)\nxs.push(1)\nreturn xs.at(i)\n}}\nlet a = f({place})"
+        )
+    };
+    compile_code(&in_function("close"));
+    compile_code(&in_function("1"));
+    assert_eq!(
+        error_of(&in_function("-1")),
+        "Line 6, column 14 (in f, called on line 8): `at` counts places from the newest item, at 0, so `i` \
+         can't be below 0; this one is -1"
+    );
 }
 
 // The error is where a script reads what's missing, in a function too.

@@ -119,3 +119,15 @@ fn out_of_fuel() {
 fn out_of_fuel_on_a_tick() {
     check!("out_of_fuel_on_a_tick" over "ticks");
 }
+
+// LANGUAGE.md §5, BUILTINS.md §12: a list of records in a `state`, which loses the ones a loop picks.
+#[test]
+fn lists() {
+    check!("lists" over "eight_days");
+}
+
+// LANGUAGE.md §5 and §8: what a tick does to a list is gone before the next run.
+#[test]
+fn lists_on_ticks() {
+    check!("lists_on_ticks" over "ticks");
+}

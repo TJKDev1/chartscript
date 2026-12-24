@@ -17,9 +17,13 @@ impl<'a> Expander<'a> {
         origin: Origin,
     ) -> Option<()> {
         let capacity = whole_index(self.constants.value(self.num(frame, step.capacity).0)?)?;
+        let made = Origin {
+            span: step.made_at,
+            ..origin
+        };
         let list = self
             .storage
-            .add_list(capacity, step.item, step.is_state, origin)?;
+            .add_list(capacity, step.item, step.is_state, made)?;
         let place = usize::try_from(frame.first_list.checked_add(step.list)?).ok()?;
         if place >= self.lists.len() {
             // A body can declare a list in a branch that comes later than one that has been expanded.

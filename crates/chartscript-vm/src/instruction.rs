@@ -1345,10 +1345,10 @@ impl fmt::Display for Final {
                 write!(f, "list_at {list}, {place}")?;
                 write_values(f, to, size_of(nums, words))?;
                 // Where a part starts that isn't at the start of the item.
-                if first_num > 0 {
+                if nums > 0 && first_num > 0 {
                     write!(f, ", +n{first_num}")?;
                 }
-                if first_word > 0 {
+                if words > 0 && first_word > 0 {
                     write!(f, ", +w{first_word}")?;
                 }
                 Ok(())

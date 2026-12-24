@@ -716,6 +716,62 @@ for i in 0..331 {{ t += {back} }}",
     );
 }
 
+// ADR 0014, "Limits checked before the first bar": a list counts its capacity times the size of its item, and a
+// `state` list twice. A colour, a bool and a side count 4 bytes, and a number 8.
+#[test]
+fn lists_count_towards_the_storage() {
+    let record = |fields: usize, value: &str| {
+        let written: Vec<String> = (0..fields)
+            .map(|index| format!("f{index}: {value}"))
+            .collect();
+        format!("record({})", written.join(", "))
+    };
+    // 1 KiB for each item, in 32 MiB. The history takes one of the 32,768.
+    let lists = |keyword: &str, capacities: [u32; 4]| {
+        let mut code = String::from("let a = (close + 1)[128]\n");
+        for (index, capacity) in capacities.iter().enumerate() {
+            let pushed = record(if keyword == "let" { 64 } else { 32 }, "close");
+            // A field is 8 bytes, so 64 are 512 bytes, or 32 twice.
+            code.push_str(&format!(
+                "{keyword} l{index} = list(capacity: {capacity})\nl{index}.push({pushed})\n"
+            ));
+            code.push_str(&format!(
+                "{keyword} m{index} = list(capacity: {capacity})\nm{index}.push({pushed})\n"
+            ));
+        }
+        code
+    };
+    for (keyword, column) in [("let", 10), ("state", 12)] {
+        compile_code(&lists(keyword, [10_000, 10_000, 10_000, 2_767]));
+        assert_eq!(
+            error_of(&lists(keyword, [9_999, 10_000, 10_000, 2_769])),
+            format!(
+                "Line 8, column {column}: this script needs 33 MiB for its state, history, lists and indicators, and a \
+                 script may use 32 MiB; this list is the largest part"
+            ),
+            "at the first of the largest {keyword} lists"
+        );
+    }
+    // Half as much for words, so twice as many items.
+    let words = |capacity: u32| {
+        let lines: String = (0..13)
+            .map(|index| {
+                format!(
+                    "let w{index} = list(capacity: 10_000)\nw{index}.push({})\n",
+                    record(64, "up")
+                )
+            })
+            .collect();
+        format!(
+            "{lines}let last = list(capacity: {capacity})\nlast.push({})",
+            record(64, "true")
+        )
+    };
+    // 13 × 10,000 and 1,072 items of 256 bytes are exactly 32 MiB.
+    compile_code(&words(1_072));
+    assert!(error_of(&words(1_073)).starts_with("Line 3, column 10: this script needs 33 MiB"));
+}
+
 // Each call of a function has `state` of its own, and pays for keeping it.
 #[test]
 fn each_call_pays_for_its_state() {

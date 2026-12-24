@@ -427,9 +427,14 @@ fn an_operation_makes_fewer_than_8_values_a_unit() {
     let assigned = "let x# = r\nx# = s\nif p { x# = r }\nfor i in 0..2 { x# = s }";
     let state = "state x# = r\nif p { x# = s }";
     let returns = "if p { return s }\nif p { return r }";
+    let read = "let x# = list(capacity: 1)\nx#.push(r)\nlet y# = x#.at(0)";
+    let written = "let x# = list(capacity: 1)\nx#.push(r)\nx#.set(0, s)";
+    let visited = "let x# = list(capacity: 1)\nx#.push(r)\nfor y# in x# { }";
     for fields in [1, 7, 8, 63, 64] {
         let mut most = 0_usize;
-        for statement in [choice, chain, unnamed, assigned, state, returns] {
+        for statement in [
+            choice, chain, unnamed, assigned, state, returns, read, written, visited,
+        ] {
             // A `state` can't come after a `return` (LANGUAGE.md §9), and nothing else is mixed here.
             let body: Vec<String> = (0..50)
                 .map(|index| statement.replace('#', &index.to_string()))

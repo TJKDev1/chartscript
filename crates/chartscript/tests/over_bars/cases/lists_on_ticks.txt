@@ -1,0 +1,17 @@
+plot "Total": accent
+  bar 0: 12 accent
+  bar 1: 24 accent
+  bar 2, tick 1: 36 accent
+  bar 2, tick 2: 30 accent
+  bar 2, tick 3: 33 accent
+  bar 2, close: 36 accent
+  bar 3, tick 1: 27 accent
+  bar 3, tick 2: 33 accent
+plot "Items": accent
+  bar 0: 1 accent
+  bar 1: 2 accent
+  bar 2, tick 1: 3 accent
+  bar 2, tick 2: 2 accent
+  bar 2, tick 3 to bar 2, close: 3 accent
+  bar 3, tick 1: 2 accent
+  bar 3, tick 2: 3 accent

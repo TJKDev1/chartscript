@@ -30,7 +30,7 @@ pub(super) struct Storage {
     states: Vec<(Size, Origin)>,
     /// The bytes each indicator keeps: a kernel's windows, or the rings of a `value_when`.
     windows: Vec<(u64, Origin)>,
-    /// The lists, and where each is declared.
+    /// The lists, and the call that makes each.
     lists: Vec<(List, Origin)>,
     /// Where the items of the next list go.
     next_items: Size,
@@ -147,7 +147,7 @@ impl Storage {
         )
     }
 
-    /// Makes room for a list of `capacity` items of the size `item`, declared at `origin`, and gives its index.
+    /// Makes room for a list of `capacity` items of the size `item`, made at `origin`, and gives its index.
     pub(super) fn add_list(
         &mut self,
         capacity: u32,

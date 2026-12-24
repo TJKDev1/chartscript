@@ -303,6 +303,8 @@ pub(crate) struct ListStep {
     /// The size of an item.
     pub(crate) item: Size,
     pub(crate) is_state: bool,
+    /// The call that makes it.
+    pub(crate) made_at: Span,
 }
 
 /// What an output's step adds to the [`Output`].
