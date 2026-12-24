@@ -24,7 +24,7 @@ use super::fma::fma;
 use super::parts::{LN_2, Parts};
 use super::steps::Steps;
 use super::wide256::Wide256;
-use crate::arithmetic::{NA, equal, finite_or_na};
+use crate::arithmetic::{NA, equal, finite_or_na, remainder};
 use crate::round::sqrt;
 
 /// `ln 2` to 256 bits.
@@ -64,7 +64,7 @@ pub fn pow(x: f64, y: f64) -> f64 {
     if !(x.is_finite() && y.is_finite()) {
         return NA;
     }
-    let is_whole = equal(y % 1.0, 0.0);
+    let is_whole = equal(remainder(y, 1.0), 0.0);
     if (x < 0.0 && !is_whole) || (equal(x, 0.0) && y < 0.0) {
         return NA;
     }
@@ -76,7 +76,7 @@ pub fn pow(x: f64, y: f64) -> f64 {
     } else {
         above_zero(size, y)
     };
-    let is_odd = equal((y % 2.0).abs(), 1.0);
+    let is_odd = equal(remainder(y, 2.0).abs(), 1.0);
     let has_minus = x.is_sign_negative() && is_odd;
     finite_or_na(if has_minus { -power } else { power })
 }
