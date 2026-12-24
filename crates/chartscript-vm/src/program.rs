@@ -332,7 +332,7 @@ impl Program {
             write_rings(f, 'w', &self.word_rings)?;
             for (index, kernel) in self.kernels.iter().enumerate() {
                 write!(f, "k{index}: {}", kernel.kind.name())?;
-                for length in kernel.lengths.iter().filter(|length| **length > 0) {
+                for length in kernel.own_lengths() {
                     write!(f, " {length}")?;
                 }
                 writeln!(f)?;

@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use chartscript_check::builtins::{Builtin, Constancy};
+use chartscript_check::builtins::{Builtin, Constancy, ParamType, ValueType};
 use chartscript_syntax::Span;
 use chartscript_syntax::ast::AstNode as _;
 
@@ -58,7 +58,8 @@ impl<'a> Lowerer<'a> {
             if matches!(param.constancy, Constancy::Length { .. }) {
                 *free.next().ok_or(bug)? = Some(place.num);
             } else {
-                values.push(place);
+                let is_bool = param.ty == ParamType::Value(ValueType::Bool);
+                values.push((place, if is_bool { Size::WORD } else { Size::NUM }));
             }
         }
         let step = KernelStep {
@@ -72,20 +73,21 @@ impl<'a> Lowerer<'a> {
         Ok(())
     }
 
-    /// The numbers at `values`, which take `size` together, side by side. One alone stays where it is.
+    /// The `values`, each of this size, side by side in each file. One alone stays where it is.
     fn side_by_side(
         &mut self,
-        values: &[Registers<Address>],
+        values: &[(Registers<Address>, Size)],
         size: Size,
         at: Span,
     ) -> Registers<Address> {
-        if let [alone] = values {
+        if let [(alone, _)] = values {
             return *alone;
         }
         let place = self.fresh(size);
-        for (by, value) in (0..).zip(values) {
-            let own = Size { nums: by, words: 0 };
-            self.copy(moved(place, own), *value, Size::NUM, at);
+        let mut next = Size::default();
+        for (value, own) in values {
+            self.copy(moved(place, next), *value, *own, at);
+            next = next.plus(*own);
         }
         place
     }

@@ -251,17 +251,28 @@ impl Machine {
                 to,
                 args,
             } => {
-                let first = args.0.0;
-                let given = Given {
-                    nums: [first, first.saturating_add(1)].map(|place| self.nums.get(place)),
+                let mut given = Given {
+                    nums: [chartscript_maths::NA; 2],
+                    word: 0,
                     bar: bars.whole(self.closed),
                 };
+                for (at, number) in
+                    (args.0.0..args.0.0.saturating_add(kind.args().nums)).zip(&mut given.nums)
+                {
+                    *number = self.nums.get(at);
+                }
+                if kind.args().words > 0 {
+                    given.word = self.words.get(args.1.0);
+                }
                 let index = usize::try_from(kernel).unwrap_or(usize::MAX);
                 let found = self.kernels.get_mut(index).and_then(Option::as_mut);
                 if let Some(results) = found.map(|own| own.run(&given, self.pass)) {
-                    if kind.results() == Size::NUM {
-                        self.nums.set(to.0.0, results.num);
-                    } else {
+                    let size = kind.results();
+                    for (at, number) in (to.0.0..to.0.0.saturating_add(size.nums)).zip(results.nums)
+                    {
+                        self.nums.set(at, number);
+                    }
+                    if size.words > 0 {
                         self.words.set(to.1.0, results.word);
                     }
                 }

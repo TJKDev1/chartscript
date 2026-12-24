@@ -12,7 +12,8 @@ fn values(machine: &Machine, source: &str) -> Vec<String> {
         Value::Number(number) if number.is_nan() => String::from("na"),
         Value::Number(number) => format!("{}", (number * 1_000.0).round() / 1_000.0),
         Value::Bool(holds) => holds.to_string(),
-        Value::Side(_) | Value::Color(_) | _ => panic!("a value the tests don't know"),
+        Value::Side(side) => format!("{side:?}"),
+        Value::Color(_) | _ => panic!("a value the tests don't know"),
     });
     found.collect()
 }
@@ -74,6 +75,38 @@ fn rsi() {
         on_bars(code, &[10.0, 12.0, NONE, 11.0, 14.0]),
         ["na na na 66.667 88.889"]
     );
+}
+
+// BUILTINS.md §7. A record's fields by name, whichever way a script reads them.
+#[test]
+fn macd() {
+    let code = "\
+let m = macd(close, fast: 1, slow: 3, signal: 3)
+let line = m.macd
+let signal = m.signal
+let hist = m.hist
+let own = macd(close, signal: 3, slow: 3, fast: 1).signal
+let before = macd(close, fast: 1, slow: 3, signal: 3)[1].hist
+let whole = m[1].macd";
+    assert_eq!(
+        on_bars(code, &[1.0, 5.0, 9.0, 3.0]),
+        [
+            // The close less its `ema` over 3, which is 1, 3, 6 and 4.5.
+            "0 2 3 -1.5",
+            // The `ema` over 3 of that.
+            "0 1 2 0.25",
+            "0 1 1 -1.75",
+            "0 1 2 0.25",
+            "na 0 1 1",
+            "na 0 2 3",
+        ]
+    );
+    // With its defaults, 12, 26 and 9.
+    let defaults = on_bars(
+        "let a = macd(close).macd\nlet b = ema(close, 12) - ema(close, 26)",
+        &[1.0, 5.0, 9.0],
+    );
+    assert_eq!(defaults[0], defaults[1]);
 }
 
 // BUILTINS.md §8: `atr` reads the bar itself.
