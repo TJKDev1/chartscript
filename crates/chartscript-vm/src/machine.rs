@@ -573,8 +573,31 @@ mod tests {
     use chartscript_check::check;
     use chartscript_syntax::parse;
 
-    use super::Machine;
-    use crate::{Settings, compile};
+    use super::{Machine, Pass};
+    use crate::colors::ColorTable;
+    use crate::{Bars, Settings, compile};
+
+    // A colour that the table lacks is a mistake in the compiler, which the tests see by this count.
+    #[test]
+    fn a_colour_that_is_not_in_the_table_is_counted() {
+        let source = "chartscript 1\nindicator \"t\"\nlet c = fade(up, 40%)\n";
+        let tree = parse(source).unwrap();
+        let program = compile(&check(&tree), &Settings::new()).unwrap();
+        let mut broken = Machine::new(program.clone());
+        broken.program.colors = ColorTable::default();
+        let bars = Bars {
+            close: &[1.0, 2.0],
+            ..Bars::default()
+        };
+        for (mut machine, missed) in [(Machine::new(program), 0), (broken, 1)] {
+            machine.run(&bars, Pass::Close).unwrap();
+            assert_eq!(machine.missed_colors(), missed);
+            machine.run(&bars, Pass::Close).unwrap();
+            assert_eq!(machine.missed_colors(), missed * 2);
+            machine.restart();
+            assert_eq!(machine.missed_colors(), 0);
+        }
+    }
 
     // ADR 0023: the time of a run is at most a fixed multiple of its units. So what a run does before
     // its first charge doesn't grow with the script, here with 5,000 constants it never reads and 100

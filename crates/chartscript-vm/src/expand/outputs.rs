@@ -72,7 +72,7 @@ impl<'a> Expander<'a> {
 /// host can add it to a row.
 fn whole(value: f64) -> i64 {
     let bars = i64::from(whole_index(value.abs()).unwrap_or(u32::MAX));
-    if value < 0.0 {
+    if value.is_sign_negative() {
         bars.saturating_neg()
     } else {
         bars

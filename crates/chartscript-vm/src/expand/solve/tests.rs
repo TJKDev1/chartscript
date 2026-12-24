@@ -257,6 +257,33 @@ fn either_of_a_value_and_nothing_is_that_value() {
     assert_ne!(both, b);
 }
 
+// A name gets nothing from `na` or from itself, so those take no link.
+#[test]
+fn a_name_links_only_to_what_gives_it_colours() {
+    let mut colors = Colors::new(&[], &[]);
+    let name = colors.add(ColorValue::NAME);
+    let other = colors.add(ColorValue::NAME);
+    colors.add_link(name, NOTHING);
+    colors.add_link(name, name);
+    assert_eq!(colors.links.len(), 0);
+    colors.add_link(name, other);
+    assert_eq!(colors.links.len(), 1);
+}
+
+// Only names, choices and results that can hold a colour take room.
+#[test]
+fn a_value_without_a_colour_takes_no_room() {
+    let (colors, _) = expanded(
+        "fn f(a) {\nif a { return a }\nreturn not a\n}\nlet b = close > open\nb = f(b)\n\
+         let r = record(x: b, y: 1)\nr = if b then r else record(x: true, y: 2)",
+    );
+    assert_eq!(colors.values.len(), 1, "nothing");
+    let (one, _) = expanded("let c = up\nlet d = c");
+    assert_eq!(one.values.len(), 2, "and `up`, which each name has");
+    let (some, _) = expanded("let c = up\nc = down");
+    assert_eq!(some.values.len(), 4, "nothing, `up`, `down` and `c`");
+}
+
 /// How often each end came up in [`check_against_slowly`].
 #[derive(Debug, Default)]
 struct Ends {

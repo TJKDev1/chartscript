@@ -255,8 +255,10 @@ impl ColorTable {
     /// The word that `fade(color, opacity)` gives. `na` stays `na`. `None` for a colour that isn't in the
     /// table, as for [`Self::word_of`].
     pub(crate) fn fade(&self, color: u32, opacity: f64) -> Option<u32> {
-        let faded = ColorId::of_word(color).and_then(|id| self.faded(id, opacity));
-        self.word_of(faded)
+        let Some(id) = ColorId::of_word(color).filter(|_| !opacity.is_nan()) else {
+            return Some(0);
+        };
+        self.word_of(Some(self.faded(id, opacity)?))
     }
 
     /// The word that `mix(a, b, share)` gives: `na` if one of them is. `None` for a colour that isn't in the
