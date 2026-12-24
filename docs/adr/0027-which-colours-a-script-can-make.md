@@ -112,7 +112,7 @@ assigned back to `c`. The error points at the first such `mix` that's expanded. 
 many colours gets this error:
 
 ```
-Line 6, column 9: this `mix` can take a colour it made itself, because its result goes back into a name it reads; keep the result in a name of its own, as in `let mixed = mix(…)`, and don't assign that back
+Line 6, column 9: this `mix` can take a colour it made itself, because its result goes back into a name or a list it reads; keep the result in a name of its own, as in `let mixed = mix(…)`, and don't assign that back or put it in that list
 ```
 
 Without a `mix`, everything on the way back shares its colours, apart from the opacity that a `fade`

@@ -35,7 +35,7 @@ pub(super) enum ColorValue {
     Name {
         newest_link: u32,
     },
-    /// No colour: the word says which list it is, by its index among the program's.
+    /// No colour: the handle of the list at this index among the program's.
     List(u32),
 }
 
@@ -161,6 +161,7 @@ impl Colors {
                 }
                 return;
             }
+            // A word that can be one of several lists would need the colours of each. Nothing makes one yet (#24).
         }
         let made = self.made_by(instruction, constants, origin);
         for used in instruction.uses().filter(in_words(Access::Write)) {
@@ -195,8 +196,8 @@ impl Colors {
         NOTHING
     }
 
-    /// Notes that the word `register` says it's a new list, the next of the program's, whose items have `words`
-    /// words.
+    /// Notes that the word `register` has the handle of a new list, the next of the program's, whose items have
+    /// `words` words.
     pub(super) fn declare_list(&mut self, register: u32, words: u32) {
         let list = self.add(ColorValue::List(length(&self.lists)));
         self.lists.push(length(&self.list_words));
@@ -404,7 +405,7 @@ fn copied(instruction: Final) -> Option<(u32, u32, u32)> {
     None
 }
 
-/// The words of an item that `instruction` reads from a list: the register that says which list it is, where they
+/// The words of an item that `instruction` reads from a list: the register with the list's handle, where they
 /// go, the first of them in the item and how many.
 fn read_from_list(instruction: Final) -> Option<(u32, u32, u32, u32)> {
     if let Instruction::ListAt {
@@ -421,7 +422,7 @@ fn read_from_list(instruction: Final) -> Option<(u32, u32, u32, u32)> {
         counter, to, words, ..
     } = instruction
     {
-        // The list is the second word of the counter.
+        // The handle is the second word of the counter.
         return Some((counter.0.saturating_add(1), to.word.0, 0, words.into()));
     }
     None

@@ -726,7 +726,8 @@ fn lists_count_towards_the_storage() {
             .collect();
         format!("record({})", written.join(", "))
     };
-    // 1 KiB for each item, in 32 MiB. The history takes one of the 32,768.
+    // Each capacity is for two lists, `l` and `m`, which take 1 KiB for each item together. The history takes 1 KiB,
+    // so 32,767 items fit.
     let lists = |keyword: &str, capacities: [u32; 4]| {
         // 512 bytes for each item of a `let`, and twice 256 for one of a `state`.
         let pushed = record(if keyword == "let" { 64 } else { 32 }, "close");
@@ -745,6 +746,7 @@ fn lists_count_towards_the_storage() {
     };
     for (keyword, column) in [("let", 10), ("state", 12)] {
         compile_code(&lists(keyword, [10_000, 10_000, 10_000, 2_767]));
+        // The first list isn't among the largest here, so the error has to find a later one.
         assert_eq!(
             error_of(&lists(keyword, [9_999, 10_000, 10_000, 2_769])),
             format!(

@@ -387,8 +387,8 @@ fn a_colour_can_fade_its_own_history() {
 }
 
 const FEEDS_BACK: &str = "this `mix` can take a colour it made itself, because its result goes back \
-                          into a name it reads; keep the result in a name of its own, as in `let \
-                          mixed = mix(…)`, and don't assign that back";
+                          into a name or a list it reads; keep the result in a name of its own, as in \
+                          `let mixed = mix(…)`, and don't assign that back or put it in that list";
 
 // ADR 0027, "A colour that feeds back": on the same bar, in a loop, or through history.
 #[test]
@@ -662,7 +662,7 @@ fn an_offset_past_every_bar_is_the_furthest() {
     assert_eq!(offsets, [4_294_967_295, -4_294_967_295]);
 }
 
-// ADR 0027, "Lists": an item has the colours of everything that `push` and `set` put in the list, wherever that
+// ADR 0027, "Which colours count": an item has the colours of everything that `push` and `set` put in the list, wherever that
 // stands, and each field its own. `remove` and `clear` take none away.
 #[test]
 fn an_item_has_the_colours_of_everything_put_in_its_list() {
@@ -718,26 +718,23 @@ for i in 0..2 {
     check(passes, "down up");
 }
 
-// ADR 0027: a way back through a list counts like one through a name.
+// ADR 0027, "A colour that feeds back": a way back through a list counts like one through a name.
 #[test]
 fn a_mix_that_goes_through_a_list_feeds_back() {
     let list = "state xs = list(capacity: 3)\nxs.push(up)\n";
-    let error = "this `mix` can take a colour it made itself, because its result goes back into a name it reads; \
-                 keep the result in a name of its own, as in `let mixed = mix(…)`, and don't assign that back";
     for (code, place) in [
         ("xs.push(mix(xs.at(0), down, 50%))", "Line 5, column 9"),
         (
-            "for x in xs { xs2.push(mix(x, down, 50%)) }\nxs.set(0, xs2.at(1))",
-            "Line 6, column 24",
+            "let mixed = mix(xs.at(0), down, 50%)\nxs.push(mixed)",
+            "Line 5, column 13",
+        ),
+        (
+            "let ys = list(capacity: 3)\nfor x in xs { ys.push(mix(x, down, 50%)) }\nxs.set(0, ys.at(1))",
+            "Line 6, column 23",
         ),
     ] {
-        let second = if code.contains("xs2") {
-            "let xs2 = list(capacity: 3)\n"
-        } else {
-            ""
-        };
-        let found = error_of(&format!("{list}{second}{code}"));
-        assert_eq!(found, format!("{place}: {error}"), "{code}");
+        let found = error_of(&format!("{list}{code}"));
+        assert_eq!(found, format!("{place}: {FEEDS_BACK}"), "{code}");
     }
     check(
         &format!("{list}xs.push(fade(xs.at(0), 40%))\nlet c = xs.at(0)"),

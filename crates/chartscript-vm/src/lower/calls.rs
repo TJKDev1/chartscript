@@ -227,9 +227,10 @@ impl<'a> Lowerer<'a> {
             name: base.syntax().span(),
             at,
         };
-        let meaning = match base {
-            Expr::Name(called) => self.checked.meaning(called.syntax().id()),
-            _ => None,
+        let meaning = if let Expr::Name(called) = base {
+            self.checked.meaning(called.syntax().id())
+        } else {
+            None
         };
         let callee = match meaning {
             Some(Resolution::Declared(id)) => Callee::Function(id),
@@ -290,9 +291,9 @@ impl<'a> Lowerer<'a> {
         };
         let mut place = value;
         let mut offset = Size::default();
-        let links = started.chain.links.iter();
-        let own = started.chain.links.len().saturating_sub(started.others);
-        let mut links = links.skip(own).copied().peekable();
+        let all = &started.chain.links;
+        let own = all.len().saturating_sub(started.others);
+        let mut links = all.iter().skip(own).copied().peekable();
         while let Some(Link { suffix, span: at }) = links.next() {
             match suffix {
                 Suffix::Field(field) => {

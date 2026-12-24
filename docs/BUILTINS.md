@@ -258,7 +258,7 @@ the result of a `mix` can't go back into a name it reads, directly or through ot
 same bar, in a loop or through history. That's an error at the `mix`:
 
 ```
-Line 6, column 9: this `mix` can take a colour it made itself, because its result goes back into a name it reads; keep the result in a name of its own, as in `let mixed = mix(…)`, and don't assign that back
+Line 6, column 9: this `mix` can take a colour it made itself, because its result goes back into a name or a list it reads; keep the result in a name of its own, as in `let mixed = mix(…)`, and don't assign that back or put it in that list
 ```
 
 A script can make at most 256 colours, those it writes included. `fade` makes one for each colour it's

@@ -24,13 +24,12 @@ impl<'a> Expander<'a> {
         let list = self
             .storage
             .add_list(capacity, step.item, step.is_state, made)?;
-        let place = usize::try_from(frame.first_list.checked_add(step.list)?).ok()?;
-        if place >= self.lists.len() {
-            // A body can declare a list in a branch that comes later than one that has been expanded.
-            self.lists.resize(place.checked_add(1)?, u32::MAX);
+        let index = usize::try_from(frame.first_list.checked_add(step.list)?).ok()?;
+        if index >= self.lists.len() {
+            self.lists.resize(index.checked_add(1)?, u32::MAX);
         }
-        *self.lists.get_mut(place)? = list;
-        let to = self.word(frame, step.to);
+        *self.lists.get_mut(index)? = list;
+        let to = self.word(frame, step.handle);
         self.write(Instruction::DeclareList { to, list }, origin);
         // After the instruction, which leaves no colour in `to`.
         self.colors.declare_list(to.0, step.item.words);
@@ -39,7 +38,7 @@ impl<'a> Expander<'a> {
 
     /// Which of the program's lists is the list `list` of `frame`'s body.
     pub(super) fn list_of(&self, frame: &Frame<'a>, list: u32) -> Option<u32> {
-        let place = usize::try_from(frame.first_list.checked_add(list)?).ok()?;
-        self.lists.get(place).copied()
+        let index = usize::try_from(frame.first_list.checked_add(list)?).ok()?;
+        self.lists.get(index).copied()
     }
 }

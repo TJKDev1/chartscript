@@ -1,5 +1,5 @@
-//! What a script keeps from bar to bar: the slots of its `state`s, the rings of what it reads the
-//! history of, and its lists (ADR 0014, "Memory").
+//! The memory a script needs besides its registers: the slots of its `state`s, the rings of what it reads
+//! the history of, and its lists (ADR 0014, "Memory").
 //!
 //! Each copy of a function gets slots and rings of its own, in the order the copies are made. Which
 //! registers of a value need a ring, and how many bars it keeps, is known at the end of the copy,

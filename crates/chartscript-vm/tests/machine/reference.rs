@@ -243,8 +243,6 @@ pub(crate) struct Reference<'a> {
     arguments_now: BTreeMap<Path, Vec<Value>>,
     /// The `state` lists that this run has changed.
     changed: BTreeSet<Path>,
-    /// What the method called last pays for the items it copies, besides the one it's given.
-    moving: u32,
     /// The first value of each `state`.
     initial: BTreeMap<Path, Value>,
     /// What each run pays first, for what the script keeps.
@@ -344,7 +342,6 @@ impl<'a> Reference<'a> {
             arguments: BTreeMap::new(),
             arguments_now: BTreeMap::new(),
             changed: BTreeSet::new(),
-            moving: 0,
             initial: BTreeMap::new(),
             keeping: 0,
             units: 0,
@@ -902,20 +899,35 @@ impl<'a> Reference<'a> {
     }
 
     fn postfix(&mut self, postfix: PostfixExpr<'a>, frame: &mut Frame) -> Value {
-        // `(x)[1]` is `x[1]`: brackets change nothing about what's kept.
+        // Brackets change nothing: `(x)[1]` is `x[1]`, and `(p[1]).price` is `p[1].price`.
+        let mut parts = vec![postfix];
         let mut base = postfix.base().unwrap();
-        while let Expr::Paren(inner) = base {
-            base = inner.expr().unwrap();
+        loop {
+            base = match base {
+                Expr::Paren(inner) => inner.expr().unwrap(),
+                Expr::Postfix(inner) => {
+                    parts.insert(0, inner);
+                    inner.base().unwrap()
+                }
+                _ => break,
+            };
         }
-        let mut suffixes = postfix.suffixes().peekable();
+        // Each suffix with the expression that it's in.
+        let written = parts
+            .into_iter()
+            .flat_map(|part| part.suffixes().map(move |suffix| (part, suffix)));
+        let mut suffixes = written.collect::<Vec<_>>().into_iter().peekable();
         // The name the next index reads: `x[1][2]` reads the history of `x`, and then of `x[1]`.
         let mut named = match base {
             Expr::Name(name) => Some(name.name().unwrap().text()),
             _ => None,
         };
-        let mut value = if let Some(name) = holds_list(postfix, frame) {
+        let holds_list = named
+            .filter(|name| matches!(frame.names.get(*name), Some(Value::List(_))))
+            .filter(|_| matches!(suffixes.peek(), Some((_, Suffix::Field(_)))));
+        let mut value = if let Some(name) = holds_list {
             named = None;
-            let (Some(Suffix::Field(method)), Some(Suffix::Call(call))) =
+            let (Some((_, Suffix::Field(method))), Some((part, Suffix::Call(call)))) =
                 (suffixes.next(), suffixes.next())
             else {
                 panic!("the generator only calls methods of a list");
@@ -924,29 +936,32 @@ impl<'a> Reference<'a> {
             for arg in call.args() {
                 args.push(self.eval(arg.value().unwrap(), frame));
             }
-            let mut found = self.method((name, method.name().unwrap().text()), &args, frame);
+            let called = (name, method.name().unwrap().text());
+            let (mut found, moved) = self.method(called, &args, frame);
             // `xs.at(i).x` copies only that field (ADR 0023).
-            while let Some(Suffix::Field(field)) = suffixes.peek() {
+            while let Some((_, Suffix::Field(field))) = suffixes.peek() {
                 found = found.field(field.name().unwrap().text()).clone();
                 suffixes.next();
             }
+            // It copies one item: the one it's given or the one it gives. A place and a size are 1 value.
             let copied = args.iter().chain([&found]).map(Value::size).max().unwrap();
-            let written = u32::try_from(args.len()).unwrap();
-            let moved = core::mem::take(&mut self.moving);
-            let units = written.strict_add(1).strict_add(copied.strict_div(8));
-            self.pay(units.strict_add(moved), up_to(postfix, call));
+            let written_args = u32::try_from(args.len()).unwrap();
+            let units = written_args.strict_add(1).strict_add(copied.strict_div(8));
+            self.pay(units.strict_add(moved), up_to(part, call));
             found
-        } else if let (Some(name), Some(Suffix::Call(_))) = (named, suffixes.peek()) {
+        } else if let (Some(name), Some((part, Suffix::Call(_)))) =
+            (named, suffixes.peek().copied())
+        {
             suffixes.next();
             named = None;
-            self.call(name, postfix, frame)
+            self.call(name, part, frame)
         } else {
             self.eval(base, frame)
         };
         // The fields read since the base or the last index. The next index reads their history.
         let mut fields: Vec<String> = Vec::new();
         let mut place = 0_usize;
-        while let Some(suffix) = suffixes.next() {
+        while let Some((part, suffix)) = suffixes.next() {
             match suffix {
                 Suffix::Field(field) => {
                     let name = field.name().unwrap().text();
@@ -955,7 +970,7 @@ impl<'a> Reference<'a> {
                 }
                 Suffix::Index(index) => {
                     // `p[1].price` is `p.price[1]`, and copies only that field (ADR 0023).
-                    while let Some(Suffix::Field(field)) = suffixes.peek() {
+                    while let Some((_, Suffix::Field(field))) = suffixes.peek() {
                         let name = field.name().unwrap().text();
                         value = value.field(name).clone();
                         fields.push(name.to_owned());
@@ -969,7 +984,7 @@ impl<'a> Reference<'a> {
                     };
                     value = self.history(&read, &value, frame);
                     fields.clear();
-                    self.pay_for(&value, up_to(postfix, index));
+                    self.pay_for(&value, up_to(part, index));
                 }
                 _ => panic!("the generator doesn't write {:?}", postfix.syntax().text()),
             }
@@ -978,8 +993,14 @@ impl<'a> Reference<'a> {
         value
     }
 
-    /// Calls `method` of the list `name`, notes what it costs for the items it copies, and gives its value.
-    fn method(&mut self, (name, method): (&str, &str), args: &[Value], frame: &mut Frame) -> Value {
+    /// Calls `method` of the list `name`. Gives its value, and what it costs for the items that it moves, and for the
+    /// copy of a `state` list that it causes.
+    fn method(
+        &mut self,
+        (name, method): (&str, &str),
+        args: &[Value],
+        frame: &mut Frame,
+    ) -> (Value, u32) {
         let path = format!("{}/{name}", frame.path);
         let is_state = frame.states.iter().any(|state| state == name);
         let Some(Value::List(list)) = frame.names.get_mut(name) else {
@@ -989,9 +1010,13 @@ impl<'a> Reference<'a> {
         let index = place.and_then(|counted| list.index(counted.num()));
         let mut moved = 0;
         match method {
-            "size" => return Value::Num(f64::from(u32::try_from(list.items.len()).unwrap())),
+            "size" => {
+                let size = u32::try_from(list.items.len()).unwrap();
+                return (Value::Num(f64::from(size)), 0);
+            }
             "at" => {
-                return index.map_or_else(|| (*list.empty).clone(), |at| list.items[at].clone());
+                let item = index.map_or(&*list.empty, |at| &list.items[at]);
+                return (item.clone(), 0);
             }
             "push" => {
                 list.items.insert(0, args[0].clone());
@@ -1016,14 +1041,14 @@ impl<'a> Reference<'a> {
             "clear" => list.items.clear(),
             _ => panic!("the generator doesn't call `{method}`"),
         }
-        self.moving = moved.strict_div(8);
+        let mut units = moved.strict_div(8);
         // The first change of a run pays for the copy of a `state` list: what it held when the last bar closed.
         if is_state && self.looking.is_none() && self.changed.insert(path.clone()) {
             let before = self.kept.get(&path).and_then(|values| values.last());
             let copied = before.map_or(0, Value::size).strict_div(8);
-            self.moving = self.moving.strict_add(copied);
+            units = units.strict_add(copied);
         }
-        Value::Bool(false)
+        (Value::Bool(false), units)
     }
 
     /// The value `read` reads, where `now` is what it reads on this bar.

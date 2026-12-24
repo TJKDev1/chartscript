@@ -217,8 +217,8 @@ impl CompileError {
             ),
             CompileErrorKind::MixFeedsBack => f.write_str(
                 "this `mix` can take a colour it made itself, because its result goes back into a name \
-                 it reads; keep the result in a name of its own, as in `let mixed = mix(…)`, and don't \
-                 assign that back",
+                 or a list it reads; keep the result in a name of its own, as in `let mixed = mix(…)`, and \
+                 don't assign that back or put it in that list",
             ),
             CompileErrorKind::Missing(missing) => {
                 write!(f, "ChartScript can't run {missing} yet")

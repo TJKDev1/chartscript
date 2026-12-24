@@ -318,8 +318,8 @@ impl Program {
                 total.saturating_add(size_of_val(template.pieces.as_slice()))
             }),
             size_of_val(self.lists.as_slice()),
-            // The machine has each once more, with which of its rows have items, now and when the last bar closed,
-            // and its place among those changed.
+            // The machine has each once more, with two numbers for the items it has now, two for those saved, its
+            // flag, and its place among those changed.
             self.lists
                 .len()
                 .saturating_mul(size_of::<(List, [u32; 6])>()),

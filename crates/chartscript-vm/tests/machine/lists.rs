@@ -47,7 +47,8 @@ for i in 0..4 {
     check_bars(code, &[1.0, 2.0], &[("n", "1 1"), ("most", "123 123")]);
 }
 
-// BUILTINS.md §12: `set` replaces, `remove` moves the older items up a place, and `clear` leaves none.
+// BUILTINS.md §12: `set` replaces, `remove` moves the older items up a place, and `clear` leaves none. Each digit is
+// an item, the newest first. `close` is the place that `remove` takes.
 #[test]
 fn a_list_changes_in_place() {
     let code = "\
@@ -172,7 +173,7 @@ let a_field = whole.inner.up";
 }
 
 // BUILTINS.md §12: `for item in xs` goes from the newest to the oldest, and a loop inside another over the same
-// list has a place of its own. LANGUAGE.md §9: a `return` leaves it.
+// list has a place of its own. LANGUAGE.md §9: a `return` leaves it. Each digit of `pairs` is `a - b + 2`.
 #[test]
 fn a_for_visits_the_items_newest_first() {
     let code = "\
@@ -314,6 +315,7 @@ impl Change {
 }
 
 /// A script that does to a list of `capacity` what the close says, with records so that both files have items.
+/// [`Change::close`] has the same numbers. `set` writes -1, and a refill pushes -2 and then -3.
 fn changing(capacity: u32) -> String {
     let reads: Vec<String> = (0..=capacity)
         .map(|place| {
@@ -409,7 +411,7 @@ fn a_list_does_what_a_plain_one_does_and_ticks_leave_nothing() {
             );
         }
         live.restart();
-        run(&mut live, 303.0, Pass::Tick).unwrap();
+        run(&mut live, Change::None.close(), Pass::Tick).unwrap();
         check_items(&live, &source, &[], capacity);
         run(&mut live, 5.0, Pass::Close).unwrap();
         check_items(&live, &source, &[5.0], capacity);
@@ -422,9 +424,9 @@ fn a_restart_empties_a_list_after_a_failed_close() {
     let source = changing(3);
     let mut machine = machine_of(&source);
     run(&mut machine, 4.0, Pass::Close).unwrap();
-    run(&mut machine, 302.0, Pass::Close).unwrap_err();
+    run(&mut machine, Change::Fail.close(), Pass::Close).unwrap_err();
     machine.restart();
-    run(&mut machine, 303.0, Pass::Close).unwrap();
+    run(&mut machine, Change::None.close(), Pass::Close).unwrap();
     check_items(&machine, &source, &[], 3);
 }
 
@@ -438,7 +440,8 @@ fn units(machine: &mut Machine, close: f64) -> u32 {
 // held when the last bar closed.
 #[test]
 fn the_first_change_of_a_state_list_pays_for_its_copy() {
-    // Nothing, and then `if` 1 and a call. Two values for each item.
+    // Each item has 2 values. A bar that changes nothing costs `none`. The others add their call: 1, and 1 for each
+    // argument.
     let source = script(
         "\
 state xs = list(capacity: 100)

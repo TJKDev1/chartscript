@@ -124,6 +124,9 @@ fn copying_a_record_costs_one_for_every_8_values() {
     for (fields, extra) in [(7, 0), (8, 1), (15, 1), (16, 2), (64, 8)] {
         let made = record(fields);
         let before = format!("let p = {made}\nlet q = p\nlet c = true\nfn same(r) = r");
+        // Brackets around a read of history change nothing either: it copies one field.
+        assert_eq!(units(&before, "let x = p[1].f0"), 2, "of {fields}");
+        assert_eq!(units(&before, "let x = (p[1]).f0"), 2, "of {fields}");
         for (code, base) in [
             ("let x = p", 1),
             ("q = p", 1),
@@ -173,6 +176,9 @@ fn a_list_method_is_a_call_that_copies_one_item() {
             ("let a = xs.at(0)", 2 + extra + 1 + extra),
             ("x = xs.at(0).f0", 2 + 1),
             ("x = xs.at(1 + 1).f0", 2 + 1 + 1),
+            // Brackets change nothing.
+            ("x = (xs.at(0)).f0", 2 + 1),
+            ("x = ((xs).at((0))).f0", 2 + 1),
             // Before the first bar, a loop that isn't unrolled counts one pass.
             ("for i in xs { }", 1 + 1 + extra),
             ("for i in xs { x += i.f0 }", 1 + 1 + extra + 1),

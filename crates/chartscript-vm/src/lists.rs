@@ -2,6 +2,9 @@
 //!
 //! Each copy of the code that declares a list has one of its own. All the items of a script's lists share two
 //! arrays, one for each file, and [`List`] says which part of them a list has.
+//!
+//! A *handle* is a word that says which list something is: its index among the program's. A name that holds a list
+//! keeps its handle, and what only reads a list takes it.
 
 use core::fmt;
 

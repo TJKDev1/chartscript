@@ -1,7 +1,7 @@
 //! The VM: a program's memory, and a run of it on a bar (ADR 0014, "A run").
 //!
 //! [`Machine::run`] goes through the program once, for the bar after the last one that closed. A run's
-//! `state` lives in registers, which it fills from what the last closed bar left. A [`Pass::Close`]
+//! `state`, apart from its lists, lives in registers, which it fills from what the last closed bar left. A [`Pass::Close`]
 //! leaves the new values for the next bar, and adds this bar's to each ring. A [`Pass::Tick`] writes
 //! none of that, so the next run starts from the same place. Only a `state` list that a tick changed has to be
 //! copied back, and the change has paid for that ([`Lists`]). The first

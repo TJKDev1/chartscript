@@ -191,8 +191,8 @@ impl Program {
     }
 
     /// Whether one instruction declares each list, each instruction that changes one gives it items of its size, and
-    /// their items follow each other. What only reads a list takes it from a word, and gets empty values if that isn't
-    /// one.
+    /// their items follow each other. What only reads a list takes a handle, and this doesn't prove that the word has
+    /// one: a stray word could be another list's. No read through a word can go outside the lists' memory.
     fn lists_fit(&self) -> bool {
         let declared = self
             .instructions

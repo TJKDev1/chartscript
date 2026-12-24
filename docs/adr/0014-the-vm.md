@@ -2,7 +2,8 @@
 
 - Status: accepted, amended by [ADR 0023](0023-what-an-operation-costs.md) (what each operation
   costs, what the 250,000 operations count, the bytes an operation takes and the colours of outputs)
-  and [ADR 0027](0027-which-colours-a-script-can-make.md) (which colours a script can make, at most 256)
+  and [ADR 0027](0027-which-colours-a-script-can-make.md) (which colours a script can make, at most 256),
+  and on 2026-12-24 (#24: how lists are stored and changed)
 - Date: 2026-12-14
 - Issue: #7
 
@@ -129,7 +130,7 @@ feeds back. A `fade` may feed back, because it replaces the opacity.
 [ADR 0027](0027-which-colours-a-script-can-make.md) says which colours count:
 
 ```
-Line 6, column 9: this `mix` can take a colour it made itself, because its result goes back into a name it reads; keep the result in a name of its own, as in `let mixed = mix(…)`, and don't assign that back
+Line 6, column 9: this `mix` can take a colour it made itself, because its result goes back into a name or a list it reads; keep the result in a name of its own, as in `let mixed = mix(…)`, and don't assign that back or put it in that list
 Line 9, column 13: this script can make more than 256 colours, the most it can have; it passes the limit here; a `mix` makes one for each pair of colours it can be given
 ```
 
@@ -203,14 +204,14 @@ when the node is built and nothing writes.
 | History | `history_num d, series, n` with a constant or register `n`; `bar_field d, column, n` |
 | State | `load_state_num d, slot`, `store_state_num slot, a` |
 | Built-ins | `call_builtin id, args, results, kernel` |
-| Lists | `list d, n`, `list_push n, item`, `list_set n, i, item`, `list_remove n, i`, `list_clear n`, `list_at d, list, i`, `list_size d, list`, `list_next item, list, t` |
+| Lists | `list d, l`, `list_push l, item`, `list_set l, i, item`, `list_remove l, i`, `list_clear l`, `list_at d, list, i`, `list_size d, list`, `list_next item, list, t` |
 | Text | `text_join d, a, b`, `print template, nums, words` |
 | Outputs and effects | `output col, a`, `when_check id, cond, mode, t`, `effect id, kind, args`, `draw kind, key, args` |
 | Fuel | `charge units` |
 
 `d` is the register written, `a` and `b` are registers read, and `t` is a jump target. `loop_next`
-and `list_next` move a loop to its next number or item, or jump to `t` when there is none. `list` is a
-register that says which list it is, and `n` the list itself (Lists, below). `charge`
+and `list_next` move a loop to its next number or item, or jump to `t` when there is none. `l` is a list,
+and `list` a register that says which list it is (Lists, below). `charge`
 takes the units of the source operations up to the next jump, jump target, `print` or change of a list
 (Fuel, below).
 
@@ -352,8 +353,8 @@ pass gives, and the next run throws away what else it did.
 ### Lists
 
 Each expanded copy of the code that declares a list has one of its own, and so has each pass of an unrolled
-loop. A list is never in a register. A `word` register says which list it is, as an index, so a name, and
-later a parameter or an `if` expression, passes a list on without its items. What only reads a list (`at`,
+loop. A list is never in a register. A `word` register says which list it is, as an index, so a name, a
+parameter or an `if` expression passes a list on without its items. What only reads a list (`at`,
 `size` and `for`) takes it from a register. What changes one works on a name that `let` or `state` declares
 (ADR 0017), so the instruction names the list itself, and the check of the finished program proves that each
 item fits.
@@ -368,8 +369,8 @@ value (ADR 0017 says what `set` and `remove` do with it).
 A `let` list is emptied where it's declared, each time that runs. A `state` list keeps a second copy, the
 items as the last closed bar left them, and a flag that `push`, `set`, `remove` and `clear` set. A
 run starts by copying the saved items back over a list whose flag is set, and `close` copies a
-flagged list's items into the saved copy. So a tick pays only for the lists it changes itself, and it pays
-at its first change of each, before that copy is made ([ADR 0023](0023-what-an-operation-costs.md)). A list
+flagged list's items into the saved copy. So a run pays only for the `state` lists it changes, at
+its first change of each ([ADR 0023](0023-what-an-operation-costs.md)). A list
 can't change inside a `for` over the same list (ADR 0017).
 
 ### `when`, alerts and orders
@@ -458,14 +459,13 @@ The extras:
   `tf` bars cost `k × (1 + length)`.
 - **`intrabar_delta` and `intrabar_high_time`** add the number of inner bars.
 - **Text:** a join or interpolation adds 1 for each 16 bytes it makes.
-- **Lists:** on a list of records, `push`, `at`, `set` and each pass of `for item in xs` add 1 for
-  each field, because they copy every field. `remove` adds 1 for each value it moves: the items
-  older than the place, times the fields. A copy such as `let copy = pivots` adds 1 for each value
-  it copies, items times fields. Restoring a `state` list at the start of a run costs 1 for each
-  value copied back, charged to that run.
+- **Lists:** `push`, `at`, `set` and each pass of `for item in xs` add 1 for every 8 values of the
+  item they copy, `remove` 1 for every 8 values it moves, and `let copy = pivots` 1 for every 8 values
+  of the list. A run's first change of a `state` list adds 1 for every 8 values the list held when the
+  last bar closed ([ADR 0023](0023-what-an-operation-costs.md)).
 - **Drawings:** undoing the log costs 1 for each entry, charged to the run that starts with it.
 
-Copying the carried state, the ring writes, saving lists on `close`, a clock's second copy and
+Copying the carried state, the ring writes, a clock's second copy and
 putting back its ring log cost nothing, because the layout fixes or bounds their size (Clocks).
 The VM charges each stretch of instructions between jumps, `print`s and changes of lists at once, and when the budget runs out it
 reports the operation a run in source order would have stopped at.

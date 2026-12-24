@@ -14,7 +14,6 @@ use super::{Machine, Pass, RunError, RunErrorKind, UNITS_PER_RUN};
 use crate::bars::Bars;
 use crate::instruction::{BinaryOp, Comparison, Equality, Final, Instruction, UnaryOp};
 use crate::kernels::{Given, KernelKind};
-use crate::lists::ListChange;
 use crate::program::{Origin, Ring};
 use crate::registers::{Num, Registers, Size, Word};
 use crate::texts::MAX_TEXT_BYTES;
@@ -25,19 +24,6 @@ enum Next {
     Onward,
     /// The instruction at this index.
     At(u32),
-}
-
-/// A change to a list, with the values it needs.
-#[derive(Clone, Copy)]
-struct Changed {
-    change: ListChange,
-    /// Which of the program's lists.
-    list: u32,
-    /// The place it's about, if it's one that the list can have.
-    place: Option<u32>,
-    /// Where the item it gives is, and how many numbers and words that has.
-    item: Registers<u32>,
-    size: (u8, u8),
 }
 
 impl Machine {
@@ -96,61 +82,21 @@ impl Machine {
             words,
         } = instruction
         {
-            let changed = Changed {
-                change,
-                list,
-                place: if change.has_place() {
-                    whole_index(self.nums.get(place.0))
-                } else {
-                    None
-                },
-                item,
-                size: (nums, words),
-            };
-            let units = self.units_of(changed);
+            // A `push` and a `clear` have no place, and don't look at this.
+            let about = whole_index(self.nums.get(place.0));
+            let units = self.lists.units_of(change, list, about);
             let Some(left) = fuel.checked_sub(units) else {
                 *fuel = 0;
                 return Err(self.no_fuel_at(self.last_paid_for(next)));
             };
             *fuel = left;
-            self.change_list(changed);
+            let values = (
+                self.nums.slice(item.num.0, nums.into()),
+                self.words.slice(item.word.0, words.into()),
+            );
+            self.lists.change(change, list, about, values);
         }
         Ok(())
-    }
-
-    /// What `changed` costs besides its charge: the copy of a `state` list that it causes, and the items it moves.
-    fn units_of(&self, changed: Changed) -> u32 {
-        let Changed {
-            change,
-            list,
-            place,
-            ..
-        } = changed;
-        let first_change = self.lists.units_of_first_change(list);
-        first_change.saturating_add(match change {
-            ListChange::Remove => self.lists.units_of_moving(list, place),
-            ListChange::Push | ListChange::Set | ListChange::Clear => 0,
-        })
-    }
-
-    fn change_list(&mut self, changed: Changed) {
-        let Changed {
-            change,
-            list,
-            place,
-            item,
-            size: (nums, words),
-        } = changed;
-        let values = (
-            self.nums.slice(item.num.0, nums.into()),
-            self.words.slice(item.word.0, words.into()),
-        );
-        match change {
-            ListChange::Push => self.lists.push(list, values),
-            ListChange::Set => self.lists.set(list, place, values),
-            ListChange::Remove => self.lists.remove(list, place),
-            ListChange::Clear => self.lists.remove_all(list),
-        }
     }
 
     /// The operation of the instruction right before `next`, which pays as it runs and so ends its stretch: the last

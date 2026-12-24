@@ -23,11 +23,10 @@ pub(crate) type Final = Instruction<u32, u32>;
 /// can be a constant.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Instruction<P, T> {
-    /// Takes the price of its whole stretch from the run's fuel. A stretch is the instructions from
-    /// one jump, label or [`Print`](Self::Print) to the next, so once it's paid for, only a `Print` at
-    /// its end can stop the run. The charge stands where the
-    /// first cost arises, so a copy that costs nothing by itself can come before it. The program's
-    /// costs from `costs` on say which operations it pays for.
+    /// Takes the price of its whole stretch from the run's fuel. A stretch goes from one jump, label or instruction
+    /// that [pays as it runs](Self::pays_as_it_runs) to the next. So once it's paid for, only such an instruction at
+    /// its end can stop the run. The charge stands where the first cost arises, so a copy that costs nothing by
+    /// itself can come before it. The program's costs from `costs` on say which operations it pays for.
     Charge { units: u32, costs: u32 },
     /// `to = op(x)`
     Unary { op: UnaryOp, to: Num<P>, x: Num<P> },
@@ -217,8 +216,8 @@ pub(crate) enum Instruction<P, T> {
     /// `tr()`, the true range of the bar (BUILTINS.md §8). It reads the node's inputs, as [`BarNum`](Self::BarNum)
     /// does.
     TrueRange { to: Num<P> },
-    /// Puts the list `list` of the program's in `to`, where a word is a list's index, and empties it unless it's a
-    /// `state`. Everything that only reads a list takes it from a word.
+    /// Puts the handle of the program's list `list` in `to`, which is its index, and empties the list unless it's a
+    /// `state`. What only reads a list takes its handle.
     DeclareList { to: Word<P>, list: u32 },
     /// Changes the list `list` of the program's, at `place` for a [`ListChange::Set`] or a [`ListChange::Remove`]. A
     /// [`ListChange::Push`] or a [`ListChange::Set`] gives it an item, whose `nums` numbers and `words` words are
@@ -248,7 +247,7 @@ pub(crate) enum Instruction<P, T> {
     ListSize { to: Num<P>, list: Word<P> },
     /// Puts the next item of a loop over a list in the registers from `to` on, `nums` numbers and `words` words, or
     /// goes on at `done` when there is none. `counter` is two words: how many passes there have been, which starts
-    /// at 0, and the list.
+    /// at 0, and the list's handle.
     ListNext {
         counter: Word<P>,
         to: Registers<P>,
@@ -845,9 +844,10 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
         None
     }
 
-    /// The same instruction on another list, which `list_at` finds. `None` if it finds none.
+    /// The same change on the list that `list_at` finds for its own, and any other instruction as it is. `None` if
+    /// it finds none.
     pub(crate) fn on_list(mut self, list_at: impl Fn(u32) -> Option<u32>) -> Option<Self> {
-        if let Self::DeclareList { list, .. } | Self::ChangeList { list, .. } = &mut self {
+        if let Self::ChangeList { list, .. } = &mut self {
             *list = list_at(*list)?;
         }
         Some(self)

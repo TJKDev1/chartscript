@@ -49,7 +49,6 @@ pub(super) struct Read {
 impl<V: Stored> Memory<V> {
     /// Empty memory with this many registers and slots, and room for `rings`.
     pub(super) fn new(registers: u32, slots: u32, rings: &[Ring]) -> Self {
-        let empty = |count: usize| iter::repeat_n(V::EMPTY, count).collect::<Vec<V>>();
         let kept = rings
             .iter()
             .map(|ring| index(ring.bars).saturating_mul(index(ring.count)))
@@ -188,6 +187,11 @@ impl<V: Stored> Memory<V> {
     }
 }
 
+/// `count` empty values.
+pub(super) fn empty<V: Stored>(count: usize) -> Vec<V> {
+    iter::repeat_n(V::EMPTY, count).collect()
+}
+
 /// Where the part of `ring` for its column `column` starts.
 fn start_of(ring: Ring, column: u32) -> usize {
     let before = index(column).saturating_mul(index(ring.bars));
@@ -212,6 +216,6 @@ fn put<V>(values: &mut [V], place: usize, value: V) {
 }
 
 /// `number` as an index. A target whose `usize` is smaller has no memory for one that doesn't fit.
-fn index(number: u32) -> usize {
+pub(super) fn index(number: u32) -> usize {
     usize::try_from(number).unwrap_or(usize::MAX)
 }

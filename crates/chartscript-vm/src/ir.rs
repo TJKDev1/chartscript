@@ -296,8 +296,8 @@ pub(crate) struct ValueWhenStep {
 pub(crate) struct ListStep {
     /// Its number among the body's lists.
     pub(crate) list: u32,
-    /// The word that says which list it is.
-    pub(crate) to: Word<Address>,
+    /// Where its handle goes.
+    pub(crate) handle: Word<Address>,
     /// Its `capacity:`, a constant in each copy.
     pub(crate) capacity: Num<Address>,
     /// The size of an item.

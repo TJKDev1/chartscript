@@ -9,10 +9,10 @@
 //! [`Lists::close_bar`] keeps those that a closing run did. Both copy only the items that are there.
 
 use alloc::vec::Vec;
-use core::{iter, mem};
+use core::mem;
 
-use super::memory::Stored;
-use crate::lists::List;
+use super::memory::{empty, index as index_of};
+use crate::lists::{List, ListChange};
 use crate::prices;
 use crate::registers::Size;
 
@@ -30,20 +30,20 @@ pub(super) struct Lists {
 #[derive(Clone, Copy, Debug)]
 struct Held {
     list: List,
-    now: Filled,
+    now: Occupied,
     /// The same for the items that the last closed bar left, if it's a `state`.
-    saved: Filled,
+    saved: Occupied,
     is_changed: bool,
 }
 
 /// The rows of a list that hold items.
 #[derive(Clone, Copy, Debug, Default)]
-struct Filled {
+struct Occupied {
     newest: u32,
     length: u32,
 }
 
-impl Filled {
+impl Occupied {
     /// The row of the item `place` places back from the newest, if there's one, in a list that holds `capacity`.
     fn row(self, place: u32, capacity: u32) -> Option<u32> {
         if place >= self.length {
@@ -55,11 +55,11 @@ impl Filled {
     }
 }
 
-/// Which copy of a `state` list's rows.
+/// Which way the items of a `state` list go between its two copies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Copied {
-    Now,
-    Saved,
+enum Direction {
+    Save,
+    Restore,
 }
 
 impl Lists {
@@ -71,16 +71,16 @@ impl Lists {
             .fold(Size::default(), Size::plus);
         let held = lists.iter().map(|list| Held {
             list: *list,
-            now: Filled::default(),
-            saved: Filled::default(),
+            now: Occupied::default(),
+            saved: Occupied::default(),
             is_changed: false,
         });
         let states = lists.iter().filter(|list| list.is_state).count();
         Self {
             held: held.collect(),
             changed: Vec::with_capacity(states),
-            nums: empty(places.nums),
-            words: empty(places.words),
+            nums: empty(index_of(places.nums)),
+            words: empty(index_of(places.words)),
         }
     }
 
@@ -88,31 +88,31 @@ impl Lists {
     pub(super) fn clear(&mut self) {
         self.changed.clear();
         for held in &mut self.held {
-            held.now = Filled::default();
-            held.saved = Filled::default();
+            held.now = Occupied::default();
+            held.saved = Occupied::default();
             held.is_changed = false;
         }
     }
 
     /// Puts back each `state` list that a tick changed, as the last closed bar left it.
     pub(super) fn start_run(&mut self) {
-        self.copy_changed(Copied::Saved);
+        self.copy_changed(Direction::Restore);
     }
 
     /// Keeps each `state` list that this run changed for the next bar. The run has closed its bar.
     pub(super) fn close_bar(&mut self) {
-        self.copy_changed(Copied::Now);
+        self.copy_changed(Direction::Save);
     }
 
-    /// Copies the items that the copy `from` of each changed list has to its other copy.
-    fn copy_changed(&mut self, from: Copied) {
+    /// Copies the items of each changed list from one of its copies to the other.
+    fn copy_changed(&mut self, direction: Direction) {
         let mut changed = mem::take(&mut self.changed);
         for index in changed.drain(..) {
             let Some(held) = self.list_mut(index) else {
                 continue;
             };
             held.is_changed = false;
-            if from == Copied::Now {
+            if direction == Direction::Save {
                 held.saved = held.now;
             } else {
                 held.now = held.saved;
@@ -123,7 +123,7 @@ impl Lists {
                     continue;
                 };
                 let saved = row.saturating_add(list.capacity);
-                if from == Copied::Now {
+                if direction == Direction::Save {
                     self.copy_row(list, row, saved);
                 } else {
                     self.copy_row(list, saved, row);
@@ -136,7 +136,7 @@ impl Lists {
     /// Empties the list `index` where it's declared, unless it's a `state`.
     pub(super) fn declare(&mut self, index: u32) {
         if let Some(held) = self.list_mut(index).filter(|held| !held.list.is_state) {
-            held.now = Filled::default();
+            held.now = Occupied::default();
         }
     }
 
@@ -145,22 +145,44 @@ impl Lists {
         self.list(index).map_or(0, |held| held.now.length)
     }
 
-    /// What the next change to the list `index` costs because it's a `state` list that this run hasn't changed: 1
-    /// for every 8 values that it held when the last bar closed (LANGUAGE.md §8). That pays for the one copy that
-    /// changing it causes.
-    pub(super) fn units_of_first_change(&self, index: u32) -> u32 {
-        let held = self.list(index);
-        let first = held.filter(|found| found.list.is_state && !found.is_changed);
-        first.map_or(0, |found| copying(found.saved.length, found.list))
+    /// What `change` to the list `index` costs besides its call: 1 for every 8 values that it moves or copies.
+    ///
+    /// The first change of a run to a `state` list pays for the items that the list held when the last bar closed
+    /// (LANGUAGE.md §8), because they're put back after a tick, or saved with the new ones. A `remove` pays for the
+    /// items it moves, which are those older than the place.
+    pub(super) fn units_of(&self, change: ListChange, index: u32, place: Option<u32>) -> u32 {
+        let Some(held) = self.list(index) else {
+            return 0;
+        };
+        let is_first = held.list.is_state && !held.is_changed;
+        let saved = if is_first { held.saved.length } else { 0 };
+        let moved = match (change, place) {
+            (ListChange::Remove, Some(removed)) => {
+                let up_to_it = removed.saturating_add(1);
+                held.now.length.saturating_sub(up_to_it)
+            }
+            (ListChange::Remove, None)
+            | (ListChange::Push | ListChange::Set | ListChange::Clear, _) => 0,
+        };
+        copying(saved, held.list).saturating_add(copying(moved, held.list))
     }
 
-    /// What `remove(place)` on the list `index` costs for the items it moves, which are those older than the
-    /// place: 1 for every 8 values.
-    pub(super) fn units_of_moving(&self, index: u32, place: Option<u32>) -> u32 {
-        self.list(index).zip(place).map_or(0, |(held, removed)| {
-            let up_to_it = removed.saturating_add(1);
-            copying(held.now.length.saturating_sub(up_to_it), held.list)
-        })
+    /// Makes `change` to the list `index`. A `push` or a `set` gives it `item`, and a `set` or a `remove` is about the
+    /// item at `place`, and does nothing if there's none.
+    pub(super) fn change(
+        &mut self,
+        change: ListChange,
+        index: u32,
+        place: Option<u32>,
+        item: (&[f64], &[u32]),
+    ) {
+        self.note_change(index);
+        match change {
+            ListChange::Push => self.push(index, item),
+            ListChange::Set => self.set(index, place, item),
+            ListChange::Remove => self.remove(index, place),
+            ListChange::Clear => self.clear_list(index),
+        }
     }
 
     /// Notes that this run changes the list `index`.
@@ -175,14 +197,13 @@ impl Lists {
     }
 
     /// Adds an item with these values as the newest. A full list loses its oldest.
-    pub(super) fn push(&mut self, index: u32, item: (&[f64], &[u32])) {
-        self.note_change(index);
+    fn push(&mut self, index: u32, item: (&[f64], &[u32])) {
         let Some(held) = self.list_mut(index) else {
             return;
         };
         let Held { list, now, .. } = *held;
         let next = now.newest.saturating_add(1).checked_rem(list.capacity);
-        held.now = Filled {
+        held.now = Occupied {
             newest: next.unwrap_or(0),
             length: now.length.saturating_add(1).min(list.capacity),
         };
@@ -191,16 +212,14 @@ impl Lists {
     }
 
     /// Replaces the item at `place`, if there's one.
-    pub(super) fn set(&mut self, index: u32, place: Option<u32>, item: (&[f64], &[u32])) {
-        self.note_change(index);
+    fn set(&mut self, index: u32, place: Option<u32>, item: (&[f64], &[u32])) {
         if let Some((list, row)) = self.row_at(index, place) {
             self.write_row(list, row, item);
         }
     }
 
     /// Removes the item at `place`, if there's one, and moves each older one up a place.
-    pub(super) fn remove(&mut self, index: u32, place: Option<u32>) {
-        self.note_change(index);
+    fn remove(&mut self, index: u32, place: Option<u32>) {
         let Some((held, removed)) = self.list(index).copied().zip(place) else {
             return;
         };
@@ -221,10 +240,9 @@ impl Lists {
     }
 
     /// Removes every item.
-    pub(super) fn remove_all(&mut self, index: u32) {
-        self.note_change(index);
+    fn clear_list(&mut self, index: u32) {
         if let Some(held) = self.list_mut(index) {
-            held.now = Filled::default();
+            held.now = Occupied::default();
         }
     }
 
@@ -276,11 +294,6 @@ impl Lists {
     fn list_mut(&mut self, index: u32) -> Option<&mut Held> {
         self.held.get_mut(usize::try_from(index).ok()?)
     }
-}
-
-/// `count` empty values.
-fn empty<V: Stored>(count: u32) -> Vec<V> {
-    iter::repeat_n(V::EMPTY, usize::try_from(count).unwrap_or(0)).collect()
 }
 
 /// What copying `items` items of `list` costs.

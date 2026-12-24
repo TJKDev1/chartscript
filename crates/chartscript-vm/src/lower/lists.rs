@@ -116,7 +116,7 @@ impl<'a> Lowerer<'a> {
         self.body.current.lists = number.saturating_add(1);
         let step = ListStep {
             list: number,
-            to: handle,
+            handle,
             capacity: place.num,
             item: size,
             is_state,
