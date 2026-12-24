@@ -18,7 +18,7 @@ use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
 use crate::types::table::MAX_FIELDS;
 use crate::types::{Type, TypeKind, Types};
 use crate::walk::{Visitor, is_skipped, walk};
-use crate::work::{Counted as _, count};
+use crate::work::{Counted as _, count_steps};
 use crate::written::{bare_na, plain_name};
 
 pub(super) struct Walker<'a> {
@@ -238,7 +238,11 @@ impl<'a> Walker<'a> {
     /// before `=`, `+=` or the like, or before the `:=` of other languages.
     fn note_skipped_assignments(&mut self, node: SyntaxNode<'a>) {
         let mut name = None;
-        for token in node.tokens().filter(|token| !token.kind().is_trivia()) {
+        for token in node
+            .tokens()
+            .counted()
+            .filter(|token| !token.kind().is_trivia())
+        {
             let kind = token.kind();
             if kind == SyntaxKind::Ident {
                 name = Some(token.text());
@@ -533,7 +537,7 @@ impl<'a> Walker<'a> {
         let mut stack: Vec<(&str, Type, Option<usize>)> = Vec::new();
         push_fields(&mut stack, types.kind(record), None);
         while let Some((name, ty, parent)) = stack.pop() {
-            count(1);
+            count_steps(1);
             let place = met.len();
             if place == MAX_FIELDS {
                 return RecordHistory::TooLarge;
@@ -642,7 +646,7 @@ impl<'a> Walker<'a> {
     /// Reports the bare reads of each `state` before its first assignment, then gives back what
     /// the walk found.
     fn finish(mut self) -> History {
-        for read in core::mem::take(&mut self.early_reads) {
+        for read in core::mem::take(&mut self.early_reads).into_iter().counted() {
             if self.maybe_assigned.contains(&read.id) {
                 continue;
             }
@@ -673,6 +677,7 @@ impl<'a> Walker<'a> {
         let (errors, more_errors) = self.errors.into_sorted();
         // A postfix expression's reads come before those inside its indexes, which the walk
         // meets later.
+        count_steps(self.reads.len());
         self.reads.sort_by_key(|read| read.suffix);
         History {
             reads: self.reads,
@@ -724,7 +729,7 @@ fn field_path<'t>(met: &[(&'t str, Option<usize>)], place: usize) -> Vec<&'t str
     let mut names = Vec::new();
     let mut next = Some(place);
     while let Some((name, parent)) = next.and_then(|at| met.get(at)) {
-        count(1);
+        count_steps(1);
         names.push(*name);
         next = *parent;
     }

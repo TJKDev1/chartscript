@@ -35,6 +35,7 @@ use crate::builtins::Builtin;
 use crate::errors::CheckError;
 use crate::names::{DeclarationId, Names};
 use crate::types::Types;
+use crate::work::count_steps;
 
 /// Checks the history reads, `state` reads and `na` comparisons in `tree`, whose names are
 /// `names` and types `types` (LANGUAGE.md §5).
@@ -71,14 +72,18 @@ impl History {
     /// How far back the declaration `id` is read at most, by a name or a field of it, or `None` if
     /// nothing reads its history. A read with a computed index makes it [`Depth::Computed`].
     #[must_use]
+    #[cfg_attr(test, track_caller)]
     pub fn depth_of(&self, id: DeclarationId) -> Option<Depth> {
+        count_steps(1);
         self.depths.get(id.index()).copied().flatten()
     }
 
     /// The `AssignStmt` that first assigns the `state` `id` in source order, or `None` if nothing
     /// assigns it or it isn't a `state` (ADR 0003).
     #[must_use]
+    #[cfg_attr(test, track_caller)]
     pub fn first_assignment(&self, id: DeclarationId) -> Option<NodeId> {
+        count_steps(1);
         self.first_assignments.get(id.index()).copied().flatten()
     }
 

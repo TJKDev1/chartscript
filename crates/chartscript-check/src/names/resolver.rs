@@ -16,7 +16,7 @@ use super::{Declaration, DeclarationId, DeclarationKind, Names, Resolution};
 use crate::builtins::{BUILTINS, builtin};
 use crate::errors::{CheckError, CheckErrorKind, KeptErrors, NameKind, ScriptValue};
 use crate::walk::{Visitor, is_broken, walk};
-use crate::work::{Counted as _, count};
+use crate::work::{Counted as _, count_steps};
 use crate::written::pine_nz_callee;
 
 /// The script's own scope, the first opened.
@@ -234,7 +234,7 @@ impl<'a> Resolver<'a> {
         } else if let Some(name) = FnDecl::cast(statement).and_then(FnDecl::name) {
             self.declare(name, DeclarationKind::Function, statement, true);
         } else if statement.kind() == SyntaxKind::GroupDecl {
-            for input in statement.children() {
+            for input in statement.children().counted() {
                 if let Some(name) = InputDecl::cast(input).and_then(InputDecl::name) {
                     self.declare(name, DeclarationKind::Input, input, true);
                 }
@@ -431,7 +431,7 @@ impl<'a> Resolver<'a> {
     /// source order. A suggestion is worked out only for a name whose error is kept, so a script
     /// of unknown names stays linear. Pine's `nz(…)` has its error from the type checker.
     fn finish(mut self) -> Names {
-        for name in core::mem::take(&mut self.unresolved) {
+        for name in core::mem::take(&mut self.unresolved).into_iter().counted() {
             if let Some(kind) = self.declared_out_of_reach(&name) {
                 self.error(name.span, kind);
             } else if name.used != NameUse::PineNzCall {
@@ -462,7 +462,7 @@ impl<'a> Resolver<'a> {
     fn declared_out_of_reach(&self, name: &Unresolved<'a>) -> Option<CheckErrorKind> {
         let mut scope = Some(name.scope);
         while let Some(id) = scope {
-            count(1);
+            count_steps(1);
             if let Some(found) = self.first_in_scope.get(&(id, name.name)) {
                 return Some(self.declared_elsewhere(name, *found));
             }
@@ -526,7 +526,9 @@ impl<'a> Resolver<'a> {
     }
 
     /// The declaration of `name` visible here.
+    #[cfg_attr(test, track_caller)]
     fn visible_declaration(&self, name: &str) -> Option<DeclarationId> {
+        count_steps(1);
         self.visible.get(name).and_then(|ids| ids.last()).copied()
     }
 

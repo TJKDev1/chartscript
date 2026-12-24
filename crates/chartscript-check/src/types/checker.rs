@@ -24,7 +24,7 @@ use crate::errors::{
 use crate::kept::Kept;
 use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
 use crate::walk::is_broken;
-use crate::work::Counted as _;
+use crate::work::{Counted as _, count_steps};
 
 /// A value's type, and whether it's a constant: a literal, an input with one as its default, or
 /// arithmetic on them (BUILTINS.md §2). A fraction times a constant stays a fraction
@@ -169,10 +169,10 @@ impl<'a> Checker<'a> {
             if let Some(Header::Strategy(header)) = script.header()
                 && !self.is_broken(header.syntax().id())
             {
-                let options: Vec<_> = header.options().collect();
+                let options: Vec<_> = header.options().counted().collect();
                 self.arguments_of_header(options);
             }
-            for item in script.items() {
+            for item in script.items().counted() {
                 self.item(item);
             }
         }
@@ -187,7 +187,7 @@ impl<'a> Checker<'a> {
             Item::Fn(function) => self.function(function),
             Item::Input(input) => self.input(input),
             Item::Group(group) => {
-                for input in group.inputs() {
+                for input in group.inputs().counted() {
                     if !self.is_broken(input.syntax().id()) {
                         self.input(input);
                     }
@@ -229,13 +229,13 @@ impl<'a> Checker<'a> {
     }
 
     fn block(&mut self, block: Option<Block<'a>>) {
-        for statement in block.iter().flat_map(|inner| inner.statements()) {
+        for statement in block.iter().flat_map(|inner| inner.statements()).counted() {
             self.statement(statement);
         }
     }
 
     fn if_statement(&mut self, statement: IfStmt<'a>) {
-        for branch in statement.branches() {
+        for branch in statement.branches().counted() {
             self.condition(branch.condition(), Keyword::If);
             self.block(branch.block());
         }
@@ -435,6 +435,7 @@ impl<'a> Checker<'a> {
         let name = function.name();
         let params: Vec<(&'a str, Type)> = function
             .params()
+            .counted()
             .map(|param| {
                 let ty = self.param_type(param.type_name());
                 self.declare(param.syntax().id(), Typed::of(ty));
@@ -524,7 +525,10 @@ impl<'a> Checker<'a> {
                 return child.kind() == SyntaxKind::ReturnStmt;
             };
             let returns = |inner: Option<Block<'a>>| inner.is_some_and(|b| self.always_returns(b));
-            choice.branches().all(|branch| returns(branch.block()))
+            choice
+                .branches()
+                .counted()
+                .all(|branch| returns(branch.block()))
                 && choice
                     .else_branch()
                     .is_some_and(|otherwise| returns(otherwise.block()))
@@ -573,7 +577,12 @@ impl<'a> Checker<'a> {
                 self.input_limit(typed.ty, part, value, &mut reported);
             }
         }
-        for choice in input.choices().iter().flat_map(|choices| choices.values()) {
+        for choice in input
+            .choices()
+            .iter()
+            .flat_map(|choices| choices.values())
+            .counted()
+        {
             self.input_limit(typed.ty, InputPart::Choice, Some(choice), &mut reported);
         }
         let constant = default.is_some_and(is_literal);
@@ -711,12 +720,12 @@ impl<'a> Checker<'a> {
     /// order.
     fn finish(mut self) -> Types {
         self.check_constant_names();
-        for (record, span) in core::mem::take(&mut self.records) {
+        for (record, span) in core::mem::take(&mut self.records).into_iter().counted() {
             if self.table.field_count(record).is_none() {
                 self.type_error(span, TypeError::RecordTooLarge);
             }
         }
-        for (ty, span, place) in core::mem::take(&mut self.no_lists) {
+        for (ty, span, place) in core::mem::take(&mut self.no_lists).into_iter().counted() {
             if self.is_list(ty) {
                 self.type_error_with(span, |_, kept| place.error(kept));
             }
@@ -733,6 +742,12 @@ impl<'a> Checker<'a> {
         }
         self.table.settle();
         let (errors, more_errors) = self.errors.into_sorted();
+        count_steps(
+            self.expressions
+                .len()
+                .saturating_add(self.constants.len())
+                .saturating_add(self.parameters.len()),
+        );
         self.expressions.sort_by_key(|(node, _)| *node);
         self.expressions.dedup_by_key(|(node, _)| *node);
         self.constants.sort_by_key(|(node, _)| *node);
@@ -756,7 +771,7 @@ impl<'a> Checker<'a> {
     /// constant's type.
     fn check_constant_names(&mut self) {
         let source = self.tree.source();
-        for (index, declaration) in self.names.declarations().iter().enumerate() {
+        for (index, declaration) in self.names.declarations().iter().counted().enumerate() {
             let named_value = matches!(
                 declaration.kind,
                 DeclarationKind::Let

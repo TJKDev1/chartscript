@@ -7,7 +7,7 @@ use core::fmt;
 
 use chartscript_syntax::Span;
 
-use crate::work::count;
+use crate::work::count_steps;
 
 /// An error or a warning, which points at the source.
 pub(crate) trait Reported {
@@ -62,7 +62,7 @@ impl Kept {
         reason = "having a `Kept` is what allows the copy, whatever it holds"
     )]
     pub(crate) fn copy(&self, text: &str) -> ScriptText {
-        count(text.len());
+        count_steps(text.len());
         ScriptText(String::from(text))
     }
 }

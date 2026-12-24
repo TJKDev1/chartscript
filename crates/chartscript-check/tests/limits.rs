@@ -2,15 +2,18 @@
 //! names as long as fit (ADR 0001, "Hostile input"; GRAMMAR.md §7, "Limits"). Each check runs
 //! after the names are resolved, so the types are checked too.
 //!
-//! Each finishes in time linear in the script, give or take a logarithm, and the deep ones run in
-//! `PLUGIN_STACK_SIZE` bytes of stack, the stack the plugin is linked with: the program's own on
-//! WASM (`scripts/check-no-std.sh --wasm-tests`), and a thread's elsewhere.
+//! These check the results at full size, and that each check ends. That the work grows in step with
+//! the script is what `src/work/growth.rs` checks. They run in `PLUGIN_STACK_SIZE` bytes of stack,
+//! the stack the plugin is linked with: the program's own on WASM (`scripts/check-no-std.sh
+//! --wasm-tests`), and a thread's elsewhere.
 
 // Clippy's `tests_outside_test_module` wants tests in a `#[cfg(test)]` module, and inside it the
 // helpers may use `unwrap`, `panic!` and indexing, as clippy.toml allows in tests.
 #[cfg(test)]
 mod tests {
     use core::fmt::Write as _;
+    use core::time::Duration;
+    use std::sync::mpsc::{RecvTimeoutError, channel};
 
     use chartscript_check::{
         CheckErrorKind, Names, Placement, ScriptText, check, check_history, check_types,
@@ -18,17 +21,32 @@ mod tests {
     };
     use chartscript_syntax::{MAX_NESTING, MAX_SCRIPT_BYTES, PLUGIN_STACK_SIZE, parse};
 
-    /// Runs `work` in a stack of `PLUGIN_STACK_SIZE` bytes.
+    /// How long a check may take before it counts as a hang. Each takes a few seconds at most. If
+    /// a busy machine needs longer, make the script smaller, not this larger.
+    const HANG: Duration = Duration::from_mins(1);
+
+    /// Runs `work` in a stack of `PLUGIN_STACK_SIZE` bytes, and fails if it's still running after
+    /// [`HANG`]. On WASM, which has no threads, only CI's own time limit stops a hang.
     fn in_plugin_stack<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
         if cfg!(target_family = "wasm") {
             return work();
         }
-        std::thread::Builder::new()
+        let (sender, receiver) = channel();
+        let worker = std::thread::Builder::new()
             .stack_size(PLUGIN_STACK_SIZE)
-            .spawn(work)
-            .unwrap()
-            .join()
-            .unwrap()
+            .spawn(move || {
+                let done = work();
+                sender.send(()).unwrap();
+                done
+            })
+            .unwrap();
+        // Work that panics drops the sender, and `join` passes the panic on.
+        assert_ne!(
+            receiver.recv_timeout(HANG),
+            Err(RecvTimeoutError::Timeout),
+            "still running after {HANG:?}: see src/work/growth.rs for work that grows too fast"
+        );
+        worker.join().unwrap()
     }
 
     /// The names of `code` after a version line and a header, with its syntax errors, as the
@@ -500,21 +518,6 @@ mod tests {
         assert_eq!(errors, Vec::<(String, String)>::new(), "no errors");
     }
 
-    /// Runs `work` and checks it ended within five minutes, where each test takes seconds. It only
-    /// guards against a real hang, so a busy machine doesn't fail it. That the work grows in step
-    /// with the script is what `src/work/growth.rs` checks, in counted steps.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "a test's time limit, not a script's clock (LANGUAGE.md §1)"
-    )]
-    fn without_a_hang<T>(work: impl FnOnce() -> T) -> T {
-        let start = std::time::Instant::now();
-        let done = work();
-        let took = start.elapsed();
-        assert!(took < core::time::Duration::from_mins(5), "took {took:?}");
-        done
-    }
-
     // ADR 0001, "Hostile input": a `record` with 80,000 fields stops collecting them past 64,
     // finds a field named twice without comparing every pair, and checks every value.
     #[test]
@@ -523,7 +526,7 @@ mod tests {
         fields.push(String::from("a5: 1"));
         fields.push(String::from("z: 1 + \"a\""));
         let code = format!("let r = record({})", fields.join(", "));
-        let (errors, more) = without_a_hang(|| type_check_in_plugin_stack(code));
+        let (errors, more) = type_check_in_plugin_stack(code);
         let texts: Vec<&str> = errors.iter().map(|(text, _)| text.as_str()).collect();
         assert_eq!(texts.len(), 3, "{texts:?}");
         assert!(
@@ -547,7 +550,7 @@ mod tests {
             code.push_str("f()\n");
             calls += 1;
         }
-        let (errors, more) = without_a_hang(|| type_check_in_plugin_stack(code));
+        let (errors, more) = type_check_in_plugin_stack(code);
         assert_eq!(errors.len(), 100, "100 kept");
         assert_eq!(
             more,
@@ -572,7 +575,7 @@ mod tests {
         for _ in 0..20_000 {
             code.push_str("f(zz: 1)\n");
         }
-        let (errors, more) = without_a_hang(|| type_check_in_plugin_stack(code));
+        let (errors, more) = type_check_in_plugin_stack(code);
         assert_eq!(errors.len(), 100, "100 kept");
         assert_eq!(more, 3 * 20_000 + 2 - 100, "the rest counted");
         assert_eq!(
@@ -686,7 +689,7 @@ mod tests {
             writeln!(code, "let b{count} = a[{count}] + close[1]").unwrap();
             count += 1;
         }
-        let (errors, more, reads) = without_a_hang(|| history_in_plugin_stack(code));
+        let (errors, more, reads) = history_in_plugin_stack(code);
         assert_eq!(errors, Vec::<(String, String)>::new(), "no errors");
         assert_eq!(more, 0, "none left out");
         assert_eq!(reads, 2 * count, "every read");
@@ -725,15 +728,18 @@ mod tests {
             writeln!(code, "let q{count} = p[1]").unwrap();
             count += 1;
         }
-        let source = format!("chartscript 1\nindicator \"deep\"\n{code}\n");
-        let tree = parse(&source).unwrap();
-        assert_eq!(tree.errors(), [], "parses");
-        let names = resolve_names(&tree);
-        let types = check_types(&tree, &names);
-        assert_eq!(types.errors(), [], "no type errors");
-        let history = check_history(&tree, &names, &types);
-        assert_eq!(history.errors(), [], "no history errors");
-        assert_eq!(history.reads().len(), count, "every read");
+        let reads = in_plugin_stack(move || {
+            let source = format!("chartscript 1\nindicator \"deep\"\n{code}\n");
+            let tree = parse(&source).unwrap();
+            assert_eq!(tree.errors(), [], "parses");
+            let names = resolve_names(&tree);
+            let types = check_types(&tree, &names);
+            assert_eq!(types.errors(), [], "no type errors");
+            let history = check_history(&tree, &names, &types);
+            assert_eq!(history.errors(), [], "no history errors");
+            history.reads().len()
+        });
+        assert_eq!(reads, count, "every read");
     }
 
     /// The errors `check` gives for `code`, after a version line and a strategy's header, which
@@ -857,7 +863,7 @@ mod tests {
             writeln!(code, "if true {{\n    let a{count} = ema(close, 3)\n}}").unwrap();
             count += 1;
         }
-        let (errors, placement) = without_a_hang(|| check_in_plugin_stack(code));
+        let (errors, placement) = check_in_plugin_stack(code);
         assert_eq!(errors.len(), 100, "100 kept");
         assert_eq!(placement.more_errors(), count - 100, "the rest counted");
         assert_eq!(errors[0].1, in_block("ema", "if"), "each in its block");
@@ -880,7 +886,7 @@ mod tests {
         }
         let last = count - 1;
         writeln!(code, "let a = f{last}(close)").unwrap();
-        let (errors, placement) = without_a_hang(|| check_in_plugin_stack(code));
+        let (errors, placement) = check_in_plugin_stack(code);
         assert_eq!(
             errors,
             [(
@@ -914,7 +920,7 @@ mod tests {
             count += 1;
         }
         code.push_str("}\nreturn t\n}\nlet a = f(2)\nlet b = f(bar_index)\n");
-        let (errors, placement) = without_a_hang(|| check_in_plugin_stack(code));
+        let (errors, placement) = check_in_plugin_stack(code);
         assert_eq!(
             errors,
             [(
@@ -951,7 +957,7 @@ mod tests {
             count += 1;
         }
         code.push_str(&tail);
-        let (errors, placement) = without_a_hang(|| check_in_plugin_stack(code));
+        let (errors, placement) = check_in_plugin_stack(code);
         assert_eq!(errors, Vec::<(String, String)>::new(), "constants for each");
         assert_eq!(
             placement.stateful_calls().len(),
@@ -972,7 +978,7 @@ mod tests {
         }
         let last = count - 1;
         writeln!(code, "let s = sma(close, a{last})").unwrap();
-        let (errors, _) = without_a_hang(|| check_in_plugin_stack(code));
+        let (errors, _) = check_in_plugin_stack(code);
         assert_eq!(
             errors,
             [(
@@ -1021,7 +1027,7 @@ mod tests {
             count += 1;
         }
         code.push_str(&tail);
-        let (errors, placement) = without_a_hang(|| check_in_plugin_stack(code));
+        let (errors, placement) = check_in_plugin_stack(code);
         assert_eq!(
             errors,
             [(
@@ -1065,7 +1071,7 @@ mod tests {
             writeln!(code, "let a{count} = sma(close, n)").unwrap();
             count += 1;
         }
-        let (errors, _) = without_a_hang(|| check_in_plugin_stack(code));
+        let (errors, _) = check_in_plugin_stack(code);
         assert_eq!(
             errors,
             [(
@@ -1089,13 +1095,11 @@ mod tests {
             writeln!(code, "let e{count} = equity").unwrap();
             count += 1;
         }
-        let (kept, more) = without_a_hang(|| {
-            in_plugin_stack(move || {
-                let source = format!("chartscript 1\nindicator \"x\"\n{code}\n");
-                let tree = parse(&source).unwrap();
-                let checked = check(&tree);
-                (checked.errors().len(), checked.more_errors())
-            })
+        let (kept, more) = in_plugin_stack(move || {
+            let source = format!("chartscript 1\nindicator \"x\"\n{code}\n");
+            let tree = parse(&source).unwrap();
+            let checked = check(&tree);
+            (checked.errors().len(), checked.more_errors())
         });
         assert_eq!(kept, 100, "the first 100");
         assert_eq!(more, count - 100, "the rest counted");
@@ -1109,7 +1113,7 @@ mod tests {
         while code.len() < MAX_SCRIPT_BYTES - 1_000 {
             code.push_str("plot(1, \"P\", color: mix(down, up, s))\n");
         }
-        let (errors, _) = without_a_hang(|| check_in_plugin_stack(code));
+        let (errors, _) = check_in_plugin_stack(code);
         assert_eq!(
             errors,
             [(
@@ -1139,21 +1143,19 @@ mod tests {
             .unwrap();
             count += 1;
         }
-        let (more, first) = without_a_hang(|| {
-            in_plugin_stack(move || {
-                let source = format!("chartscript 1\nindicator \"x\"\n{code}\n");
-                let tree = parse(&source).unwrap();
-                let checked = check(&tree);
-                let errors = checked.errors();
-                assert_eq!(errors.len(), 100, "the first 100");
-                assert!(errors.is_sorted_by_key(|error| error.span().start));
-                let first: Vec<String> = errors
-                    .iter()
-                    .take(6)
-                    .map(|error| error.span().text(&source).to_owned())
-                    .collect();
-                (checked.more_errors(), first)
-            })
+        let (more, first) = in_plugin_stack(move || {
+            let source = format!("chartscript 1\nindicator \"x\"\n{code}\n");
+            let tree = parse(&source).unwrap();
+            let checked = check(&tree);
+            let errors = checked.errors();
+            assert_eq!(errors.len(), 100, "the first 100");
+            assert!(errors.is_sorted_by_key(|error| error.span().start));
+            let first: Vec<String> = errors
+                .iter()
+                .take(6)
+                .map(|error| error.span().text(&source).to_owned())
+                .collect();
+            (checked.more_errors(), first)
         });
         assert_eq!(
             first,
@@ -1173,15 +1175,13 @@ mod tests {
             writeln!(code, "plot(line, \"L{count}\", kind: line)").unwrap();
             count += 1;
         }
-        let (kept, more) = without_a_hang(|| {
-            in_plugin_stack(move || {
-                let source = format!("chartscript 1\nindicator \"x\"\n{code}\n");
-                let tree = parse(&source).unwrap();
-                let checked = check(&tree);
-                let warnings = checked.warnings();
-                assert!(warnings.is_sorted_by_key(|warning| warning.span.start));
-                (warnings.len(), checked.more_warnings())
-            })
+        let (kept, more) = in_plugin_stack(move || {
+            let source = format!("chartscript 1\nindicator \"x\"\n{code}\n");
+            let tree = parse(&source).unwrap();
+            let checked = check(&tree);
+            let warnings = checked.warnings();
+            assert!(warnings.is_sorted_by_key(|warning| warning.span.start));
+            (warnings.len(), checked.more_warnings())
         });
         assert_eq!(kept, 100, "the first 100");
         assert_eq!(more, count - 100, "the rest counted");
@@ -1397,8 +1397,8 @@ mod tests {
 
     /// Checks `line` after `before`, again and again up to `bytes`, with each `N` in it a number of
     /// its own, then `after`. It has to parse, and every pass to finish. `src/work/growth.rs` counts
-    /// the work of the same scripts, so the slowest of them are no larger here than it takes to go
-    /// through every limit the checker has.
+    /// the work of the same scripts, so the slowest are only large enough here to pass the checker's
+    /// limits.
     fn check_repeated(before: &str, line: &str, after: &str, bytes: usize) {
         let mut source = format!("chartscript 1\nindicator \"x\"\n{before}");
         for count in 0..bytes {
@@ -1408,12 +1408,10 @@ mod tests {
             source.push_str(&line.replace('N', &count.to_string()));
         }
         source.push_str(after);
-        without_a_hang(|| {
-            in_plugin_stack(move || {
-                let tree = parse(&source).unwrap();
-                assert_eq!(tree.errors(), [], "the script parses");
-                let _checked = check(&tree);
-            });
+        in_plugin_stack(move || {
+            let tree = parse(&source).unwrap();
+            assert_eq!(tree.errors(), [], "the script parses");
+            let _checked = check(&tree);
         });
     }
 

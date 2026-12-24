@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 
 use chartscript_syntax::{Children, NodeId, SyntaxKind, SyntaxNode, SyntaxTree};
 
-use crate::work::count;
+use crate::work::count_steps;
 
 /// A pass that handles each node on the way in, before its children, and on the way out.
 pub(crate) trait Visitor<'a> {
@@ -23,10 +23,11 @@ pub(crate) trait Visitor<'a> {
 ///
 /// It keeps an explicit stack, one entry per node open, so a script at the nesting limit needs no
 /// deep native stack.
+#[cfg_attr(test, track_caller)]
 pub(crate) fn walk<'a>(root: SyntaxNode<'a>, visitor: &mut impl Visitor<'a>) {
     let mut open: Vec<(SyntaxNode<'a>, Children<'a>)> = Vec::from([(root, root.children())]);
     while let Some((entry, children)) = open.last_mut() {
-        count(1);
+        count_steps(1);
         let node = *entry;
         if let Some(child) = children.next() {
             if visitor.enter(child, node) {
@@ -40,7 +41,9 @@ pub(crate) fn walk<'a>(root: SyntaxNode<'a>, visitor: &mut impl Visitor<'a>) {
 }
 
 /// Whether `node` is a statement that holds a syntax error (ADR 0015, "Errors and recovery").
+#[cfg_attr(test, track_caller)]
 pub(crate) fn is_broken(tree: &SyntaxTree, node: NodeId) -> bool {
+    count_steps(1);
     tree.broken_statements().binary_search(&node).is_ok()
 }
 

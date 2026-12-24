@@ -15,7 +15,7 @@ use crate::builtins::BuiltinKind;
 use crate::errors::{Assigned, ValueFrom};
 use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
 use crate::walk::{Visitor, walk};
-use crate::work::{Counted as _, count};
+use crate::work::{Counted as _, count_steps};
 use crate::written::plain_name;
 
 /// What counts as a constant in a place.
@@ -127,7 +127,7 @@ impl<'a> Folder<'a> {
             assigned: BTreeMap::new(),
         };
         let declarations = folder.find_assignments();
-        for node in declarations {
+        for node in declarations.into_iter().counted() {
             if let Some(input) = InputDecl::cast(node) {
                 folder.note_input(input);
             } else if let Some(declaration) = LetDecl::cast(node) {
@@ -179,13 +179,17 @@ impl<'a> Folder<'a> {
     }
 
     /// The constant the `let` `id` holds, if it holds one.
+    #[cfg_attr(test, track_caller)]
     pub(crate) fn held(&self, id: DeclarationId) -> Option<&FoldedValue> {
+        count_steps(1);
         self.lets.get(&id)
     }
 
     /// The input or the parameter `expr` names, in brackets or not, directly or through `let`s
     /// that hold it, as in `let k = n`.
+    #[cfg_attr(test, track_caller)]
     pub(crate) fn named(&self, expr: Expr<'a>) -> Option<DeclarationId> {
+        count_steps(1);
         let name = plain_name(expr)?;
         let Some(Resolution::Declared(id)) = self.names.resolution(name.syntax().id()) else {
             return None;
@@ -210,7 +214,7 @@ impl<'a> Folder<'a> {
         let mut parts: Vec<Part> = Vec::new();
         let mut reads = BTreeSet::new();
         while let Some(task) = tasks.pop() {
-            count(1);
+            count_steps(1);
             let part = match task {
                 Task::Fold(found) => match self.fold_one(found, rule, &mut tasks, &mut reads) {
                     Ok(Some(part)) => part,
@@ -250,7 +254,9 @@ impl<'a> Folder<'a> {
     ) -> Result<Option<Part>, Option<Assigned>> {
         match expr {
             Expr::Literal(literal) => {
-                let value = match literal.token() {
+                let token = literal.token();
+                count_steps(token.map_or(0, |found| found.text().len()));
+                let value = match token {
                     Some(token) if token.kind() == SyntaxKind::NaKw => Value::Number(f64::NAN),
                     _ => literal.number().map_or(Value::Unknown, Value::Number),
                 };

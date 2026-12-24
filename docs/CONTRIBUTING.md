@@ -82,7 +82,7 @@ panic, hang or allocate without bound:
 - The checker's work grows about in step with the script. Its unit tests count that work in steps,
   not in time, on random scripts and on ones that once took far too long. A new loop over what a
   script makes long, such as a function's parameters or a type's fields, counts its rounds with
-  `counted()` or `count` (`chartscript-check/src/work.rs`), or the test can't see it.
+  `counted()` or `count_steps` (`chartscript-check/src/work.rs`), or the test can't see it.
 
 ### Determinism
 

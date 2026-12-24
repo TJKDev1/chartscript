@@ -19,7 +19,7 @@ use crate::errors::{
 use crate::history::{History, HistoryOf};
 use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
 use crate::walk::{Visitor, is_skipped, walk};
-use crate::work::Counted as _;
+use crate::work::{Counted as _, count_steps};
 
 pub(super) struct Walker<'a> {
     tree: &'a SyntaxTree,
@@ -323,6 +323,7 @@ impl<'a> Walker<'a> {
         let found = self
             .frames
             .iter()
+            .counted()
             .find_map(|frame| block_keyword(&frame.place));
         if let Some(block) = found {
             let span = keyword_span(node, SyntaxKind::StateKw);
@@ -337,10 +338,10 @@ impl<'a> Walker<'a> {
             self.check_call(postfix, name, call);
         }
         // Looked up once, because an expression may have as many suffixes as fit in a script.
-        let bars_field = self.bars_field_read(postfix);
+        let bars_field_read = self.bars_field_read(postfix);
         for suffix in postfix.suffixes().counted() {
             if let Suffix::Index(index) = suffix {
-                self.check_read(postfix, index, bars_field);
+                self.check_read(postfix, index, bars_field_read);
             }
         }
     }
@@ -421,16 +422,17 @@ impl<'a> Walker<'a> {
 
     /// Checks the read of history `index` in `postfix`: a computed value's is a stateful call
     /// (ADR 0003), and that of a parameter, a `let` or a `state` in a function makes the function
-    /// stateful, because each call keeps its own copy of that history (ADR 0006). `bars_field` is the
-    /// read of a `bars(…)` call's field in `postfix`.
+    /// stateful, because each call keeps its own copy of that history (ADR 0006). `bars_field_read` is
+    /// the `[…]` in `postfix` that reads a field of a `bars(…)` call, if it has one.
     fn check_read(
         &mut self,
         postfix: PostfixExpr<'a>,
         index: IndexSuffix<'a>,
-        bars_field: Option<NodeId>,
+        bars_field_read: Option<NodeId>,
     ) {
         let node = index.syntax().id();
         let reads = self.history.reads();
+        count_steps(1);
         let Ok(at) = reads.binary_search_by_key(&node, |read| read.suffix) else {
             // A read with an error of its own.
             return;
@@ -439,7 +441,7 @@ impl<'a> Walker<'a> {
             return;
         };
         match read.of {
-            HistoryOf::Computed if bars_field != Some(node) => {
+            HistoryOf::Computed if bars_field_read != Some(node) => {
                 let start = postfix.syntax().span().start;
                 let span = Span::new(start, index.syntax().span().end);
                 let kind = StatefulKind::ComputedHistory;
@@ -537,11 +539,14 @@ impl<'a> Walker<'a> {
     fn check_output(&mut self, span: Span, gap: Gap) {
         if self.current.is_some() {
             self.push_error(span, PlacementError::FunctionCallsOutput);
-        } else if let Some(block) = self
+            return;
+        }
+        let block = self
             .frames
             .iter()
-            .find_map(|frame| block_keyword(&frame.place))
-        {
+            .counted()
+            .find_map(|frame| block_keyword(&frame.place));
+        if let Some(block) = block {
             self.push_error(span, PlacementError::OutputInBlock { block, gap });
         }
     }
@@ -555,11 +560,13 @@ impl<'a> Walker<'a> {
         let in_when = self
             .frames
             .iter()
+            .counted()
             .any(|frame| matches!(frame.place, Place::Block(Keyword::When)));
         if !in_when {
             let block = self
                 .frames
                 .iter()
+                .counted()
                 .find_map(|frame| block_keyword(&frame.place));
             self.push_error(span, PlacementError::EffectOutsideWhen { block });
         }
@@ -613,14 +620,18 @@ impl<'a> Walker<'a> {
 
     /// The outermost block or function open, for a statement that only goes at the top level.
     fn enclosing(&self) -> Option<Enclosing> {
-        self.frames.iter().find_map(|frame| match frame.place {
-            Place::Function => Some(Enclosing::Function),
-            Place::Block(keyword) => Some(Enclosing::Block(keyword)),
-            Place::Loop { .. } => Some(Enclosing::Block(Keyword::For)),
-            Place::ElseIfCondition | Place::IfExpression | Place::RightOfAnd | Place::RightOfOr => {
-                None
-            }
-        })
+        self.frames
+            .iter()
+            .counted()
+            .find_map(|frame| match frame.place {
+                Place::Function => Some(Enclosing::Function),
+                Place::Block(keyword) => Some(Enclosing::Block(keyword)),
+                Place::Loop { .. } => Some(Enclosing::Block(Keyword::For)),
+                Place::ElseIfCondition
+                | Place::IfExpression
+                | Place::RightOfAnd
+                | Place::RightOfOr => None,
+            })
     }
 
     fn push_error(&mut self, span: Span, error: PlacementError) {
@@ -631,6 +642,7 @@ impl<'a> Walker<'a> {
     /// Gives back what the walk found.
     fn finish(mut self) -> Placement {
         let (errors, more_errors) = self.errors.into_sorted();
+        count_steps(self.stateful_calls.len());
         self.stateful_calls.sort_by_key(|call| call.node);
         Placement {
             stateful_calls: self.stateful_calls,
