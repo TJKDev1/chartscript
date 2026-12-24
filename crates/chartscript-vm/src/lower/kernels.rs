@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 
 use chartscript_check::builtins::{Builtin, Constancy, ParamType};
 
-use super::calls::Called;
+use super::calls::{Called, count};
 use super::{Lowered, Lowerer, Stop};
 use crate::ir::{Address, KernelStep, Op};
 use crate::kernels::{KernelKind, MOST_LENGTHS, size_of_value};
@@ -65,10 +65,9 @@ impl<'a> Lowerer<'a> {
             args: self.side_by_side(&values, kind.args(), *at),
             to,
         };
-        let count = u32::try_from(places.len()).unwrap_or(u32::MAX);
         let index = self.kernel_steps.len();
         self.kernel_steps.push(step);
-        self.step(prices::call(count), *at, Op::Kernel(index));
+        self.step(prices::call(count(places)), *at, Op::Kernel(index));
         Ok(())
     }
 }

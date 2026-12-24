@@ -441,14 +441,17 @@ impl<'a> Lowerer<'a> {
         arguments: CallSuffix<'a>,
         places: &[Registers<Address>],
     ) -> Option<Registers<Address>> {
-        let given = arguments.args().zip(places).find(|(arg, _)| {
-            let passed = self.checked.types().parameter(arg.syntax().id());
-            passed.is_some_and(|found| found.param.name == param.name)
-        });
-        match given {
+        let mut args = arguments.args().zip(places);
+        match args.find(|(arg, _)| self.is_passed_to(*arg, param.name)) {
             Some((_, place)) => Some(*place),
             None => self.default_of(param).map(|(_, place)| place),
         }
+    }
+
+    /// Whether the argument `arg` of a built-in is for its parameter `name`.
+    pub(super) fn is_passed_to(&self, arg: Arg<'a>, name: &str) -> bool {
+        let passed = self.checked.types().parameter(arg.syntax().id());
+        passed.is_some_and(|found| found.param.name == name)
     }
 
     /// The `values`, each of this size, side by side in each file. One alone stays where it is.
@@ -685,7 +688,7 @@ fn field_goal(
 }
 
 /// How many arguments a call has.
-fn count(args: &[Registers<Address>]) -> u32 {
+pub(super) fn count(args: &[Registers<Address>]) -> u32 {
     u32::try_from(args.len()).unwrap_or(u32::MAX)
 }
 

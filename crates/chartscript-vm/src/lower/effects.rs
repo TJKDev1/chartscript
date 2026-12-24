@@ -109,12 +109,7 @@ impl<'a> Lowerer<'a> {
 
     /// The unit of the argument for the parameter `name`, if there is one.
     fn unit_of(&self, name: &str, arguments: CallSuffix<'a>) -> Option<Unit> {
-        let types = self.checked.types();
-        let mut args = arguments.args();
-        let found = args.find(|arg| {
-            let passed = types.parameter(arg.syntax().id());
-            passed.is_some_and(|to| to.param.name == name)
-        })?;
+        let found = arguments.args().find(|arg| self.is_passed_to(*arg, name))?;
         Some(match self.type_of(found.value()?) {
             Some(ValueType::Fraction) => Unit::Fraction,
             Some(ValueType::Risk) => Unit::Risk,

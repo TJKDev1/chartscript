@@ -159,10 +159,8 @@ impl Machine {
                     bar: self.closed,
                     back: whole_index(self.nums.get(back.0)),
                 };
-                self.nums.read(found, read);
-                if keep && self.pass == Pass::Close {
-                    self.nums.keep(found, now.0, self.closed);
-                }
+                let keeps = keep && self.pass == Pass::Close;
+                self.nums.read_and_keep(found, read, keeps);
             }
             Instruction::WordHistory {
                 to,
@@ -182,10 +180,8 @@ impl Machine {
                     bar: self.closed,
                     back: whole_index(self.nums.get(back.0)),
                 };
-                self.words.read(found, read);
-                if keep && self.pass == Pass::Close {
-                    self.words.keep(found, now.0, self.closed);
-                }
+                let keeps = keep && self.pass == Pass::Close;
+                self.words.read_and_keep(found, read, keeps);
             }
             Instruction::KeepNums { ring, from, .. } => {
                 if self.pass == Pass::Close {
@@ -361,7 +357,7 @@ impl Machine {
             now,
             column: 0,
             count: count.into(),
-            // A ring counts these bars instead of all of them.
+            // The rings count only the bars where the condition held.
             bar: *times_held,
             back: Some(kept.back(holds)),
         };
@@ -370,17 +366,11 @@ impl Machine {
         let keeps = holds && self.pass == Pass::Close;
         if let Some(ring) = kept.nums {
             let found = ring_at(&self.program.num_rings, ring);
-            self.nums.read(found, of_nums);
-            if keeps {
-                self.nums.keep(found, of_nums.now, *times_held);
-            }
+            self.nums.read_and_keep(found, of_nums, keeps);
         }
         if let Some(ring) = kept.words {
             let found = ring_at(&self.program.word_rings, ring);
-            self.words.read(found, of_words);
-            if keeps {
-                self.words.keep(found, of_words.now, *times_held);
-            }
+            self.words.read_and_keep(found, of_words, keeps);
         }
         if keeps {
             *times_held = times_held.saturating_add(1);

@@ -146,6 +146,15 @@ impl<V: Stored> Memory<V> {
         }
     }
 
+    /// Reads as `read` says, and then keeps this bar's values if `keeps`. The read comes first, because the
+    /// keep takes the place of the oldest.
+    pub(super) fn read_and_keep(&mut self, ring: Ring, read: Read, keeps: bool) {
+        self.read(ring, read);
+        if keeps {
+            self.keep(ring, read.now, read.bar);
+        }
+    }
+
     /// What the column `column` of `ring` held `back` bars before the bar `bar`, at least 1.
     fn earlier(&self, ring: Ring, column: u32, bar: usize, back: u32) -> V {
         // Before its first bar, a `state` has its initial value, which the first bar puts in the slot

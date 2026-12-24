@@ -4,7 +4,7 @@ use chartscript_check::Type;
 use chartscript_check::builtins::Builtin;
 use chartscript_syntax::ast::{AstNode as _, CallSuffix};
 
-use super::calls::Called;
+use super::calls::{Called, count};
 use super::{Lowered, Lowerer, Stop};
 use crate::ir::{Address, Op, ValueWhenStep};
 use crate::prices;
@@ -32,13 +32,10 @@ impl<'a> Lowerer<'a> {
 
     /// The type of the `src` among the `arguments` of a `value_when`, which is also that of the call.
     pub(super) fn value_when_type(&self, arguments: CallSuffix<'a>) -> Option<Type> {
-        let types = self.checked.types();
-        let mut args = arguments.args();
-        let src = args.find(|arg| {
-            let passed = types.parameter(arg.syntax().id());
-            passed.is_some_and(|found| found.param.name == "src")
-        });
-        types.of_expression(src?.value()?.syntax().id())
+        let src = arguments.args().find(|arg| self.is_passed_to(*arg, "src"));
+        self.checked
+            .types()
+            .of_expression(src?.value()?.syntax().id())
     }
 
     /// Runs a call of `builtin`: `written` is the call, and where the value of each of its arguments is. What it
@@ -53,15 +50,17 @@ impl<'a> Lowerer<'a> {
         let (Called { arguments, at, .. }, places) = written;
         let bug = Stop::Bug(*at);
         self.note_keeper(*at)?;
-        let [cond, src, back] = builtin.signature.ok_or(bug)?.params else {
+        let [cond_param, src_param, occurrence_param] = builtin.signature.ok_or(bug)?.params else {
             return Err(bug);
         };
         let mut place_of = |param| self.argument_of(param, *arguments, places).ok_or(bug);
-        let values = [(place_of(cond)?, Size::WORD), (place_of(src)?, size)];
-        let occurrence = place_of(back)?.num;
+        let values = [
+            (place_of(cond_param)?, Size::WORD),
+            (place_of(src_param)?, size),
+        ];
+        let occurrence = place_of(occurrence_param)?.num;
         let args = self.side_by_side(&values, size.plus(Size::WORD), *at);
-        let count = u32::try_from(places.len()).unwrap_or(u32::MAX);
-        let units = prices::call(count).saturating_add(prices::copying(size.values()));
+        let units = prices::call(count(places)).saturating_add(prices::copying(size.values()));
         let index = self.value_when_steps.len();
         self.value_when_steps.push(ValueWhenStep {
             size,
