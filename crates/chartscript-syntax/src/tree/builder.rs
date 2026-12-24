@@ -41,6 +41,7 @@ use crate::lexer::Lexed;
 use crate::span::{Span, span_or_end, to_u32, to_usize};
 use crate::token::{SyntaxKind, Token};
 use crate::tree::{Node, NodeId, SyntaxTree};
+use crate::work::count_steps;
 
 /// One step of the parser's walk over its tokens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,6 +84,7 @@ pub(crate) fn build(
     // By index rather than by iterator, because opening a node clears the `Start`s of its
     // wrappers further on: the loop changes `events` as it reads them.
     for index in 0..events.len() {
+        count_steps(1);
         let read = match events.get(index).copied() {
             Some(Event::Start { .. }) => builder.open_with_wrappers(&mut events, index, &mut kinds),
             Some(Event::Token) => builder.take_token(),
@@ -135,6 +137,7 @@ fn take_wrappers(
     let mut previous = index;
     let mut next = forward_parent;
     while let Some(parent) = next {
+        count_steps(1);
         let at = to_usize(parent);
         // Each wrapper comes later than the node it wraps, so the chain can't loop.
         if at <= previous {
@@ -440,6 +443,7 @@ impl<'a> Builder<'a> {
     fn skip_trivia_before_own_line_comment(&mut self) {
         let mut end = self.next;
         while let Some(kind) = self.kind_at(end).filter(|kind| kind.is_trivia()) {
+            count_steps(1);
             if kind == SyntaxKind::Comment && self.starts_line(end) {
                 break;
             }
@@ -480,6 +484,7 @@ impl<'a> Builder<'a> {
     fn next_significant(&self) -> Option<usize> {
         let rest = self.tokens.get(self.next..)?;
         let offset = rest.iter().position(|token| !token.kind.is_trivia())?;
+        count_steps(offset);
         Some(self.next.saturating_add(offset))
     }
 
@@ -507,6 +512,7 @@ struct Kept {
 /// is kept, and of those the first [`MAX_ERRORS`]. An internal error is kept past them, so a bug is
 /// never hidden. A script written for a newer language version keeps no other (LANGUAGE.md §2).
 fn keep_errors(mut found: Vec<Found>, nodes: usize) -> Kept {
+    count_steps(found.len().saturating_add(nodes));
     found.sort_by_key(|error| (error.error.span.start, !error.from_lexer));
     let mut has_error = vec![false; nodes];
     let mut errors = Vec::new();

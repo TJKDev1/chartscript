@@ -453,13 +453,15 @@ pub(super) fn unbraced_lines(
     p: &mut Parser<'_>,
     mut item: impl FnMut(&mut Parser<'_>) -> Result<(), Stuck>,
 ) -> Result<(), Stuck> {
+    // Checked first, because an `else if` can miss its `{` many times on one line, and finding the
+    // indentation reads the whole line.
+    if !p.at(SyntaxKind::Newline)? {
+        return Ok(());
+    }
     let Some(line) = p.last() else {
         return Ok(());
     };
     let outer = p.indentation(line.start);
-    if !p.at(SyntaxKind::Newline)? {
-        return Ok(());
-    }
     let Some(first) = p.nth_token(1)? else {
         return Ok(());
     };

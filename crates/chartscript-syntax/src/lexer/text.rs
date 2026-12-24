@@ -9,6 +9,7 @@ use crate::bytes::{is_line_end, run_length};
 use crate::errors::{SyntaxError, SyntaxErrorKind};
 use crate::span::Span;
 use crate::token::SyntaxKind;
+use crate::work::count_steps;
 
 /// The most decimals an interpolation may ask for (ADR 0013).
 const MAX_DECIMALS: u32 = 20;
@@ -22,6 +23,7 @@ impl Lexer<'_> {
         self.push(SyntaxKind::TextStart, 1);
         let mut chunk_start = self.pos;
         loop {
+            count_steps(1);
             let before = self.pos;
             match self.rest() {
                 [] | [b'\n', ..] | [b'\r', b'\n', ..] => {
@@ -154,6 +156,7 @@ impl Lexer<'_> {
 /// Where an interpolation's format starts: the `:` of a `:` and digits that end it, outside any
 /// parentheses. In `{f(a: 1):2}` that's the second `:`.
 fn format_start(expression: &[u8]) -> Option<usize> {
+    count_steps(expression.len());
     let digits = expression
         .iter()
         .rev()

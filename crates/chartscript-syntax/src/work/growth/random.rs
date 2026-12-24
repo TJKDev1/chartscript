@@ -4,12 +4,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use chartscript_syntax::ast::{AstNode as _, Expr};
-use chartscript_syntax::parse;
-
-use super::{BROKEN, Piece, check_growth, once, script};
-use crate::check;
-use crate::types::TypeKind;
+use super::{Piece, check_growth, once};
 
 // Two tests, so they run at the same time.
 #[test]
@@ -29,47 +24,8 @@ fn check_random(seeds: core::ops::Range<u64>) {
     }
 }
 
-/// What the checker finds in the scripts. An expression of an unknown type, for one, is left alone
-/// by every later pass, so scripts with little else would check little.
-#[test]
-fn random_scripts_reach_every_pass() {
-    let (mut expressions, mut known) = (0_usize, 0_usize);
-    let (mut reads, mut calls, mut constants) = (0_usize, 0_usize, 0_usize);
-    let mut broken = 0_usize;
-    for seed in 1..17 {
-        let source = script(&Maker::script(seed), 20);
-        let tree = parse(&source).unwrap();
-        let checked = check(&tree);
-        let types = checked.types();
-        let mut nodes = Vec::from([tree.root()]);
-        while let Some(node) = nodes.pop() {
-            nodes.extend(node.children());
-            let Some(expr) = Expr::cast(node) else {
-                continue;
-            };
-            expressions = expressions.strict_add(1);
-            let ty = types.of_expression(expr.syntax().id());
-            if ty.is_some_and(|found| types.kind(found) != TypeKind::Unknown) {
-                known = known.strict_add(1);
-            }
-        }
-        reads = reads.strict_add(checked.history().reads().len());
-        calls = calls.strict_add(checked.placement().stateful_calls().len());
-        constants = constants.strict_add(checked.constants().values().len());
-        broken = broken.strict_add(source.matches(BROKEN).count());
-    }
-    assert!(
-        known > expressions.strict_div(2),
-        "{known} of {expressions} expressions have a known type"
-    );
-    assert!(reads > 200, "{reads} reads of history");
-    assert!(calls > 300, "{calls} stateful calls");
-    assert!(constants > 100, "{constants} constants");
-    assert!(broken > 30, "{broken} statements with a syntax error");
-}
-
 /// A small xorshift generator, so every run checks the same scripts.
-struct Random(u64);
+pub(crate) struct Random(pub(crate) u64);
 
 impl Random {
     fn next(&mut self) -> u64 {
@@ -80,12 +36,12 @@ impl Random {
     }
 
     /// A number from 0 to `bound`, `bound` left out.
-    fn below(&mut self, bound: usize) -> usize {
+    pub(crate) fn below(&mut self, bound: usize) -> usize {
         let divisor = u64::try_from(bound).unwrap();
         usize::try_from(self.next().strict_rem(divisor)).unwrap()
     }
 
-    fn pick<'a>(&mut self, items: &[&'a str]) -> &'a str {
+    pub(crate) fn pick<'a>(&mut self, items: &[&'a str]) -> &'a str {
         items[self.below(items.len())]
     }
 }
@@ -195,7 +151,7 @@ const LONG_LINES: [[&str; 3]; 12] = [
 const SUFFIXES: [&str; 7] = [".$f", ".$f", "()", "($e)", "[1]", "[$e]", "(1, a: $e)"];
 
 /// Makes the pieces of a random script.
-struct Maker {
+pub(crate) struct Maker {
     random: Random,
     pieces: Vec<Piece>,
     /// The names of values the next piece can read, with an `N` if each round has its own.
@@ -208,7 +164,7 @@ struct Maker {
 
 impl Maker {
     /// The pieces of the script of `seed`: some at the top level and some in a function.
-    fn script(seed: u64) -> Vec<Piece> {
+    pub(crate) fn script(seed: u64) -> Vec<Piece> {
         let mut maker = Self {
             random: Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15)),
             pieces: Vec::new(),

@@ -16,6 +16,7 @@ use alloc::vec::Vec;
 use crate::errors::{Bracket, SyntaxError, SyntaxErrorKind};
 use crate::span::Span;
 use crate::token::{SyntaxKind, Token};
+use crate::work::count_steps;
 
 /// The first words of a line that close the `(` and `[` still open: none of them can appear
 /// inside brackets in a valid script, so valid scripts are unaffected.
@@ -126,6 +127,7 @@ impl OpenBrackets {
     }
 
     fn step(&mut self) {
+        count_steps(1);
         self.steps = self.steps.saturating_add(1);
     }
 }
@@ -165,6 +167,7 @@ impl<'a> Closer<'a> {
     }
 
     fn take(&mut self, token: Token) {
+        count_steps(1);
         if token.kind.is_trivia() {
             self.at_line_start |= token.kind == SyntaxKind::LineEnd;
             self.trivia.push(token);

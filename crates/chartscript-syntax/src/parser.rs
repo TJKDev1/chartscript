@@ -64,6 +64,7 @@ use crate::span::{Span, span_or_end, to_u32, to_usize};
 use crate::token::{SyntaxKind, Token, is_keyword};
 use crate::tree::SyntaxTree;
 use crate::tree::builder::{self, Event};
+use crate::work::count_steps;
 
 /// The parser's state, apart from where it is in the grammar.
 #[derive(Debug)]
@@ -148,6 +149,7 @@ fn parse_lexed(source: &str, lexed: Lexed) -> SyntaxTree {
 impl<'a> Parser<'a> {
     /// A parser for `source`, whose tokens are `lexed`.
     pub(crate) fn new(source: &'a str, lexed: Lexed) -> Self {
+        count_steps(lexed.tokens.len());
         let significant = lexed
             .tokens
             .iter()
@@ -353,6 +355,7 @@ impl<'a> Parser<'a> {
             .rfind('\n')
             .and_then(|end| before.get(end.saturating_add(1)..))
             .unwrap_or(before);
+        count_steps(line.len());
         line.bytes()
             .take_while(|byte| matches!(byte, b' ' | b'\t'))
             .count()

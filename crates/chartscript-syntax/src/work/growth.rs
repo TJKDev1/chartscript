@@ -1,33 +1,51 @@
-//! Scripts at three sizes, where the checker's work must grow about in step with the script (ADR
-//! 0001, "Hostile input"): those that once took far longer than their size, and scripts made at
-//! random from what nests and what repeats.
+//! Scripts at three sizes, where the work must grow about in step with the script (ADR 0001, "Hostile
+//! input"): those that once took far longer than their size, and scripts made at random from what nests
+//! and what repeats.
+//!
+//! Both this crate and `chartscript-check` run them, each on its own work: the module around this one has
+//! the `measured` that does the work and counts it.
 //!
 //! It counts steps instead of taking the time, so the result is the same on every machine.
 
+// With their paths, because the checker includes this file from another folder.
+#[path = "growth/known.rs"]
 mod known;
-mod random;
+#[path = "growth/random.rs"]
+pub(super) mod random;
 
 use alloc::format;
 use alloc::string::{String, ToString as _};
 use alloc::vec::Vec;
 
-use chartscript_syntax::parse;
-
-use super::steps::{Steps, take_steps};
-use crate::check;
+use super::steps::Steps;
 
 /// How often the parts of a script repeat at each size. The smallest is already past the largest
-/// limit on the work: the 500 declarations a suggestion looks at.
-const SIZES: [usize; 3] = [510, 600, 1_200];
+/// limit on the work: the 500 declarations a suggestion of the checker looks at.
+pub(super) const SIZES: [usize; 3] = [510, 600, 1_200];
 
-/// Checks that at every place in the code, the steps of checking the script of `pieces` grow about
-/// as fast from the second size to the third as from the first to the second.
+/// Checks the growth of the work on the script of `pieces`, whose only syntax errors are those of
+/// [`BROKEN`].
+pub(super) fn check_growth(name: &str, pieces: &[Piece]) {
+    let runs = SIZES.map(|size| measured(pieces, size));
+    for (size, run) in SIZES.iter().zip(&runs) {
+        let planned = script(pieces, *size).matches(BROKEN).count();
+        assert_eq!(
+            run.errors, planned,
+            "{name}: syntax errors, the first {:?}, in {pieces:#?}",
+            run.first_error
+        );
+    }
+    check_steps(name, pieces, &runs);
+}
+
+/// Checks that at every place in the code, the steps of the work on the script of `pieces` grow about
+/// as fast from the second size to the third as from the first to the second. `runs` has the steps at
+/// each size.
 ///
 /// For work in step with the script the two are the same, and where the work grows with the square
 /// of the script, the second is 1.6 times the first. A quarter more is allowed.
-fn check_growth(name: &str, pieces: &[Piece]) {
-    let runs = SIZES.map(|size| measured(name, pieces, size));
-    let [first, second, third] = &runs;
+pub(super) fn check_steps(name: &str, pieces: &[Piece], runs: &[Run; 3]) {
+    let [first, second, third] = runs;
     let total: u64 = first.steps.values().sum();
     let rounds = u64::try_from(SIZES[0]).unwrap();
     assert!(
@@ -64,37 +82,32 @@ fn check_growth(name: &str, pieces: &[Piece]) {
     );
 }
 
-/// The size of a script, and the steps that checking it takes.
-struct Run {
+/// The size of a script, the steps that the work on it takes, and its syntax errors.
+pub(super) struct Run {
     bytes: u64,
-    steps: Steps,
+    pub(super) steps: Steps,
+    pub(super) errors: usize,
+    first_error: Option<String>,
 }
 
-/// Checks the script of `pieces` at `size`. Its only syntax errors are those of [`BROKEN`].
-fn measured(name: &str, pieces: &[Piece], size: usize) -> Run {
+/// Does the work on the script of `pieces` at `size`.
+pub(super) fn measured(pieces: &[Piece], size: usize) -> Run {
     let source = script(pieces, size);
-    let tree = parse(&source).unwrap();
-    let wrong = tree.errors().len().strict_add(tree.more_errors());
-    let first = tree.errors().first().map(|error| error.message(&source));
-    assert_eq!(
-        wrong,
-        source.matches(BROKEN).count(),
-        "{name}: syntax errors, the first `{}`, in {pieces:#?}",
-        first.unwrap()
-    );
-    take_steps();
-    let _checked = check(&tree);
+    let (tree, steps) = super::measured(&source);
+    let first_error = tree.errors().first();
     Run {
         bytes: u64::try_from(source.len()).unwrap(),
-        steps: take_steps(),
+        steps,
+        errors: tree.errors().len().strict_add(tree.more_errors()),
+        first_error: first_error.map(|error| error.message(&source).to_string()),
     }
 }
 
 /// A statement with a syntax error, which the passes skip.
-const BROKEN: &str = "= 1_\n";
+pub(super) const BROKEN: &str = "= 1_\n";
 
 /// The script of `pieces` at `size`.
-fn script(pieces: &[Piece], size: usize) -> String {
+pub(super) fn script(pieces: &[Piece], size: usize) -> String {
     let body: String = pieces.iter().map(|piece| written(piece, size)).collect();
     if body.starts_with("strategy") {
         return format!("chartscript 1\n{body}");
@@ -112,7 +125,7 @@ fn script(pieces: &[Piece], size: usize) -> String {
 /// - `L` is a name and `Z` a run of zeros, which are longer the larger the size. They never go in
 ///   what repeats, because the script would then grow with the square of the size.
 #[derive(Clone, Debug)]
-enum Piece {
+pub(super) enum Piece {
     Once(String),
     /// Repeated, from round 0 up.
     Up(String),
@@ -126,11 +139,11 @@ enum Piece {
     },
 }
 
-fn once(text: &str) -> Piece {
+pub(super) fn once(text: &str) -> Piece {
     Piece::Once(String::from(text))
 }
 
-fn up(text: &str) -> Piece {
+pub(super) fn up(text: &str) -> Piece {
     Piece::Up(String::from(text))
 }
 
@@ -138,7 +151,7 @@ fn down(text: &str) -> Piece {
     Piece::Down(String::from(text))
 }
 
-fn chain(start: &str, links: &[&str], end: &str) -> Piece {
+pub(super) fn chain(start: &str, links: &[&str], end: &str) -> Piece {
     Piece::Chain {
         start: String::from(start),
         links: links.iter().copied().map(String::from).collect(),
@@ -176,7 +189,7 @@ fn in_round(text: &str, round: usize) -> String {
 }
 
 /// A record of 64 fields, `a0` to `a63`, each `value`.
-fn wide(value: &str) -> String {
+pub(super) fn wide(value: &str) -> String {
     let fields: Vec<String> = (0..64).map(|at| format!("a{at}: {value}")).collect();
     format!("record({})", fields.join(", "))
 }
