@@ -6,6 +6,7 @@ use core::fmt;
 
 use chartscript_syntax::{LanguageVersion, Span};
 
+use super::constants::shown_count;
 use super::type_names::{Articled, Names, Plural, Shown, TypeName, value_name};
 use super::{line_of, quoted};
 use crate::builtins::{Builtin, BuiltinKind, Param, TYPE_KEYWORDS, ValueType, list_methods};
@@ -351,6 +352,11 @@ pub enum TypeError {
     NotEveryPathReturns,
     /// A record with more than 64 fields, counting those of the records inside it (ADR 0014).
     RecordTooLarge,
+    /// A text with more than 1,024 bytes written out, its `{…}` left aside (LANGUAGE.md §5).
+    TextTooLong {
+        /// The bytes that are written out, with the escapes read.
+        bytes: u32,
+    },
     /// A parameter's type that isn't a type.
     UnknownType {
         /// The type the script likely meant, such as `number` for Pine's `float`.
@@ -881,6 +887,11 @@ impl TypeError {
             ),
             Self::RecordTooLarge => f.write_str(
                 "a record has at most 64 fields, counting those of the records inside it",
+            ),
+            Self::TextTooLong { bytes } => write!(
+                f,
+                "this text has {} bytes written out; text can be at most 1,024 bytes",
+                shown_count(*bytes)
             ),
             Self::UnknownType { suggestion } => write_unknown_type(f, text, *suggestion),
         }

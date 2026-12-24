@@ -22,6 +22,7 @@ mod checker;
 mod expressions;
 mod header;
 pub(crate) mod table;
+mod texts;
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;

@@ -201,6 +201,8 @@ impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_syntax::ast::Suffi
 #[non_exhaustive] pub enum chartscript_syntax::ast::TextPart<'a>
 pub chartscript_syntax::ast::TextPart::Chunk(chartscript_syntax::SyntaxToken<'a>)
 pub chartscript_syntax::ast::TextPart::Interpolation(chartscript_syntax::ast::Interpolation<'a>)
+impl chartscript_syntax::ast::TextPart<'_>
+pub fn chartscript_syntax::ast::TextPart<'_>::value(self) -> core::option::Option<alloc::string::String>
 impl<'a> core::clone::Clone for chartscript_syntax::ast::TextPart<'a>
 pub fn chartscript_syntax::ast::TextPart<'a>::clone(&self) -> Self
 impl<'a> core::fmt::Debug for chartscript_syntax::ast::TextPart<'a>

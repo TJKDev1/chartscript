@@ -140,7 +140,9 @@ have at most 64`.
 
 **Text** is immutable and shared, so copying it costs a reference count. A join or interpolation
 whose result would pass 1,024 bytes is a run-time error (Running out, below):
-`Line 7, column 12: this text would be 1,300 bytes long; text can be at most 1,024 bytes`.
+`Line 7, column 12: this text would be 1,300 bytes long; text can be at most 1,024 bytes`. The checker
+refuses a text that has more than that written out, with its escapes read and its `{…}` left aside, so
+such a script never runs.
 
 ### Compiling
 

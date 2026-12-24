@@ -551,6 +551,7 @@ The errors for types and calls:
 | `input enabled = true from 0 to 1 "On"` | a bool input has no range |
 | `"{hit:2}"`, for a bool `hit` | `:2` sets how many decimals a number prints with; this is a bool |
 | `"{up}"` | `{…}` in text prints a number, text, a bool or a timeframe; this is a colour |
+| A text, a name, title or label too, with 1,025 bytes besides what its `{…}` print | this text has 1,025 bytes written out; text can be at most 1,024 bytes |
 | `let up = #00ff00` | `up` is a built-in colour (BUILTINS.md §3), so a colour can't have that name; pick another name |
 | `fn f(long: side)` | `long` is a built-in side (BUILTINS.md §3), so a side can't have that name; pick another name |
 | `xs = list(capacity: 5)`, for a list `xs` | `xs` is a list, so it can't be assigned after its declaration; change it with `push`, `set`, `remove` or `clear` |
