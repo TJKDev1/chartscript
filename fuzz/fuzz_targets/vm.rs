@@ -37,9 +37,8 @@ fuzz_target!(|input: &[u8]| {
     let program = match compile(&checked, &Settings::new()) {
         Ok(program) => program,
         Err(error) => {
-            // The checker doesn't refuse yet what keeps something after an early `return` (#124).
             assert!(
-                error.kind != CompileErrorKind::Internal || source.contains("return"),
+                error.kind != CompileErrorKind::Internal,
                 "a bug in the compiler: {}",
                 error.located(source)
             );

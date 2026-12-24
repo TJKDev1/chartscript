@@ -50,6 +50,12 @@ pub enum PlacementError {
         /// The outermost block it's in.
         block: Keyword,
     },
+    /// A `state` after a `return` inside an `if` or `for` block, which may end the function first
+    /// (ADR 0026).
+    StateAfterReturn {
+        /// The keyword of the outermost block the `return` is in.
+        block: Keyword,
+    },
     /// `all` anywhere but `exit(all)` (BUILTINS.md §3).
     AllOutsideExit,
     /// `live`, the host's colour, used in a script (BUILTINS.md §3).
@@ -83,6 +89,12 @@ pub enum Skipped {
     LoopWithoutConstantBounds,
     /// Inside a `for` over a list.
     LoopOverList,
+    /// Inside a `for` that has a `return` in it, which may end the function before the loop's next
+    /// pass (ADR 0026).
+    LoopWithReturn,
+    /// After a `return` inside a block of this keyword, the outermost one, which may end the
+    /// function first (ADR 0026).
+    AfterReturn(Keyword),
 }
 
 /// What a misplaced statement is inside.
@@ -176,6 +188,14 @@ impl PlacementError {
                  it above the `{}`, and assign it in the block",
                 block.text()
             ),
+            Self::StateAfterReturn { block } => write!(
+                f,
+                "`state` can't be declared after {statement} with a `return` in it, because it \
+                 would only start on the first bar that gets past the `return`; declare it above \
+                 that `{block}`",
+                statement = block.statement(),
+                block = block.text()
+            ),
             Self::AllOutsideExit => {
                 f.write_str("`all` only goes in `exit(all)`, where it means both sides")
             }
@@ -218,7 +238,7 @@ fn write_skipped(
 ) -> fmt::Result {
     let verb = match kind {
         StatefulKind::Builtin(_) | StatefulKind::Function(_) => {
-            write!(f, "`{text}` keeps state")?;
+            write!(f, "`{text}` has to run on every bar")?;
             "called"
         }
         StatefulKind::ComputedHistory => {
@@ -239,9 +259,11 @@ fn write_skipped(
         }
         StatefulKind::ComputedHistory => f.write_str("put the value in a `let` above ")?,
     }
-    match above(place) {
-        Some(keyword) => write!(f, "the `{}`", keyword.text())?,
-        None => f.write_str("this line")?,
+    match (above(place), place) {
+        // The call isn't in the block, and the function may have others.
+        (Some(keyword), Skipped::AfterReturn(_)) => write!(f, "that `{}`", keyword.text())?,
+        (Some(keyword), _) => write!(f, "the `{}`", keyword.text())?,
+        (None, _) => f.write_str("this line")?,
     }
     if kind == StatefulKind::ComputedHistory {
         f.write_str(", and read that name's history")?;
@@ -249,11 +271,16 @@ fn write_skipped(
     match place {
         Skipped::LoopWithoutConstantBounds => f.write_str(", or make the bounds constants"),
         Skipped::LoopOverList => f.write_str(", or loop over a range with constant bounds"),
+        Skipped::LoopWithReturn => f.write_str(
+            ", or assign the result to a `let` declared above the `for`, and `return` it below \
+             the loop",
+        ),
         Skipped::Block(_)
         | Skipped::ElseIfCondition
         | Skipped::IfExpression
         | Skipped::RightOfAnd
-        | Skipped::RightOfOr => Ok(()),
+        | Skipped::RightOfOr
+        | Skipped::AfterReturn(_) => Ok(()),
     }
 }
 
@@ -269,6 +296,10 @@ fn write_place(f: &mut fmt::Formatter<'_>, place: Skipped) -> fmt::Result {
             f.write_str("inside a `for` whose bounds aren't constants")
         }
         Skipped::LoopOverList => f.write_str("inside a `for` over a list"),
+        Skipped::LoopWithReturn => f.write_str("inside a `for` with a `return` in it"),
+        Skipped::AfterReturn(keyword) => {
+            write!(f, "after {} with a `return` in it", keyword.statement())
+        }
     }
 }
 
@@ -282,6 +313,8 @@ const fn reason(place: Skipped) -> &'static str {
         Skipped::RightOfOr => "which only runs when the left side is false",
         Skipped::LoopWithoutConstantBounds => "which can't be unrolled",
         Skipped::LoopOverList => "whose number of items changes from bar to bar",
+        Skipped::LoopWithReturn => "which ends the loop early on some bars",
+        Skipped::AfterReturn(_) => "which ends the function on some bars",
     }
 }
 
@@ -289,9 +322,11 @@ const fn reason(place: Skipped) -> &'static str {
 /// line the call is on.
 const fn above(place: Skipped) -> Option<Keyword> {
     match place {
-        Skipped::Block(keyword) => Some(keyword),
+        Skipped::Block(keyword) | Skipped::AfterReturn(keyword) => Some(keyword),
         Skipped::ElseIfCondition => Some(Keyword::If),
         Skipped::IfExpression | Skipped::RightOfAnd | Skipped::RightOfOr => None,
-        Skipped::LoopWithoutConstantBounds | Skipped::LoopOverList => Some(Keyword::For),
+        Skipped::LoopWithoutConstantBounds | Skipped::LoopOverList | Skipped::LoopWithReturn => {
+            Some(Keyword::For)
+        }
     }
 }

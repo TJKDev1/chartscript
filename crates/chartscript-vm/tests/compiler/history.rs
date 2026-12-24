@@ -1,7 +1,7 @@
 //! `state` and history: what's kept from bar to bar, how much, and what it costs (LANGUAGE.md §5, §6
 //! and §9; ADR 0014, "Memory"; ADR 0024).
 
-use chartscript_vm::{BarField, CompileErrorKind, InputValue};
+use chartscript_vm::{BarField, InputValue};
 
 use crate::listings::check_listing;
 use crate::scripts::{compile_code, compile_source, error_of, error_with, script};
@@ -398,7 +398,7 @@ fn nothing_after_a_plain_return_is_compiled() {
         "let a = (x + 1)[1]",
         "let a = x + 1\nlet b = a[1]",
         "let a = x[1] + y[2]",
-        "if c { return 0 }\nstate s = 0\ns = 1",
+        "state s = 0\ns = 1\nif c { return 0 }",
         "return exp(x)",
     ] {
         let program = compile_code(&ends.replace("REST", rest));
@@ -422,35 +422,10 @@ let a = f(close, close > open)";
     assert_eq!(compile_code(in_a_block).operations(), 9, "in a block too");
 }
 
-// Until the checker refuses it (#124): what comes after an early `return` misses the bars that take
-// it, so it can't keep what the script says it does. The compiler stops instead of keeping something
-// else.
+// LANGUAGE.md §9: what keeps something runs on every bar if it's above the early `return`. The
+// checker refuses it below.
 #[test]
-fn nothing_after_an_early_return_keeps_anything() {
-    for kept in [
-        "state s = x\nreturn s",
-        "let y = x + 1\nreturn y[1]",
-        "return (x + 1)[1]",
-        "return other(x)",
-    ] {
-        let code = format!(
-            "fn other(x) = x[1]\nfn f(x, c) {{\nif c {{ return 0 }}\n{kept}\n}}\nlet a = f(close, close > open)"
-        );
-        let error = compile_source(&script(&code), &[]).unwrap_err();
-        assert_eq!(error.kind, CompileErrorKind::Internal, "{kept}");
-    }
-    let in_a_loop = "\
-fn other(x) = x[1]
-fn f(x, c) {
-    for i in 0..2 {
-        let y = other(x)
-        if c { return y }
-    }
-    return 0
-}
-let a = f(close, close > open)";
-    let error = compile_source(&script(in_a_loop), &[]).unwrap_err();
-    assert_eq!(error.kind, CompileErrorKind::Internal, "the next pass");
+fn what_runs_before_an_early_return_keeps() {
     // A parameter is kept at the end of the call, which every way out passes.
     let before = "\
 fn f(x, c) {

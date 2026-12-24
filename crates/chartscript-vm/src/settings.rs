@@ -6,7 +6,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use chartscript_check::builtins::ValueType;
-use chartscript_maths::{MAX_PLACES, Shortest, equal, multiply, read_literal, round};
+use chartscript_check::{shown_number, shown_percent};
+use chartscript_maths::equal;
 
 use crate::colors::WrittenColor;
 use crate::error::{CompileError, CompileErrorKind, SettingError};
@@ -252,51 +253,10 @@ fn number_refusal(
 /// A setting of type `ty` as the checker's messages write one: `20,000`, `50%` or `3R`.
 fn shown(number: f64, ty: ValueType) -> String {
     if ty == ValueType::Fraction {
-        return percent(number).unwrap_or_else(|| grouped(number));
+        return shown_percent(number);
     }
     let unit = if ty == ValueType::Risk { "R" } else { "" };
-    format!("{}{unit}", grouped(number))
-}
-
-/// The percentage with the fewest decimals that a script reads as `fraction`: `7%` for 0.07, though
-/// `0.07 * 100` is a little more than 7. `None` if there's none, for a fraction too large or too
-/// small to write as one.
-fn percent(fraction: f64) -> Option<String> {
-    let hundredths = multiply(fraction.abs(), 100.0);
-    (0..=MAX_PLACES).find_map(|places| {
-        let rounded = round(hundredths, f64::from(places));
-        let literal = format!("{}%", Shortest::new(rounded));
-        let is_it = read_literal(&literal).is_ok_and(|read| equal(read, fraction.abs()));
-        let sign = if fraction < 0.0 { "-" } else { "" };
-        is_it.then(|| format!("{sign}{}%", grouped(rounded)))
-    })
-}
-
-/// `number` with a comma between each group of three digits before its point: `20,000.5`.
-fn grouped(number: f64) -> String {
-    let text = format!("{}", Shortest::new(number));
-    if text.contains('e') {
-        return text;
-    }
-    let (sign, size) = text
-        .strip_prefix('-')
-        .map_or(("", text.as_str()), |size| ("-", size));
-    let (whole, fraction) = size
-        .split_once('.')
-        .map_or((size, None), |(whole, fraction)| (whole, Some(fraction)));
-    let mut out = String::from(sign);
-    for (index, digit) in whole.chars().enumerate() {
-        let left = whole.len().saturating_sub(index);
-        if index > 0 && left.is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(digit);
-    }
-    if let Some(digits) = fraction {
-        out.push('.');
-        out.push_str(digits);
-    }
-    out
+    format!("{}{unit}", shown_number(number))
 }
 
 #[cfg(test)]
@@ -309,20 +269,13 @@ mod tests {
     #[test]
     fn settings_read_as_the_script_writes_them() {
         for (number, ty, expected) in [
-            (300.0, ValueType::Number, "300"),
             (20_000.0, ValueType::Number, "20,000"),
-            (-1_234_567.5, ValueType::Number, "-1,234,567.5"),
-            (0.5, ValueType::Number, "0.5"),
-            (1e30, ValueType::Number, "1e+30"),
+            (-0.5, ValueType::Number, "-0.5"),
             (0.07, ValueType::Fraction, "7%"),
-            (0.005, ValueType::Fraction, "0.5%"),
             (15.0, ValueType::Fraction, "1,500%"),
             (3.0, ValueType::Risk, "3R"),
-            (-0.07, ValueType::Fraction, "-7%"),
-            (0.0, ValueType::Fraction, "0%"),
             // Just past 50%, so it doesn't read as the 50% it's refused for.
             (0.5_f64.next_up(), ValueType::Fraction, "50.00000000000001%"),
-            (1.5e308, ValueType::Fraction, "1.5e+308"),
         ] {
             assert_eq!(shown(number, ty), expected, "{number} as {ty:?}");
         }
