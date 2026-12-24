@@ -44,7 +44,9 @@ pub const UNITS_PER_RUN: u32 = 1_000_000;
 /// ```
 /// use chartscript_check::check;
 /// use chartscript_syntax::parse;
-/// use chartscript_vm::{Bars, Drawn, Machine, OutputKind, Pass, RunError, Settings, compile};
+/// use chartscript_vm::{
+///     Bars, Color, Drawn, Machine, OutputKind, Pass, Role, RunError, Settings, WrittenColor, compile,
+/// };
 ///
 /// let source = "\
 /// chartscript 1
@@ -63,6 +65,13 @@ pub const UNITS_PER_RUN: u32 = 1_000_000;
 /// // What stays the same on every bar, such as a title, is there before the first run.
 /// let plot = &machine.program().outputs()[0];
 /// assert!(matches!(&plot.kind, OutputKind::Plot { title, .. } if title == "Total"));
+///
+/// // Every colour the plot can have. The host knows what `accent` looks like in its theme.
+/// let colors = machine.program().colors();
+/// for id in &plot.colors {
+///     let place = usize::try_from(id.index()).expect("at most 256 colours");
+///     assert_eq!(colors[place], Color::Written(WrittenColor::role(Role::Accent)));
+/// }
 ///
 /// // What the chart shows on the bar of the last run that finished. A run that fails leaves it.
 /// let shown = |machine: &Machine| match machine.drawn().next() {
@@ -121,6 +130,8 @@ pub struct Machine {
     pass: Pass,
     /// The units the most recent run used.
     spent: u32,
+    /// How many colours runs made that the table lacks.
+    missed_colors: u32,
     /// The error of a closing run, which stops the script for good, because it may have written only
     /// some of the slots and rings.
     stopped: Option<RunError>,
@@ -197,6 +208,7 @@ impl Machine {
             closed: 0,
             pass: Pass::Tick,
             spent: 0,
+            missed_colors: 0,
             stopped: None,
         };
         machine.set_constants();
@@ -213,6 +225,7 @@ impl Machine {
         self.closed = 0;
         self.pass = Pass::Tick;
         self.spent = 0;
+        self.missed_colors = 0;
         self.stopped = None;
     }
 
@@ -261,8 +274,8 @@ impl Machine {
     /// A [`RunError`] if the script runs out of fuel. After a failed [`Pass::Tick`] the bar can run
     /// again, and the next run starts as if the tick hadn't happened. A failed [`Pass::Close`] stops
     /// the script for good: every later run gives the same error and does nothing. After either,
-    /// [`values`](Self::values) mixes what the run gave before it stopped with what the run before it
-    /// left, so keep showing the values of the last run that finished.
+    /// [`drawn`](Self::drawn) still gives the last run that finished. [`values`](Self::values) mixes what
+    /// the run gave before it stopped with what the run before it left.
     ///
     /// Also if no column of `bars` has a row for this bar. Such a run changes nothing, whichever pass
     /// it is.
@@ -341,6 +354,13 @@ impl Machine {
             };
             (name.at.text(source), value)
         })
+    }
+
+    /// How many colours the runs since the start made that aren't in [`Program::colors`]. It's 0, unless the
+    /// compiler has a bug: such a colour draws nothing. For tests, which can't see that otherwise.
+    #[must_use]
+    pub const fn missed_colors(&self) -> u32 {
+        self.missed_colors
     }
 
     /// What each of the program's [`outputs`](Program::outputs) draws, in the same order, on the bar of

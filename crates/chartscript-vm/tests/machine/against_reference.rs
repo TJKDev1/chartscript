@@ -6,8 +6,8 @@ use core::cmp::Ordering;
 use chartscript_check::check;
 use chartscript_syntax::parse;
 use chartscript_vm::{
-    Bars, Color, ColorId, Dash, Drawn, Machine, Paint, Pass, Program, RunError, RunErrorKind,
-    Settings, Shown, Value, WrittenColor, compile,
+    Bars, Color, ColorId, Dash, Drawn, Machine, OutputKind, Paint, Pass, Program, RunError,
+    RunErrorKind, Settings, Shown, Value, WrittenColor, compile,
 };
 
 use crate::generator::Writer;
@@ -182,11 +182,28 @@ fn check_drawn(machine: &Machine, expected: &[reference::Drawn], (source, run): 
     );
     for ((output, found), (name, wanted)) in program.outputs().iter().zip(drawn).zip(expected) {
         let values = values_of(program, found);
-        // The price of an `hline` never changes, so a run doesn't give it.
-        let changing: Vec<_> = wanted
+        // What never changes is in the program.
+        let (fixed, changing): (Vec<_>, Vec<_>) = wanted
             .iter()
-            .filter(|(param, _)| param != "price")
-            .collect();
+            .partition(|(param, _)| param == "price" || param == "offset");
+        for (param, right) in fixed {
+            let known = match output.kind {
+                OutputKind::Hline { price, .. } => price,
+                OutputKind::Plot { offset, .. } | OutputKind::Marker { offset, .. } => {
+                    f64::from(i32::try_from(offset).unwrap())
+                }
+                OutputKind::Fill
+                | OutputKind::PaintCandles
+                | OutputKind::PaintBackground
+                | OutputKind::Show
+                | _ => panic!("`{name}` has no `{param}`"),
+            };
+            assert!(
+                same_drawn(&reference::Value::Num(known), right),
+                "`{param}` of {} is {known} and not {right:?} in\n{source}",
+                output.span.text(source)
+            );
+        }
         assert_eq!(values.len(), changing.len(), "`{name}`");
         for (value, (param, right)) in values.iter().zip(changing) {
             assert!(
@@ -255,6 +272,11 @@ fn check_run(
             "`{name}` after {run} is {found:?} and not {wanted:?} in\n{source}"
         );
     }
+    assert_eq!(
+        machine.missed_colors(),
+        0,
+        "every colour is known in\n{source}"
+    );
     check_drawn(machine, &expected.drawn, (source, run));
 }
 

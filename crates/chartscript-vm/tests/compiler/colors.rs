@@ -118,6 +118,33 @@ fn equal_colours_are_one() {
     check_table("let a = mix(up, down, 50%)\nlet b = mix(down, up, 50%)", 4);
 }
 
+// ADR 0027, "Which colours count": two colours are one when they're built the same way. ADR 0005: `==`
+// says the same.
+#[test]
+fn colours_built_the_same_way_are_one() {
+    let half = "mix(up, down, 50%)";
+    for (a, b, count) in [
+        ("up", "fade(up, 100%)", 1),
+        ("up", "fade(up, 150%)", 1),
+        ("fade(up, 40%)", "fade(fade(up, 50%), 40%)", 3),
+        ("#7c5cff", "#7C5CFFff", 1),
+        (half, half, 3),
+        // From here on they're two.
+        ("#7c5cff80", "fade(#7c5cff, 50%)", 3),
+        (half, "fade(mix(up, down, 50%), 100%)", 4),
+        (half, "mix(down, up, 50%)", 4),
+        (half, "mix(up, down, 25%)", 4),
+        ("up", "mix(up, up, 50%)", 2),
+        ("up", "mix(up, down, 0%)", 3),
+        ("up", "#7c5cff", 2),
+    ] {
+        check_table(
+            &format!("let a = {a}\nlet b = {b}\nlet same = a == b"),
+            count,
+        );
+    }
+}
+
 // ADR 0027: code that's never expanded, and a value that nothing reads, make none.
 #[test]
 fn what_is_never_used_makes_no_colours() {
@@ -342,9 +369,9 @@ fn a_colour_can_fade_its_own_history() {
     );
 }
 
-const FEEDS_BACK: &str = "this `mix` can take a colour it made itself, through a name that's \
-                          assigned again; give the mixed colour a name of its own, as in `let \
-                          mixed = mix(…)`";
+const FEEDS_BACK: &str = "this `mix` can take a colour it made itself, because its result goes back \
+                          into a name it reads; keep the result in a name of its own, as in `let \
+                          mixed = mix(…)`, and don't assign that back";
 
 // ADR 0027, "A colour that feeds back": on the same bar, in a loop, or through history.
 #[test]
@@ -373,6 +400,11 @@ fn a_mix_cannot_take_its_own_colour() {
         (
             "state a = up\nstate b = up\na = mix(b[1], down, 50%)\nb = mix(a, down, 50%)",
             "Line 5, column 5",
+        ),
+        // A second name that's assigned back is no fix.
+        (
+            "state c = up\nlet mixed = mix(c[1], down, 10%)\nc = mixed",
+            "Line 4, column 13",
         ),
         // The one that only takes the other's isn't the reason.
         (
@@ -430,7 +462,7 @@ fn shades(count: u32) -> String {
 }
 
 const TOO_MANY: &str = "this script can make more than 256 colours, the most it can have; it passes \
-                        the limit here";
+                        the limit here; a `mix` makes one for each pair of colours it can be given";
 
 // ADR 0027, "The limit".
 #[test]
@@ -540,8 +572,9 @@ fn the_outputs_have_at_most_4096_colours() {
     assert_eq!(total, 4_096, "exactly the limit");
     assert_eq!(
         error_of(&code(17)),
-        "Line 275, column 1: the outputs of this script can have more than 4,096 colours in all; they \
-         pass the limit here"
+        "Line 275, column 1: the colours of this script's outputs, counted again for each output, can \
+         come to more than 4,096, the most they can; they pass the limit here; use fewer outputs, or \
+         give them fewer colours"
     );
 }
 
@@ -609,5 +642,5 @@ fn an_offset_past_every_bar_is_the_furthest() {
             }
         })
         .collect();
-    assert_eq!(offsets, [i64::MAX, -i64::MAX]);
+    assert_eq!(offsets, [4_294_967_295, -4_294_967_295]);
 }

@@ -6,7 +6,8 @@
 use chartscript_check::check;
 use chartscript_syntax::parse;
 use chartscript_vm::{
-    Bars, CompileErrorKind, Machine, Pass, RunError, Settings, Side, UNITS_PER_RUN, Value, compile,
+    Bars, CompileErrorKind, Drawn, Machine, Pass, RunError, Settings, Side, UNITS_PER_RUN, Value,
+    compile,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -129,9 +130,33 @@ fn run_on(source: &str, mut live: Machine, mut reloaded: Machine, prices: &[Vec<
             machine.drawn().map(|draws| format!("{draws:?}")).collect()
         };
         assert_eq!(drawn(&live), drawn(&reloaded), "it draws the same on {bar}");
+        check_colors(&live, source);
         if units > MOST_UNITS {
             return;
         }
+    }
+}
+
+/// Checks that every colour `machine` made is in the program's table, and each that an output drew is one the
+/// compiler said it can have (ADR 0027).
+fn check_colors(machine: &Machine, source: &str) {
+    assert_eq!(machine.missed_colors(), 0, "colours that aren't known");
+    for (output, drawn) in machine.program().outputs().iter().zip(machine.drawn()) {
+        let (Drawn::Plot { color, .. }
+        | Drawn::Hline { color, .. }
+        | Drawn::Marker { color, .. }
+        | Drawn::Fill { color, .. }
+        | Drawn::PaintCandles { color }
+        | Drawn::PaintBackground { color, .. }
+        | Drawn::Show { color, .. }) = drawn
+        else {
+            panic!("an output the target doesn't know");
+        };
+        assert!(
+            color.is_none_or(|id| output.colors.contains(&id)),
+            "{} drew a colour it can't have",
+            output.span.text(source)
+        );
     }
 }
 

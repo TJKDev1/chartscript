@@ -9,7 +9,8 @@
 //!
 //! A [`Machine`] runs the program, once for each bar and for each tick of the open one. What the script
 //! draws is in two parts: [`Program::outputs`] has what stays the same on every bar, and
-//! [`Machine::drawn`] the values of the last run.
+//! [`Machine::drawn`] the values of the last run. A colour in either is a [`ColorId`], a place in
+//! [`Program::colors`].
 //!
 //! Not all of the language is here yet: what the compiler can't translate gives
 //! [`CompileErrorKind::Missing`].
@@ -85,7 +86,8 @@ pub const MAX_STORAGE: u64 = 33_554_432;
 /// The bars a script keeps of a value when nothing bounds how far back it's read (ADR 0006).
 pub const FALLBACK_BARS: u32 = 5_000;
 
-/// The most colours the outputs have, added up over all of them (ADR 0023, "Colours").
+/// The most colours the outputs have, added up over all of them (ADR 0023, "Colours"). A colour counts
+/// once for each output that can have it.
 pub const MAX_OUTPUT_COLORS: u32 = 4_096;
 
 /// Compiles `checked`, with the values `settings` gives its inputs.

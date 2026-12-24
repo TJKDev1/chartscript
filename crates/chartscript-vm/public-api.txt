@@ -713,6 +713,7 @@ pub struct chartscript_vm::Machine
 impl chartscript_vm::Machine
 pub const fn chartscript_vm::Machine::closed_bars(&self) -> usize
 pub fn chartscript_vm::Machine::drawn(&self) -> impl core::iter::traits::iterator::Iterator<Item = chartscript_vm::Drawn<'_>> + '_
+pub const fn chartscript_vm::Machine::missed_colors(&self) -> u32
 pub fn chartscript_vm::Machine::new(chartscript_vm::Program) -> Self
 pub const fn chartscript_vm::Machine::program(&self) -> &chartscript_vm::Program
 pub fn chartscript_vm::Machine::restart(&mut self)

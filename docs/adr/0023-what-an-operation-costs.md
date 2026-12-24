@@ -131,7 +131,7 @@ left out, and added up over all outputs they number at most 4,096. The error poi
 output, in source order, that passes the limit:
 
 ```
-Line 9, column 1: the outputs of this script can have more than 4,096 colours in all; they pass the limit here
+Line 9, column 1: the colours of this script's outputs, counted again for each output, can come to more than 4,096, the most they can; they pass the limit here; use fewer outputs, or give them fewer colours
 ```
 
 So every statement and every operation costs at least 1 each time it's expanded or runs. What stays

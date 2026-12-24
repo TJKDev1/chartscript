@@ -1,8 +1,8 @@
 //! What scripts draw on each bar, worked out by hand (LANGUAGE.md §8 and §12, BUILTINS.md §13).
 
 use chartscript_vm::{
-    Bars, Color, ColorId, Dash, Drawn, InputValue, Machine, Paint, Pass, Place, PlotKind, Program,
-    Role, Settings, Shape, Shown, WrittenColor,
+    Bars, Color, ColorId, Dash, Drawn, InputValue, Machine, OutputKind, Paint, Pass, Place,
+    PlotKind, Program, Role, Settings, Shape, Shown, Value, WrittenColor,
 };
 
 use crate::runs::{program_with, script};
@@ -248,6 +248,60 @@ fn an_opacity_is_from_0_to_1() {
     }
 }
 
+// BUILTINS.md §13: a width of `na` or below 0 counts as 0, and an offset ends at 4,294,967,295 bars.
+#[test]
+fn a_width_and_an_offset_are_ones_a_host_can_use() {
+    let widths = drawn_on(
+        "plot(close, \"C\", width: close)",
+        &[2.5, 0.0, -1.0, f64::NAN],
+        |_, drawn| {
+            let Drawn::Plot { width, .. } = drawn else {
+                panic!("a plot");
+            };
+            width
+        },
+    );
+    assert_eq!(widths, [2.5, 0.0, 0.0, 0.0]);
+    for (offset, expected) in [
+        ("4_294_967_295", 4_294_967_295_i64),
+        ("4_294_967_296", 4_294_967_295),
+        ("-3", -3),
+        ("-5e300", -4_294_967_295),
+    ] {
+        let machine = machine_of(&format!("plot(close, \"C\", offset: {offset})"));
+        let OutputKind::Plot { offset: found, .. } = machine.program().outputs()[0].kind else {
+            panic!("a plot");
+        };
+        assert_eq!(found, expected, "{offset}");
+    }
+}
+
+// ADR 0005: whether two colours are the same at run time is whether they're one in the table (ADR 0027).
+#[test]
+fn equal_colours_are_built_the_same_way() {
+    for (a, b, same) in [
+        ("up", "fade(up, 100%)", true),
+        (
+            "fade(mix(up, down, 50%), 40%)",
+            "fade(mix(up, down, 50%), 40%)",
+            true,
+        ),
+        (
+            "mix(up, down, 50%)",
+            "fade(mix(up, down, 50%), 100%)",
+            false,
+        ),
+        ("up", "mix(up, up, 50%)", false),
+    ] {
+        let source = script(&format!("let same = {a} == {b}"));
+        let mut machine = Machine::new(program_with(&source, &Settings::new()));
+        run(&mut machine, &[1.0], &[1.0], Pass::Close);
+        let (_, found) = machine.values(&source).next().unwrap();
+        assert_eq!(found, Value::Bool(same), "{a} == {b}");
+        assert_eq!(machine.missed_colors(), 0);
+    }
+}
+
 // BUILTINS.md §5: a `fade` keeps its opacity between 0% and 100%, so 150% is the opaque colour itself.
 #[test]
 fn a_fade_is_from_0_to_1() {
@@ -339,7 +393,7 @@ fn colours_are_made_at_run_time() {
     assert_eq!(tints(&same), ["warning 100%", "paper 100%", "paper 100%"]);
     let blank = format!("let c = {chosen}\npaint_candles(if c is na then warning else paper)");
     assert_eq!(tints(&blank), ["paper 100%", "paper 100%", "warning 100%"]);
-    // The colour of two bars ago is empty on the first two (LANGUAGE.md §5).
+    // The colour of the bar before is empty on the first (LANGUAGE.md §5).
     assert_eq!(
         tints(&format!("let c = {chosen}\npaint_candles(c[1])")),
         ["na", "up 100%", "down 100%"]

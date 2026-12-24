@@ -9,8 +9,8 @@ use chartscript_check::check;
 use chartscript_syntax::{Span, parse};
 
 use super::super::Expander;
-use super::super::colors::{ColorValue, Colors, Made, Way};
-use super::{Visit, solve};
+use super::super::colors::{ColorValue, Colors, Made};
+use super::solve;
 use crate::colors::{Color, ColorId, ColorSet, ColorTable, Paint, WrittenColor};
 use crate::error::CompileErrorKind;
 use crate::lower::lower;
@@ -85,7 +85,7 @@ fn any_colors(numbers: &mut Numbers, (count, mixes): (usize, usize), feeds_back:
             } else {
                 usize::try_from(name).unwrap()
             };
-            colors.add_way(name, numbers.place(end));
+            colors.add_link(name, numbers.place(end));
         }
     }
     colors
@@ -95,10 +95,10 @@ fn any_colors(numbers: &mut Numbers, (count, mixes): (usize, usize), feeds_back:
 fn inputs(colors: &Colors, place: usize) -> Vec<usize> {
     let value = colors.values[place];
     let mut found = Vec::new();
-    let mut after = Colors::first_input(value);
-    while let Some((input, next)) = colors.input(value, after) {
+    let mut cursor = Colors::first_input(value);
+    while let Some((input, next)) = colors.input(value, cursor) {
         found.push(usize::try_from(input).unwrap());
-        after = next;
+        cursor = next;
     }
     found
 }
@@ -316,12 +316,12 @@ fn expanded(code: &str) -> (Colors, usize) {
 fn check_visits(colors: &Colors) {
     colors.asked.set(0);
     solve(colors).unwrap();
-    // A value has two inputs at most, or its ways, and an end to ask for.
+    // A value has two inputs at most, or its links, and an end to ask for.
     let inputs_and_ends = colors
         .values
         .len()
         .strict_mul(3)
-        .strict_add(colors.ways.len());
+        .strict_add(colors.links.len());
     let asked = colors.asked.get();
     // A search asks for each twice, and working out a set once. A group with a `fade` has two searches, and
     // its sets take two more.
@@ -375,7 +375,7 @@ fn with_records(fields: usize, body: &str, calls: usize) -> String {
 }
 
 // ADR 0027, "The work": a colour value comes from an operation that copies it, and copying 8 costs 1. So
-// each unit makes fewer than 8 values and 8 ways, and 250,000 make fewer than 2,000,000.
+// each unit makes fewer than 8 values and 8 links, and 250,000 make fewer than 2,000,000.
 #[test]
 fn an_operation_makes_fewer_than_8_values_a_unit() {
     let choice = "let x# = if p then r else s";
@@ -393,12 +393,15 @@ fn an_operation_makes_fewer_than_8_values_a_unit() {
                 .collect();
             let (colors, operations) = expanded(&with_records(fields, &body.join("\n"), 20));
             let most_of_each = operations.strict_mul(8);
-            let (values, ways) = (colors.values.len(), colors.ways.len());
+            let (values, links) = (colors.values.len(), colors.links.len());
             assert!(
                 values < most_of_each,
                 "{values} for {operations}: {statement}"
             );
-            assert!(ways < most_of_each, "{ways} for {operations}: {statement}");
+            assert!(
+                links < most_of_each,
+                "{links} for {operations}: {statement}"
+            );
             most = most.max(values.strict_mul(10).strict_div(operations));
             check_visits(&colors);
         }
@@ -410,14 +413,53 @@ fn an_operation_makes_fewer_than_8_values_a_unit() {
     }
 }
 
-// ADR 0027, "The work": what fewer than 2,000,000 values and ways take. A value on the way of a search isn't
-// in the list of those it has left.
+/// `calls` calls of a function that gives its record of 63 colours to 300 names, which a loop without passes
+/// assigns again, so that they cost nothing for that. The record goes from call to call and back through a
+/// `state`, with its fields moved by one. So every value leads back to every other.
+fn one_large_group(calls: usize) -> String {
+    let mut code = String::from("fn kept(x) = (x + 0)[1]\nfn f(r) {\nlet x0 = r\n");
+    for name in 1..300_usize {
+        writeln!(code, "let x{name} = x{}", name.strict_sub(1)).unwrap();
+    }
+    code.push_str("let t = 0\nfor i in 0..0 {\nt = kept(t)\n");
+    for name in 0..300_usize {
+        writeln!(code, "x{name} = r").unwrap();
+    }
+    code.push_str("}\nreturn x299\n}\n");
+    let record = |of: &str, moved: usize| {
+        let fields: Vec<String> = (0..63_usize)
+            .map(|field| {
+                let from = field.strict_add(moved).strict_rem(63);
+                format!("f{field}: {}", of.replace('#', &from.to_string()))
+            })
+            .collect();
+        format!("record({})", fields.join(", "))
+    };
+    writeln!(code, "state s = {}\nlet y0 = f(s[1])", record("up", 0)).unwrap();
+    for call in 1..calls {
+        writeln!(code, "let y{call} = f(y{})", call.strict_sub(1)).unwrap();
+    }
+    let last = calls.strict_sub(1);
+    writeln!(code, "s = {}", record(&format!("y{last}.f#"), 1)).unwrap();
+    code
+}
+
+// ADR 0027, "The work": what fewer than 2,000,000 values and links take, with the room that each list really
+// has. That's the lists of `Colors` and those of the solver.
 #[test]
-fn the_values_take_at_most_144_mb() {
-    let values = usize::try_from(MAX_OPERATIONS).unwrap() * 8;
-    assert_eq!(values * size_of::<ColorSet>(), 64_000_000, "the sets");
-    let of_value = size_of::<ColorValue>() + size_of::<ColorSet>() + size_of::<u32>();
-    let searching = size_of::<Visit>().max(size_of::<u32>());
-    let all = values * (of_value + searching + size_of::<Way>() + size_of::<u32>());
-    assert_eq!(all, 144_000_000);
+fn the_values_take_at_most_170_mb() {
+    let (colors, operations) = expanded(&one_large_group(100));
+    let limit = usize::try_from(MAX_OPERATIONS).unwrap();
+    assert!(
+        operations > limit.strict_mul(9).strict_div(10),
+        "{operations} operations"
+    );
+    let count = colors.values.len();
+    assert!(count > 1_800_000, "{count} values");
+    let solved = solve(&colors).unwrap();
+    assert_eq!(solved.table.colors().len(), 1, "one group, with `up`");
+    let all = solved.bytes_kept.strict_add(colors.bytes());
+    assert!(all < 170_000_000, "{all} bytes");
+    let sets = limit.strict_mul(8).strict_mul(size_of::<ColorSet>());
+    assert_eq!(sets, 64_000_000, "the sets");
 }

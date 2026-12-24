@@ -224,7 +224,8 @@ impl Program {
     }
 
     /// Every colour the script can make, each once (ADR 0027). A [`ColorId`](crate::ColorId) is a place
-    /// in this list.
+    /// in this list. The two colours of a `mix` come before it, so a host can work out the list from the
+    /// front.
     #[must_use]
     pub fn colors(&self) -> &[Color] {
         self.colors.colors()

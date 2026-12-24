@@ -131,11 +131,11 @@ impl InputValue {
     }
 
     /// The word it is, if it's one, with `color` for the word of a colour.
-    pub(crate) fn word(self, color: impl Fn(WrittenColor) -> u32) -> Option<u32> {
+    pub(crate) fn word(self, color: impl Fn(WrittenColor) -> Option<u32>) -> Option<u32> {
         match self {
             Self::Bool(on) => Some(u32::from(on)),
             Self::Side(side) => Some(side.word()),
-            Self::Color(written) => Some(color(written)),
+            Self::Color(written) => color(written),
             Self::Dash(dash) => Some(dash.word()),
             Self::PlotKind(kind) => Some(kind.word()),
             Self::Shape(shape) => Some(shape.word()),

@@ -48,7 +48,8 @@ pub(crate) enum ShownAs {
     Text(String),
 }
 
-/// What an [`Output`] is, with what stays the same on every bar.
+/// What an [`Output`] is, with what stays the same on every bar. What can change from bar to bar, such as a
+/// plot's kind, width and dash, a marker's text and a cell's row and column, is in [`Drawn`].
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum OutputKind {
@@ -57,7 +58,8 @@ pub enum OutputKind {
         /// The name of its entry in the settings window.
         title: String,
         /// How many bars to the right each value is drawn, or to the left below 0. The host moves
-        /// them: [`Machine::drawn`](crate::Machine::drawn) gives each value on its own bar.
+        /// them: [`Machine::drawn`](crate::Machine::drawn) gives each value on its own bar. It's at most
+        /// 4,294,967,295 either way.
         offset: i64,
     },
     /// `hline(…)`, a horizontal line.
@@ -74,18 +76,20 @@ pub enum OutputKind {
         /// How many bars to the right it's drawn, as for a plot.
         offset: i64,
     },
-    /// `fill(…)`, the area between two series.
+    /// `fill(…)`, the area between two series. It has no title: its settings entry is named after the
+    /// script, and numbered when there are several (BUILTINS.md §13).
     Fill,
-    /// `paint_candles(…)`, a layer of candle colours.
+    /// `paint_candles(…)`, a layer of candle colours. It has no title, as for a [`Fill`](Self::Fill).
     PaintCandles,
-    /// `paint_background(…)`, a layer of background colours.
+    /// `paint_background(…)`, a layer of background colours. It has no title, as for a
+    /// [`Fill`](Self::Fill).
     PaintBackground,
     /// `show(…)`, a cell of the readout table.
     Show,
 }
 
 /// What an [`Output`] draws on a bar. A colour of `None` is `na`, which draws nothing, and in a layer
-/// lets the one below show through.
+/// lets the one below show through. In a [`Show`](Self::Show) it's the table's own colour.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum Drawn<'a> {
@@ -95,14 +99,14 @@ pub enum Drawn<'a> {
         value: f64,
         /// Its colour. `na` leaves a gap too.
         color: Option<ColorId>,
-        /// The width of the line.
+        /// The width of the line in logical pixels. 0, which draws nothing, for `na` and below 0.
         width: f64,
         /// How it's drawn.
         kind: PlotKind,
         /// How its line is drawn.
         dash: Dash,
     },
-    /// A horizontal line, from this bar on.
+    /// A horizontal line. It's one line, so the colour and the dash of the newest bar hold for all of it.
     Hline {
         /// Its colour.
         color: Option<ColorId>,
@@ -113,13 +117,13 @@ pub enum Drawn<'a> {
     Marker {
         /// Whether it's on this bar.
         shown: bool,
-        /// The value to draw it at, or `na` for the place.
+        /// The value it's drawn at. NaN if there's none, and then `place` says where.
         at: f64,
         /// Its colour.
         color: Option<ColorId>,
         /// Its shape.
         shape: Shape,
-        /// Where it sits.
+        /// Where it sits when `at` is NaN.
         place: Place,
         /// The text beside it.
         text: &'a str,
@@ -132,7 +136,7 @@ pub enum Drawn<'a> {
         b: f64,
         /// Its colour.
         color: Option<ColorId>,
-        /// The opacity of the area, on top of the colour's own: from 0 to 1, and 0 for `na`.
+        /// The opacity of the area, multiplied by the colour's own: from 0 to 1, and 0 for `na`.
         opacity: f64,
     },
     /// The colour of the candle.
@@ -144,7 +148,7 @@ pub enum Drawn<'a> {
     PaintBackground {
         /// The colour.
         color: Option<ColorId>,
-        /// The opacity of the layer, on top of the colour's own: from 0 to 1, and 0 for `na`.
+        /// The opacity of the layer, multiplied by the colour's own: from 0 to 1, and 0 for `na`.
         opacity: f64,
     },
     /// A cell of the readout table.
@@ -330,12 +334,13 @@ impl Reader<'_> {
     /// An opacity that the host can draw. What a script gives can be any number, and it can change from bar
     /// to bar.
     fn opacity(&mut self) -> f64 {
-        let given = self.num();
-        if given.is_nan() {
-            0.0
-        } else {
-            given.clamp(0.0, 1.0)
-        }
+        self.width().min(1.0)
+    }
+
+    /// A width that the host can draw.
+    fn width(&mut self) -> f64 {
+        // The other one if it's NaN.
+        self.num().max(0.0)
     }
 
     fn word(&mut self) -> u32 {
@@ -362,7 +367,7 @@ impl Output {
             OutputKind::Plot { .. } => Drawn::Plot {
                 value: read.num(),
                 color: read.color(),
-                width: read.num(),
+                width: read.width(),
                 kind: read.named(),
                 dash: read.named(),
             },

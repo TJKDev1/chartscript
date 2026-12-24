@@ -10,6 +10,7 @@ use super::{Machine, Pass, RunError, UNITS_PER_RUN};
 use crate::bars::Bars;
 use crate::instruction::{BinaryOp, Comparison, Equality, Final, Instruction, UnaryOp};
 use crate::program::Ring;
+use crate::registers::Word;
 
 /// What a run does after an instruction.
 enum Next {
@@ -227,7 +228,7 @@ impl Machine {
             Instruction::Fade { to, x, opacity } => {
                 let table = &self.program.colors;
                 let faded = table.fade(self.words.get(x.0), self.nums.get(opacity.0));
-                self.words.set(to.0, faded);
+                self.set_color(to, faded);
             }
             Instruction::Mix { to, a, b, share } => {
                 let (first, second) = (self.words.get(a.0), self.words.get(b.0));
@@ -235,7 +236,7 @@ impl Machine {
                     .program
                     .colors
                     .mix(first, second, self.nums.get(share.0));
-                self.words.set(to.0, mixed);
+                self.set_color(to, mixed);
             }
             Instruction::DrawNum { place, from } => {
                 put(&mut self.drawing.nums, place, self.nums.get(from.0));
@@ -245,6 +246,14 @@ impl Machine {
             }
         }
         Next::Onward
+    }
+
+    /// Puts the colour `made` in `to`. One that the table lacks draws nothing, and is counted.
+    fn set_color(&mut self, to: Word<u32>, made: Option<u32>) {
+        if made.is_none() {
+            self.missed_colors = self.missed_colors.saturating_add(1);
+        }
+        self.words.set(to.0, made.unwrap_or(0));
     }
 
     const fn is_first_bar(&self) -> bool {

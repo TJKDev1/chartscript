@@ -809,6 +809,17 @@ n1 = 5
         assert_eq!(program.operations(), MAX_OPERATIONS, "exactly the limit");
     }
 
+    /// `statement` with the names it declares made its own, by `index`.
+    fn with_own_names(statement: &str, index: usize) -> String {
+        statement
+            .replace("let r ", &format!("let r{index} "))
+            .replace("let s = r", &format!("let s{index} = r{index}"))
+            .replace("let t ", &format!("let t{index} "))
+            .replace("let c ", &format!("let c{index} "))
+            .replace("\nc =", &format!("\nc{index} ="))
+            .replace("then r else s", &format!("then r{index} else s{index}"))
+    }
+
     // Issue #120 and ADR 0023: what a script costs bounds the work, also when it's refused. Each
     // statement here once cost nothing, or less than its work.
     #[test]
@@ -828,17 +839,15 @@ n1 = 5
             format!("let r = {record}"),
             format!("let r = {record}\nlet s = r\nlet t = if b then r else s"),
             "if b { return a }".to_owned(),
+            "let c = if b then up else if b then down else na".to_owned(),
+            "let c = if b then up else if b then down else na\nc = mix(up, down, 50%)\nc = fade(up, 50%)"
+                .to_owned(),
         ] {
             let mut code = String::from(
                 "fn none() = 1\nfn many(a, c, d, e, f, g, h, i) = a\nfn f0(a, b) {\n    let x = a\n",
             );
             for index in 0..100 {
-                let own_names = statement
-                    .replace("let r ", &format!("let r{index} "))
-                    .replace("let s = r", &format!("let s{index} = r{index}"))
-                    .replace("let t ", &format!("let t{index} "))
-                    .replace("then r else s", &format!("then r{index} else s{index}"));
-                code.push_str(&own_names);
+                code.push_str(&with_own_names(&statement, index));
                 code.push('\n');
             }
             code.push_str("    return x\n}\n");

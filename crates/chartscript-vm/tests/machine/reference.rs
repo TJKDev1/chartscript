@@ -609,7 +609,11 @@ impl<'a> Reference<'a> {
     }
 
     fn postfix(&mut self, postfix: PostfixExpr<'a>, frame: &mut Frame) -> Value {
-        let base = postfix.base().unwrap();
+        // `(x)[1]` is `x[1]`: brackets change nothing about what's kept.
+        let mut base = postfix.base().unwrap();
+        while let Expr::Paren(inner) = base {
+            base = inner.expr().unwrap();
+        }
         let mut suffixes = postfix.suffixes().peekable();
         // The name the next index reads: `x[1][2]` reads the history of `x`, and then of `x[1]`.
         let mut named = match base {
@@ -800,6 +804,7 @@ impl<'a> Reference<'a> {
                 ("width", "1"),
                 ("kind", "line"),
                 ("dash", "solid"),
+                ("offset", "0"),
             ],
             "hline" => &[("price", ""), ("color", "muted"), ("dash", "dashed")],
             "marker" => &[
@@ -808,6 +813,7 @@ impl<'a> Reference<'a> {
                 ("place", "above"),
                 ("at", "na"),
                 ("color", "accent"),
+                ("offset", "0"),
             ],
             "fill" => &[
                 ("a", ""),
@@ -824,6 +830,10 @@ impl<'a> Reference<'a> {
         let values = defaults.iter().map(|(param, default)| {
             let value = match *default {
                 "" => given.next().unwrap(),
+                _ if *param == "width" && named.contains_key(param) => {
+                    let width = named[param].num();
+                    Value::Num(if width > 0.0 { width } else { 0.0 })
+                }
                 _ if *param == "opacity" && named.contains_key(param) => {
                     let opacity = named[param].num();
                     // `na` draws nothing, as 0% does.
