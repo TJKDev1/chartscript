@@ -63,6 +63,7 @@ mod history;
 mod kept;
 mod names;
 mod placement;
+mod returns;
 mod types;
 mod walk;
 mod warnings;
@@ -77,7 +78,8 @@ pub use constants::{
 pub use errors::{
     Arity, Assigned, Bound, Brackets, CheckError, CheckErrorKind, ConstantError, ConstantUse,
     Enclosing, HistoryError, InputPart, Keyword, NameKind, NeedsConstant, Operator, Passed,
-    PlacementError, ScriptValue, Skipped, TypeError, TypeName, ValueFrom, WrittenAs,
+    PlacementError, ScriptValue, Skipped, TypeError, TypeName, ValueFrom, WrittenAs, shown_number,
+    shown_percent,
 };
 pub use history::{Depth, History, HistoryOf, HistoryRead, check_history};
 pub use kept::ScriptText;

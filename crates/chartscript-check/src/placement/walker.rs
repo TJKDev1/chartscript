@@ -18,6 +18,7 @@ use crate::errors::{
 };
 use crate::history::{History, HistoryOf};
 use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
+use crate::returns::EarlyReturns;
 use crate::walk::{Visitor, is_skipped, walk};
 use crate::work::{Counted as _, count_steps};
 
@@ -29,6 +30,7 @@ pub(super) struct Walker<'a> {
     assigned: Option<NodeId>,
     names: &'a Names,
     history: &'a History,
+    returns: EarlyReturns<'a>,
     folder: Folder<'a>,
     /// The places open now that limit what may go in them, outermost first. A function is only
     /// declared at the top level (GRAMMAR.md §3), so in one these are its body and the places in it.
@@ -106,6 +108,8 @@ enum Bounds {
 struct Function {
     /// The function's declaration, `None` if the names pass didn't declare it.
     id: Option<DeclarationId>,
+    /// Its `FnDecl`.
+    node: Option<NodeId>,
     stateful: bool,
 }
 
@@ -123,6 +127,7 @@ impl<'a> Walker<'a> {
             assigned: None,
             names,
             history,
+            returns: EarlyReturns::of(tree),
             folder: Folder::new(tree, names),
             frames: Vec::new(),
             pending: BTreeMap::new(),
@@ -203,6 +208,7 @@ impl<'a> Walker<'a> {
     fn open_function(&mut self, function: FnDecl<'a>) {
         self.current = Some(Function {
             id: self.names.declared_by(function.syntax().id()),
+            node: Some(function.syntax().id()),
             ..Function::default()
         });
         self.frames.push(Frame {
@@ -314,8 +320,8 @@ impl<'a> Walker<'a> {
         }
     }
 
-    /// Checks that the `state` `node` is outside `if`, `when` and `for` blocks (GRAMMAR.md §5).
-    /// One in a function makes the function stateful.
+    /// Checks that the `state` `node` is outside `if`, `when` and `for` blocks, and not after an
+    /// early `return` (GRAMMAR.md §5). One in a function makes the function stateful.
     fn check_state(&mut self, node: SyntaxNode<'a>) {
         if let Some(function) = &mut self.current {
             function.stateful = true;
@@ -325,10 +331,14 @@ impl<'a> Walker<'a> {
             .iter()
             .counted()
             .find_map(|frame| block_keyword(&frame.place));
-        if let Some(block) = found {
-            let span = keyword_span(node, SyntaxKind::StateKw);
-            self.push_error(span, PlacementError::StateInBlock { block });
-        }
+        // The early `return` comes first: moving this out of its own block would still leave it
+        // after the `return`.
+        let error = match (self.returned_before(node.id()), found) {
+            (Some(block), _) => PlacementError::StateAfterReturn { block },
+            (None, Some(block)) => PlacementError::StateInBlock { block },
+            (None, None) => return,
+        };
+        self.push_error(keyword_span(node, SyntaxKind::StateKw), error);
     }
 
     /// Checks the call and the reads of history in `postfix`.
@@ -498,7 +508,7 @@ impl<'a> Walker<'a> {
         postfix: PostfixExpr<'a>,
     ) {
         self.stateful_calls.push(StatefulCall { node, kind });
-        let mut skipped = None;
+        let mut skipped = self.returned_before(node).map(Skipped::AfterReturn);
         for frame in self.frames.iter().counted() {
             let place = match &frame.place {
                 Place::Function => continue,
@@ -513,7 +523,10 @@ impl<'a> Walker<'a> {
                 } => match bounds {
                     Bounds::ConstantRange => {
                         self.unrolled_loops.insert(*statement);
-                        continue;
+                        if !self.returns.any_in(*statement) {
+                            continue;
+                        }
+                        Skipped::LoopWithReturn
                     }
                     Bounds::Range => Skipped::LoopWithoutConstantBounds,
                     Bounds::List => Skipped::LoopOverList,
@@ -533,6 +546,13 @@ impl<'a> Walker<'a> {
             );
             self.quiet_until = postfix.syntax().span().end;
         }
+    }
+
+    /// The keyword of the outermost block around the early `return` that `node` comes after, in the
+    /// function the walk is in, if there is one (ADR 0026).
+    fn returned_before(&self, node: NodeId) -> Option<Keyword> {
+        self.returns
+            .block_before(self.current.as_ref()?.node?, node)
     }
 
     /// Checks that the output at `span` is at the top level of the script (BUILTINS.md §13).

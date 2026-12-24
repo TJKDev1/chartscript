@@ -1057,6 +1057,15 @@ impl Keyword {
             Self::For => "for",
         }
     }
+
+    /// The statement it starts, as a message names it: "an `if`".
+    pub(super) const fn statement(self) -> &'static str {
+        match self {
+            Self::If => "an `if`",
+            Self::When => "a `when`",
+            Self::For => "a `for`",
+        }
+    }
 }
 
 impl Operator {

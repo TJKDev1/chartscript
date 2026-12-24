@@ -290,7 +290,8 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
 
 **Where things may appear**
 - `state` is allowed at the top level of a script or of a function body, and not inside `if`, `when`
-  or `for`. A `state` that only exists on some bars would start at an unpredictable bar.
+  or `for`, or after an early `return` (below). A `state` that only exists on some bars would start
+  at an unpredictable bar.
 - `return` is only allowed in a function body.
 - `when` is only allowed at the top level of a script, because each one remembers its condition from
   the bar before ([ADR 0002](adr/0002-when-fires-on-the-change.md)).
@@ -328,10 +329,10 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
 - In `x[n]`, an `n` that's a constant must be a whole number, 0 or more: `x[-1]`, `x[1.5]` and
   `x[na]` are errors. A computed `n` is rounded down when the script runs, and one that is `na` or
   below 0 gives the type's empty value.
-- `x[n]` isn't allowed on a list, on a name declared inside an `if`, `when` or `for` block, on a
-  loop's variable, or on a type with no history: `dash`, `kind`, `shape`, `place`, `timeframe`,
-  `fraction`, `risk`, `symbol` ([ADR 0005](adr/0005-values-of-every-type.md)), or on a record with
-  such a field (§5).
+- `x[n]` isn't allowed on a list, on a name declared inside an `if`, `when` or `for` block or after
+  an early `return` (below), on a loop's variable, or on a type with no history: `dash`, `kind`,
+  `shape`, `place`, `timeframe`, `fraction`, `risk`, `symbol`
+  ([ADR 0005](adr/0005-values-of-every-type.md)), or on a record with such a field (§5).
 - `==`, `!=`, `<`, `<=`, `>` and `>=` don't take a bare `na`, in brackets or after `-`, beside a
   number or a colour, or beside another `na` (§5). `is na` tests for it.
 - On the first bar, `x[n]` on a `state` is its initial value, for any `n`.
@@ -357,10 +358,13 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
   ([ADR 0021](adr/0021-stateful-calls-in-else-if.md)). Inside `for`, a stateful call is allowed
   only when the loop's bounds are constants. Reading the history of a computed expression, such as
   `(a + b)[1]`, counts as a stateful call. History on a name doesn't: a bar field, an input, a `let`
-  or `state` declared outside `if`, `when` and `for` blocks, or a field of `bars(…)`. The script keeps
-  that history anyway. History on a function's parameter, or on its own `let` or `state`, isn't a
+  or `state` declared outside `if`, `when` and `for` blocks and not after an early `return`, or a
+  field of `bars(…)`. The script keeps that history anyway. History on a function's parameter, or on its own `let` or `state`, isn't a
   stateful call either, but it makes the function stateful, because each call keeps its own copy of
   that history.
+- A stateful call or a `state` declaration isn't allowed after an early `return`, one inside an `if`
+  or `for` block. A stateful call isn't allowed anywhere in the body of a `for` with a `return` in it
+  ([ADR 0026](adr/0026-stateful-calls-after-an-early-return.md)).
 - A function is stateful when it declares `state`, calls something stateful, or reads the history
   of a computed expression, of a parameter, or of its own `let` or `state`.
 

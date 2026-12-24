@@ -292,6 +292,16 @@ fn history_errors_and_warnings() {
             Vec::from([up("if true {\nlet aN = ema(close, 3)\n}\n")]),
         ),
         (
+            "stateful calls after many early returns",
+            Vec::from([
+                once("fn f(a) {\n"),
+                up("if a > N {\nreturn N\n}\n"),
+                up("let bN = ema(close, 3) + close[1]\nstate sN = 0\n"),
+                once(END),
+                up("fn gN(a) {\nif a {\nreturn 1\n}\nreturn ema(close, 3)\n}\n"),
+            ]),
+        ),
+        (
             "strategy values in an indicator",
             Vec::from([up("let eN = equity\n")]),
         ),

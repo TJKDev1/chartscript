@@ -704,6 +704,7 @@ mod tests {
             "input tf = 1h \"Timeframe\"\nlet a = tf[1]",
             "let p = record(price: high, style: dashed)\nlet a = p[1]",
             "if close > open {\n    let y = 1\n    let z = y[1]\n}",
+            "fn f(x, c) {\n    if c {\n        return 0\n    }\n    let y = x\n    return y[1]\n}",
             "for i in 0..3 {\n    let z = i[1]\n}",
             "state peak = na\nlet a = peak\npeak = high",
             "state streak = 0\nstreak += 1",
@@ -724,6 +725,44 @@ mod tests {
                 "LANGUAGE.md has `{message}`"
             );
         }
+    }
+
+    // LANGUAGE.md §5, ADR 0026: a `let` after an early `return` has no value on the bars where the
+    // function ended, so it has no history. One above it has, and so has a `state`.
+    #[test]
+    fn a_name_declared_after_an_early_return_has_no_history() {
+        let message = |a: &str, keyword: &str| {
+            format!(
+                "`y` is declared after {a} `{keyword}` with a `return` in it, which ends the \
+                 function on some bars, so `y` has no history; declare it above that `{keyword}`"
+            )
+        };
+        fails(
+            "fn f(x, c) {\nif c { return 0 }\nlet y = x\nreturn y[1]\n}",
+            "y",
+            &message("an", "if"),
+        );
+        fails(
+            "fn f(x, c) {\nfor i in 0..3 {\nif c { return 0 }\n}\nlet y = x\nreturn y[1]\n}",
+            "y",
+            &message("a", "for"),
+        );
+        checks("fn f(x, c) {\nlet y = x\nif c { return 0 }\nreturn y[1]\n}");
+        checks("fn f(x, c) {\nstate y = x\nif c { return 0 }\ny = y[1] + 1\nreturn y\n}");
+        checks("fn f(x, c) {\nif c { return 0 }\nreturn x\n}\nlet y = close\nlet z = y[1]");
+        // In a block after it, moving `y` out of the block would still leave it after the `return`.
+        fails(
+            "fn f(x, c) {\nif c { return 0 }\nif x > 1 {\nlet y = x\nlet z = y[1]\n}\nreturn 1\n}",
+            "y",
+            &message("an", "if"),
+        );
+        // The `else` of the `if` that returns isn't after it, only in a block.
+        fails(
+            "fn f(x, c) {\nif c { return 0 } else {\nlet y = x + 1\nlet z = y[1]\n}\nreturn 1\n}",
+            "y",
+            "`y` is declared inside `if`, so it has no history; declare it above the `if` with \
+             `let`, and assign it in the block",
+        );
     }
 
     // Each error points at the history pass's own kind, so a driver can tell them apart.

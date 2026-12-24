@@ -362,10 +362,12 @@ impl Writer {
 
     fn number(&mut self, functions: usize) -> String {
         if self.random.below(1_000) < self.missing {
-            return String::from(
-                self.random
-                    .pick(&["exp(close)", "log(close)", "pow(close, 2)"]),
-            );
+            return String::from(self.random.pick(&[
+                "exp(close)",
+                "log(close)",
+                "pow(close, 2)",
+                "ema(close, 3)",
+            ]));
         }
         if self.room == 0 {
             return match self.random.below(3) {

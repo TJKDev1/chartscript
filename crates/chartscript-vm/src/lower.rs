@@ -277,8 +277,9 @@ impl Lowerer<'_> {
     }
 
     /// Notes that what's at `at` keeps something from bar to bar, so it has to run on every bar. The
-    /// checker refuses one after an early `return` (LANGUAGE.md §9), and until it does (#124), this
-    /// stops there: the bars that return early would keep another value than the script's.
+    /// checker refuses one after an early `return` (LANGUAGE.md §9), because the bars that return
+    /// early would keep another value than the script's. This is the safeguard: it stops there if
+    /// one gets here anyway.
     fn note_keeper(&mut self, at: Span) -> Lowered<()> {
         self.body.keepers = self.body.keepers.saturating_add(1);
         if self.body.returns > 0 {

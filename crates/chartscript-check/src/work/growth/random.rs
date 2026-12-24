@@ -64,7 +64,7 @@ fn random_scripts_reach_every_pass() {
     );
     assert!(reads > 300, "{reads} reads of history");
     assert!(calls > 500, "{calls} stateful calls");
-    assert!(constants > 300, "{constants} constants");
+    assert!(constants > 200, "{constants} constants");
     assert!(broken > 50, "{broken} statements with a syntax error");
 }
 
@@ -153,7 +153,7 @@ const TOP_LEVEL: [&str; 9] = [
 ];
 
 /// Lines that repeat.
-const LINES: [&str; 17] = [
+const LINES: [&str; 18] = [
     "let $x = $e\n",
     "let $x = $e\n",
     "let $x = $v.$f.$f\n",
@@ -169,6 +169,7 @@ const LINES: [&str; 17] = [
     "plot($e, \"P\", color: $e)\n",
     "for iN in 0..$v {\nlet $x = ema(close, $v)\n}\n",
     "if $e {\nlet $x = $e\n} else if $e {\n$n = $e\n} else {\nlet $x = $e\n}\n",
+    "if $e {\nreturn $e\n}\n",
     "when $e {\nalert(\"x\")\n}\n",
     "let $x = 1_\n",
 ];

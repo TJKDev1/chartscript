@@ -766,8 +766,8 @@ mod tests {
     /// The message for a stateful call `name` in a block of `keyword`.
     fn in_block(name: &str, keyword: &str) -> String {
         format!(
-            "`{name}` keeps state, so it can't be called inside `{keyword}`, which doesn't run on \
-             every bar; put it in a `let` above the `{keyword}`"
+            "`{name}` has to run on every bar, so it can't be called inside `{keyword}`, which \
+             doesn't run on every bar; put it in a `let` above the `{keyword}`"
         )
     }
 
