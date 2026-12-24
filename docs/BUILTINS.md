@@ -76,7 +76,7 @@ the same constants (LANGUAGE.md §9).
 |---|---|
 | `length` `fast` `slow` `signal` `k` `d` `smoothing` `atr_length` `conversion` `base` `span_b` `shift` `left` `right` `capacity` | A whole number from 1 to 10,000 |
 | `occurrence` and `linreg`'s `offset` | A whole number from 0 to 10,000 |
-| `hma`'s `length` | A whole number from 2 to 10,000 |
+| `length` of `hma` and `linreg` | A whole number from 2 to 10,000 |
 | `offset` of `plot`, `marker` and `label` | A whole number |
 | `hline`'s `price` and `supertrend`'s `factor` | A constant, not `na` |
 | `mult` of `bbands` and `keltner` | A constant, not `na` |
@@ -88,7 +88,8 @@ the same constants (LANGUAGE.md §9).
 
 The first three rows are the **lengths**: each counts bars, or a list's items for `capacity`.
 `hma`'s starts at 2 because `hma` takes a `wma` over half of it
-([ADR 0012](adr/0012-indicator-maths-in-the-engine.md)):
+([ADR 0012](adr/0012-indicator-maths-in-the-engine.md)), and `linreg`'s because one value has no line
+through it:
 
 ```
 Line 3, column 19: `sma` needs `length` from 1 to 10,000; this one is 0
@@ -305,7 +306,7 @@ volume so far in the period is 0, it's `na`.
 - **`mfi`:** each bar's money flow is `hlc3 × volume`. It counts as rising when `hlc3` went up from the
   bar before, falling when it went down, and neither when it didn't change. The result is
   `100 − 100 / (1 + rising / falling)` over the last `length` bars: 100 when there's no falling flow,
-  and 50 when there's no flow at all.
+  and 50 when there's no flow at all. The first bar has no flow, so the first value is on bar `length`.
 
 ## 8. Trend and volatility
 
@@ -324,7 +325,9 @@ volume so far in the period is 0, it's `na`.
 - **`adx`:** `up = high − high[1]` and `down = low[1] − low`. +DM is `up` when `up > down` and `up > 0`,
   otherwise 0, and −DM the same the other way round. `plus = 100 × rma(+DM, length) / atr(length)`, and
   `minus` likewise. `adx = 100 × rma(abs(plus − minus) / (plus + minus), smoothing)`, counting the
-  fraction as 0 while `plus + minus` is 0. All three are `na` on the first bar.
+  fraction as 0 while `plus + minus` is 0. All three are `na` on the first bar. A bar without a high, a
+  low or a close is skipped: it gives `na`, and the next bar's moves and range count from the last bar
+  that has all three.
 - **`bbands` and `keltner`:** `mult` is one number for every bar. For a width that changes from bar to
   bar, work out the bands yourself. The upper band of `bbands` is
   `sma(src, length) + mult * stdev(src, length)`, and that of `keltner` is

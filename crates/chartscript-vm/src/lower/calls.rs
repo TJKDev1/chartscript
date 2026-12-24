@@ -6,7 +6,7 @@
 
 use alloc::vec::Vec;
 
-use chartscript_check::builtins::{Builtin, Constancy};
+use chartscript_check::builtins::{Builtin, Constancy, Returns, ValueType};
 use chartscript_check::{BuiltinParam, DeclarationId, Folded, Resolution, Type, TypeKind};
 use chartscript_syntax::ast::{Arg, AstNode, CallSuffix, Expr, FieldSuffix, PostfixExpr, Suffix};
 use chartscript_syntax::{Span, SyntaxToken};
@@ -19,7 +19,7 @@ use super::outputs::is_output;
 use super::{Lowered, Lowerer, Stop, all_at};
 use crate::instruction::{BinaryOp, Instruction, UnaryOp};
 use crate::ir::{Address, Call, Op};
-use crate::kernels::KernelKind;
+use crate::kernels::{KernelKind, size_of_value};
 use crate::missing::Missing;
 use crate::prices;
 use crate::registers::{Num, Registers, Size, Word};
@@ -44,6 +44,8 @@ enum Callee {
     Fade,
     /// `mix(a, b, share)`
     Mix,
+    /// `tr()`
+    TrueRange,
     /// One that draws, such as `plot`.
     Output(&'static Builtin),
     /// One that a kernel works out, such as `ema`.
@@ -69,6 +71,8 @@ enum Shape<'a> {
     Type(Type),
     /// A record that `record(…)` just made, which the checker keeps no type for on its own.
     Made(CallSuffix<'a>),
+    /// A record that a built-in gives, with these fields in the order of BUILTINS.md.
+    BuiltinRecord(&'static [(&'static str, ValueType)]),
     /// One value without fields, of this size.
     Scalar(Size),
 }
@@ -118,6 +122,7 @@ impl<'a> Lowerer<'a> {
             Start::Call(Callee::Kernel(kind, builtin), call) => {
                 self.kernel_call(*kind, builtin, call, for_call)
             }
+            Start::Call(Callee::TrueRange, call) => Ok(self.true_range(call.at, for_call)),
             Start::Call(callee, call) => self.statement_call(callee, call),
         };
         let value = found?;
@@ -125,6 +130,14 @@ impl<'a> Lowerer<'a> {
             return Ok(value);
         }
         self.suffixes(value, &start, postfix)
+    }
+
+    /// `tr()`, called at `at`.
+    fn true_range(&mut self, at: Span, hint: Option<Registers<Address>>) -> Registers<Address> {
+        let result = self.hint_or_fresh(hint, Size::NUM);
+        let to = result.num;
+        self.emit(prices::call(0), at, Instruction::TrueRange { to });
+        result
     }
 
     /// A call that's a statement of its own, so it's never nested in another, or one that's missing. It gives
@@ -142,6 +155,7 @@ impl<'a> Lowerer<'a> {
             | Callee::Record
             | Callee::Maths(_)
             | Callee::Kernel(..)
+            | Callee::TrueRange
             | Callee::Fade
             | Callee::Mix => return Err(Stop::Bug(call.at)),
         }
@@ -187,6 +201,28 @@ impl<'a> Lowerer<'a> {
         AccountField::named(name.text())
     }
 
+    /// What `start` gives, and how many suffixes belong to it.
+    fn start_shape(&self, start: &Start<'a>) -> (Shape<'a>, usize) {
+        let types = self.checked.types();
+        let of_type = |ty: Option<Type>| ty.map_or(Shape::Scalar(Size::NUM), Shape::Type);
+        match start {
+            Start::Value(base) => (of_type(types.of_expression(base.syntax().id())), 0),
+            Start::Account(field) => (Shape::Scalar(field.size()), 1),
+            Start::Call(Callee::Function(id), _) => (of_type(types.of_declaration(*id)), 1),
+            Start::Call(Callee::Record, call) => (Shape::Made(call.arguments), 1),
+            Start::Call(Callee::Fade | Callee::Mix, _) => (Shape::Scalar(Size::WORD), 1),
+            Start::Call(Callee::Kernel(kind, builtin), _) => (kernel_shape(*kind, builtin), 1),
+            Start::Call(
+                Callee::Maths(_)
+                | Callee::TrueRange
+                | Callee::Output(_)
+                | Callee::Effect(_)
+                | Callee::Missing(_),
+                _,
+            ) => (Shape::Scalar(Size::NUM), 1),
+        }
+    }
+
     /// What the suffixes of `postfix` give after `value`, which is what it starts with.
     fn suffixes(
         &mut self,
@@ -194,20 +230,7 @@ impl<'a> Lowerer<'a> {
         start: &Start<'a>,
         postfix: PostfixExpr<'a>,
     ) -> Lowered<Registers<Address>> {
-        let types = self.checked.types();
-        let of_type = |ty: Option<Type>| ty.map_or(Shape::Scalar(Size::NUM), Shape::Type);
-        let (mut shape, done) = match start {
-            Start::Value(base) => (of_type(types.of_expression(base.syntax().id())), 0),
-            Start::Account(field) => (Shape::Scalar(field.size()), 1),
-            Start::Call(Callee::Function(id), _) => (of_type(types.of_declaration(*id)), 1),
-            Start::Call(Callee::Record, call) => (Shape::Made(call.arguments), 1),
-            Start::Call(Callee::Fade | Callee::Mix, _) => (Shape::Scalar(Size::WORD), 1),
-            Start::Call(Callee::Kernel(kind, _), _) => (Shape::Scalar(kind.results()), 1),
-            Start::Call(
-                Callee::Maths(_) | Callee::Output(_) | Callee::Effect(_) | Callee::Missing(_),
-                _,
-            ) => (Shape::Scalar(Size::NUM), 1),
-        };
+        let (mut shape, done) = self.start_shape(start);
         let mut place = value;
         let mut of = match start {
             Start::Value(base) => self.name_read(*base),
@@ -219,24 +242,25 @@ impl<'a> Lowerer<'a> {
         while let Some(suffix) = suffixes.next() {
             match suffix {
                 Suffix::Field(field) => {
-                    let (by, ty) = self.field(shape, field)?;
+                    let (by, field_shape) = self.field(shape, field)?;
                     place = moved(place, by);
                     offset = offset.plus(by);
-                    shape = Shape::Type(ty);
+                    shape = field_shape;
                 }
                 Suffix::Index(index) => {
                     let at = Span::new(postfix.syntax().span().start, index.syntax().span().end);
                     // `p[1].price` is `p.price[1]`, so only that field is read.
                     while let Some(Suffix::Field(field)) = suffixes.peek().copied() {
                         suffixes.next();
-                        let (by, ty) = self.field(shape, field)?;
+                        let (by, field_shape) = self.field(shape, field)?;
                         place = moved(place, by);
                         offset = offset.plus(by);
-                        shape = Shape::Type(ty);
+                        shape = field_shape;
                     }
                     let size = match shape {
                         Shape::Type(ty) => self.size_of(ty, at)?,
                         Shape::Made(call) => self.size_made(call)?,
+                        Shape::BuiltinRecord(fields) => size_before(fields, None),
                         Shape::Scalar(size) => size,
                     };
                     let read = Read {
@@ -263,18 +287,26 @@ impl<'a> Lowerer<'a> {
         Ok(size_of_all(&self.made_layout(call)?))
     }
 
-    /// Where the field `field` is in a record of `shape`, and its type. Reading it costs nothing.
-    fn field(&mut self, shape: Shape<'a>, field: FieldSuffix<'a>) -> Lowered<(Size, Type)> {
+    /// Where the field `field` is in a record of `shape`, and what it is. Reading it costs nothing.
+    fn field(&mut self, shape: Shape<'a>, field: FieldSuffix<'a>) -> Lowered<(Size, Shape<'a>)> {
         let span = field.syntax().span();
         let name = field.name().ok_or(Stop::Bug(span))?.text();
         let layout = match shape {
             Shape::Type(ty) => self.record_layout(ty, span)?,
             Shape::Made(call) => self.made_layout(call)?,
+            Shape::BuiltinRecord(fields) => {
+                let declared = fields.iter().find(|(known, _)| *known == name);
+                let (_, ty) = declared.ok_or(Stop::Bug(span))?;
+                return Ok((
+                    size_before(fields, Some(name)),
+                    Shape::Scalar(size_of_value(*ty)),
+                ));
+            }
             Shape::Scalar(_) => return Err(Stop::Bug(span)),
         };
         let place = layout.iter().find(|place| place.name == name);
         place
-            .map(|found| (found.offset, found.ty))
+            .map(|found| (found.offset, Shape::Type(found.ty)))
             .ok_or(Stop::Bug(span))
     }
 
@@ -556,6 +588,35 @@ impl<'a> Lowerer<'a> {
     }
 }
 
+/// What a call of `builtin`, which the kernel `kind` works out, gives.
+fn kernel_shape<'a>(kind: KernelKind, builtin: &'static Builtin) -> Shape<'a> {
+    match builtin.signature.map(|signature| signature.returns) {
+        Some(Returns::Record(fields)) => Shape::BuiltinRecord(fields),
+        None
+        | Some(
+            Returns::Value(_)
+            | Returns::Nothing
+            | Returns::ListOfRecords(_)
+            | Returns::SameAsArgument(_)
+            | Returns::NewList
+            | Returns::NewRecord
+            | Returns::Item
+            | _,
+        ) => Shape::Scalar(kind.results()),
+    }
+}
+
+/// The size of the fields of a record that come before the one called `end`, or of all of them. They're in the
+/// order of their names.
+fn size_before(fields: &[(&str, ValueType)], end: Option<&str>) -> Size {
+    let before = fields
+        .iter()
+        .filter(|(name, _)| end.is_none_or(|end_name| *name < end_name));
+    before.fold(Size::default(), |size, (_, ty)| {
+        size.plus(size_of_value(*ty))
+    })
+}
+
 /// The size of a record with the fields `layout`.
 fn size_of_all(layout: &[FieldPlace<'_>]) -> Size {
     let sizes = layout.iter().map(|place| place.size);
@@ -598,6 +659,7 @@ fn callee_of(builtin: &'static Builtin) -> Callee {
         "record" => Callee::Record,
         "fade" => Callee::Fade,
         "mix" => Callee::Mix,
+        "tr" => Callee::TrueRange,
         name if is_output(name) => Callee::Output(builtin),
         name if is_effect(name) => Callee::Effect(builtin),
         name => {

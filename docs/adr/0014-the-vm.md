@@ -433,9 +433,10 @@ The extras:
 - **Window built-ins,** and `rising`, `falling`, `pivot_high` and `pivot_low`, add the sum of their
   arguments that count bars: `length`, `left`, `right`, `k`, `d`, `conversion`, `base` and
   `span_b`. `sma(close, 50)` costs 51. That's a deliberate upper bound, frozen with the language
-  version. A kernel's docs state the most work a `peek` or `push` does (ADR 0012), and a test checks
-  that it's within this price, so a faster kernel changes no fuel count. On a `bars` clock the call
-  costs this on every pass, so `k` arrived `tf` bars cost `k × (1 + length)`.
+  version. A kernel's docs state the most work a `peek` or `push` does (ADR 0012). A test checks that
+  it reads at most two values for each unit of the call, the call's own included. The price stays the
+  same when a kernel gets faster. On a `bars` clock the call costs this on every pass, so `k` arrived
+  `tf` bars cost `k × (1 + length)`.
 - **`intrabar_delta` and `intrabar_high_time`** add the number of inner bars.
 - **Text:** a join or interpolation adds 1 for each 16 bytes it makes.
 - **Lists:** on a list of records, `push`, `at`, `set` and each pass of `for item in xs` add 1 for

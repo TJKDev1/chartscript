@@ -42,6 +42,9 @@ pub(crate) struct Script {
     /// The outputs, in source order, without their colours and with 0 for a number that a setting can
     /// change.
     pub(crate) outputs: Vec<Output>,
+    /// The calls of built-ins that a kernel works out. They're kept apart to keep an [`Op`] small, because the
+    /// walk through nested calls passes them along and has little stack.
+    pub(crate) kernel_steps: Vec<KernelStep>,
     /// How many values of each file they draw.
     pub(crate) draws: Size,
     /// The alerts and orders, in source order. Each is only in the script's own code, outside every loop that's
@@ -237,8 +240,9 @@ pub(crate) enum Op {
     Forget(Num<Address>, u32),
     /// Starts, reads or keeps what lasts from bar to bar.
     Lasting(Lasting),
-    /// Runs a kernel of its own for each copy of the call.
-    Kernel(KernelStep),
+    /// Runs the kernel of the call at this index in [`Script::kernel_steps`]. Each copy of the call has a kernel
+    /// of its own.
+    Kernel(usize),
     /// Notes which colours a value can have.
     Colors(ColorStep),
     /// An output, whose values the instructions before it have drawn.
@@ -255,6 +259,8 @@ pub(crate) struct KernelStep {
     pub(crate) kind: KernelKind,
     /// Its lengths, which are constants in each copy.
     pub(crate) lengths: [Option<Num<Address>>; MOST_LENGTHS],
+    /// Its `mult` or `factor`, a constant too.
+    pub(crate) multiple: Option<Num<Address>>,
     /// Where its other arguments are, side by side.
     pub(crate) args: Registers<Address>,
     pub(crate) to: Registers<Address>,

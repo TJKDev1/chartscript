@@ -1,7 +1,8 @@
 # 0012: Indicator maths in an engine crate that the engine and ChartScript call
 
 - Status: accepted, amended by [ADR 0023](0023-what-an-operation-costs.md) (a window call costs 1, 1
-  for each argument and its lengths), and on 2026-12-24 with "The width of bands" below (#148)
+  for each argument and its lengths), and on 2026-12-24 with "The width of bands" below (#148) and
+  with how much of a kernel's work a unit covers ("Fuel")
 - Date: 2026-12-14
 - Issue: #3
 
@@ -117,7 +118,7 @@ pub trait Indicator {
 - **Bounded memory.** A kernel reserves all its memory in `new`, so nothing it is fed makes it
   allocate more, and its docs state the most it holds.
 - **Stated cost.** Each kernel's docs state the most work a `peek` or `push` does, so the VM's
-  tests can check that it stays within the fuel a script pays for the call (below).
+  tests can check that the fuel a script pays for the call covers it (below).
 - **Pinned bits.** The crate's tests pin a hash of each kernel's output over fixed bars, so a
   change of a single bit fails the engine's CI. A commit that changes a hash cites a ChartScript
   issue, because it changes what scripts compute. Such a change is a breaking change of
@@ -156,7 +157,8 @@ which sums its window afresh to keep its bits (engine #450), is 10,000 additions
 Browsers don't meter a plugin's fuel (engine ADR 0068), so on a web page the VM's own fuel is all
 that bounds it. So a call's fuel has to cover the kernel's work, which for a window kernel grows
 with its length. ADR 0014 sets the units: a window call costs 1 plus its lengths, a price fixed with
-the language version, and a test checks that each kernel's stated work stays within it.
+the language version, and a test checks that a kernel reads at most two values for each unit of the
+call (two since 2026-12-24, because `stdev`, `bbands`, `cci` and the pivots read their windows twice).
 
 A script can also hold many kernels, and a stateful call inside a `for` with constant bounds is a
 kernel per pass (LANGUAGE.md §9). ADR 0014 counts each kernel's stated memory towards the 32 MiB a

@@ -7,6 +7,20 @@ use chartscript_vm::{CompileErrorKind, Program, Settings, compile};
 
 use crate::generator::Writer;
 
+/// How many lengths of the indicator `name` cost extra, from its first on (BUILTINS.md §2, "Fuel").
+fn paid_lengths(name: &str) -> usize {
+    match name {
+        "sma" | "wma" | "vwma" | "hma" | "cci" | "mfi" | "roc" | "stdev" | "bbands"
+        | "donchian" | "highest" | "lowest" | "sum" | "change" | "linreg" | "rising"
+        | "falling" => 1,
+        "pivot_high" | "pivot_low" => 2,
+        "stoch" | "ichimoku" => 3,
+        "ema" | "rma" | "rsi" | "macd" | "atr" | "keltner" | "adx" | "supertrend"
+        | "heikin_ashi" | "bars_since" | "crossover" | "crossunder" | "cross" => 0,
+        _ => panic!("no price for the indicator `{name}`"),
+    }
+}
+
 /// Checks that the costs of `program` add up to its operations and the lengths of its windows, which cost
 /// extra (ADR 0023), and so do its charges.
 fn check_prices(program: &Program, listing: &str, source: &str) {
@@ -22,11 +36,18 @@ fn check_prices(program: &Program, listing: &str, source: &str) {
         .filter(|line| line.contains(": charge "))
         .map(last_number)
         .sum();
-    // `sma` is the one kernel with a window that the generator writes.
-    let windows: u32 = listing
-        .lines()
-        .filter(|line| line.contains(": sma ") && line.starts_with('k'))
-        .map(last_number)
+    // `k3: stoch 14 1 3` is a kernel with its lengths.
+    let kernels = listing.lines().filter(|line| line.starts_with('k'));
+    let windows: u32 = kernels
+        .map(|line| {
+            let mut words = line.split(' ').skip(1);
+            let paid = paid_lengths(words.next().unwrap());
+            // `k0: bbands 20 x2` ends in its `mult`.
+            let lengths = words
+                .filter(|word| !word.starts_with('x'))
+                .map(|length| length.parse::<u32>().unwrap());
+            lengths.take(paid).sum::<u32>()
+        })
         .sum();
     let expected = program.operations().strict_add(windows);
     assert_eq!(costs, expected, "the costs of\n{source}");
