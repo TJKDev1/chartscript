@@ -18,9 +18,10 @@ when crossover(r, 30) {
 }
 ```
 
-> **Status:** in development. The `chartscript` crate compiles and runs indicators that draw. `when`,
-> lists, changing text, most built-in functions, such as `ema`, libraries and strategies don't run yet:
-> a script that uses one gets an error that names it.
+> **Status:** in development. The `chartscript` crate compiles and runs indicators and strategies: what
+> they plot, and the alerts and orders of `when`. Lists, text with a `{…}`, other timeframes and markets,
+> drawings such as `label`, libraries and some of the built-in functions don't run yet: a script that uses
+> one gets an error that names it.
 
 - [docs/LANGUAGE.md](docs/LANGUAGE.md): the language, and why it works the way it does
 - [docs/GRAMMAR.md](docs/GRAMMAR.md): the syntax, token by token

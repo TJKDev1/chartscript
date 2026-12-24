@@ -19,6 +19,9 @@
 //! - `moved 1` is an `offset` of 1.
 //! - A `fill` has its two sides, its colour and its opacity: `104 to 99 up, opacity 0.1`.
 //! - A `show` has its row, column, value and colour: `"Close" "Now" 103 na`.
+//! - What the script fires comes after its outputs, with a line for each alert and order:
+//!   `bar 2, tick 1: live enter long 25%, stop 2%`. A bar is `live` from the first one with ticks on. No
+//!   order is filled, so a strategy never has a position.
 //! - `failed` is a run that gave an error. The errors come last, each with its run: `bar 3: Line 10, …`.
 //!   One on a run that closes its bar stops the script.
 //! - Warnings come first. A script that doesn't compile gives only its errors.
@@ -26,11 +29,14 @@
 use core::fmt::{Debug, Write as _};
 
 use chartscript::{
-    Color, ColorId, Dash, Drawn, Machine, Output, OutputKind, Paint, Pass, Place, PlotKind,
-    Program, Script, Settings, Shown, WrittenColor,
+    Amount, Color, ColorId, Dash, Drawn, Effect, Entry, Fired, Machine, Output, OutputKind, Paint,
+    Pass, Place, PlotKind, Program, Script, Settings, Shown, WrittenColor,
 };
 
 use crate::history::History;
+
+/// The name of the part with alerts and orders.
+const FIRED: &str = "alerts and orders";
 
 /// A run's name, and what each output drew in it, or `None` if it failed.
 type Run = (String, Option<Vec<String>>);
@@ -48,9 +54,17 @@ pub(crate) fn report(source: &str, bars: (&str, &str), settings: &Settings) -> S
         writeln!(out, "{}", script.located_warnings(source)).unwrap();
     }
     let mut runs: Vec<Run> = Vec::new();
-    let mut errors = String::new();
+    let (mut fired, mut errors) = (String::new(), String::new());
+    let mut is_live = false;
     let stopped = history.replay(|now, name, pass| {
+        if pass == Pass::Tick && !is_live {
+            is_live = true;
+            script.set_live_from(script.machine().closed_bars());
+        }
         let done = script.run(now, pass);
+        for found in script.machine().fired() {
+            writeln!(fired, "  {name}: {}", effect(&found)).unwrap();
+        }
         let drew = done.is_ok().then(|| cells(script.machine()));
         runs.push((name.to_owned(), drew));
         let Err(error) = done else {
@@ -68,6 +82,9 @@ pub(crate) fn report(source: &str, bars: (&str, &str), settings: &Settings) -> S
         "a script that stopped gives the same error again"
     );
     write_outputs(&mut out, script.machine().program(), &runs);
+    if !fired.is_empty() {
+        write!(out, "{FIRED}\n{fired}").unwrap();
+    }
     out.push_str(&errors);
     out
 }
@@ -194,6 +211,47 @@ fn side(at: f64, place: Place) -> String {
         word(place)
     } else {
         format!("at {at}")
+    }
+}
+
+/// An alert or an order, as the script writes it.
+fn effect(fired: &Fired<'_>) -> String {
+    let what = match fired.effect {
+        Effect::Alert { message } => format!("alert {message:?}"),
+        Effect::Enter(entry) => order(&entry),
+        Effect::Exit { side, size } => format!("exit {} {}", word(side), amount(size)),
+        Effect::Cancel => "cancel".to_owned(),
+        other => panic!("the report lacks {other:?}"),
+    };
+    format!("{}{what}", if fired.is_live { "live " } else { "" })
+}
+
+/// An `enter`, with what the script gives of the rest.
+fn order(entry: &Entry) -> String {
+    let given = [
+        ("stop", entry.stop.map(amount)),
+        ("take", entry.take.map(amount)),
+        ("stop_price", entry.stop_price.map(number)),
+        ("take_price", entry.take_price.map(number)),
+        ("trail", entry.trail.map(amount)),
+        ("limit", entry.limit.map(number)),
+    ];
+    let mut text = format!("enter {} {}", word(entry.side), amount(entry.size));
+    for (name, value) in given {
+        if let Some(found) = value {
+            write!(text, ", {name} {found}").unwrap();
+        }
+    }
+    text
+}
+
+/// An amount in the unit the script gives it in: `100`, `25%` or `3R`.
+fn amount(given: Amount) -> String {
+    match given {
+        Amount::Number(plain) => number(plain),
+        Amount::Fraction(share) => format!("{}%", number(share * 100.0)),
+        Amount::Risk(times) => format!("{}R", number(times)),
+        _ => panic!("the report lacks {given:?}"),
     }
 }
 

@@ -4,8 +4,8 @@
 #[cfg(test)]
 mod tests {
     use chartscript::{
-        Bars, CompileErrorKind, Drawn, Error, InputValue, Missing, Pass, RunErrorKind, Script,
-        Settings,
+        Account, Bars, CompileErrorKind, Drawn, Error, InputValue, Missing, Pass, RunErrorKind,
+        Script, Settings,
     };
 
     fn script(code: &str) -> String {
@@ -53,6 +53,29 @@ mod tests {
         assert_eq!(compiled.machine().closed_bars(), 0, "from the start");
         compiled.run(&bars, Pass::Close).unwrap();
         assert_eq!(plotted(&compiled), Some(2.0), "the total starts again");
+    }
+
+    // LANGUAGE.md §3 and §11: a host says which bars are live, and gives a strategy its account.
+    #[test]
+    fn a_host_sets_the_live_bars_and_the_account() {
+        let source = "chartscript 1\nstrategy \"x\", capital: 100\nplot(equity, \"E\")\n\
+                      when true on every bar { alert(\"a\") }\n";
+        let mut compiled = Script::compile(source, &Settings::new()).unwrap();
+        let bars = Bars {
+            close: &[1.0, 2.0, 3.0],
+            ..Bars::default()
+        };
+        let seen = |next: &mut Script| {
+            next.run(&bars, Pass::Close).unwrap();
+            let live: Vec<bool> = next.machine().fired().map(|fired| fired.is_live).collect();
+            (plotted(next), live)
+        };
+        assert_eq!(seen(&mut compiled), (Some(100.0), vec![false]), "history");
+        compiled.set_live_from(1);
+        compiled.set_account(Account::flat(150.0));
+        assert_eq!(seen(&mut compiled), (Some(150.0), vec![true]), "live");
+        compiled.restart();
+        assert_eq!(seen(&mut compiled), (Some(100.0), vec![false]), "again");
     }
 
     // LANGUAGE.md §6: a setting takes the place of an input's default.
@@ -152,14 +175,14 @@ mod tests {
             "Line 1, column 13: this script is written for ChartScript 2, and this app supports only \
              ChartScript 1; update the app to run it"
         );
-        let strategy = "chartscript 1\nstrategy \"x\"\nplot(close, \"C\")\n";
+        let list = script("state l = list(capacity: 2)\nl.push(close)");
         assert_eq!(
-            refused_kind(strategy),
-            Some(CompileErrorKind::Missing(Missing::Strategies))
+            refused_kind(&list),
+            Some(CompileErrorKind::Missing(Missing::Lists))
         );
         assert_eq!(
-            refused(strategy, &Settings::new()),
-            "Line 2, column 1: ChartScript can't run strategies yet"
+            refused(&list, &Settings::new()),
+            "Line 3, column 11: ChartScript can't run lists yet"
         );
     }
 

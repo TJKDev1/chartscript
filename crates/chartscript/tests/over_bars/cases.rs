@@ -101,6 +101,13 @@ fn vwap() {
     check!("vwap" over "ticks");
 }
 
+// LANGUAGE.md §3 and §8, BUILTINS.md §14: each alert and order fires at most once on a bar, and is only sent
+// for a bar that arrived live.
+#[test]
+fn alerts_and_orders() {
+    check!("alerts_and_orders" over "ticks");
+}
+
 // LANGUAGE.md §8: a script that runs out of fuel stops there, and what it drew before stays.
 #[test]
 fn out_of_fuel() {

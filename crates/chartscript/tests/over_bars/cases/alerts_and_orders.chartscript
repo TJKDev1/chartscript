@@ -1,0 +1,16 @@
+chartscript 1
+strategy "Breakout", capital: 10_000
+
+plot(equity, "Equity")
+
+when close > 14 on tick {
+    alert("Above 14")
+    enter(long, size: 25%, stop: 2%, take: 3R)
+}
+when close < 10 on tick {
+    exit(all)
+}
+when close == 12 on every bar {
+    alert("Closes at 12")
+    cancel()
+}

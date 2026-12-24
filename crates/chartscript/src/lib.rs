@@ -66,24 +66,28 @@ pub use chartscript_check::{
 };
 pub use chartscript_syntax::{LineColumn, LineIndex, Span, SyntaxError, SyntaxErrorKind};
 pub use chartscript_vm::{
-    BarField, Bars, Caller, Color, ColorId, CompileError, CompileErrorKind, Dash, Drawn, InputType,
-    InputValue, LimitPassed, MAX_COLORS, Machine, Missing, Output, OutputKind, Paint, Pass, Place,
-    PlotKind, Program, Role, RunError, RunErrorKind, SettingError, Settings, Shape, Shown, Side,
-    StoragePart, UNITS_PER_RUN, Value, WrittenColor,
+    Account, Amount, BarField, Bars, Caller, Color, ColorId, CompileError, CompileErrorKind, Dash,
+    Drawn, Effect, Entry, ExitSide, Fired, InputType, InputValue, LimitPassed, MAX_COLORS, Machine,
+    Missing, Output, OutputKind, Paint, Pass, Place, PlotKind, Program, Role, RunError,
+    RunErrorKind, SettingError, Settings, Shape, Shown, Side, StoragePart, StrategyOptions,
+    UNITS_PER_RUN, Value, WrittenColor,
 };
 pub use error::Error;
 
 /// A compiled script, with what it carries from one bar to the next.
 ///
 /// Every [`run`](Self::run) takes the bars from the first one on, and runs the script on the next bar
-/// that hasn't closed. [`machine`](Self::machine) gives what it drew.
+/// that hasn't closed. [`machine`](Self::machine) gives what it drew and what it fired.
 ///
 /// - **Load history:** run once with [`Pass::Close`] for each closed bar.
 /// - **A new price on the open bar:** put it in the last row, and run with [`Pass::Tick`].
 /// - **The open bar closes:** put its final prices in the row, and run with [`Pass::Close`].
 /// - **A closed bar changes, or older bars are added:** [`restart`](Self::restart), and load history
-///   again.
+///   again. Then set the live bars and the account again.
 /// - **An input changes:** compile again, and load history.
+/// - **Alerts and orders:** once history is loaded, say [which bars are live](Self::set_live_from). After
+///   each run, take what [`Machine::fired`] gives, and send only what's live. For a strategy, give each run
+///   [the account](Self::set_account) first.
 #[derive(Clone, Debug)]
 pub struct Script {
     machine: Machine,
@@ -133,13 +137,33 @@ impl Script {
         self.machine.run(bars, pass).map_err(Error::Run)
     }
 
-    /// Goes back to before the first bar, as if the script had just been compiled.
+    /// Makes the bars from the row `row` on live, so what they fire may be sent. Give the number of rows
+    /// loaded as history, a last bar that's still open included: the next bar to arrive is the first live
+    /// one. Until a host calls this, no bar is live. A bar that has had a run while it wasn't live never
+    /// becomes live.
+    pub fn set_live_from(&mut self, row: usize) {
+        self.machine.set_live_from(row);
+    }
+
+    /// Gives the account that the next runs of a strategy read as `position` and `equity`. Set it before
+    /// every run, ticks included, with the fills so far, and `pnl` and `equity` at that run's price.
+    ///
+    /// Before a host gives one, there's no position, and `equity` is the `capital:` of the script's header.
+    /// If the header has none, that's `na`: give [`Account::flat`] with your own default before the first
+    /// run, and again after a [`restart`](Self::restart). An indicator reads none of it.
+    pub const fn set_account(&mut self, account: Account) {
+        self.machine.set_account(account);
+    }
+
+    /// Goes back to before the first bar, as if the script had just been compiled. It forgets which bars are
+    /// live and the account too.
     pub fn restart(&mut self) {
         self.machine.restart();
     }
 
     /// The machine that runs it: its outputs and colours in [`Machine::program`], and what they draw on
-    /// the newest bar in [`Machine::drawn`].
+    /// the newest bar in [`Machine::drawn`], and the alerts and orders of the last run in
+    /// [`Machine::fired`].
     #[must_use]
     pub const fn machine(&self) -> &Machine {
         &self.machine
