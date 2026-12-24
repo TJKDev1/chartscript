@@ -647,9 +647,11 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
     )]
     pub(crate) fn uses(self) -> impl Iterator<Item = Use<P>> {
         use Access::{Read, Write};
-        let nums = |access, first: Num<P>, count| Some(Use::new(File::Num, first.0, count, access));
+        // An effect can take nothing from a file, and then its register there means nothing.
+        let some = |found: Use<P>| Some(found).filter(|used| used.count > 0);
+        let nums = |access, first: Num<P>, count| some(Use::new(File::Num, first.0, count, access));
         let words =
-            |access, first: Word<P>, count| Some(Use::new(File::Word, first.0, count, access));
+            |access, first: Word<P>, count| some(Use::new(File::Word, first.0, count, access));
         let uses = match self {
             Self::Charge { .. } | Self::Jump { .. } => [None, None, None, None],
             Self::Fire {
@@ -658,8 +660,8 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
                 size,
                 ..
             } => [
-                nums(Read, first_num, size.nums).filter(|used| used.count > 0),
-                words(Read, first_word, size.words).filter(|used| used.count > 0),
+                nums(Read, first_num, size.nums),
+                words(Read, first_word, size.words),
                 None,
                 None,
             ],

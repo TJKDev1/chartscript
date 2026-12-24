@@ -706,3 +706,28 @@ w2 = 1
     let program = compile_source(source, &[]).unwrap();
     assert_eq!(program.listing().to_string(), expected);
 }
+
+// Reading one field of `position` reads that field alone, also of an earlier bar.
+#[test]
+fn a_field_of_the_position_is_read_alone() {
+    let listing = |value: &str| {
+        let source = format!("chartscript 1\nstrategy \"t\"\nlet x = {value}\n");
+        let program = compile_source(&source, &[]).unwrap();
+        program.listing().to_string()
+    };
+    for (field, register, file) in [
+        ("size", "n0", 'n'),
+        ("entry", "n0", 'n'),
+        ("pnl", "n0", 'n'),
+        ("side", "w0", 'w'),
+    ] {
+        let expected =
+            format!("{register} = position.{field}\n0: charge 1\n1: copy {file}1, {file}0\n");
+        assert_eq!(listing(&format!("position.{field}")), expected);
+        let own = listing(&format!("position.{field}[1]"));
+        assert_eq!(own.matches(" = position.").count(), 1, "{own}");
+        for found in [own, listing(&format!("position[1].{field}"))] {
+            assert_eq!(found.matches(": history ").count(), 1, "{found}");
+        }
+    }
+}

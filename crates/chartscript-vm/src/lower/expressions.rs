@@ -204,13 +204,15 @@ impl<'a> Lowerer<'a> {
             };
             return Ok(self.constant_word(word.ok_or(Stop::Bug(span))?));
         }
+        if builtin.name == "equity" {
+            return Ok(self.account_value(AccountField::Equity));
+        }
         match BarField::named(builtin.name) {
             Some(BarField::IsClosed) => {
                 let global = Global::Bar(BarField::IsClosed);
                 Ok(all_at(self.globals.word(global).0))
             }
             Some(field) => Ok(all_at(self.globals.num(Global::Bar(field)).0)),
-            None if builtin.name == "equity" => Ok(self.account_value(AccountField::Equity)),
             None => self.missing(Missing::Builtin(builtin), span),
         }
     }

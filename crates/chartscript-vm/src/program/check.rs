@@ -545,6 +545,33 @@ mod tests {
         }
     }
 
+    // An order reads its values, and one that takes none from a file names a register there that means nothing.
+    #[test]
+    fn an_order_reads_registers_that_exist() {
+        for (first, nums, sound) in [(2, 2, true), (3, 2, false), (4, 1, false), (9, 0, true)] {
+            let fire = |size| Final::Fire {
+                signal: 0,
+                nums: Num(first),
+                words: Word(first),
+                size,
+            };
+            let words = Size {
+                nums: 0,
+                words: nums,
+            };
+            for (file, size) in [("nums", Size { nums, words: 0 }), ("words", words)] {
+                let used: Vec<u32> = fire(size).uses().map(|found| found.count).collect();
+                assert_eq!(used.is_empty(), nums == 0, "{file}");
+                let found = program(vec![], &[]);
+                assert_eq!(
+                    found.has_all_of(fire(size)),
+                    sound,
+                    "{file} from {first} on"
+                );
+            }
+        }
+    }
+
     // A host looks up the colours of an output and those of a `mix` in the program's list.
     #[test]
     fn every_colour_is_in_the_table() {
