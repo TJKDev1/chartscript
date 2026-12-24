@@ -130,7 +130,7 @@ impl<'a> Resolver<'a> {
     pub(super) fn new(tree: &'a SyntaxTree) -> Self {
         Self {
             tree,
-            version: tree.version().unwrap_or(LanguageVersion::NEWEST),
+            version: tree.rules_version(),
             visible: BTreeMap::new(),
             declared_names: Vec::new(),
             open: Vec::new(),

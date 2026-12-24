@@ -15,9 +15,7 @@ use super::calls::{Callee, Values};
 use super::expressions::{BinaryOperator, Spanned};
 use super::table::{Mismatch, Slot, TypeTable};
 use super::{BuiltinParam, Type, Types};
-use crate::builtins::{
-    BUILTINS, Builtin, BuiltinKind, STRATEGY_OPTIONS, TYPE_KEYWORDS, ValueType, builtin,
-};
+use crate::builtins::{Builtin, BuiltinKind, STRATEGY_OPTIONS, TYPE_KEYWORDS, ValueType, builtin};
 use crate::errors::{
     CheckError, CheckErrorKind, InputPart, KeptErrors, Keyword, TypeError, WrittenAs,
 };
@@ -140,7 +138,7 @@ impl<'a> Checker<'a> {
         Self {
             tree,
             names,
-            version: tree.version().unwrap_or(LanguageVersion::NEWEST),
+            version: tree.rules_version(),
             table: TypeTable::new(),
             declarations: core::iter::repeat_n(None, names.declarations().len()).collect(),
             functions: BTreeMap::new(),
@@ -556,7 +554,7 @@ impl<'a> Checker<'a> {
 
     fn input(&mut self, input: InputDecl<'a>) {
         let default = input.default().and_then(InputDefault::value);
-        let typed = if default.is_some_and(is_written_out) {
+        let typed = if default.is_some_and(|written| is_written_out(written, self.version)) {
             self.expr(default, RISK_ALLOWED)
         } else {
             // Its parts aren't checked, so the one mistake gives one error.
@@ -836,16 +834,14 @@ pub(super) fn span_of(expr: Option<Expr<'_>>) -> Span {
 
 /// Whether an input's default is written out (LANGUAGE.md §6): a literal or text, a negative
 /// number, a built-in constant, a bar field such as `close`, or `symbol("…")`.
-fn is_written_out(default: Expr<'_>) -> bool {
+fn is_written_out(default: Expr<'_>, version: LanguageVersion) -> bool {
     if is_literal(default) || matches!(default, Expr::Text(_)) {
         return true;
     }
     match default {
         Expr::Name(name) => name.name().is_some_and(|token| {
-            BUILTINS.iter().any(|builtin| {
-                builtin.name == token.text()
-                    && (matches!(builtin.kind, BuiltinKind::Constant(_))
-                        || BAR_FIELDS.contains(&builtin.name))
+            builtin(token.text(), version).is_some_and(|found| {
+                matches!(found.kind, BuiltinKind::Constant(_)) || BAR_FIELDS.contains(&found.name)
             })
         }),
         Expr::Postfix(call) => is_symbol_call(call),

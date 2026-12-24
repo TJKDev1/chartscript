@@ -21,15 +21,15 @@ use core::fmt;
 use chartscript_syntax::ast::{
     Arg, AstNode, CallSuffix, Expr, FieldSuffix, IndexSuffix, PostfixExpr, Suffix,
 };
-use chartscript_syntax::{Span, SyntaxToken};
+use chartscript_syntax::{LanguageVersion, Span, SyntaxToken};
 
 use super::checker::{Checker, Expect, NoListPlace, Place, Typed, span_of};
 use super::expressions::Operand;
 use super::table::{MAX_FIELDS, Slot, TypeTable};
 use super::{BuiltinParam, Field, Type};
 use crate::builtins::{
-    BUILTINS, Builtin, BuiltinKind, Param, ParamType, Passing, Returns, Signature, ValueType,
-    builtin,
+    Builtin, BuiltinKind, Param, ParamType, Passing, Returns, Signature, ValueType, builtin,
+    list_methods,
 };
 use crate::errors::{TypeError, TypeName};
 use crate::kept::{Kept, ScriptText};
@@ -501,8 +501,11 @@ impl<'a> Checker<'a> {
                 Operand::unknown()
             }
             (Slot::List(_), None) => {
-                let suggestion = list_method_for(name.text());
-                self.type_error(name.span(), TypeError::NoMethod { suggestion });
+                let error = TypeError::NoMethod {
+                    suggestion: list_method_for(name.text(), self.version),
+                    version: self.version,
+                };
+                self.type_error(name.span(), error);
                 Operand::unknown()
             }
             // `na` is a number or a colour, which is neither a list nor a record (ADR 0005).
@@ -1185,21 +1188,13 @@ fn callee_name<'a>(
 }
 
 /// The list method Pine's name `name` stands for, or one a few letters away.
-fn list_method_for(name: &str) -> Option<&'static str> {
+fn list_method_for(name: &str, version: LanguageVersion) -> Option<&'static str> {
     match name {
         "get" => Some("at"),
         "length" | "len" | "count" => Some("size"),
         "unshift" | "append" | "add" => Some("push"),
-        _ => closest(name, list_methods()),
+        _ => closest(name, list_methods(version)),
     }
-}
-
-/// The names of a list's methods, in the order of BUILTINS.md §12.
-pub(super) fn list_methods() -> impl Iterator<Item = &'static str> {
-    BUILTINS
-        .iter()
-        .filter(|builtin| builtin.kind == BuiltinKind::Method)
-        .map(|builtin| builtin.name)
 }
 
 /// Which parameter the next argument in order is for. Each cursor only moves forward, so matching
