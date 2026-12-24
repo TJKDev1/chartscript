@@ -4,8 +4,8 @@
 //! Each is a loop, so brackets nested to the limit need no deep native stack.
 
 use alloc::string::String;
-use core::ops::Neg as _;
 
+use chartscript_maths::negate;
 use chartscript_syntax::SyntaxKind;
 use chartscript_syntax::ast::{AstNode as _, Expr, NameExpr, PostfixExpr, Suffix, UnaryOp};
 
@@ -58,7 +58,7 @@ pub(crate) fn written_number(expr: Expr<'_>) -> Option<f64> {
     match expr {
         Expr::Literal(literal) => literal.number(),
         Expr::Unary(unary) if unary.op() == Some(UnaryOp::Negate) => {
-            unary.operand().and_then(written_number).map(f64::neg)
+            unary.operand().and_then(written_number).map(negate)
         }
         Expr::Binary(_)
         | Expr::Unary(_)

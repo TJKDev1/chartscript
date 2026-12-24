@@ -23,6 +23,7 @@ dependencies = [
 name = "chartscript-check"
 version = "0.0.0"
 dependencies = [
+ "chartscript-maths",
  "chartscript-syntax",
 ]
 
