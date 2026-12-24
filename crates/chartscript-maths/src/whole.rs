@@ -26,20 +26,19 @@ pub(crate) struct Whole {
 impl Whole {
     /// The exact value of `|x|`, or `None` if it's below 2^52 or `x` isn't finite.
     pub(crate) fn of(x: f64) -> Option<Self> {
-        let (significand, mut doublings) = whole_parts(x)?;
+        let (significand, doublings) = whole_parts(x)?;
         let mut whole = Self {
             chunks: [0; MOST_CHUNKS],
             length: 0,
         };
         let above = whole.push(significand)?;
         whole.push(above)?;
-        while doublings > 0 {
-            let now = doublings.min(DOUBLINGS);
-            let carried = whole.double(now)?;
+        let step = usize::try_from(DOUBLINGS).ok()?;
+        for done in (0..doublings).step_by(step) {
+            let carried = whole.double(doublings.saturating_sub(done).min(DOUBLINGS))?;
             if carried > 0 {
                 whole.push(carried)?;
             }
-            doublings = doublings.saturating_sub(now);
         }
         Some(whole)
     }
