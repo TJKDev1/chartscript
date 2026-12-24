@@ -30,6 +30,7 @@ use chartscript_syntax::{NodeId, SyntaxTree};
 use crate::builtins::{Builtin, Param, ValueType};
 use crate::errors::CheckError;
 use crate::names::{DeclarationId, Names};
+use crate::work::count_steps;
 use table::{Slot, TypeTable};
 
 /// Works out the type of every expression and declaration in `tree`, whose names are `names`
@@ -64,7 +65,9 @@ impl Types {
     /// it's the type of the value the suffix reads the history of, which is the type of the read
     /// too.
     #[must_use]
+    #[cfg_attr(test, track_caller)]
     pub fn of_expression(&self, node: NodeId) -> Option<Type> {
+        count_steps(1);
         let found = self.expressions.binary_search_by_key(&node, |(id, _)| *id);
         found
             .ok()
@@ -74,13 +77,17 @@ impl Types {
 
     /// The type of the declaration `id`: of a function, what it returns.
     #[must_use]
+    #[cfg_attr(test, track_caller)]
     pub fn of_declaration(&self, id: DeclarationId) -> Option<Type> {
+        count_steps(1);
         self.declarations.get(id.index()).copied().flatten()
     }
 
     /// What `ty` is.
     #[must_use]
+    #[cfg_attr(test, track_caller)]
     pub fn kind(&self, ty: Type) -> TypeKind<'_> {
+        count_steps(1);
         match self.table.slot(ty) {
             Slot::Value(value) => TypeKind::Value(*value),
             Slot::Record(fields) => TypeKind::Record(fields),
@@ -94,7 +101,9 @@ impl Types {
     /// declaration of the name: `up` in `color: up` after `let up = close > open`.
     /// [`Checked::meaning`](crate::Checked::meaning) puts the two together.
     #[must_use]
+    #[cfg_attr(test, track_caller)]
     pub fn constant(&self, node: NodeId) -> Option<&'static Builtin> {
+        count_steps(1);
         let found = self.constants.binary_search_by_key(&node, |(id, _)| *id);
         found
             .ok()
@@ -106,7 +115,9 @@ impl Types {
     /// `None` if it's an argument of a function the script declares or has an error of its own
     /// (BUILTINS.md §1).
     #[must_use]
+    #[cfg_attr(test, track_caller)]
     pub fn parameter(&self, arg: NodeId) -> Option<BuiltinParam> {
+        count_steps(1);
         let found = self.parameters.binary_search_by_key(&arg, |(id, _)| *id);
         found
             .ok()

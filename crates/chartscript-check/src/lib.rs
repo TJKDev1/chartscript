@@ -52,6 +52,8 @@
 #![no_std]
 
 extern crate alloc;
+#[cfg(test)]
+extern crate std;
 
 pub mod builtins;
 mod checked;
@@ -65,6 +67,7 @@ mod returns;
 mod types;
 mod walk;
 mod warnings;
+mod work;
 mod written;
 
 pub use checked::{Checked, ScriptError, check};
