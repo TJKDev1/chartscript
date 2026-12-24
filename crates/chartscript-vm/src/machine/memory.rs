@@ -97,6 +97,11 @@ impl<V: Stored> Memory<V> {
         }
     }
 
+    /// The value in the slot `slot`.
+    pub(super) fn slot(&self, slot: u32) -> V {
+        value_at(&self.slots, index(slot))
+    }
+
     /// Leaves the `count` values in the registers from `from` on in the slots from `slot` on, for the
     /// next bar.
     pub(super) fn save(&mut self, slot: u32, from: u32, count: u32) {

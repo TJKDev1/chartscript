@@ -616,3 +616,44 @@ w5 = 3
 ";
     check_listing(code, expected);
 }
+
+// ADR 0014, "`when`, alerts and orders": the condition is worked out on every run, and has a slot of its
+// own. The block's stretch has its own charge.
+#[test]
+fn a_when_has_a_slot_for_its_condition() {
+    let code = "\
+state s = true
+let x = 0
+when close > open on tick {
+    alert(\"a\")
+    x = 1
+}
+when s on every bar { alert(\"b\") }
+when s { }
+when s on every tick { }";
+    let expected = "\
+n0 = 0
+n1 = close
+n2 = open
+n3 = 1
+w0 = 1
+0: charge 4
+1: start w1, w0, sw0
+2: copy n4, n0
+3: less w2, n2, n1
+4: when_tick w2, sw1, 8
+5: charge 3
+6: fire e0
+7: copy n4, n3
+8: charge 1
+9: when_every_bar w1, sw2, 12
+10: charge 2
+11: fire e1
+12: charge 1
+13: when_close w1, sw3, 14
+14: charge 1
+15: when_every_tick w1, sw4, 16
+16: save sw0, w1
+";
+    check_listing(code, expected);
+}

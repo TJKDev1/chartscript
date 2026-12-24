@@ -11,6 +11,7 @@
 //! with the empty value for what isn't there, so a mistake in the check can't make it panic.
 
 mod execute;
+mod firing;
 mod memory;
 
 use alloc::vec::Vec;
@@ -20,10 +21,12 @@ use chartscript_syntax::{LineIndex, Span};
 
 use crate::bars::Bars;
 use crate::colors::ColorId;
+use crate::effects::Fired;
 use crate::error::{Caller, write_position};
 use crate::outputs::{Drawn, Values};
 use crate::program::{BarField, Fill, NameKind, Program, callers};
 use crate::settings::Side;
+use firing::Firing;
 use memory::Memory;
 
 /// The units each run of a bar gets (LANGUAGE.md §8).
@@ -115,6 +118,12 @@ pub struct Machine {
     drawn: Values,
     /// Whether a run has finished since the start.
     has_drawn: bool,
+    /// Which alerts have fired.
+    firing: Firing,
+    /// The bar of the most recent run, whose [`Firing::fired`] this is.
+    last_bar: usize,
+    /// The first bar that arrived live.
+    live_from: usize,
     /// How many bars have closed, which is the row of the bar a run is for.
     closed: usize,
     /// The pass of the run in progress, or of the most recent one.
@@ -186,6 +195,7 @@ impl Machine {
             .chain(bar_values(&program.words))
             .collect();
         let values = Values::new(program.draws);
+        let firing = Firing::new(program.statements.len());
         let mut machine = Self {
             program,
             nums,
@@ -194,6 +204,9 @@ impl Machine {
             drawing: values.clone(),
             drawn: values,
             has_drawn: false,
+            firing,
+            last_bar: 0,
+            live_from: usize::MAX,
             closed: 0,
             pass: Pass::Tick,
             spent: 0,
@@ -204,12 +217,16 @@ impl Machine {
     }
 
     /// Goes back to before the first bar, as if the machine were new. It also starts a script again
-    /// that an error had stopped. It allocates nothing.
+    /// that an error had stopped, and forgets [which bars are live](Self::set_live_from). It allocates
+    /// nothing.
     pub fn restart(&mut self) {
         self.nums.clear();
         self.words.clear();
         self.set_constants();
         self.has_drawn = false;
+        self.firing.clear();
+        self.last_bar = 0;
+        self.live_from = usize::MAX;
         self.closed = 0;
         self.pass = Pass::Tick;
         self.spent = 0;
@@ -267,6 +284,8 @@ impl Machine {
     /// Also if no column of `bars` has a row for this bar. Such a run changes nothing, whichever pass
     /// it is.
     pub fn run(&mut self, bars: &Bars<'_>, pass: Pass) -> Result<(), RunError> {
+        // A run that's refused fires nothing.
+        self.firing.start();
         if let Some(error) = &self.stopped {
             return Err(error.clone());
         }
@@ -279,12 +298,15 @@ impl Machine {
             });
         }
         self.pass = pass;
+        self.last_bar = self.closed;
         self.fill_from(bars);
         let result = self.execute(bars);
         if result.is_ok() {
             // Every run gives every output its values, so what the other set holds doesn't matter.
             mem::swap(&mut self.drawing, &mut self.drawn);
             self.has_drawn = true;
+        } else {
+            self.firing.take_back();
         }
         if pass == Pass::Close {
             if let Err(error) = &result {
@@ -349,6 +371,31 @@ impl Machine {
     pub fn drawn(&self) -> impl Iterator<Item = Drawn<'_>> + '_ {
         let outputs = self.program.outputs.iter().filter(|_| self.has_drawn);
         outputs.map(|output| output.drawn(&self.drawn))
+    }
+
+    /// Says that the bars from the row `row` on arrive live, one after another, after the script was
+    /// added. Until a host says so none of them is, and after a [`restart`](Self::restart) neither, so
+    /// nothing that history fires is ever sent (LANGUAGE.md §3).
+    ///
+    /// A host that loads bars whose last one is still open gives the number of rows it loaded: the bar
+    /// after the open one is the first to arrive.
+    pub const fn set_live_from(&mut self, row: usize) {
+        self.live_from = row;
+    }
+
+    /// The alerts that the most recent run fired, in the order it got to them. A run that failed, or was
+    /// refused, fired none, and the next run on the bar can still fire them.
+    pub fn fired(&self) -> impl Iterator<Item = Fired<'_>> + '_ {
+        let is_live = self.last_bar >= self.live_from;
+        let statements = self.firing.fired().iter().filter_map(|statement| {
+            let index = usize::try_from(*statement).ok()?;
+            self.program.statements.get(index)
+        });
+        statements.map(move |statement| Fired {
+            span: statement.span,
+            is_live,
+            effect: statement.effect(),
+        })
     }
 }
 

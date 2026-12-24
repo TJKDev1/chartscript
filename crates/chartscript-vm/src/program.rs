@@ -9,6 +9,7 @@ use chartscript_maths::Shortest;
 use chartscript_syntax::{LineIndex, Span};
 
 use crate::colors::{Color, ColorTable};
+use crate::effects::Statement;
 use crate::error::{Caller, write_position};
 use crate::instruction::Final;
 use crate::outputs::Output;
@@ -37,6 +38,8 @@ pub struct Program {
     pub(crate) outputs: Vec<Output>,
     /// How many values of each file a run gives the outputs.
     pub(crate) draws: Size,
+    /// The alerts, in source order.
+    pub(crate) statements: Vec<Statement>,
     /// Every colour the script can make.
     pub(crate) colors: ColorTable,
     /// The registers of each file, those filled included.
@@ -209,6 +212,10 @@ impl BarField {
     }
 }
 
+/// What a machine keeps for each statement that fires: the bar it last did, and a place in the list of
+/// what a run fired.
+const BYTES_OF_FIRING: usize = size_of::<Option<usize>>() + size_of::<u32>();
+
 impl Program {
     /// How many operations the script has with its calls expanded and its loops that keep state
     /// unrolled, at most [`MAX_OPERATIONS`](crate::MAX_OPERATIONS).
@@ -238,7 +245,7 @@ impl Program {
     }
 
     /// The bytes the program, its registers and the values its outputs draw take, at most 192 for each
-    /// operation (ADR 0023). The texts and colours of the outputs aren't counted, because the source's
+    /// operation (ADR 0023). The texts of the outputs and the alerts, and the outputs' colours, aren't counted, because the source's
     /// length and [`MAX_OUTPUT_COLORS`](crate::MAX_OUTPUT_COLORS) bound them.
     #[must_use]
     pub fn size_in_bytes(&self) -> usize {
@@ -262,6 +269,8 @@ impl Program {
             size_of_val(self.words.as_slice()),
             size_of_val(self.names.as_slice()),
             size_of_val(self.outputs.as_slice()),
+            size_of_val(self.statements.as_slice()),
+            self.statements.len().saturating_mul(BYTES_OF_FIRING),
             size_of_val(self.num_rings.as_slice()),
             size_of_val(self.word_rings.as_slice()),
         ]

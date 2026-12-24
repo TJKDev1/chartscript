@@ -1,6 +1,6 @@
 //! The check of a finished program. The VM relies on what it proves, and never panics even so:
 //!
-//! - every register, slot, ring, output's value, jump target, cost and call that's named exists, each
+//! - every register, slot, ring, output's value, alert, jump target, cost and call that's named exists, each
 //!   filled register has a value of its file, and no instruction writes one;
 //! - each ring starts where the one before it ends, and the memory a machine allocates is within the
 //!   limits;
@@ -221,7 +221,15 @@ impl Program {
             File::Num => place < self.draws.nums,
             File::Word => place < self.draws.words,
         });
-        registers_exist && target_exists && slots_exist && ring_exists && place_exists
+        let statement_exists = instruction.statement().is_none_or(|statement| {
+            usize::try_from(statement).is_ok_and(|index| index < self.statements.len())
+        });
+        registers_exist
+            && target_exists
+            && slots_exist
+            && ring_exists
+            && place_exists
+            && statement_exists
     }
 
     const fn slots_of(&self, file: File) -> u32 {
@@ -315,6 +323,7 @@ mod tests {
                 output(OutputKind::PaintCandles, Size { nums: 1, words: 1 }),
             ],
             draws: Size { nums: 1, words: 2 },
+            statements: vec![],
             colors: ColorTable::default(),
             slots: Size { nums: 1, words: 0 },
             num_rings: vec![],

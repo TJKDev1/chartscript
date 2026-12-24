@@ -13,7 +13,8 @@ use chartscript_maths::RangeEnd;
 use chartscript_syntax::Span;
 
 use crate::colors::WrittenColor;
-use crate::instruction::Instruction;
+use crate::effects::Statement;
+use crate::instruction::{Instruction, Timing};
 use crate::missing::Missing;
 use crate::outputs::Output;
 use crate::program::{BarField, NameKind};
@@ -40,6 +41,9 @@ pub(crate) struct Script {
     pub(crate) outputs: Vec<Output>,
     /// How many values of each file they draw.
     pub(crate) draws: Size,
+    /// The alerts, in source order. Each is only in the script's own code, outside every loop that's
+    /// unrolled, so the program has it once.
+    pub(crate) statements: Vec<Statement>,
 }
 
 /// A name of the script's own code that holds one value.
@@ -115,6 +119,19 @@ pub(crate) enum Lasting {
     Read(HistoryRead),
     /// Keeps this bar's value of the history at this index of [`Body::histories`].
     Keep(usize),
+    /// Decides whether the block of a `when` runs, and leaves its condition for the next bar.
+    When(When),
+}
+
+/// The head of a `when`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct When {
+    pub(crate) timing: Timing,
+    pub(crate) condition: Word<Address>,
+    /// The slot of the condition, among the body's words.
+    pub(crate) slot: u32,
+    /// The label after the block.
+    pub(crate) done: u32,
 }
 
 /// A `state` of a body.

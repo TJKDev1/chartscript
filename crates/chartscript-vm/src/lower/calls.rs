@@ -10,6 +10,7 @@ use chartscript_check::{BuiltinParam, DeclarationId, Folded, Resolution, Type, T
 use chartscript_syntax::ast::{Arg, AstNode, CallSuffix, Expr, FieldSuffix, PostfixExpr, Suffix};
 use chartscript_syntax::{Span, SyntaxToken};
 
+use super::effects::is_effect;
 use super::expressions::Goal;
 use super::history::{HistoryOf, Read};
 use super::inputs::without_brackets;
@@ -40,6 +41,8 @@ enum Callee {
     Mix,
     /// One that draws, such as `plot`.
     Output(&'static Builtin),
+    /// One that a `when` fires, such as `alert`.
+    Effect(&'static Builtin),
     /// A built-in the compiler can't translate yet.
     Missing(&'static Builtin),
 }
@@ -110,6 +113,9 @@ impl<'a> Lowerer<'a> {
             Start::Call(Callee::Output(builtin), call) => self
                 .output(builtin, call.arguments, call.at)
                 .map(|()| all_at(Address::Local(0))),
+            Start::Call(Callee::Effect(builtin), call) => self
+                .effect(builtin, call.arguments, call.at)
+                .map(|()| all_at(Address::Local(0))),
             Start::Call(Callee::Missing(builtin), call) => self.missing_call(builtin, call),
         };
         let value = found?;
@@ -159,9 +165,10 @@ impl<'a> Lowerer<'a> {
             Start::Call(Callee::Function(id), _) => (of_type(types.of_declaration(*id)), 1),
             Start::Call(Callee::Record, call) => (Shape::Made(call.arguments), 1),
             Start::Call(Callee::Fade | Callee::Mix, _) => (Shape::Scalar(Size::WORD), 1),
-            Start::Call(Callee::Maths(_) | Callee::Output(_) | Callee::Missing(_), _) => {
-                (Shape::Scalar(Size::NUM), 1)
-            }
+            Start::Call(
+                Callee::Maths(_) | Callee::Output(_) | Callee::Effect(_) | Callee::Missing(_),
+                _,
+            ) => (Shape::Scalar(Size::NUM), 1),
         };
         let mut place = value;
         let mut of = match start {
@@ -553,6 +560,7 @@ fn callee_of(builtin: &'static Builtin) -> Callee {
         "fade" => Callee::Fade,
         "mix" => Callee::Mix,
         name if is_output(name) => Callee::Output(builtin),
+        name if is_effect(name) => Callee::Effect(builtin),
         name => maths(name).map_or(Callee::Missing(builtin), Callee::Maths),
     }
 }

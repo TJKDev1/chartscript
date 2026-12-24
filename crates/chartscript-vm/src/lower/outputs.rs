@@ -172,7 +172,7 @@ impl<'a> Lowerer<'a> {
     }
 
     /// The text `expr`, which has to be a literal without a `{…}` until text runs (#25).
-    fn literal_text(&mut self, expr: Expr<'a>) -> Lowered<String> {
+    pub(super) fn literal_text(&mut self, expr: Expr<'a>) -> Lowered<String> {
         let span = expr.syntax().span();
         let missing = Missing::Values(ValueType::Text);
         let Some(Expr::Text(text)) = without_brackets(expr) else {

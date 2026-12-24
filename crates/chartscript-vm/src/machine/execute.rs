@@ -243,6 +243,24 @@ impl Machine {
             Instruction::DrawWord { place, from } => {
                 put(&mut self.drawing.words, place, self.words.get(from.0));
             }
+            Instruction::When {
+                timing,
+                condition,
+                slot,
+                done,
+            } => {
+                let holds = self.words.get(condition.0) != 0;
+                let runs = timing.runs(self.pass, holds, self.words.slot(slot) != 0);
+                if self.pass == Pass::Close {
+                    self.words.save(slot, condition.0, 1);
+                }
+                if !runs {
+                    return Next::At(done);
+                }
+            }
+            Instruction::Fire { statement } => {
+                self.firing.fire(statement, self.closed);
+            }
         }
         Next::Onward
     }

@@ -543,6 +543,7 @@ impl<'a> Expander<'a> {
             names: names_of(self.script, globals, (&nums, &words)),
             outputs: drawing.outputs,
             draws: self.script.draws,
+            statements: self.script.statements.clone(),
             colors: table,
             registers: Size {
                 nums: nums.register(used.nums),

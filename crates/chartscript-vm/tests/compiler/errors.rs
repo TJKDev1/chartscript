@@ -284,8 +284,12 @@ fn what_is_missing_says_so() {
             "Line 3, column 9: ChartScript can't run timeframes yet",
         ),
         (
-            "when close > open { }",
-            "Line 3, column 1: ChartScript can't run `when` yet",
+            "when close > open { label(\"a\") }",
+            "Line 3, column 21: ChartScript can't run `label` yet",
+        ),
+        (
+            "when close > open { alert(\"C {close}\") }",
+            "Line 3, column 27: ChartScript can't run text yet",
         ),
     ] {
         assert_eq!(error_of(code), expected, "{code}");

@@ -20,8 +20,6 @@ pub enum Missing {
     Strategies,
     /// Values of a type, such as text.
     Values(ValueType),
-    /// `when`.
-    When,
 }
 
 impl fmt::Display for Missing {
@@ -32,7 +30,6 @@ impl fmt::Display for Missing {
             Self::Lists => "lists",
             Self::Strategies => "strategies",
             Self::Values(ty) => values(*ty),
-            Self::When => "`when`",
         };
         f.write_str(what)
     }

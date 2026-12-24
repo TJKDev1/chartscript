@@ -20,6 +20,7 @@
 
 mod calls;
 mod colors;
+mod effects;
 mod expressions;
 mod globals;
 mod history;
@@ -38,6 +39,7 @@ use chartscript_syntax::ast::{
 };
 use chartscript_syntax::{NodeId, Span};
 
+use crate::effects::Statement;
 use crate::error::{CompileError, CompileErrorKind};
 use crate::instruction::Instruction;
 use crate::ir::{Address, Body, History, Lasting, Named, Op, Script, State, Step, Target};
@@ -74,6 +76,7 @@ pub(crate) fn lower_unrolling(
         input_history_at: BTreeMap::new(),
         outputs: Vec::new(),
         draws: Size::default(),
+        statements: Vec::new(),
         body: BodyWriter::default(),
     };
     lowerer.run()?;
@@ -86,6 +89,7 @@ pub(crate) fn lower_unrolling(
         input_histories: lowerer.input_histories,
         outputs: lowerer.outputs,
         draws: lowerer.draws,
+        statements: lowerer.statements,
     })
 }
 
@@ -123,6 +127,8 @@ struct Lowerer<'a> {
     outputs: Vec<Output>,
     /// How many values of each file the outputs so far draw.
     draws: Size,
+    /// The alerts so far.
+    statements: Vec<Statement>,
     body: BodyWriter,
 }
 

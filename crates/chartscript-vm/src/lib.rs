@@ -46,6 +46,7 @@ extern crate alloc;
 
 mod bars;
 mod colors;
+mod effects;
 mod error;
 mod expand;
 mod instruction;
@@ -64,6 +65,7 @@ use chartscript_syntax::Span;
 
 pub use bars::Bars;
 pub use colors::{Color, ColorId, MAX_COLORS, Paint, Role, WrittenColor};
+pub use effects::{Effect, Fired};
 pub use error::{Caller, CompileError, CompileErrorKind, LimitPassed, SettingError, StoragePart};
 pub use machine::{Machine, Pass, RunError, RunErrorKind, UNITS_PER_RUN, Value};
 pub use missing::Missing;

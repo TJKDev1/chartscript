@@ -8,6 +8,7 @@ use core::fmt;
 
 use chartscript_maths::{RangeEnd, Shortest};
 
+use crate::machine::Pass;
 use crate::program::BarField;
 use crate::registers::{Num, Word};
 
@@ -191,6 +192,55 @@ pub(crate) enum Instruction<P, T> {
     DrawNum { place: u32, from: Num<P> },
     /// Gives an output a word.
     DrawWord { place: u32, from: Word<P> },
+    /// Goes on at `done` unless the block of a `when` runs, which `timing` decides from its condition,
+    /// what that was on the last closed bar, and the pass. A run that closes the bar then writes the
+    /// condition in the slot `slot`.
+    When {
+        timing: Timing,
+        condition: Word<P>,
+        slot: u32,
+        done: T,
+    },
+    /// Fires the alert or the order at `statement` among the program's, unless it has fired on this bar.
+    Fire { statement: u32 },
+}
+
+/// When the block of a `when` runs (LANGUAGE.md §8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Timing {
+    /// `on close`, or nothing.
+    Close,
+    /// `on tick`
+    Tick,
+    /// `on every bar`
+    EveryBar,
+    /// `on every tick`
+    EveryTick,
+}
+
+impl Timing {
+    /// Whether the block runs on a pass where the condition is `holds`, and was `held` on the last closed
+    /// bar (ADR 0014, "`when`, alerts and orders").
+    pub(crate) fn runs(self, pass: Pass, holds: bool, held: bool) -> bool {
+        let is_new = match self {
+            Self::Close | Self::Tick => !held,
+            Self::EveryBar | Self::EveryTick => true,
+        };
+        let is_time = match self {
+            Self::Close | Self::EveryBar => pass == Pass::Close,
+            Self::Tick | Self::EveryTick => true,
+        };
+        holds && is_new && is_time
+    }
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Close => "close",
+            Self::Tick => "tick",
+            Self::EveryBar => "every_bar",
+            Self::EveryTick => "every_tick",
+        }
+    }
 }
 
 /// How many words a loop over a range keeps in its `state`.
@@ -468,6 +518,18 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
                 place,
                 from: word(from),
             },
+            Self::When {
+                timing,
+                condition,
+                slot,
+                done,
+            } => Instruction::When {
+                timing,
+                condition: word(condition),
+                slot,
+                done: target_at(done),
+            },
+            Self::Fire { statement } => Instruction::Fire { statement },
         }
     }
 
@@ -475,7 +537,7 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
     pub(crate) const fn target(self) -> Option<T> {
         match self {
             Self::Jump { target } | Self::JumpIf { target, .. } => Some(target),
-            Self::RangeNext { done, .. } => Some(done),
+            Self::RangeNext { done, .. } | Self::When { done, .. } => Some(done),
             Self::Charge { .. }
             | Self::Unary { .. }
             | Self::Binary { .. }
@@ -502,7 +564,8 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
             | Self::Fade { .. }
             | Self::Mix { .. }
             | Self::DrawNum { .. }
-            | Self::DrawWord { .. } => None,
+            | Self::DrawWord { .. }
+            | Self::Fire { .. } => None,
         }
     }
 
@@ -514,6 +577,9 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
         if let Self::StartWords { slot, count, .. } | Self::SaveWords { slot, count, .. } = self {
             return Some((File::Word, slot, count));
         }
+        if let Self::When { slot, .. } = self {
+            return Some((File::Word, slot, 1));
+        }
         None
     }
 
@@ -524,6 +590,14 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
         }
         if let Self::DrawWord { place, .. } = self {
             return Some((File::Word, place));
+        }
+        None
+    }
+
+    /// The statement the instruction fires, if it fires one.
+    pub(crate) const fn statement(self) -> Option<u32> {
+        if let Self::Fire { statement } = self {
+            return Some(statement);
         }
         None
     }
@@ -563,7 +637,7 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
         let words =
             |access, first: Word<P>, count| Some(Use::new(File::Word, first.0, count, access));
         let uses = match self {
-            Self::Charge { .. } | Self::Jump { .. } => [None, None, None, None],
+            Self::Charge { .. } | Self::Jump { .. } | Self::Fire { .. } => [None, None, None, None],
             Self::Unary { to, x, .. } => [nums(Read, x, 1), nums(Write, to, 1), None, None],
             Self::Binary { to, a, b, .. } => {
                 [nums(Read, a, 1), nums(Read, b, 1), nums(Write, to, 1), None]
@@ -594,7 +668,9 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
                 None,
             ],
             Self::SetNum { to, .. } => [nums(Write, to, 1), None, None, None],
-            Self::JumpIf { condition, .. } => [words(Read, condition, 1), None, None, None],
+            Self::JumpIf { condition, .. } | Self::When { condition, .. } => {
+                [words(Read, condition, 1), None, None, None]
+            }
             Self::RangeStart {
                 counter,
                 from,
@@ -713,7 +789,9 @@ impl<P, T> Instruction<P, T> {
             | Self::Fade { .. }
             | Self::Mix { .. }
             | Self::DrawNum { .. }
-            | Self::DrawWord { .. } => true,
+            | Self::DrawWord { .. }
+            | Self::When { .. }
+            | Self::Fire { .. } => true,
         }
     }
 }
@@ -847,6 +925,13 @@ impl fmt::Display for Final {
             Self::Mix { to, a, b, share } => write!(f, "mix {to}, {a}, {b}, {share}"),
             Self::DrawNum { place, from } => write!(f, "draw dn{place}, {from}"),
             Self::DrawWord { place, from } => write!(f, "draw dw{place}, {from}"),
+            Self::When {
+                timing,
+                condition,
+                slot,
+                done,
+            } => write!(f, "when_{} {condition}, sw{slot}, {done}", timing.name()),
+            Self::Fire { statement } => write!(f, "fire e{statement}"),
         }
     }
 }

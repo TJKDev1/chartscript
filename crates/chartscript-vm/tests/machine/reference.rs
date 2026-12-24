@@ -18,8 +18,8 @@ use core::cmp::Ordering;
 
 use chartscript_maths::round;
 use chartscript_syntax::ast::{
-    AssignOp, AstNode, BinaryExpr, BinaryOp, Block, Expr, FnBody, FnDecl, ForStmt, IfStmt, Item,
-    PostfixExpr, Script, Stmt, Suffix, UnaryOp,
+    AssignOp, AstNode, BinaryExpr, BinaryOp, Block, CallSuffix, Expr, FnBody, FnDecl, ForStmt,
+    IfStmt, Item, PostfixExpr, Script, Stmt, Suffix, UnaryOp, WhenStmt,
 };
 use chartscript_syntax::{Span, SyntaxKind, SyntaxTree};
 use chartscript_vm::{Bars, Pass, Side, UNITS_PER_RUN};
@@ -156,6 +156,10 @@ pub(crate) struct Reference<'a> {
     stopped: Option<Stop>,
     /// What this run has drawn.
     drawn: Vec<Drawn>,
+    /// The messages of the alerts this run has fired, each with its place.
+    fired: Vec<(Span, String)>,
+    /// The alerts that earlier runs on this bar fired.
+    fired_before: Vec<Span>,
     /// The paths of the values the script keeps, while [`Reference::price_of_keeping`] looks for them.
     looking: Option<BTreeSet<Path>>,
 }
@@ -177,6 +181,8 @@ pub(crate) struct Outcome {
     /// The values of all the script's names.
     pub(crate) names: BTreeMap<String, Value>,
     pub(crate) drawn: Vec<Drawn>,
+    /// The messages of the alerts it fires, in order.
+    pub(crate) fired: Vec<String>,
     pub(crate) units: u32,
     pub(crate) stopped: Option<Stop>,
 }
@@ -241,6 +247,8 @@ impl<'a> Reference<'a> {
             calls: Vec::new(),
             stopped: None,
             drawn: Vec::new(),
+            fired: Vec::new(),
+            fired_before: Vec::new(),
             looking: None,
         };
         made.keeping = made.price_of_keeping();
@@ -273,16 +281,24 @@ impl<'a> Reference<'a> {
         self.stopped = None;
         self.now.clear();
         self.drawn.clear();
+        self.fired.clear();
         let names = self.script();
+        if self.stopped.is_some() {
+            self.fired.clear();
+        }
+        self.fired_before
+            .extend(self.fired.iter().map(|(at, _)| *at));
         if pass == Pass::Close {
             for (path, value) in core::mem::take(&mut self.now) {
                 self.kept.entry(path).or_default().push(value);
             }
+            self.fired_before.clear();
             self.row = self.row.strict_add(1);
         }
         Outcome {
             names,
             drawn: core::mem::take(&mut self.drawn),
+            fired: self.fired.drain(..).map(|(_, message)| message).collect(),
             units: self.units,
             stopped: self.stopped.take(),
         }
@@ -422,6 +438,7 @@ impl<'a> Reference<'a> {
             }
             Stmt::If(choice) => return self.if_statement(choice, frame),
             Stmt::For(repeated) => return self.for_statement(repeated, frame),
+            Stmt::When(event) => self.when(event, frame),
             Stmt::Return(returned) => {
                 let value = self.eval(returned.value().unwrap(), frame);
                 self.pay_for(&value, at);
@@ -439,6 +456,43 @@ impl<'a> Reference<'a> {
             ),
         }
         Flow::Next
+    }
+
+    /// Runs the block of `event` if its form says so (LANGUAGE.md §8).
+    fn when(&mut self, event: WhenStmt<'a>, frame: &mut Frame) {
+        let holds = self.eval(event.condition().unwrap(), frame).bool();
+        self.pay(1, event.syntax().span());
+        let path = format!("when {}", event.syntax().id().get());
+        let block = event.block().unwrap();
+        if let Some(paths) = &mut self.looking {
+            paths.insert(path);
+            self.block(block, frame);
+            return;
+        }
+        let bars = self.kept.get(&path).and_then(|values| values.last());
+        let held = bars.is_some_and(Value::bool);
+        self.now.insert(path, Value::Bool(holds));
+        let form = event
+            .timing()
+            .map_or_else(String::new, |written| written.syntax().text().to_string());
+        let is_time = self.pass == Pass::Close || form.ends_with("tick");
+        let is_new = !held || form.starts_with("on every");
+        if holds && is_time && is_new {
+            self.block(block, frame);
+        }
+    }
+
+    /// Fires the alert `call`, at `at`, unless it has fired on this bar.
+    fn alert(&mut self, call: CallSuffix<'a>, at: Span) {
+        self.pay(2, at);
+        let is_at = |known: &Span| *known == at;
+        let has_fired =
+            self.fired_before.iter().any(is_at) || self.fired.iter().any(|(known, _)| is_at(known));
+        if self.looking.is_some() || self.stopped.is_some() || has_fired {
+            return;
+        }
+        let written = call.args().next().unwrap().syntax().text().to_string();
+        self.fired.push((at, written.trim_matches('"').to_owned()));
     }
 
     fn if_statement(&mut self, choice: IfStmt<'a>, frame: &mut Frame) -> Flow {
@@ -768,7 +822,7 @@ impl<'a> Reference<'a> {
         }
     }
 
-    /// Draws the output `postfix` calls.
+    /// Draws the output `postfix` calls, or fires its alert.
     fn output(&mut self, postfix: PostfixExpr<'a>, frame: &mut Frame) {
         let (Some(Expr::Name(called)), Some(Suffix::Call(call))) =
             (postfix.base(), postfix.suffixes().next())
@@ -776,6 +830,10 @@ impl<'a> Reference<'a> {
             panic!("a call");
         };
         let name = called.name().unwrap().text();
+        if name == "alert" {
+            self.alert(call, up_to(postfix, call));
+            return;
+        }
         let mut in_order = Vec::new();
         let mut named = BTreeMap::new();
         for arg in call.args() {

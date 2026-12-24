@@ -64,6 +64,8 @@ pub(crate) struct Writer {
     room: usize,
     /// Whether the code is in a function, which can't read the bar's names of the script.
     in_function: bool,
+    /// Whether the code is in a `when`, which can fire alerts.
+    in_when: bool,
     /// How often a part that's missing is written, out of 1,000.
     missing: usize,
 }
@@ -85,6 +87,7 @@ impl Writer {
             made: 0,
             room: 3,
             in_function: false,
+            in_when: false,
             missing,
         }
     }
@@ -135,7 +138,8 @@ impl Writer {
             &[],
         );
         for _ in 0..7 {
-            let statement = match self.random.below(6) {
+            let statement = match self.random.below(7) {
+                6 => self.when(),
                 0 | 1 => self.keeping(3),
                 2 => self.stateful_call(2),
                 _ => self.statement(3),
@@ -147,6 +151,22 @@ impl Writer {
         }
         out.push_str(&self.output());
         out
+    }
+
+    /// A `when` of any form.
+    fn when(&mut self) -> String {
+        let condition = self.bool();
+        let timing = self.random.pick(&[
+            "",
+            " on close",
+            " on tick",
+            " on every bar",
+            " on every tick",
+        ]);
+        self.in_when = true;
+        let block: String = (0..3).map(|_| self.block(3)).collect();
+        self.in_when = false;
+        format!("when {condition}{timing} {{\n{block}}}\n")
     }
 
     /// A function that keeps `state` and reads the history of its parameters. The second one calls the
@@ -411,6 +431,7 @@ impl Writer {
                 self.room = self.room.strict_add(1);
                 format!("for {name} in {from}{dots}{to} {{\n{body}}}\n")
             }
+            _ if self.in_when => format!("alert(\"{name}\")\n"),
             _ if self.in_function => {
                 let (test, value) = (self.bool(), self.number(functions));
                 format!("if {test} {{ return {value} }}\n")

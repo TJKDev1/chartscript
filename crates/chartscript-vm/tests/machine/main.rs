@@ -13,3 +13,5 @@ mod generator;
 mod reference;
 #[cfg(test)]
 mod runs;
+#[cfg(test)]
+mod whens;

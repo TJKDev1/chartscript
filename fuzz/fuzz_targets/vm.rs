@@ -129,6 +129,13 @@ fn run_on(source: &str, mut live: Machine, mut reloaded: Machine, prices: &[Vec<
             machine.drawn().map(|draws| format!("{draws:?}")).collect()
         };
         assert_eq!(drawn(&live), drawn(&reloaded), "it draws the same on {bar}");
+        for alert in live.fired() {
+            // The other may have more: a tick can fire one first.
+            assert!(
+                reloaded.fired().any(|other| other == alert),
+                "a reload fires {alert:?} on {bar} too"
+            );
+        }
         if units > MOST_UNITS {
             return;
         }

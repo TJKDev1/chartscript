@@ -6,8 +6,8 @@ use core::cmp::Ordering;
 use chartscript_check::check;
 use chartscript_syntax::parse;
 use chartscript_vm::{
-    Bars, Color, ColorId, Dash, Drawn, Machine, Paint, Pass, Program, RunError, RunErrorKind,
-    Settings, Shown, Value, WrittenColor, compile,
+    Bars, Color, ColorId, Dash, Drawn, Effect, Machine, Paint, Pass, Program, RunError,
+    RunErrorKind, Settings, Shown, Value, WrittenColor, compile,
 };
 
 use crate::generator::Writer;
@@ -245,6 +245,14 @@ fn check_run(
         expected.units,
         "the fuel of {run} in\n{source}"
     );
+    let fired: Vec<&str> = machine
+        .fired()
+        .map(|fired| match fired.effect {
+            Effect::Alert { message } => message,
+            _ => panic!("an effect the tests don't know"),
+        })
+        .collect();
+    assert_eq!(fired, expected.fired, "what {run} fires in\n{source}");
     if stopped.is_some() {
         return;
     }
