@@ -1,11 +1,10 @@
 //! What only a strategy has: the options of its header, and the account it reads (LANGUAGE.md §2,
 //! BUILTINS.md §15).
 
-use chartscript_maths::{add, divide, multiply, negate, remainder, subtract};
 use chartscript_syntax::Span;
-use chartscript_syntax::ast::{AstNode, BinaryOp, Expr, StrategyHeader, UnaryOp};
+use chartscript_syntax::ast::{AstNode as _, StrategyHeader};
 
-use super::inputs::without_brackets;
+use super::inputs::written_number;
 use super::{Lowered, Lowerer, Stop, all_at};
 use crate::ir::{Address, Global, History, ReadOf};
 use crate::registers::{Num, Registers, Size};
@@ -17,8 +16,8 @@ pub(super) fn options_of(header: StrategyHeader<'_>) -> Lowered<StrategyOptions>
     for option in header.options() {
         let bug = Stop::Bug(option.syntax().span());
         let name = option.name().ok_or(bug)?.text();
-        // The checker takes constants only, and `na` is the same as leaving the option out.
-        let value = constant(option.value().ok_or(bug)?).ok_or(bug)?;
+        // The checker takes only a number that's written out.
+        let value = option.value().and_then(written_number).ok_or(bug)?;
         let place = match name {
             "capital" => &mut options.capital,
             "fees" => &mut options.fees,
@@ -26,7 +25,7 @@ pub(super) fn options_of(header: StrategyHeader<'_>) -> Lowered<StrategyOptions>
             "pyramiding" => &mut options.pyramiding,
             _ => return Err(bug),
         };
-        *place = Some(value).filter(|number| !number.is_nan());
+        *place = Some(value);
     }
     Ok(options)
 }
@@ -72,47 +71,5 @@ impl Lowerer<'_> {
         self.input_histories.push(History { now, state: None });
         self.account_history_at.insert(field, position);
         ReadOf::Input(position)
-    }
-}
-
-/// The value of the constant `expr`, which has no names in it (LANGUAGE.md §6).
-fn constant(expr: Expr<'_>) -> Option<f64> {
-    match without_brackets(expr)? {
-        Expr::Literal(literal) => Some(literal.number().unwrap_or(chartscript_maths::NA)),
-        Expr::Unary(unary) if unary.op() == Some(UnaryOp::Negate) => {
-            constant(unary.operand()?).map(negate)
-        }
-        Expr::Binary(binary) => {
-            let mut value = constant(binary.first()?)?;
-            for step in binary.steps() {
-                let right = constant(step.operand?)?;
-                value = match step.op()? {
-                    BinaryOp::Add => add(value, right),
-                    BinaryOp::Subtract => subtract(value, right),
-                    BinaryOp::Multiply => multiply(value, right),
-                    BinaryOp::Divide => divide(value, right),
-                    BinaryOp::Mod => remainder(value, right),
-                    BinaryOp::Or
-                    | BinaryOp::And
-                    | BinaryOp::Equal
-                    | BinaryOp::NotEqual
-                    | BinaryOp::Less
-                    | BinaryOp::LessOrEqual
-                    | BinaryOp::Greater
-                    | BinaryOp::GreaterOrEqual
-                    | BinaryOp::Coalesce
-                    | _ => return None,
-                };
-            }
-            Some(value)
-        }
-        Expr::Unary(_)
-        | Expr::IsNa(_)
-        | Expr::If(_)
-        | Expr::Postfix(_)
-        | Expr::Paren(_)
-        | Expr::Name(_)
-        | Expr::Text(_)
-        | _ => None,
     }
 }

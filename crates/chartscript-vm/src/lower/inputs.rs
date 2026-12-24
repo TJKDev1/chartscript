@@ -153,7 +153,7 @@ pub(super) fn without_brackets(expr: Expr<'_>) -> Option<Expr<'_>> {
 }
 
 /// The value of a number written out, with a `-` before it or not, and with or without brackets.
-fn written_number(expr: Expr<'_>) -> Option<f64> {
+pub(super) fn written_number(expr: Expr<'_>) -> Option<f64> {
     let inner = without_brackets(expr)?;
     if let Expr::Unary(unary) = inner {
         let is_minus = unary.op() == Some(UnaryOp::Negate);

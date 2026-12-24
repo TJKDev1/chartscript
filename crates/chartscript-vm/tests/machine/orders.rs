@@ -219,10 +219,10 @@ fn a_header_has_its_options() {
         options_of(" on chart, capital: 10_000, fees: 0.05%"),
         Some(expected)
     );
-    expected.slippage = Some(-0.01);
+    expected.slippage = Some(0.001);
     expected.pyramiding = Some(3.0);
     assert_eq!(
-        options_of(", pyramiding: (7 - 1) / 2, slippage: -1%, fees: 0.1% / 2, capital: 100 * 100"),
+        options_of(", pyramiding: 3, slippage: 0.1%, fees: (0.05%), capital: 10_000"),
         Some(expected)
     );
     let indicator = program_with("chartscript 1\nindicator \"t\"\n", &Settings::new());
