@@ -67,6 +67,13 @@ pub(super) struct Link {
     next: u32,
 }
 
+/// A value that another gets colours from, and the cursor of the input after it.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Input {
+    pub(super) value: u32,
+    pub(super) next: u32,
+}
+
 /// The colour values of the code expanded so far.
 #[derive(Debug)]
 pub(super) struct Colors {
@@ -207,17 +214,20 @@ impl Colors {
         at(&self.held, register)
     }
 
-    /// The next value that `value` gets colours from, and the cursor for the one after it. The cursor of
-    /// the first is [`Self::first_input`]. For a name it's the place of its next link, and for anything
-    /// else how many inputs it has given.
-    pub(super) fn input(&self, value: ColorValue, cursor: u32) -> Option<(u32, u32)> {
+    /// The input of `value` at `cursor`, which is [`Self::first_input`] for the first, and `None` after the
+    /// last. The cursor of a name is the place of its next link, and of anything else how many inputs it has
+    /// given.
+    pub(super) fn input(&self, value: ColorValue, cursor: u32) -> Option<Input> {
         #[cfg(test)]
         self.asked.update(|asked| asked.strict_add(1));
         let inputs = match value {
             ColorValue::Nothing => return None,
             ColorValue::Name { .. } => {
                 let link = self.links.get(index(cursor))?;
-                return Some((link.from, link.next));
+                return Some(Input {
+                    value: link.from,
+                    next: link.next,
+                });
             }
             ColorValue::Either(a, b) => [Some(a), Some(b)],
             ColorValue::Made(maker) => match self.makers.get(index(maker))?.made {
@@ -226,8 +236,10 @@ impl Colors {
                 Made::Mix { a, b, .. } => [Some(a), Some(b)],
             },
         };
-        let input = inputs.get(index(cursor)).copied().flatten()?;
-        Some((input, cursor.saturating_add(1)))
+        Some(Input {
+            value: inputs.get(index(cursor)).copied().flatten()?,
+            next: cursor.saturating_add(1),
+        })
     }
 
     /// The cursor of the first input of `value`, for [`Self::input`].

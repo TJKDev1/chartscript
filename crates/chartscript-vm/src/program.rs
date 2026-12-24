@@ -218,10 +218,6 @@ impl BarField {
     }
 }
 
-/// What a machine keeps for each statement that fires: the bar it last did, and a place in the list of
-/// what a run fired.
-const BYTES_OF_FIRING: usize = size_of::<Option<usize>>() + size_of::<u32>();
-
 impl Program {
     /// How many operations the script has with its calls expanded and its loops that keep state
     /// unrolled, at most [`MAX_OPERATIONS`](crate::MAX_OPERATIONS).
@@ -285,7 +281,10 @@ impl Program {
             size_of_val(self.names.as_slice()),
             size_of_val(self.outputs.as_slice()),
             size_of_val(self.statements.as_slice()),
-            self.statements.len().saturating_mul(BYTES_OF_FIRING),
+            // The bar it last fired on, and its place in the list of what a run fired.
+            self.statements
+                .len()
+                .saturating_mul(size_of::<(Option<usize>, u32)>()),
             size_of_val(self.num_rings.as_slice()),
             size_of_val(self.word_rings.as_slice()),
         ]

@@ -13,7 +13,7 @@ use core::ops::Range;
 
 use chartscript_syntax::Span;
 
-use super::colors::{ColorValue, Colors, Made, NOTHING};
+use super::colors::{ColorValue, Colors, Input, Made, NOTHING};
 use crate::colors::{Color, ColorId, ColorSet, ColorTable};
 use crate::error::CompileErrorKind;
 use crate::program::Origin;
@@ -178,6 +178,9 @@ impl<'a> Solver<'a> {
             Starts::Group(group) => group.clone(),
         };
         for place in every {
+            if self.lost_count {
+                return;
+            }
             let start = match starts {
                 Starts::Every => u32::try_from(place).unwrap_or(u32::MAX),
                 Starts::Group(_) => self.member(place),
@@ -210,12 +213,12 @@ impl<'a> Solver<'a> {
     fn go_on(&mut self, search: &mut Search<'a>, visit: Visit) {
         let Visit { value, cursor, .. } = visit;
         let known = self.lowest_of(value);
-        if let Some((input, next)) = self.ask(self.value(value), cursor) {
-            let lowest = self.lowest_of(input);
+        if let Some(input) = self.ask(self.value(value), cursor) {
+            let lowest = self.lowest_of(input.value);
             if lowest == 0 {
                 // It asks for the same input again once that has been visited.
                 self.path.push(visit);
-                self.visit(search, input);
+                self.visit(search, input.value);
                 return;
             }
             let leads_back = lowest < known;
@@ -224,7 +227,7 @@ impl<'a> Solver<'a> {
             }
             self.path.push(Visit {
                 value,
-                cursor: next,
+                cursor: input.next,
                 is_first: visit.is_first && !leads_back,
             });
             return;
@@ -350,11 +353,11 @@ impl<'a> Solver<'a> {
         let kind = self.value(value);
         let mut set = ColorSet::default();
         let mut cursor = Colors::first_input(kind);
-        while let Some((input, next)) = self.ask(kind, cursor) {
-            if self.lowest_of(input) == DONE {
-                set.add_all(self.set(input));
+        while let Some(input) = self.ask(kind, cursor) {
+            if self.lowest_of(input.value) == DONE {
+                set.add_all(self.set(input.value));
             }
-            cursor = next;
+            cursor = input.next;
         }
         set
     }
@@ -437,9 +440,10 @@ impl<'a> Solver<'a> {
     }
 
     /// [`Colors::input`], as long as it has asks left.
-    fn ask(&mut self, value: ColorValue, cursor: u32) -> Option<(u32, u32)> {
+    fn ask(&mut self, value: ColorValue, cursor: u32) -> Option<Input> {
         let Some(left) = self.asks_left.checked_sub(1) else {
             self.lost_count = true;
+            self.path.clear();
             return None;
         };
         self.asks_left = left;

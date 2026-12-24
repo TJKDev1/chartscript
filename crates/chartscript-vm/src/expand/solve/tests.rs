@@ -98,11 +98,11 @@ fn inputs(colors: &Colors, place: usize) -> Vec<usize> {
     let mut cursor = Colors::first_input(value);
     // No value has more, so a mistake ends too.
     for _ in 0..colors.links.len().strict_add(3) {
-        let Some((input, next)) = colors.input(value, cursor) else {
+        let Some(input) = colors.input(value, cursor) else {
             break;
         };
-        found.push(usize::try_from(input).unwrap());
-        cursor = next;
+        found.push(usize::try_from(input.value).unwrap());
+        cursor = input.next;
     }
     found
 }

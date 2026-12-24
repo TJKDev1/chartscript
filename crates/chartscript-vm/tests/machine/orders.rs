@@ -275,6 +275,20 @@ let in_function = before()";
     );
 }
 
+// ADR 0013: what a host gives that isn't a number is `na`.
+#[test]
+fn an_account_without_a_number_reads_as_na() {
+    let broken = Account {
+        side: Side::Long,
+        size: f64::INFINITY,
+        entry: f64::NEG_INFINITY,
+        pnl: -f64::NAN,
+        equity: f64::INFINITY,
+    };
+    let code = "let known = equity ?? position.size ?? position.entry ?? position.pnl ?? 7";
+    assert_eq!(read_on(code, &[broken]), [["7"]]);
+}
+
 // The account before a host gives one, and after a restart.
 #[test]
 fn an_account_starts_with_the_capital() {
