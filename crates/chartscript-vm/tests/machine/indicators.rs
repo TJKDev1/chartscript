@@ -383,6 +383,70 @@ let since = bars_since(close > 4)";
     );
 }
 
+// BUILTINS.md §9: `src` on a bar where the condition held, this one included.
+#[test]
+fn value_when() {
+    let code = "\
+let last = value_when(close > 4, close)
+let before = value_when(close > 4, close, occurrence: 1)
+let third = value_when(close > 4, bar_index, 2)
+let late = value_when(close > 4, close)[1]
+let next = value_when(close[1] > 4, close)";
+    assert_eq!(
+        on_bars(code, &[1.0, 5.0, 2.0, 7.0, 6.0, 3.0]),
+        [
+            "na 5 5 7 6 6",
+            "na na na 5 7 7",
+            "na na na na 1 1",
+            "na na 5 5 7 6",
+            // The close of the bar after each of those.
+            "na na 2 2 6 3",
+        ]
+    );
+}
+
+// BUILTINS.md §9: `src` can be of any type, and gives that type's empty value until there are enough.
+#[test]
+fn value_when_keeps_a_value_of_any_type() {
+    let code = "\
+let moment = value_when(close > 4, record(price: close, up: close > 5, side: if close > 5 then long else short))
+let price = moment.price
+let up = moment.up
+let side = moment.side
+let holds = value_when(close > 4, close > 5, occurrence: 1)
+let earlier = moment[1].side";
+    assert_eq!(
+        on_bars(code, &[1.0, 5.0, 2.0, 7.0, 6.0]),
+        [
+            "na 5 5 7 6",
+            "false false false true true",
+            "Flat Short Short Long Long",
+            "false false false false true",
+            "Flat Flat Short Short Long",
+        ]
+    );
+}
+
+// LANGUAGE.md §9: each call of a function, and each pass of a loop, keeps its own.
+#[test]
+fn each_copy_of_value_when_keeps_its_own() {
+    let code = "\
+fn last(x, from) = value_when(x > from, x)
+let a = last(close, 2)
+let b = last(close, 4)
+let c = 0
+for i in 0..2 { c += value_when(close > 4 * i, close) ?? 0 }";
+    assert_eq!(
+        on_bars(code, &[1.0, 3.0, 5.0, 4.0, 6.0]),
+        [
+            "na 3 5 4 6",
+            "na na 5 5 6",
+            // The last close above 0, and the last above 4.
+            "1 3 10 9 12",
+        ]
+    );
+}
+
 // BUILTINS.md §10: equal values are neither rising nor a pivot.
 #[test]
 fn rising_and_pivots() {
@@ -472,8 +536,8 @@ fn the_ends_of_the_rules() {
     assert_eq!(huge, ["true true false"]);
 }
 
-/// A call of each stateful built-in but those in `MISSING`, with every field of what it gives.
-const CALLS: [(&str, &[&str]); 34] = [
+/// A call of each stateful built-in but `MISSING`, with every field of what it gives.
+const CALLS: [(&str, &[&str]); 36] = [
     ("heikin_ashi()", &["open", "high", "low", "close"]),
     ("sma(close, 2)", &[]),
     ("ema(close, 3)", &[]),
@@ -510,6 +574,11 @@ const CALLS: [(&str, &[&str]); 34] = [
     ("change(close)", &[]),
     ("linreg(close, 3)", &[]),
     ("bars_since(close > 5)", &[]),
+    ("value_when(close > 4, open)", &[]),
+    (
+        "value_when(close > 4, record(price: high, up: close > 5), occurrence: 1)",
+        &["price", "up"],
+    ),
     ("crossover(close, 5)", &[]),
     ("crossunder(close, 5)", &[]),
     ("cross(close, 5)", &[]),
@@ -519,8 +588,8 @@ const CALLS: [(&str, &[&str]); 34] = [
     ("pivot_low(close, left: 1, right: 1)", &[]),
 ];
 
-/// The stateful built-ins that the VM doesn't have yet.
-const MISSING: [&str; 2] = ["vwap", "value_when"];
+/// The stateful built-in that the VM doesn't have yet.
+const MISSING: &str = "vwap";
 
 /// A script that holds each value `call` gives.
 fn script_of(call: &str, fields: &[&str]) -> String {
@@ -538,7 +607,7 @@ fn every_stateful_built_in_is_called() {
     let called: Vec<&str> = CALLS
         .iter()
         .map(|(call, _)| call.split('(').next().unwrap())
-        .chain(MISSING)
+        .chain([MISSING])
         .collect();
     for builtin in BUILTINS {
         if builtin.role == Role::Stateful && builtin.doc.file == DocFile::Builtins {
@@ -730,6 +799,14 @@ fn a_window_costs_its_length() {
         ("crossover(close, 3)", 3),
         ("crossunder(close, 3)", 3),
         ("tr()", 1),
+        // The comparison costs 1. A record of 8 values costs 9 to make, and 1 for each copy: the call's, and
+        // that of the `let`.
+        ("value_when(close > 3, close)", 4),
+        ("value_when(close > 3, close, occurrence: 9)", 5),
+        (
+            "value_when(true, record(a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8))",
+            14,
+        ),
         ("heikin_ashi()", 1),
         ("bbands(close, length: 20, mult: 2)", 24),
         ("keltner(close, length: 20, mult: 2, atr_length: 10)", 5),

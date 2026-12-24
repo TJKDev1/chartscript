@@ -371,6 +371,7 @@ mod tests {
     use crate::effects::{ExitSide, Signal, SignalKind, Unit};
     use crate::instruction::{Final, UnaryOp};
     use crate::kernels::{KernelCall, KernelKind};
+    use crate::moments::Moments;
     use crate::outputs::{Output, OutputKind, Texts};
     use crate::program::{BarField, CallSite, Cost, Fill, Name, NameKind, Origin, Program, Ring};
     use crate::registers::{Num, Registers, Size, Word};
@@ -668,6 +669,80 @@ mod tests {
                 ..program(vec![charge(4, 0), run], &[1, 3])
             };
             assert_eq!(found.is_sound(), sound, "{call:?}");
+        }
+    }
+
+    /// A run of the `value_when` at the index `call`, for a number and a word.
+    const fn value_when(call: u32, args: Registers<u32>, to: Registers<u32>) -> Final {
+        Final::ValueWhen {
+            call,
+            nums: 1,
+            words: 1,
+            to,
+            args,
+        }
+    }
+
+    // `value_when` reads its condition, and right after it the words of its `src`.
+    #[test]
+    fn value_when_reads_and_writes_registers_that_exist() {
+        for (args, to, sound) in [
+            ((3, 2), (3, 3), true),
+            ((3, 3), (3, 3), false),
+            ((4, 2), (3, 3), false),
+            ((3, 2), (3, 4), false),
+            ((3, 2), (4, 3), false),
+        ] {
+            let run = value_when(0, at(args.0, args.1), at(to.0, to.1));
+            let found = program(vec![], &[]);
+            assert_eq!(found.has_all_of(run), sound, "{args:?} {to:?}");
+        }
+    }
+
+    // Its rings hold `occurrence + 1` of what it keeps, and one instruction runs it.
+    #[test]
+    fn value_when_has_its_rings_and_runs_once() {
+        let ring = |bars, count, state| Ring {
+            start: 0,
+            bars,
+            count,
+            state,
+        };
+        let right = ring(3, 1, None);
+        let known = Moments {
+            occurrence: 2,
+            nums: Some(0),
+            words: Some(0),
+        };
+        let none = Moments {
+            nums: None,
+            ..known
+        };
+        let far = Moments {
+            words: Some(1),
+            ..known
+        };
+        let run = |call| value_when(call, at(3, 0), at(3, 3));
+        for (what, moments, of_nums, instructions, sound) in [
+            ("as it should be", known, right, vec![run(0)], true),
+            ("no run", known, right, vec![], false),
+            ("two runs", known, right, vec![run(0), run(0)], false),
+            ("another's run", known, right, vec![run(1)], false),
+            ("too short", known, ring(2, 1, None), vec![run(0)], false),
+            ("too wide", known, ring(3, 2, None), vec![run(0)], false),
+            ("a name's", known, ring(3, 1, Some(0)), vec![run(0)], false),
+            ("no ring", none, right, vec![run(0)], false),
+            ("a ring too far", far, right, vec![run(0)], false),
+        ] {
+            let mut paid = vec![charge(1, 0)];
+            paid.extend(&instructions);
+            let found = Program {
+                moments: vec![moments],
+                num_rings: vec![of_nums],
+                word_rings: vec![right],
+                ..program(paid, &[1])
+            };
+            assert_eq!(found.is_sound(), sound, "{what}");
         }
     }
 

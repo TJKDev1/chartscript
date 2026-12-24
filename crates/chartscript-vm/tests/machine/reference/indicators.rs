@@ -1,4 +1,5 @@
 //! The indicators of the evaluator. The engine's kernels work them out, on every bar so far each time.
+//! `value_when` has no kernel, so it's worked out from its arguments on those bars.
 
 extern crate alloc;
 
@@ -68,6 +69,8 @@ pub(super) fn described(name: &str) -> Option<Described> {
         "pivot_high" | "pivot_low" => about(1, &[("left", 5), ("right", 5)], 2),
         "heikin_ashi" => about(0, &[], 0),
         "bars_since" => about(1, &[], 0),
+        // It copies the `src` it gives, which `indicator` pays for.
+        "value_when" => about(2, &[("occurrence", 0)], 0),
         "crossover" | "crossunder" | "cross" => about(2, &[], 0),
         _ => return None,
     })
@@ -280,6 +283,15 @@ impl<'a> Reference<'a> {
             "bars_since" => {
                 let holds = given.iter().map(|on_bar| on_bar[0].bool());
                 number(last_of(BarsSince::new(), holds))
+            }
+            "value_when" => {
+                let src = &given.last().unwrap()[1];
+                self.pay(src.size().strict_div(8), at);
+                let back = usize::try_from(length(0)).unwrap();
+                let held = given.iter().rev().filter(|on_bar| on_bar[0].bool());
+                held.map(|on_bar| on_bar[1].clone())
+                    .nth(back)
+                    .unwrap_or_else(|| src.empty())
             }
             "crossover" => Value::Bool(last_of(Crossover::new(), pairs())),
             "crossunder" => Value::Bool(last_of(Crossunder::new(), pairs())),

@@ -34,7 +34,7 @@ enum Start<'a> {
 }
 
 /// What a call calls.
-enum Callee {
+pub(super) enum Callee {
     /// A function the script declares.
     Function(DeclarationId),
     /// `record`
@@ -89,7 +89,7 @@ struct FieldPlace<'a> {
 
 /// A built-in the VM has instructions for.
 #[derive(Clone, Copy)]
-enum Maths {
+pub(super) enum Maths {
     Unary(UnaryOp),
     /// One that works from the left over any number of arguments, as `min` does.
     Chain(BinaryOp),
@@ -121,13 +121,10 @@ impl<'a> Lowerer<'a> {
                 self.maths_call(*function, call, for_call)
             }
             Start::Call(Callee::Fade | Callee::Mix, call) => self.color_call(call, for_call),
-            Start::Call(Callee::Kernel(kind, builtin), call) => {
-                self.kernel_call(*kind, builtin, call, for_call)
+            Start::Call(callee @ (Callee::Kernel(..) | Callee::ValueWhen(_)), call) => {
+                self.keeping_call(callee, call, for_call)
             }
             Start::Call(Callee::TrueRange, call) => Ok(self.true_range(call.at, for_call)),
-            Start::Call(Callee::ValueWhen(builtin), call) => {
-                self.value_when(builtin, call, for_call)
-            }
             Start::Call(callee, call) => self.statement_call(callee, call),
         };
         let value = found?;

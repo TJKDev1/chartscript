@@ -242,7 +242,8 @@ assigns may be read bare (ADR 0003), and the VM keeps it in a plain slot, with n
 read of its history needs one.
 
 The few stateful built-ins that ChartScript keeps, `value_when` among them (ADR 0012), compile to
-`state` slots and rings, as a library function would.
+`state` slots and rings, as a library function would. `value_when` keeps a ring of `occurrence + 1`
+values and counts the bars where its condition held.
 
 Nothing allocates after the node is built except text: each join or interpolation makes a new one. A
 machine that starts over makes its kernels again, and frees the old ones first.

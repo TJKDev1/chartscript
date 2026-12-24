@@ -737,6 +737,35 @@ k3: crossover
     assert_eq!(compile_code(code).operations(), 18);
 }
 
+// BUILTINS.md §9: `value_when` has a ring in each file that its `src` has values in. The condition stands before
+// the words of `src`.
+#[test]
+fn value_when_keeps_its_values_in_rings() {
+    let code = "\
+let a = value_when(is_closed, close, occurrence: 3)
+let b = value_when(is_closed, record(x: close, y: is_closed))";
+    let expected = "\
+n0 = close
+w0 = is_closed
+hn0: 4 bars
+hn1: 1 bars
+hw0: 1 bars
+m0: value_when 3 hn0
+m1: value_when 0 hn1 hw0
+0: copy w1, w0
+1: copy n2, n0
+2: charge 12
+3: value_when m0, n1, n2, w1
+4: copy n3, n0
+5: copy w2, w0
+6: copy w3, w0
+7: copy n4, n3
+8: copy w4, w2
+9: value_when m1, n2, w1, n4, w3, 2   # `is_closed` twice: the condition and `y`
+";
+    check_listing(code, expected);
+}
+
 // Reading one field of `position` reads that field alone, also of an earlier bar.
 #[test]
 fn a_field_of_the_position_is_read_alone() {

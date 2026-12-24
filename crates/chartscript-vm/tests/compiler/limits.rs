@@ -172,6 +172,26 @@ fn indicators_count_towards_the_storage() {
     );
 }
 
+// The same for `value_when`, which keeps `occurrence + 1` values of 8 bytes for a number and 4 for anything else
+// (ADR 0014, "Memory").
+#[test]
+fn what_value_when_keeps_counts_towards_the_storage() {
+    let moments = |count: usize| {
+        let lines: Vec<String> = (0..count)
+            .map(|index| {
+                format!("let a{index} = value_when(close > 1, record(x: close, y: true), 10_000)")
+            })
+            .collect();
+        lines.join("\n")
+    };
+    compile_code(&moments(279));
+    assert_eq!(
+        error_of(&moments(280)),
+        "Line 3, column 10: this script needs 33 MiB for its state, history, lists and indicators, and a \
+         script may use 32 MiB; this indicator is the largest part"
+    );
+}
+
 /// Checks that the statement `line`, over and over in the script's own code, takes at most 192 bytes an
 /// operation, as an output can't be in a function.
 fn check_own_bytes(line: &str) {
@@ -308,6 +328,8 @@ fn indicators_take_at_most_192_bytes_an_operation() {
         "keltner(a)",
         "stoch()",
         "ichimoku()",
+        "value_when(b, a)",
+        "value_when(b, r)",
     ] {
         check_bytes("", &format!("let x# = {call}"));
     }

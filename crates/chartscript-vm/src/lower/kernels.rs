@@ -8,7 +8,7 @@ use chartscript_check::builtins::{Builtin, Constancy, Param, ParamType};
 use chartscript_syntax::Span;
 use chartscript_syntax::ast::{AstNode as _, CallSuffix};
 
-use super::calls::{Called, moved};
+use super::calls::{Called, Callee, moved};
 use super::{Lowered, Lowerer, Stop};
 use crate::ir::{Address, KernelStep, Op};
 use crate::kernels::{KernelKind, MOST_LENGTHS, size_of_value};
@@ -17,25 +17,58 @@ use crate::prices;
 use crate::registers::{Registers, Size};
 
 impl<'a> Lowerer<'a> {
-    /// The call `call` of `builtin`, which the kernel `kind` works out.
-    pub(super) fn kernel_call(
+    /// The call `call` of `callee`, a built-in that keeps something from bar to bar.
+    pub(super) fn keeping_call(
         &mut self,
-        kind: KernelKind,
-        builtin: &'static Builtin,
+        callee: &Callee,
         call: &Called<'a>,
         hint: Option<Registers<Address>>,
     ) -> Lowered<Registers<Address>> {
-        let to = self.hint_or_fresh(hint, kind.results());
+        let size = self.size_given(callee, call)?;
+        let to = self.hint_or_fresh(hint, size);
         let mark = self.mark();
         let places = self.arguments(call.arguments)?;
-        self.run_kernel(kind, builtin, (call, &places), to)?;
+        self.run_keeping(callee, (call, &places), (to, size))?;
         self.release(mark);
         Ok(to)
     }
 
+    /// The size of what the call `call` of `callee` gives.
+    fn size_given(&mut self, callee: &Callee, call: &Called<'a>) -> Lowered<Size> {
+        if let Callee::Kernel(kind, _) = callee {
+            return Ok(kind.results());
+        }
+        let ty = self.kept_type(call.arguments);
+        self.size_of(ty.ok_or(Stop::Bug(call.at))?, call.at)
+    }
+
+    /// Runs a call of `callee`: `written` is the call, and where the value of each of its arguments is. What it
+    /// gives, which has this `size`, goes to `to`. This is apart from the walk through the arguments, which goes
+    /// deep and needs little stack (`calls::postfix`).
+    fn run_keeping(
+        &mut self,
+        callee: &Callee,
+        written: (&Called<'a>, &[Registers<Address>]),
+        (to, size): (Registers<Address>, Size),
+    ) -> Lowered<()> {
+        self.note_keeper(written.0.at)?;
+        match callee {
+            Callee::Kernel(kind, builtin) => self.run_kernel(*kind, builtin, written, to),
+            Callee::ValueWhen(builtin) => self.keep_moments(builtin, written, (to, size)),
+            Callee::Function(_)
+            | Callee::Record
+            | Callee::Maths(_)
+            | Callee::TrueRange
+            | Callee::Fade
+            | Callee::Mix
+            | Callee::Output(_)
+            | Callee::Effect(_)
+            | Callee::Missing(_) => Err(Stop::Bug(written.0.at)),
+        }
+    }
+
     /// Runs the kernel `kind` of a call of `builtin`: `written` is the call, and where the value of each of its
-    /// arguments is. This is apart from the walk through them, which goes deep and needs little stack
-    /// (`calls::postfix`).
+    /// arguments is.
     fn run_kernel(
         &mut self,
         kind: KernelKind,
@@ -45,7 +78,6 @@ impl<'a> Lowerer<'a> {
     ) -> Lowered<()> {
         let (Called { arguments, at, .. }, places) = written;
         let bug = Stop::Bug(*at);
-        self.note_keeper(*at)?;
         let mut lengths = [None; MOST_LENGTHS];
         let mut free = lengths.iter_mut();
         let mut multiple = None;
@@ -77,23 +109,6 @@ impl<'a> Lowerer<'a> {
         Ok(())
     }
 
-    /// The call `call` of `value_when`, which is `builtin`.
-    pub(super) fn value_when(
-        &mut self,
-        builtin: &'static Builtin,
-        call: &Called<'a>,
-        hint: Option<Registers<Address>>,
-    ) -> Lowered<Registers<Address>> {
-        let ty = self.kept_type(call.arguments);
-        let size = self.size_of(ty.ok_or(Stop::Bug(call.at))?, call.at)?;
-        let to = self.hint_or_fresh(hint, size);
-        let mark = self.mark();
-        let places = self.arguments(call.arguments)?;
-        self.keep_moments(builtin, (call, &places), (to, size))?;
-        self.release(mark);
-        Ok(to)
-    }
-
     /// The type of the `src` among the `arguments` of a `value_when`, which is also that of the call.
     pub(super) fn kept_type(&self, arguments: CallSuffix<'a>) -> Option<Type> {
         let types = self.checked.types();
@@ -115,7 +130,6 @@ impl<'a> Lowerer<'a> {
     ) -> Lowered<()> {
         let (Called { arguments, at, .. }, places) = written;
         let bug = Stop::Bug(*at);
-        self.note_keeper(*at)?;
         let [cond, src, back] = builtin.signature.ok_or(bug)?.params else {
             return Err(bug);
         };
