@@ -563,6 +563,7 @@ turns it into an ordinary drawing ([ADR 0009](adr/0009-lines-and-boxes.md)).
 
 **`enter`:**
 
+- `enter(flat, …)` is no order. It opens nothing and closes nothing.
 - `size:` is a fraction of equity (`25%`) or a quantity (`0.1`). A fraction stays a fraction when
   multiplied or divided by a number, so `25% / 2` is 12.5% of equity. Adding a fraction and a plain
   number is an error.
@@ -582,8 +583,10 @@ Only in strategies.
 
 | Name | Type | Value |
 |---|---|---|
-| `position` | record | `side`, `size`, `entry` (the average fill price) and `pnl` (open profit or loss in the account currency). With no position: `flat`, 0, `na` and 0 |
+| `position` | record | `side`, `size` (above 0 for a short too), `entry` (the average fill price) and `pnl` (open profit or loss in the account currency). With no position: `flat`, 0, `na` and 0 |
 | `equity` | number | Starting capital plus closed and open profit or loss |
+
+Both are about the strategy's own orders, whatever else the user's account holds.
 
 ## 16. Not built in yet
 

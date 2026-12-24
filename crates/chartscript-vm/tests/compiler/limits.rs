@@ -7,7 +7,7 @@ use chartscript_check::check;
 use chartscript_syntax::{MAX_NESTING, PLUGIN_STACK_SIZE, parse};
 use chartscript_vm::{CompileError, MAX_OPERATIONS, Program, Settings, compile};
 
-use crate::scripts::{compile_code, error_of, script};
+use crate::scripts::{compile_code, compile_source, error_of, script};
 
 /// Compiles `code` in a stack of `PLUGIN_STACK_SIZE` bytes: the program's own on WASM, which the
 /// tests are linked with, and a thread's elsewhere. The checker's tests run it in the same stack.
@@ -156,7 +156,11 @@ fn check_own_bytes(line: &str) {
     let repeated: Vec<String> = (0..2_000)
         .map(|index| line.replace('#', &index.to_string()))
         .collect();
-    let program = compile_code(&repeated.join("\n"));
+    check_bytes_of(&compile_code(&repeated.join("\n")), line);
+}
+
+/// Checks that `program`, which is full of `line`, takes at most 192 bytes an operation.
+fn check_bytes_of(program: &Program, line: &str) {
     let operations = usize::try_from(program.operations()).unwrap();
     let bytes = program.size_in_bytes().div_ceil(operations);
     assert!(
@@ -179,6 +183,29 @@ fn outputs_take_at_most_192_bytes_an_operation() {
     ] {
         check_own_bytes(line);
     }
+}
+
+// The same for the `when`s of a strategy and what they fire, with the room a machine has for each.
+#[test]
+fn whens_take_at_most_192_bytes_an_operation() {
+    for line in [
+        "when true { }",
+        "when true { cancel() }",
+        "when true { alert(\"\") }",
+        "when true { exit(all) }",
+        "when true { enter(long, size: 1) }",
+        "let p# = position",
+        "let p# = position[1]",
+    ] {
+        let repeated: Vec<String> = (0..2_000)
+            .map(|index| line.replace('#', &index.to_string()))
+            .collect();
+        let source = format!("chartscript 1\nstrategy \"t\"\n{}\n", repeated.join("\n"));
+        check_bytes_of(&compile_source(&source, &[]).unwrap(), line);
+    }
+    let many = "cancel()\n".repeat(2_000);
+    let source = format!("chartscript 1\nstrategy \"t\"\nwhen true {{\n{many}}}\n");
+    check_bytes_of(&compile_source(&source, &[]).unwrap(), "cancel()");
 }
 
 /// A function of one statement repeated, called until the script has about 25,000 operations. What an

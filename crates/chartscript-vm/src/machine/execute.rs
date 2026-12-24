@@ -10,7 +10,7 @@ use super::{Machine, Pass, RunError, UNITS_PER_RUN};
 use crate::bars::Bars;
 use crate::instruction::{BinaryOp, Comparison, Equality, Final, Instruction, UnaryOp};
 use crate::program::Ring;
-use crate::registers::Word;
+use crate::registers::{Size, Word};
 
 /// What a run does after an instruction.
 enum Next {
@@ -243,6 +243,47 @@ impl Machine {
             }
             Instruction::DrawWord { place, from } => {
                 put(&mut self.drawing.words, place, self.words.get(from.0));
+            }
+            Instruction::When {
+                timing,
+                condition,
+                slot,
+                done,
+            } => {
+                let holds = self.words.get(condition.0) != 0;
+                let runs = timing.runs(self.pass, holds, self.words.slot(slot) != 0);
+                if self.pass == Pass::Close {
+                    self.words.save(slot, condition.0, 1);
+                }
+                if !runs {
+                    return Next::At(done);
+                }
+            }
+            Instruction::Fire {
+                signal,
+                nums,
+                words,
+                size,
+            } => {
+                let index = usize::try_from(signal).unwrap_or(usize::MAX);
+                let found = self.program.signals.get(index);
+                let word = self.words.get(words.0);
+                let fires = found.is_some_and(|known| known.kind.fires_with(word));
+                if fires && self.firing.fire(signal, self.closed) {
+                    let first = found.map_or(Size::default(), |fired| fired.first);
+                    for by in 0..size.nums {
+                        let value = self.nums.get(nums.0.saturating_add(by));
+                        put(&mut self.effects.nums, first.nums.saturating_add(by), value);
+                    }
+                    for by in 0..size.words {
+                        let value = self.words.get(words.0.saturating_add(by));
+                        put(
+                            &mut self.effects.words,
+                            first.words.saturating_add(by),
+                            value,
+                        );
+                    }
+                }
             }
         }
         Next::Onward

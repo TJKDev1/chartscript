@@ -1,6 +1,6 @@
 //! The check of a finished program. The VM relies on what it proves, and never panics even so:
 //!
-//! - every register, slot, ring, output's value, jump target, cost and call that's named exists, each
+//! - every register, slot, ring, output's value, alert, jump target, cost and call that's named exists, each
 //!   filled register has a value of its file, and no instruction writes one;
 //! - each of the outputs' values is drawn, and each colour they can have is in the table;
 //! - each ring starts where the one before it ends, and the memory a machine allocates is within the
@@ -16,8 +16,10 @@ use alloc::vec::Vec;
 
 use super::{BarField, Cost, Fill, NameKind, Program, Ring};
 use crate::colors::{Color, ColorId};
+use crate::effects::Signal;
 use crate::instruction::{Access, File, Final};
 use crate::registers::Size;
+use crate::strategy::AccountField;
 use crate::{MAX_OPERATIONS, MAX_STORAGE};
 
 /// The bytes of program and registers an operation takes at most (ADR 0023, "Consequences").
@@ -32,6 +34,7 @@ impl Program {
             && self.memory_fits()
             && self.names_exist()
             && self.outputs_fit()
+            && self.signals_fit()
             && self.colors_exist()
             && self.calls_end()
             && self.costs_add_up()
@@ -45,8 +48,16 @@ impl Program {
     /// Whether each filled register exists and gets a value of its file.
     fn fills_fit(&self) -> bool {
         let is_word = |field: BarField| field == BarField::IsClosed;
-        let num_fits = |fill: &Fill<f64>| !matches!(fill, Fill::Bar(field) if is_word(*field));
-        let word_fits = |fill: &Fill<u32>| !matches!(fill, Fill::Bar(field) if !is_word(*field));
+        let num_fits = |fill: &Fill<f64>| match fill {
+            Fill::Constant(_) => true,
+            Fill::Bar(field) => !is_word(*field),
+            Fill::Account(field) => *field != AccountField::Side,
+        };
+        let word_fits = |fill: &Fill<u32>| match fill {
+            Fill::Constant(_) => true,
+            Fill::Bar(field) => is_word(*field),
+            Fill::Account(field) => *field == AccountField::Side,
+        };
         let exist =
             |fills: usize, registers: u32| u32::try_from(fills).is_ok_and(|n| n <= registers);
         exist(self.nums.len(), self.registers.nums)
@@ -70,6 +81,20 @@ impl Program {
         let kept = self.slots.bytes().saturating_add(rings.bytes());
         let most = BYTES_PER_OPERATION.saturating_mul(u64::from(MAX_OPERATIONS));
         self.registers.bytes() <= most && kept <= MAX_STORAGE
+    }
+
+    /// Whether one instruction fires each alert and order, and their values follow each other.
+    fn signals_fit(&self) -> bool {
+        let fired = self.instructions.iter().filter_map(|found| found.fired());
+        let own = (0..).zip(self.signals.iter().map(Signal::size));
+        if !fired.eq(own) {
+            return false;
+        }
+        let mut signals = self.signals.iter();
+        let end = signals.try_fold(Size::default(), |next, signal| {
+            (signal.first == next).then(|| next.plus(signal.size()))
+        });
+        end == Some(self.fires)
     }
 
     /// Whether each colour that an output can have is in the table, and those of a `mix` come before it.
@@ -303,6 +328,7 @@ mod tests {
     use chartscript_syntax::Span;
 
     use crate::colors::{Color, ColorId, ColorTable, Role, WrittenColor};
+    use crate::effects::{ExitSide, Signal, SignalKind, Unit};
     use crate::instruction::{Final, UnaryOp};
     use crate::outputs::{Output, OutputKind, Texts};
     use crate::program::{BarField, CallSite, Cost, Fill, Name, NameKind, Origin, Program, Ring};
@@ -343,6 +369,9 @@ mod tests {
             words: vec![Fill::Constant(1)],
             registers: Size { nums: 4, words: 4 },
             names: vec![],
+            signals: vec![],
+            fires: Size::default(),
+            strategy: None,
             outputs: vec![],
             draws: Size::default(),
             colors: ColorTable::default(),
@@ -470,6 +499,76 @@ mod tests {
         ] {
             let found = drawing(outputs.clone(), &draws);
             assert_eq!(found.is_sound(), sound, "{draws:?}");
+        }
+    }
+
+    #[test]
+    fn each_signal_is_fired_once_with_its_values() {
+        let signal = |kind, first| Signal {
+            span: Span::new(0, 0),
+            kind,
+            first,
+        };
+        let exit = || SignalKind::Exit {
+            side: ExitSide::All,
+            size: Unit::Fraction,
+        };
+        let fire = |index, nums| Final::Fire {
+            signal: index,
+            nums: Num(0),
+            words: Word(0),
+            size: Size { nums, words: 0 },
+        };
+        let one = Size::NUM;
+        let both = [fire(0, 1), fire(1, 0)];
+        for (second_at, fires, instructions, sound) in [
+            (one, one, both.to_vec(), true),
+            (one, one, vec![fire(0, 1), fire(1, 1)], false),
+            (one, one, vec![fire(0, 0), fire(1, 0)], false),
+            (one, one, vec![fire(0, 1)], false),
+            (one, one, vec![fire(1, 0), fire(0, 1)], false),
+            (one, one, vec![fire(0, 1), fire(1, 0), fire(1, 0)], false),
+            (Size::default(), one, both.to_vec(), false),
+            (one, Size::WORD, both.to_vec(), false),
+        ] {
+            let mut paid = vec![charge(1, 0)];
+            paid.extend(&instructions);
+            let found = Program {
+                signals: vec![
+                    signal(exit(), Size::default()),
+                    signal(SignalKind::Cancel, second_at),
+                ],
+                fires,
+                ..program(paid, &[1])
+            };
+            assert_eq!(found.is_sound(), sound, "{instructions:?} of {fires:?}");
+        }
+    }
+
+    // An order reads its values, and one that takes none from a file names a register there that means nothing.
+    #[test]
+    fn an_order_reads_registers_that_exist() {
+        for (first, nums, sound) in [(2, 2, true), (3, 2, false), (4, 1, false), (9, 0, true)] {
+            let fire = |size| Final::Fire {
+                signal: 0,
+                nums: Num(first),
+                words: Word(first),
+                size,
+            };
+            let words = Size {
+                nums: 0,
+                words: nums,
+            };
+            for (file, size) in [("nums", Size { nums, words: 0 }), ("words", words)] {
+                let used: Vec<u32> = fire(size).uses().map(|found| found.count).collect();
+                assert_eq!(used.is_empty(), nums == 0, "{file}");
+                let found = program(vec![], &[]);
+                assert_eq!(
+                    found.has_all_of(fire(size)),
+                    sound,
+                    "{file} from {first} on"
+                );
+            }
         }
     }
 

@@ -20,12 +20,14 @@
 
 mod calls;
 mod colors;
+mod effects;
 mod expressions;
 mod globals;
 mod history;
 mod inputs;
 mod outputs;
 mod statements;
+mod strategies;
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
@@ -38,6 +40,7 @@ use chartscript_syntax::ast::{
 };
 use chartscript_syntax::{NodeId, Span};
 
+use crate::effects::Signal;
 use crate::error::{CompileError, CompileErrorKind};
 use crate::instruction::Instruction;
 use crate::ir::{Address, Body, History, Lasting, Named, Op, Script, State, Step, Target};
@@ -45,6 +48,7 @@ use crate::missing::Missing;
 use crate::outputs::Output;
 use crate::program::NameKind;
 use crate::registers::{Num, Registers, Size, Word};
+use crate::strategy::{AccountField, StrategyOptions};
 use colors::BodyColors;
 use globals::Globals;
 
@@ -74,6 +78,10 @@ pub(crate) fn lower_unrolling(
         input_history_at: BTreeMap::new(),
         outputs: Vec::new(),
         draws: Size::default(),
+        signals: Vec::new(),
+        fires: Size::default(),
+        strategy: None,
+        account_history_at: BTreeMap::new(),
         body: BodyWriter::default(),
     };
     lowerer.run()?;
@@ -86,6 +94,9 @@ pub(crate) fn lower_unrolling(
         input_histories: lowerer.input_histories,
         outputs: lowerer.outputs,
         draws: lowerer.draws,
+        signals: lowerer.signals,
+        fires: lowerer.fires,
+        strategy: lowerer.strategy,
     })
 }
 
@@ -123,6 +134,13 @@ struct Lowerer<'a> {
     outputs: Vec<Output>,
     /// How many values of each file the outputs so far draw.
     draws: Size,
+    /// The alerts and orders so far, and how many values of each file they fire with.
+    signals: Vec<Signal>,
+    fires: Size,
+    /// The options of the header, for a strategy.
+    strategy: Option<StrategyOptions>,
+    /// Where the values of the account whose history something reads are among `input_histories`.
+    account_history_at: BTreeMap<AccountField, usize>,
     body: BodyWriter,
 }
 
@@ -171,7 +189,7 @@ impl Lowerer<'_> {
                 return self.missing(Missing::Libraries, header.syntax().span());
             }
             Some(Header::Strategy(header)) => {
-                return self.missing(Missing::Strategies, header.syntax().span());
+                self.strategy = Some(strategies::options_of(header)?);
             }
             Some(Header::Indicator(_) | _) | None => {}
         }

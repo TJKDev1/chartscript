@@ -6,12 +6,12 @@ use core::cmp::Ordering;
 use chartscript_check::check;
 use chartscript_syntax::parse;
 use chartscript_vm::{
-    Bars, Color, ColorId, Dash, Drawn, Machine, OutputKind, Paint, Pass, Program, RunError,
-    RunErrorKind, Settings, Shown, Value, WrittenColor, compile,
+    Account, Amount, Bars, Color, ColorId, Dash, Drawn, Effect, Machine, OutputKind, Paint, Pass,
+    Program, RunError, RunErrorKind, Settings, Shown, Side, Value, WrittenColor, compile,
 };
 
 use crate::generator::Writer;
-use crate::reference::{self, Outcome, Reference, Stop};
+use crate::reference::{self, Outcome, Reference, Stop, Unit};
 
 /// The most units a run may use to be compared, unless it uses all it has. The evaluator is slow, and a
 /// loop that uses more does the same thing again and again.
@@ -48,17 +48,17 @@ impl Prices {
         }
     }
 
-    /// The same bars, with other prices on the bar `row`, as while it was open.
-    fn while_open(&self, row: usize) -> Self {
+    /// The same bars, with other prices on the bar `row`, as on its tick `tick` while it was open.
+    fn while_open(&self, row: usize, tick: u32) -> Self {
         let other = |column: &[f64], price: f64| {
             let mut changed = column.to_vec();
             changed[row] = price;
             changed
         };
-        let price = f64::from(u32::try_from(row).unwrap());
+        let price = f64::from(u32::try_from(row).unwrap()) + f64::from(tick) * 4.25;
         Self {
             high: other(&self.high, 9.0 - price),
-            low: other(&self.low, f64::NAN),
+            low: other(&self.low, if tick == 0 { f64::NAN } else { -price }),
             close: other(&self.close, price / 2.0),
         }
     }
@@ -159,12 +159,69 @@ fn values_of(program: &Program, drawn: Drawn<'_>) -> Vec<reference::Value> {
     }
 }
 
+/// What `effect` is, as the evaluator has it.
+fn fired_of(effect: &Effect<'_>) -> reference::Fired {
+    use reference::Value::{Num, Side};
+    let amount = |given: Amount| {
+        let (number, unit) = match given {
+            Amount::Number(number) => (number, Unit::None),
+            Amount::Fraction(number) => (number, Unit::Percent),
+            Amount::Risk(number) => (number, Unit::Risk),
+            _ => panic!("an amount the tests don't know"),
+        };
+        // `na` has no unit.
+        let known = if number.is_nan() { Unit::None } else { unit };
+        (Num(number), known)
+    };
+    let or_na = |given: Option<Amount>| given.map_or((Num(f64::NAN), Unit::None), amount);
+    let price = |given: Option<f64>| (Num(given.unwrap_or(f64::NAN)), Unit::None);
+    match *effect {
+        Effect::Alert { message } => (format!("alert {message}"), vec![]),
+        Effect::Enter(entry) => {
+            let values = vec![
+                (Side(entry.side), Unit::None),
+                amount(entry.size),
+                or_na(entry.stop),
+                or_na(entry.take),
+                price(entry.stop_price),
+                price(entry.take_price),
+                or_na(entry.trail),
+                price(entry.limit),
+            ];
+            (String::from("enter"), values)
+        }
+        Effect::Exit { side, size } => {
+            let name = format!("exit {side:?}").to_lowercase();
+            (name, vec![amount(size)])
+        }
+        Effect::Cancel => (String::from("cancel"), vec![]),
+        _ => panic!("an effect the tests don't know"),
+    }
+}
+
+/// The account of a strategy at its run number `run`, which changes from one to the next.
+fn account_at(run: u32) -> Account {
+    let number = f64::from(run);
+    Account {
+        side: [Side::Long, Side::Flat, Side::Short][usize::try_from(run.strict_rem(3)).unwrap()],
+        size: number * 1.5,
+        entry: if run.strict_rem(4) == 0 {
+            f64::NAN
+        } else {
+            number
+        },
+        pnl: 3.0 - number,
+        equity: 1_000.0 + number,
+    }
+}
+
 /// Whether both are `na`, or the same value.
 fn same_drawn(found: &reference::Value, expected: &reference::Value) -> bool {
-    use reference::Value::{Bool, Color as Tint, Name, Num};
+    use reference::Value::{Bool, Color as Tint, Name, Num, Side};
     match (found, expected) {
         (Num(a), Num(b)) => (a.is_nan() && b.is_nan()) || a.partial_cmp(b) == Some(Ordering::Equal),
         (Bool(a), Bool(b)) => a == b,
+        (Side(a), Side(b)) => a == b,
         (Tint(a), Tint(b)) => a == b,
         (Name(a), Name(b)) => a == b,
         _ => false,
@@ -262,6 +319,25 @@ fn check_run(
         expected.units,
         "the fuel of {run} in\n{source}"
     );
+    let fired: Vec<reference::Fired> = machine
+        .fired()
+        .map(|found| fired_of(&found.effect))
+        .collect();
+    let as_expected = fired.len() == expected.fired.len()
+        && fired.iter().zip(&expected.fired).all(|(found, wanted)| {
+            let (values, right) = (&found.1, &wanted.1);
+            found.0 == wanted.0
+                && values.len() == right.len()
+                && values
+                    .iter()
+                    .zip(right)
+                    .all(|(a, b)| same_drawn(&a.0, &b.0) && a.1 == b.1)
+        });
+    assert!(
+        as_expected,
+        "{run} fires {fired:?} and not {:?} in\n{source}",
+        expected.fired
+    );
     if stopped.is_some() {
         return;
     }
@@ -287,7 +363,7 @@ struct Counts {
     stopped: u32,
 }
 
-/// Runs the script on both, with a run on each bar while it's open and one when it closes, until a run
+/// Runs the script on both, with some runs on each bar while it's open and one when it closes, until a run
 /// uses too much to compare.
 fn compare_script(source: &str, prices: &Prices, counts: &mut Counts) {
     let tree = parse(source).unwrap();
@@ -302,13 +378,22 @@ fn compare_script(source: &str, prices: &Prices, counts: &mut Counts) {
         Ok(program) => program,
         Err(error) => panic!("{} in\n{source}", error.located(source)),
     };
-    let still_open: Vec<Prices> = (0..prices.close.len())
-        .map(|row| prices.while_open(row))
+    let still_open: Vec<[Prices; 3]> = (0..prices.close.len())
+        .map(|row| [0, 1, 2].map(|tick| prices.while_open(row, tick)))
         .collect();
     let mut machine = Machine::new(program);
     let mut evaluator = Reference::new(&tree, prices.bars());
+    let mut runs = 0;
     for (row, open) in still_open.iter().enumerate() {
-        for (pass, bars) in [(Pass::Tick, open.bars()), (Pass::Close, prices.bars())] {
+        // A bar has 1 to 3 ticks.
+        let ticks = open
+            .iter()
+            .take(row.strict_rem(3).strict_add(1))
+            .map(|tick| (Pass::Tick, tick.bars()));
+        for (pass, bars) in ticks.chain([(Pass::Close, prices.bars())]) {
+            let account = account_at(runs);
+            runs = runs.strict_add(1);
+            machine.set_account(account);
             let result = machine.run(&bars, pass);
             if result.is_err() {
                 counts.stopped = counts.stopped.strict_add(1);
@@ -321,7 +406,7 @@ fn compare_script(source: &str, prices: &Prices, counts: &mut Counts) {
             if too_much {
                 return;
             }
-            let expected = evaluator.run(bars, pass);
+            let expected = evaluator.run(bars, account, pass);
             let run = format!("the {pass:?} of bar {row}");
             check_run(&machine, &result, &expected, (source, &run));
             if result.is_err() && pass == Pass::Close {

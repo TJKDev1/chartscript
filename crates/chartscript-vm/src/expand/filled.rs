@@ -43,7 +43,7 @@ impl<V: Copy> Filled<V> {
             let filled = fill_of(global, inputs, &value_of)?;
             let next = length(&fills);
             let place = match filled {
-                Fill::Constant(_) => next,
+                Fill::Constant(_) | Fill::Account(_) => next,
                 Fill::Bar(field) => *fields.entry(field).or_insert(next),
             };
             if place == next {
@@ -91,6 +91,7 @@ fn fill_of<V: Copy>(
     match global {
         Global::Constant(value) => Some(Fill::Constant(*value)),
         Global::Bar(field) => Some(Fill::Bar(*field)),
+        Global::Account(field) => Some(Fill::Account(*field)),
         Global::Input(index) => match inputs.get(*index).copied().flatten()? {
             InputValue::Column(field) => Some(Fill::Bar(field)),
             value @ (InputValue::Number(_)

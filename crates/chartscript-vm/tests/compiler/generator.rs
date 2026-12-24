@@ -72,6 +72,10 @@ pub(crate) struct Writer {
     room: usize,
     /// Whether the code is in a function, which can't read the bar's names of the script.
     in_function: bool,
+    /// Whether the code is in a `when`, which can fire alerts.
+    in_when: bool,
+    /// Whether the script is a strategy, which can place orders and read its account.
+    is_strategy: bool,
     gives: Gives,
     /// How often a part that's missing is written, out of 1,000.
     missing: usize,
@@ -94,17 +98,28 @@ impl Writer {
             made: 0,
             room: 3,
             in_function: false,
+            in_when: false,
+            is_strategy: false,
             gives: Gives::Number,
             missing,
         }
     }
 
     pub(crate) fn script(&mut self) -> String {
-        let mut out = String::from("chartscript 1\nindicator \"g\"\n");
+        self.is_strategy = self.random.below(3) == 0;
+        let header = if self.is_strategy {
+            "strategy \"g\", capital: 1_000"
+        } else {
+            "indicator \"g\""
+        };
+        let mut out = format!("chartscript 1\n{header}\n");
         out.push_str(
             "input n = 5 from 1 to 9 \"N\"\ninput flag = true \"F\"\ninput src = close \"S\"\n\
              input tint = accent \"T\"\n",
         );
+        if self.is_strategy {
+            out.push_str("input reward = 3R from 1R to 9R \"R\"\n");
+        }
         out.push_str(&self.functions());
         for function in 0..2 {
             out.push_str(&self.stateful_function(function));
@@ -121,8 +136,21 @@ impl Writer {
             &["tint", "muted"],
             &[],
         );
+        if self.is_strategy {
+            for names in [&mut self.known, &mut self.historic] {
+                let numbers = ["equity", "position.size", "position.pnl"];
+                names.numbers.extend(numbers.map(String::from));
+                names.sides.push(String::from("position.side"));
+                names.sides.push(String::from("whole.side"));
+                names.numbers.push(String::from("whole.size"));
+            }
+        }
+        if self.is_strategy {
+            out.push_str("let whole = position[1]\n");
+        }
         for _ in 0..7 {
-            let statement = match self.random.below(6) {
+            let statement = match self.random.below(7) {
+                6 => self.when(),
                 0 | 1 => self.keeping(3),
                 2 => self.stateful_call(2),
                 _ => self.statement(3),
@@ -134,6 +162,53 @@ impl Writer {
         }
         out.push_str(&self.output());
         out
+    }
+
+    /// A `when` of any form.
+    fn when(&mut self) -> String {
+        let condition = self.bool();
+        let timing = self.random.pick(&[
+            "",
+            " on close",
+            " on tick",
+            " on every bar",
+            " on every tick",
+        ]);
+        self.in_when = true;
+        let block: String = (0..3).map(|_| self.block(3)).collect();
+        self.in_when = false;
+        format!("when {condition}{timing} {{\n{block}}}\n")
+    }
+
+    /// An alert, or an order in a strategy.
+    fn effect(&mut self, name: &str) -> String {
+        if self.is_strategy && self.random.below(3) > 0 {
+            self.order()
+        } else {
+            format!("alert(\"{name}\")\n")
+        }
+    }
+
+    /// An order, with some of what it can leave out.
+    fn order(&mut self) -> String {
+        let (toward, amount, other) = (self.side(), self.number(0), self.number_name());
+        let call = match self.random.below(10) {
+            6 => format!(
+                "enter({toward}, size: 1, stop_price: {other}, take: reward, limit: {amount})"
+            ),
+            7 => format!("enter({toward}, size: ({amount}), stop: 2%, take: {other})"),
+            8 => String::from("exit(short, 50%)"),
+            9 => format!("exit(long, size: {other})"),
+            0 => format!("enter({toward}, size: {amount})"),
+            1 => format!("enter({toward}, stop: {other}, take: 2R, size: 25%)"),
+            2 => format!(
+                "enter({toward}, size: {other}, take_price: {amount}, trail: 5%, limit: na)"
+            ),
+            3 => format!("exit(all, size: {amount})"),
+            4 => String::from("exit(long)"),
+            _ => String::from("cancel()"),
+        };
+        format!("{call}\n")
     }
 
     /// The functions that keep nothing: three that give a number, one a colour and one a record.
@@ -450,6 +525,7 @@ impl Writer {
                 self.room = self.room.strict_add(1);
                 format!("for {name} in {from}{dots}{to} {{\n{body}}}\n")
             }
+            _ if self.in_when => self.effect(&name),
             _ if self.in_function => {
                 let (test, value) = (self.bool(), self.given(functions));
                 format!("if {test} {{ return {value} }}\n")

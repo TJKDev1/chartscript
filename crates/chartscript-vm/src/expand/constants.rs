@@ -97,7 +97,7 @@ impl Constants {
                 let number = input.and_then(InputValue::number);
                 number.map(|value| Known::constant(value, ValueFrom::Settings))
             }
-            Global::Bar(_) | Global::Color(_) => None,
+            Global::Bar(_) | Global::Account(_) | Global::Color(_) => None,
         });
         Self {
             known: known.collect(),

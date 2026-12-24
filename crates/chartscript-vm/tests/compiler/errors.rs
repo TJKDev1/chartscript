@@ -289,8 +289,12 @@ fn what_is_missing_says_so() {
             "Line 3, column 9: ChartScript can't run timeframes yet",
         ),
         (
-            "when close > open { }",
-            "Line 3, column 1: ChartScript can't run `when` yet",
+            "when close > open { label(\"a\") }",
+            "Line 3, column 21: ChartScript can't run `label` yet",
+        ),
+        (
+            "when close > open { alert(\"C {close}\") }",
+            "Line 3, column 27: ChartScript can't run text yet",
         ),
     ] {
         assert_eq!(error_of(code), expected, "{code}");
@@ -417,18 +421,12 @@ fn libraries_and_markets_are_missing() {
 // ADR 0014: the same for a whole kind of script.
 #[test]
 fn a_missing_kind_of_script_says_so() {
-    for (header, what) in [
-        ("strategy \"s\"", "strategies"),
-        ("library \"l\" version 1.0", "libraries"),
-    ] {
-        let source = format!("chartscript 1\n{header}\n");
-        let error = compile_source(&source, &[]).unwrap_err();
-        assert_eq!(
-            error.located(&source).to_string(),
-            format!("Line 2, column 1: ChartScript can't run {what} yet"),
-            "{header}"
-        );
-    }
+    let source = "chartscript 1\nlibrary \"l\" version 1.0\n";
+    let error = compile_source(source, &[]).unwrap_err();
+    assert_eq!(
+        error.located(source).to_string(),
+        "Line 2, column 1: ChartScript can't run libraries yet"
+    );
 }
 
 // What isn't called or read doesn't need to compile, so it isn't missing.

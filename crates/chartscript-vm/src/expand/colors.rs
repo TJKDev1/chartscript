@@ -107,7 +107,7 @@ impl Colors {
                 Some(InputValue::Color(color)) => Some(color),
                 _ => None,
             },
-            Global::Constant(_) | Global::Bar(_) => None,
+            Global::Constant(_) | Global::Bar(_) | Global::Account(_) => None,
         });
         Self {
             values: Vec::from([ColorValue::Nothing]),

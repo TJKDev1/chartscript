@@ -616,3 +616,118 @@ w5 = 3
 ";
     check_listing(code, expected);
 }
+
+// ADR 0014, "`when`, alerts and orders": the condition is worked out on every run, and has a slot of its
+// own. The block's stretch has its own charge.
+#[test]
+fn a_when_has_a_slot_for_its_condition() {
+    let code = "\
+state s = true
+let x = 0
+when close > open on tick {
+    alert(\"a\")
+    x = 1
+}
+when s on every bar { alert(\"b\") }
+when s { }
+when s on every tick { }";
+    let expected = "\
+n0 = 0
+n1 = close
+n2 = open
+n3 = 1
+w0 = 1
+0: charge 4
+1: start w1, w0, sw0
+2: copy n4, n0
+3: less w2, n2, n1
+4: when_tick w2, sw1, 8
+5: charge 3
+6: fire e0
+7: copy n4, n3
+8: charge 1
+9: when_every_bar w1, sw2, 12
+10: charge 2
+11: fire e1
+12: charge 1
+13: when_close w1, sw3, 14
+14: charge 1
+15: when_every_tick w1, sw4, 16
+16: save sw0, w1
+";
+    check_listing(code, expected);
+}
+
+// ADR 0014: an order takes its values side by side, in the order of the parameters, and `na` for one that's
+// left out. Reading a field of `position` copies nothing, and `position` itself its four values.
+#[test]
+fn an_order_and_the_account() {
+    let source = "\
+chartscript 1
+strategy \"t\"
+let p = position
+when position.side == flat {
+    enter(long, limit: equity, size: 1)
+    exit(all)
+    cancel()
+}
+";
+    let expected = "\
+n0 = position.entry
+n1 = position.pnl
+n2 = position.size
+n3 = equity
+n4 = 1
+n5 = na
+w0 = position.side
+w1 = 0
+w2 = 1
+0: copy n6, n0
+1: copy n7, n1
+2: copy n8, n2
+3: copy w3, w0
+4: charge 3
+5: equal w4, w0, w1
+6: when_close w4, sw0, 20
+7: copy w4, w2
+8: copy n15, n3
+9: copy n9, n4
+10: copy n10, n5
+11: copy n11, n5
+12: copy n12, n5
+13: copy n13, n5
+14: copy n14, n5
+15: charge 7
+16: fire e0, n9, 7, w4
+17: copy n9, n4
+18: fire e1, n9
+19: fire e2
+";
+    let program = compile_source(source, &[]).unwrap();
+    assert_eq!(program.listing().to_string(), expected);
+}
+
+// Reading one field of `position` reads that field alone, also of an earlier bar.
+#[test]
+fn a_field_of_the_position_is_read_alone() {
+    let listing = |value: &str| {
+        let source = format!("chartscript 1\nstrategy \"t\"\nlet x = {value}\n");
+        let program = compile_source(&source, &[]).unwrap();
+        program.listing().to_string()
+    };
+    for (field, register, file) in [
+        ("size", "n0", 'n'),
+        ("entry", "n0", 'n'),
+        ("pnl", "n0", 'n'),
+        ("side", "w0", 'w'),
+    ] {
+        let expected =
+            format!("{register} = position.{field}\n0: charge 1\n1: copy {file}1, {file}0\n");
+        assert_eq!(listing(&format!("position.{field}")), expected);
+        let own = listing(&format!("position.{field}[1]"));
+        assert_eq!(own.matches(" = position.").count(), 1, "{own}");
+        for found in [own, listing(&format!("position[1].{field}"))] {
+            assert_eq!(found.matches(": history ").count(), 1, "{found}");
+        }
+    }
+}
