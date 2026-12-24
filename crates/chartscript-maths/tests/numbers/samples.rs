@@ -101,3 +101,19 @@ impl Random {
         f64::from_bits((field << 52) | (self.bits() >> 12))
     }
 }
+
+/// The cases in `text`, each a line with the bits of `N` numbers as `0x3FF0000000000000`: the inputs and the
+/// result.
+pub(crate) fn cases_in<const N: usize>(text: &str) -> Vec<[f64; N]> {
+    let number = |bits: &str| {
+        let digits = bits.strip_prefix("0x").unwrap();
+        f64::from_bits(u64::from_str_radix(digits, 16).unwrap())
+    };
+    text.lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|line| {
+            let numbers: Vec<f64> = line.split(' ').map(number).collect();
+            numbers.try_into().unwrap()
+        })
+        .collect()
+}
