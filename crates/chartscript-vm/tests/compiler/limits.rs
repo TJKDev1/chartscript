@@ -131,6 +131,10 @@ fn the_deepest_nesting_fits_the_plugin_stack() {
         ("calls", around("abs(", "close", ")")),
         ("calls of a function", around("f(", "close", ")")),
         ("indicators", around("ema(", "close", ", 3)")),
+        (
+            "values of `value_when`",
+            around("value_when(true, ", "close", ")"),
+        ),
         ("fields of records", around("record(a: ", "close", ").a")),
         ("bools", around("not (true and ", "true", ")")),
         ("choices", around("if true then 1 else (", "close", ")")),

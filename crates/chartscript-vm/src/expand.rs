@@ -17,6 +17,7 @@ mod kernels;
 mod outputs;
 mod solve;
 mod storage;
+mod value_when;
 mod writer;
 
 use alloc::vec::Vec;

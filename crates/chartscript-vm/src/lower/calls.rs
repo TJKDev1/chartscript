@@ -6,7 +6,7 @@
 
 use alloc::vec::Vec;
 
-use chartscript_check::builtins::{Builtin, Constancy, Returns, ValueType};
+use chartscript_check::builtins::{Builtin, Constancy, Param, Returns, ValueType};
 use chartscript_check::{BuiltinParam, DeclarationId, Folded, Resolution, Type, TypeKind};
 use chartscript_syntax::ast::{Arg, AstNode, CallSuffix, Expr, FieldSuffix, PostfixExpr, Suffix};
 use chartscript_syntax::{Span, SyntaxToken};
@@ -34,7 +34,7 @@ enum Start<'a> {
 }
 
 /// What a call calls.
-pub(super) enum Callee {
+enum Callee {
     /// A function the script declares.
     Function(DeclarationId),
     /// `record`
@@ -89,7 +89,7 @@ struct FieldPlace<'a> {
 
 /// A built-in the VM has instructions for.
 #[derive(Clone, Copy)]
-pub(super) enum Maths {
+enum Maths {
     Unary(UnaryOp),
     /// One that works from the left over any number of arguments, as `min` does.
     Chain(BinaryOp),
@@ -115,17 +115,18 @@ impl<'a> Lowerer<'a> {
         let found = match &start {
             Start::Value(base) => self.value(Some(*base), base.syntax().span()),
             Start::Account(field) => Ok(self.account_value(*field)),
-            Start::Call(Callee::Function(id), call) => self.function_call(*id, call, for_call),
-            Start::Call(Callee::Record, call) => self.record(call, for_call),
-            Start::Call(Callee::Maths(function), call) => {
-                self.maths_call(*function, call, for_call)
-            }
-            Start::Call(Callee::Fade | Callee::Mix, call) => self.color_call(call, for_call),
-            Start::Call(callee @ (Callee::Kernel(..) | Callee::ValueWhen(_)), call) => {
-                self.keeping_call(callee, call, for_call)
-            }
-            Start::Call(Callee::TrueRange, call) => Ok(self.true_range(call.at, for_call)),
-            Start::Call(callee, call) => self.statement_call(callee, call),
+            Start::Call(callee, call) => match callee {
+                Callee::Function(id) => self.function_call(*id, call, for_call),
+                Callee::Record => self.record(call, for_call),
+                Callee::Maths(function) => self.maths_call(*function, call, for_call),
+                Callee::Fade | Callee::Mix => self.color_call(call, for_call),
+                Callee::Kernel(kind, builtin) => self.kernel_call(*kind, builtin, call, for_call),
+                Callee::ValueWhen(builtin) => self.value_when_call(builtin, call, for_call),
+                Callee::TrueRange => Ok(self.true_range(call.at, for_call)),
+                Callee::Output(_) | Callee::Effect(_) | Callee::Missing(_) => {
+                    self.statement_call(callee, call)
+                }
+            },
         };
         let value = found?;
         if others == 0 {
@@ -430,6 +431,43 @@ impl<'a> Lowerer<'a> {
             args.push(value);
         }
         Ok(args)
+    }
+
+    /// Where the value of `param` is: that of its argument among `arguments`, whose values are at `places`, or its
+    /// default.
+    pub(super) fn argument_of(
+        &mut self,
+        param: &Param,
+        arguments: CallSuffix<'a>,
+        places: &[Registers<Address>],
+    ) -> Option<Registers<Address>> {
+        let given = arguments.args().zip(places).find(|(arg, _)| {
+            let passed = self.checked.types().parameter(arg.syntax().id());
+            passed.is_some_and(|found| found.param.name == param.name)
+        });
+        match given {
+            Some((_, place)) => Some(*place),
+            None => self.default_of(param).map(|(_, place)| place),
+        }
+    }
+
+    /// The `values`, each of this size, side by side in each file. One alone stays where it is.
+    pub(super) fn side_by_side(
+        &mut self,
+        values: &[(Registers<Address>, Size)],
+        size: Size,
+        at: Span,
+    ) -> Registers<Address> {
+        if let [(alone, _)] = values {
+            return *alone;
+        }
+        let place = self.fresh(size);
+        let mut next = Size::default();
+        for (value, value_size) in values {
+            self.copy(moved(place, next), *value, *value_size, at);
+            next = next.plus(*value_size);
+        }
+        place
     }
 
     /// Has the argument `arg`, whose value is `value`, checked in each copy of the code if it's a

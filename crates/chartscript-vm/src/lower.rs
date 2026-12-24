@@ -29,6 +29,7 @@ mod kernels;
 mod outputs;
 mod statements;
 mod strategies;
+mod value_when;
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
