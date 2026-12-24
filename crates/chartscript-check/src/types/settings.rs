@@ -14,6 +14,8 @@ pub(crate) enum RecordHistory<'a> {
     Kept {
         /// Whether the type of a field isn't known, so that it may turn out to be a setting.
         is_open: bool,
+        /// Whether a field is a list, which a record can't hold.
+        holds_list: bool,
     },
     /// It has a field that's a setting.
     Setting(RecordSetting<'a>),
@@ -52,7 +54,8 @@ pub(crate) const fn has_history(value: ValueType) -> bool {
 }
 
 /// Looks for the first field, by name and depth first, of the record type `record` that's a
-/// setting, and the first one that has history.
+/// setting, and the first one that has history. Of a value whose type isn't known yet, or a field with one, it
+/// looks at the fields that the script reads.
 ///
 /// A record holds at most [`MAX_FIELDS`] fields, nested ones included (ADR 0014). One that has
 /// more has an error, but it still has its type, which can stand for more fields than there's
@@ -63,8 +66,9 @@ pub(super) fn record_history(types: &TypeTable, record: Type) -> RecordHistory<'
     let mut setting = None;
     let mut with_history = None;
     let mut is_open = false;
+    let mut holds_list = false;
     let mut stack: Vec<(&str, Type, Option<usize>)> = Vec::new();
-    push_fields(&mut stack, types.kind(record), None);
+    push_fields(&mut stack, types.known_fields(record), None);
     while let Some((name, ty, parent)) = stack.pop() {
         count_steps(1);
         let place = met.len();
@@ -72,19 +76,25 @@ pub(super) fn record_history(types: &TypeTable, record: Type) -> RecordHistory<'
             return RecordHistory::TooLarge;
         }
         met.push((name, parent));
-        let kind = types.kind(ty);
-        match kind {
+        match types.kind(ty) {
             TypeKind::Value(found) if !has_history(found) => {
                 setting = setting.or(Some((place, found)));
             }
             TypeKind::Value(_) => with_history = with_history.or(Some(place)),
-            TypeKind::Record(_) => push_fields(&mut stack, kind, Some(place)),
-            TypeKind::Unknown => is_open = true,
-            TypeKind::List(_) | TypeKind::Nothing => {}
+            TypeKind::Record(_) => push_fields(&mut stack, types.known_fields(ty), Some(place)),
+            TypeKind::Unknown => {
+                is_open = true;
+                push_fields(&mut stack, types.known_fields(ty), Some(place));
+            }
+            TypeKind::List(_) => holds_list = true,
+            TypeKind::Nothing => {}
         }
     }
     let Some((place, found)) = setting else {
-        return RecordHistory::Kept { is_open };
+        return RecordHistory::Kept {
+            is_open,
+            holds_list,
+        };
     };
     RecordHistory::Setting(RecordSetting {
         path: field_path(&met, place),
@@ -93,22 +103,14 @@ pub(super) fn record_history(types: &TypeTable, record: Type) -> RecordHistory<'
     })
 }
 
-/// Pushes the fields of `record`, if it's a record, onto `stack` so they pop in order, each with
-/// `parent`, the place of the field they're in.
+/// Pushes `fields` onto `stack` so they pop in order, each with `parent`, the place of the field they're in.
 fn push_fields<'t>(
     stack: &mut Vec<(&'t str, Type, Option<usize>)>,
-    record: TypeKind<'t>,
+    fields: Vec<(&'t str, Type)>,
     parent: Option<usize>,
 ) {
-    if let TypeKind::Record(fields) = record {
-        stack.extend(
-            fields
-                .iter()
-                .rev()
-                .map(|field| (field.name(), field.ty(), parent))
-                .counted(),
-        );
-    }
+    let last_first = fields.into_iter().rev().counted();
+    stack.extend(last_first.map(|(name, ty)| (name, ty, parent)));
 }
 
 /// The names of the fields around the one at `place` in `met`, outermost first, and then its own:

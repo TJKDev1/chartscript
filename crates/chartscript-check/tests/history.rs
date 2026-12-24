@@ -244,6 +244,17 @@ mod tests {
             "record(price: high, look: record(style: dashed))",
             "this record's `look.style` is a dash, a setting with no history; pass `push` a record without it",
         );
+        // An item with an error of its own gets no second one from the list.
+        fails(
+            "let xs = list(capacity: 2)\nxs.push(value_when(close > open, dashed))",
+            "dashed",
+            "a dash is a setting, which has no history; pass `value_when` a number, bool, text, colour or side",
+        );
+        fails(
+            "let xs = list(capacity: 2)\nxs.push(dashed[1])",
+            "dashed[1]",
+            "a dash is a setting, which has no history; remove `[1]`",
+        );
         for item in ["1", "true", "\"a\"", "up", "long", "record(a: 1, b: up)"] {
             checks(&format!(
                 "let xs = list(capacity: 2)\nxs.push({item})\nxs.set(0, {item})"
