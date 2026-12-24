@@ -319,7 +319,9 @@ peak = max(peak[1] ?? high, high)
   `#7c5cff`, a negative number, a built-in constant such as `up`, a bar field (`open`, `high`,
   `low`, `close`, `volume`, `hl2`, `hlc3` or `ohlc4`), or `symbol("…")`. Only a number, a fraction
   or a risk input has `from … to` and `step`, and only a number, a text or a risk input has choices.
-  Each bound, step and choice has the default's type.
+  Each bound, step and choice has the default's type, and is written out too: a literal, a negative
+  number, or text without a `{…}`. A name, brackets, arithmetic and `na` aren't. An input whose default
+  is a bar field has no range, step or choices.
 - An input can't contradict itself: `from` isn't above `to`, `step` is above 0, and the default is in
   the range, or one of the choices. The default needn't be a whole number of steps from `from`:
   `14 from 2 to 200 step 5` starts at 14. Nor does `step` limit the value. It's what the settings
@@ -518,6 +520,8 @@ The errors for types and calls:
 | `enter(long, size: 25%, stop: 10, stop_price: 90)` | `stop:` and `stop_price:` are two ways to set one thing; keep one |
 | `label("Up")` in a script `in pane` | `label` in a pane needs `at:`, because its default, `close`, is on the chart's price scale |
 | `input n = 2 * 7 "N"` | an input's default is written out, such as `14`, `25%`, `"EMA"`, `up` or `close`; work out other values in a `let` below the input |
+| `input n = 15 from lo to 20 "N"`, for `let lo = 10` | the `from` of a number input is written out, such as `14`; write the value itself, without a name, brackets or arithmetic |
+| `input src = close from [1, 2] "Source"` | an input whose default is a bar field lets the user pick another one, so it has no range, step or choices; leave them out |
 | `input n = 14 from 1% to 50 "N"` | the `from` of a number input is a number; this is a fraction |
 | `input reward = 3R from 1R to 10R step 0.5 "Target"` | the `step` of a risk input is a multiple of R; write `0.5R` |
 | `input reward = 3R from 1R to 10R step 1% "Target"` | the `step` of a risk input is a multiple of the stop; this is a fraction |

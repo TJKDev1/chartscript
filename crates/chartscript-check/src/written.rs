@@ -32,6 +32,26 @@ pub(crate) fn plain_name(value: Expr<'_>) -> Option<NameExpr<'_>> {
     }
 }
 
+/// Whether `expr` is a literal other than `na`, or `-` before a number literal.
+pub(crate) fn is_literal(expr: Expr<'_>) -> bool {
+    match expr {
+        Expr::Literal(literal) => literal
+            .token()
+            .is_some_and(|token| token.kind() != SyntaxKind::NaKw),
+        Expr::Unary(unary) => {
+            unary.op() == Some(UnaryOp::Negate) && unary.operand().is_some_and(is_literal)
+        }
+        Expr::Binary(_)
+        | Expr::IsNa(_)
+        | Expr::If(_)
+        | Expr::Postfix(_)
+        | Expr::Paren(_)
+        | Expr::Name(_)
+        | Expr::Text(_)
+        | _ => false,
+    }
+}
+
 /// How a bare `na` is written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BareNa {

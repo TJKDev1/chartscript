@@ -1157,6 +1157,7 @@ pub chartscript_check::TypeError::InOrderAfterNamed::named: chartscript_check::S
 pub chartscript_check::TypeError::IndexNotNumber
 pub chartscript_check::TypeError::IndexNotNumber::found: chartscript_check::TypeName
 pub chartscript_check::TypeError::InputDefaultNotWrittenOut
+pub chartscript_check::TypeError::InputFieldHasNoLimits
 pub chartscript_check::TypeError::InputHasNoChoices
 pub chartscript_check::TypeError::InputHasNoChoices::input: chartscript_check::builtins::ValueType
 pub chartscript_check::TypeError::InputHasNoRange
@@ -1166,6 +1167,9 @@ pub chartscript_check::TypeError::InputLimitType::found: chartscript_check::Type
 pub chartscript_check::TypeError::InputLimitType::input: chartscript_check::builtins::ValueType
 pub chartscript_check::TypeError::InputLimitType::part: chartscript_check::InputPart
 pub chartscript_check::TypeError::InputLimitType::written: chartscript_check::WrittenAs
+pub chartscript_check::TypeError::InputPartNotWrittenOut
+pub chartscript_check::TypeError::InputPartNotWrittenOut::input: chartscript_check::builtins::ValueType
+pub chartscript_check::TypeError::InputPartNotWrittenOut::part: chartscript_check::InputPart
 pub chartscript_check::TypeError::LabelNeedsAt
 pub chartscript_check::TypeError::LibraryAsValue
 pub chartscript_check::TypeError::ListAsSeries

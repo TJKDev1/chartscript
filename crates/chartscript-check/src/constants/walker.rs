@@ -490,8 +490,9 @@ impl<'a> Walker<'a> {
         Reported::Yes
     }
 
-    /// Reports how `input` contradicts itself, if it does (LANGUAGE.md §6). A part of another type
-    /// than the default has its error from the type checker, so then there's none here.
+    /// Reports how `input` contradicts itself, if it does (LANGUAGE.md §6). A part that isn't written
+    /// out, that this input can't have or that isn't of the default's type has its error from the type
+    /// checker. Then its type isn't the default's here, and there's no second error.
     fn check_contradiction(&mut self, input: InputDecl<'a>) {
         let Some(id) = self.names.declared_by(input.syntax().id()) else {
             return;
