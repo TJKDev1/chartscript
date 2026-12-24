@@ -824,7 +824,7 @@ mod tests {
             ),
         ] {
             let with = |opacity: &str| call.replace("OPACITY", opacity);
-            for allowed in ["0%", "100%", "na", "0% / 0"] {
+            for allowed in ["0%", "100%", "0% / 0"] {
                 checks(&with(allowed));
             }
             for varies in [
@@ -860,14 +860,12 @@ mod tests {
     // `show`, and a marker's `text:`, may vary.
     #[test]
     fn titles_are_written_out() {
-        checks(
-            "plot(close, \"A {{b}} \\\"c\\\"\")\nhline(70, (\"B\"))\nmarker(true, title: \"C\")",
-        );
+        checks("plot(close, \"A {{b}} \\\"c\\\"\")\nhline(70, (\"B\"))\nmarker(true, \"C\")");
         checks("let t = \"T\"\nshow(t, \"at {close}\", 1)\nmarker(true, \"M\", text: t)");
         for (name, call) in [
             ("plot", "plot(close, TITLE)"),
             ("hline", "hline(70, TITLE)"),
-            ("marker", "marker(true, title: TITLE)"),
+            ("marker", "marker(true, TITLE)"),
         ] {
             for title in [
                 "\"Close at {close}\"",
@@ -903,7 +901,7 @@ mod tests {
             &taken("plot", 3),
         );
         fails(
-            "let a = 1\nhline(70, title: \"A{{\")\nmarker(true, \"\\u{41}{{\")",
+            "let a = 1\nhline(70, \"A{{\")\nmarker(true, \"\\u{41}{{\")",
             "\"\\u{41}{{\"",
             &taken("hline", 4),
         );

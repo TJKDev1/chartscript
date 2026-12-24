@@ -397,7 +397,8 @@ impl<'a> Text<'a> {
     }
 
     /// The characters the text holds, with its escapes, `{{` and `}}` read (GRAMMAR.md §2, "Text"),
-    /// or `None` if it has a `{…}`, whose value the script works out, or a mistake.
+    /// or `None` if it has a `{…}`, whose value the script works out. Anything the lexer refused,
+    /// such as an unknown escape, is left out.
     #[must_use]
     pub fn value(self) -> Option<String> {
         let mut value = String::new();
@@ -789,7 +790,7 @@ mod tests {
         ] {
             assert_eq!(value(code).as_deref(), Some(held), "{code}");
         }
-        for code in [r#""a {r}""#, r#""{r:2}""#, r#""\q""#, r#""\u{D800}""#] {
+        for code in [r#""a {r}""#, r#""{r:2}""#] {
             assert_eq!(value(code), None, "{code}");
         }
     }
