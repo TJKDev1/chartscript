@@ -47,17 +47,17 @@ pub enum HistoryError {
         /// The index between the brackets.
         index: Span,
     },
-    /// A setting passed for a value that's kept from bar to bar, such as `value_when`'s `src`
+    /// A setting passed for a value that's kept, such as `value_when`'s `src` or the item of a `push`
     /// (ADR 0005).
     SettingAsSeries {
-        /// The built-in.
+        /// The built-in, or the list's method.
         function: &'static str,
         /// The value's type.
         found: ValueType,
     },
     /// A record with a field that's a setting, passed for such a value (ADR 0005, ADR 0007).
     RecordWithSettingAsSeries {
-        /// The built-in.
+        /// The built-in, or the list's method.
         function: &'static str,
         /// The field, with the fields around it for one inside another record.
         field: ScriptText,
