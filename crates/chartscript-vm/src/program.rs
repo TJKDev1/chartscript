@@ -2,6 +2,7 @@
 
 mod check;
 
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::{fmt, iter};
 
@@ -16,6 +17,7 @@ use crate::kernels::{Kernel, KernelCall};
 use crate::outputs::Output;
 use crate::registers::Size;
 use crate::strategy::{AccountField, StrategyOptions};
+use crate::texts::Template;
 use crate::value_when::ValueWhenCall;
 
 /// A script compiled for one set of settings. It doesn't change once it's made.
@@ -43,6 +45,8 @@ pub struct Program {
     pub(crate) draws: Size,
     /// The alerts and orders, in source order.
     pub(crate) signals: Vec<Signal>,
+    /// The texts that runs make.
+    pub(crate) texts: Vec<Template>,
     /// How many values of each file they fire with.
     pub(crate) fires: Size,
     /// The options of the header, for a strategy.
@@ -302,10 +306,14 @@ impl Program {
             self.kernels
                 .len()
                 .saturating_mul(size_of::<Option<Kernel>>()),
-            // The bar it last fired on, and its place in the list of what a run fired.
+            // The bar it last fired on, and its place in the list of what a run fired, without the characters.
             self.signals
                 .len()
-                .saturating_mul(size_of::<(Option<usize>, u32)>()),
+                .saturating_mul(size_of::<(Option<usize>, u32, String)>()),
+            size_of_val(self.texts.as_slice()),
+            self.texts.iter().fold(0, |total, text| {
+                total.saturating_add(size_of_val(text.pieces.as_slice()))
+            }),
             size_of_val(self.num_rings.as_slice()),
             size_of_val(self.word_rings.as_slice()),
         ]

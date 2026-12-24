@@ -1,9 +1,10 @@
 //! A script worked out straight from its syntax tree, one bar after another, to compare the VM with.
 //!
 //! It's written from LANGUAGE.md, and has its own code for everything but three things that are tested
-//! elsewhere: the parser, the indicators' kernels (in the engine), and `round` (in `chartscript-maths`,
-//! against exact decimals). It keeps every value of every bar, looks names up by their text, and counts
-//! units as it goes (LANGUAGE.md §8). It covers what the generator writes, and panics on anything else.
+//! elsewhere: the parser, the indicators' kernels (in the engine), and `round` and how numbers print (in
+//! `chartscript-maths`, against exact decimals). It keeps every value of every bar, looks names up by their
+//! text, and counts units as it goes (LANGUAGE.md §8). It covers what the generator writes, and panics on
+//! anything else.
 
 #![expect(
     clippy::wildcard_enum_match_arm,
@@ -18,10 +19,10 @@ mod indicators;
 use alloc::collections::{BTreeMap, BTreeSet};
 use core::cmp::Ordering;
 
-use chartscript_maths::round;
+use chartscript_maths::{Fixed, Shortest, round};
 use chartscript_syntax::ast::{
     AssignOp, AstNode, BinaryExpr, BinaryOp, Block, CallSuffix, Expr, FnBody, FnDecl, ForStmt,
-    IfStmt, Item, PostfixExpr, Script, Stmt, Suffix, UnaryOp, WhenStmt,
+    IfStmt, Item, PostfixExpr, Script, Stmt, Suffix, Text, TextPart, UnaryOp, WhenStmt,
 };
 use chartscript_syntax::{Span, SyntaxKind, SyntaxTree};
 use chartscript_vm::{Account, Bars, Pass, Side, UNITS_PER_RUN};
@@ -78,6 +79,16 @@ pub(crate) enum Unit {
     None,
     Percent,
     Risk,
+}
+
+/// How `value` prints, with this many decimals if they're written (LANGUAGE.md §4).
+fn printed(value: &Value, places: Option<u8>) -> String {
+    match (value, places) {
+        (Value::Num(number), Some(count)) => Fixed::new(*number, count).unwrap().to_string(),
+        (Value::Num(number), None) => Shortest::new(*number).to_string(),
+        (Value::Bool(holds), None) => holds.to_string(),
+        _ => panic!("the generator doesn't print {value:?}"),
+    }
 }
 
 /// The unit of `written`, an argument of an order: a literal, an input or something worked out.
@@ -525,6 +536,34 @@ impl<'a> Reference<'a> {
         }
     }
 
+    /// The characters of `text`. It has no escapes.
+    fn text(&mut self, text: Text<'a>, frame: &mut Frame) -> String {
+        let mut made = String::new();
+        let mut values = 0_u32;
+        for part in text.parts() {
+            match part {
+                TextPart::Chunk(chunk) => made.push_str(chunk.text()),
+                TextPart::Interpolation(interpolation) => {
+                    values = values.strict_add(1);
+                    let value = self.eval(interpolation.expr().unwrap(), frame);
+                    let places = interpolation
+                        .decimals()
+                        .map(|written| written.text().trim_start_matches(':').parse().unwrap());
+                    made.push_str(&printed(&value, places));
+                }
+                _ => panic!("a part of a text"),
+            }
+        }
+        if values > 0 {
+            let at = text.syntax().span();
+            self.pay(values, at);
+            let bytes = u32::try_from(made.len()).unwrap();
+            assert!(bytes <= 1_024, "the generator writes short texts: {made}");
+            self.pay(bytes.div_ceil(16), at);
+        }
+        made
+    }
+
     /// Fires the alert or the order `call` of `name`, at `at`, unless it has fired on this bar.
     fn effect(&mut self, name: &str, call: CallSuffix<'a>, at: Span, frame: &mut Frame) {
         let mut fired = name.to_owned();
@@ -534,7 +573,7 @@ impl<'a> Reference<'a> {
             let written = arg.value().unwrap();
             match (written, arg.name()) {
                 (Expr::Text(text), _) => {
-                    fired = format!("alert {}", text.syntax().text().trim_matches('"'));
+                    fired = format!("alert {}", self.text(text, frame));
                 }
                 // The side of an `exit` isn't a value: `all` is none.
                 (_, None) if name == "exit" && fired == "exit" => {

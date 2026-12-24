@@ -75,9 +75,6 @@ const MISSING: &[(&str, &str)] = &[
     ("smart-money-concepts", "lists"),
     ("squeeze-momentum", "text"),
     ("supertrend", "`label`"),
-    ("ut-bot", "text"),
-    ("wavetrend", "text"),
-    ("williams-vix-fix", "text"),
     ("zigzag", "lists"),
 ];
 

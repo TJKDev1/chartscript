@@ -3,6 +3,7 @@
 //! - every register, slot, ring, output's value, alert, jump target, cost and call that's named exists, each
 //!   filled register has a value of its file, and no instruction writes one;
 //! - each of the outputs' values is drawn, and each colour they can have is in the table;
+//! - one instruction makes each text, and an alert that takes it comes right after;
 //! - each kernel takes its lengths, and one instruction runs it;
 //! - each `value_when` has rings that hold its values, and one instruction runs it;
 //! - each ring starts where the one before it ends, and the memory a machine allocates is within the
@@ -24,6 +25,7 @@ use crate::instruction::{Access, File, Final};
 use crate::kernels::KernelCall;
 use crate::registers::Size;
 use crate::strategy::AccountField;
+use crate::texts::Template;
 use crate::value_when::ValueWhenCall;
 use crate::{MAX_OPERATIONS, MAX_STORAGE};
 
@@ -42,6 +44,7 @@ impl Program {
             && self.names_exist()
             && self.outputs_fit()
             && self.signals_fit()
+            && self.texts_fit()
             && self.kernels_fit()
             && self.value_whens_fit()
             && self.colors_exist()
@@ -107,6 +110,30 @@ impl Program {
             (signal.first == next).then(|| next.plus(signal.size()))
         });
         end == Some(self.fires)
+    }
+
+    /// Whether one instruction makes each text and gives it its values, and each alert with such a message comes
+    /// right after it.
+    fn texts_fit(&self) -> bool {
+        let printed = self.instructions.iter().filter_map(|found| found.printed());
+        let own = (0..).zip(self.texts.iter().map(Template::size));
+        if !printed.eq(own) {
+            return false;
+        }
+        let mut is_made = false;
+        for instruction in &self.instructions {
+            if let Some((index, _)) = instruction.fired() {
+                let signal = usize::try_from(index)
+                    .ok()
+                    .and_then(|at| self.signals.get(at));
+                if signal.is_some_and(|found| found.kind.takes_made()) != is_made {
+                    return false;
+                }
+            }
+            let is_charge = matches!(instruction, Final::Charge { .. });
+            is_made = instruction.printed().is_some() || (is_made && is_charge);
+        }
+        true
     }
 
     /// Whether each kernel takes its lengths and its multiple, and one instruction runs it, which is of its kind.
@@ -279,6 +306,7 @@ impl Program {
                 return false;
             }
             charged = charged || is_charge;
+            charged = charged && !instruction.pays_itself();
             if let Some(target) = instruction.target() {
                 charged = false;
                 let to = usize::try_from(target).unwrap_or(usize::MAX);
@@ -384,6 +412,7 @@ impl Program {
 
 #[cfg(test)]
 mod tests {
+    use alloc::string::String;
     use alloc::vec;
     use alloc::vec::Vec;
 
@@ -391,12 +420,13 @@ mod tests {
     use chartscript_syntax::Span;
 
     use crate::colors::{Color, ColorId, ColorTable, Role, WrittenColor};
-    use crate::effects::{ExitSide, Signal, SignalKind, Unit};
+    use crate::effects::{ExitSide, Message, Signal, SignalKind, Unit};
     use crate::instruction::{Final, UnaryOp};
     use crate::kernels::{KernelCall, KernelKind};
     use crate::outputs::{Output, OutputKind, Texts};
     use crate::program::{BarField, CallSite, Cost, Fill, Name, NameKind, Origin, Program, Ring};
     use crate::registers::{Num, Registers, Size, Word};
+    use crate::texts::{Piece, Template};
     use crate::value_when::ValueWhenCall;
 
     fn origin(call: Option<u32>) -> Origin {
@@ -435,6 +465,7 @@ mod tests {
             registers: Size { nums: 4, words: 4 },
             names: vec![],
             signals: vec![],
+            texts: vec![],
             fires: Size::default(),
             strategy: None,
             outputs: vec![],
@@ -616,6 +647,72 @@ mod tests {
                 ..program(paid, &[1])
             };
             assert_eq!(found.is_sound(), sound, "{instructions:?} of {fires:?}");
+        }
+    }
+
+    // ADR 0014, "Text": an alert takes the text that the run made last, so nothing else may come between.
+    #[test]
+    fn each_text_is_made_once_right_before_its_alert() {
+        let print = |text, nums| Final::Print {
+            text,
+            nums: Num(0),
+            words: Word(0),
+            size: Size { nums, words: 0 },
+        };
+        let fire = |signal| Final::Fire {
+            signal,
+            nums: Num(0),
+            words: Word(0),
+            size: Size::default(),
+        };
+        let alert = |message| Signal {
+            span: Span::new(0, 0),
+            kind: SignalKind::Alert { message },
+            first: Size::default(),
+        };
+        let written = || Message::Written(String::from("a"));
+        // The first alert takes the text, and the second has its own.
+        let as_it_should_be = vec![print(0, 1), charge(1, 1), fire(0), fire(1)];
+        for (what, instructions, sound) in [
+            ("as it should be", as_it_should_be, true),
+            (
+                "no charge between",
+                vec![print(0, 1), fire(0), fire(1)],
+                false,
+            ),
+            ("no text", vec![charge(1, 1), fire(0), fire(1)], false),
+            (
+                "another text",
+                vec![print(1, 1), charge(1, 1), fire(0), fire(1)],
+                false,
+            ),
+            (
+                "another value",
+                vec![print(0, 2), charge(1, 1), fire(0), fire(1)],
+                false,
+            ),
+            (
+                "the text after its alert",
+                vec![fire(0), fire(1), print(0, 1), charge(1, 1)],
+                false,
+            ),
+            (
+                "something between",
+                vec![print(0, 1), charge(1, 1), negate(3, 0), fire(0), fire(1)],
+                false,
+            ),
+        ] {
+            let mut paid = vec![charge(1, 0)];
+            paid.extend(instructions);
+            let found = Program {
+                signals: vec![alert(Message::Made), alert(written())],
+                texts: vec![Template {
+                    span: Span::new(0, 0),
+                    pieces: vec![Piece::Number],
+                }],
+                ..program(paid, &[1, 1])
+            };
+            assert_eq!(found.is_sound(), sound, "{what}");
         }
     }
 

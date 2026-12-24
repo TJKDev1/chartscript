@@ -1,6 +1,7 @@
 //! Which alerts and orders have fired on the bar, so that each fires once however many runs the bar has
 //! (LANGUAGE.md §8).
 
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -9,8 +10,9 @@ use alloc::vec::Vec;
 pub(super) struct Firing {
     /// The bar that each last fired on. A run that fails takes back what it wrote here.
     last: Vec<Option<usize>>,
-    /// The signals that the most recent run fired, in the order it got to them.
-    fired: Vec<u32>,
+    /// The signals that the most recent run fired, in the order it got to them, each with the message that the run
+    /// made for it, or an empty text.
+    fired: Vec<(u32, String)>,
 }
 
 impl Firing {
@@ -34,20 +36,21 @@ impl Firing {
         self.fired.clear();
     }
 
-    /// Fires `signal` on `bar` unless it already has, and says whether it did.
-    pub(super) fn fire(&mut self, signal: u32, bar: usize) -> bool {
+    /// Fires `signal` on `bar` unless it already has, and says whether it did. `made` is the message, if the run
+    /// made it.
+    pub(super) fn fire(&mut self, signal: u32, bar: usize, made: &str) -> bool {
         let index = usize::try_from(signal).unwrap_or(usize::MAX);
         let Some(last) = self.last.get_mut(index).filter(|last| **last != Some(bar)) else {
             return false;
         };
         *last = Some(bar);
-        self.fired.push(signal);
+        self.fired.push((signal, String::from(made)));
         true
     }
 
     /// Takes back what the most recent run fired, which failed.
     pub(super) fn take_back(&mut self) {
-        for signal in self.fired.drain(..) {
+        for (signal, _) in self.fired.drain(..) {
             let index = usize::try_from(signal).unwrap_or(usize::MAX);
             if let Some(last) = self.last.get_mut(index) {
                 *last = None;
@@ -55,8 +58,10 @@ impl Firing {
         }
     }
 
-    /// The signals that the most recent run fired.
-    pub(super) fn fired(&self) -> &[u32] {
-        &self.fired
+    /// The signals that the most recent run fired, each with its message if the run made it.
+    pub(super) fn fired(&self) -> impl Iterator<Item = (u32, &str)> + '_ {
+        self.fired
+            .iter()
+            .map(|(signal, made)| (*signal, made.as_str()))
     }
 }

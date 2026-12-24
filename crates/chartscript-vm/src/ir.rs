@@ -22,6 +22,7 @@ use crate::program::{BarField, NameKind};
 use crate::registers::{Num, Registers, Size, Word};
 use crate::settings::InputValue;
 use crate::strategy::{AccountField, StrategyOptions};
+use crate::texts::Template;
 
 /// A script, ready to expand.
 #[derive(Clone, Debug)]
@@ -52,6 +53,9 @@ pub(crate) struct Script {
     /// The alerts and orders, in source order. Each is only in the script's own code, outside every loop that's
     /// unrolled, so the program has it once.
     pub(crate) signals: Vec<Signal>,
+    /// The texts with a `{…}`, in source order. Only the message of an alert can be one yet, so the program has
+    /// each once too.
+    pub(crate) texts: Vec<Template>,
     /// How many values of each file they fire with.
     pub(crate) fires: Size,
     /// The options of the header, for a strategy.

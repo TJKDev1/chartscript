@@ -1,5 +1,7 @@
 //! The loop that runs a program, one instruction after another.
 
+use alloc::vec::Vec;
+
 use achart_indicator_maths::true_range;
 use chartscript_maths::{
     abs, add, ceil, divide, equal, floor, less, less_or_equal, max, min, multiply, negate,
@@ -7,12 +9,14 @@ use chartscript_maths::{
 };
 
 use super::memory::Read;
-use super::{Machine, Pass, RunError, UNITS_PER_RUN};
+use super::printer::Printer;
+use super::{Machine, Pass, RunError, RunErrorKind, UNITS_PER_RUN};
 use crate::bars::Bars;
 use crate::instruction::{BinaryOp, Comparison, Equality, Final, Instruction, UnaryOp};
 use crate::kernels::{Given, KernelKind};
 use crate::program::Ring;
-use crate::registers::{Registers, Size, Word};
+use crate::registers::{Num, Registers, Size, Word};
+use crate::texts::MAX_TEXT_BYTES;
 
 /// What a run does after an instruction.
 enum Next {
@@ -37,6 +41,16 @@ impl Machine {
                 fuel = left;
                 continue;
             }
+            if let Instruction::Print {
+                text, nums, words, ..
+            } = instruction
+            {
+                if let Err(error) = self.print(text, (nums, words), &mut fuel) {
+                    self.spent = UNITS_PER_RUN.saturating_sub(fuel);
+                    return Err(error);
+                }
+                continue;
+            }
             if let Next::At(target) = self.step(instruction, bars) {
                 next = usize::try_from(target).unwrap_or(usize::MAX);
             }
@@ -52,8 +66,8 @@ impl Machine {
     )]
     fn step(&mut self, instruction: Final, bars: &Bars<'_>) -> Next {
         match instruction {
-            // `execute` pays these itself, because it holds the fuel.
-            Instruction::Charge { .. } => {}
+            // `execute` does these itself, because it holds the fuel.
+            Instruction::Charge { .. } | Instruction::Print { .. } => {}
             Instruction::Unary { op, to, x } => {
                 self.nums.set(to.0, unary(op, self.nums.get(x.0)));
             }
@@ -286,7 +300,9 @@ impl Machine {
                 let found = self.program.signals.get(index);
                 let word = self.words.get(words.0);
                 let fires = found.is_some_and(|known| known.kind.fires_with(word));
-                if fires && self.firing.fire(signal, self.closed) {
+                let takes_made = found.is_some_and(|known| known.kind.takes_made());
+                let made = if takes_made { self.made.as_str() } else { "" };
+                if fires && self.firing.fire(signal, self.closed, made) {
                     let first = found.map_or(Size::default(), |fired| fired.first);
                     for by in 0..size.nums {
                         let value = self.nums.get(nums.0.saturating_add(by));
@@ -373,6 +389,37 @@ impl Machine {
         if keeps {
             *times_held = times_held.saturating_add(1);
         }
+    }
+
+    /// Makes the text at the index `text`, with its values from `nums` and `words` on, and pays for its bytes from
+    /// `fuel`.
+    fn print(
+        &mut self,
+        text: u32,
+        (nums, words): (Num<u32>, Word<u32>),
+        fuel: &mut u32,
+    ) -> Result<(), RunError> {
+        let index = usize::try_from(text).unwrap_or(usize::MAX);
+        let Some(template) = self.program.texts.get(index) else {
+            return Ok(());
+        };
+        let mut to = Printer::new(&mut self.made, fuel);
+        let num = |place: u32| self.nums.get(nums.0.saturating_add(place));
+        let word = |place: u32| self.words.get(words.0.saturating_add(place));
+        let kind = if template.write(&mut to, num, word).is_err() {
+            RunErrorKind::OutOfFuel
+        } else if to.bytes() > MAX_TEXT_BYTES {
+            RunErrorKind::TextTooLong { bytes: to.bytes() }
+        } else {
+            return Ok(());
+        };
+        Err(RunError {
+            span: template.span,
+            // An alert is never in a function.
+            calls: Vec::new(),
+            bar: self.closed,
+            kind,
+        })
     }
 
     /// Puts the colour `made` in `to`. One that the table lacks draws nothing, and is counted.

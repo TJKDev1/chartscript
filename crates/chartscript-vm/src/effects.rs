@@ -25,14 +25,23 @@ pub(crate) struct Signal {
 /// Which it is, and what doesn't change from bar to bar.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum SignalKind {
-    /// Its message is a literal until a run can make text (#25).
-    Alert { message: String },
+    /// `alert(…)`
+    Alert { message: Message },
     /// `enter(…)`, with the units of its amounts.
     Enter(EnterUnits),
     /// `exit(…)`
     Exit { side: ExitSide, size: Unit },
     /// `cancel()`
     Cancel,
+}
+
+/// The message of an alert.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Message {
+    /// Written out.
+    Written(String),
+    /// With a `{…}`. The run made it just before the alert.
+    Made,
 }
 
 /// The units of the amounts of an `enter`. Their types say them, so they're the same on every bar.
@@ -183,12 +192,17 @@ fn known(number: f64) -> Option<f64> {
 
 impl Signal {
     /// What it does when it fires with its part of `values`, which are in the order of the built-in's
-    /// parameters.
-    pub(crate) fn effect(&self, values: &Values) -> Effect<'_> {
+    /// parameters. `made` is the message, if a run made it.
+    pub(crate) fn effect<'a>(&'a self, values: &Values, made: &'a str) -> Effect<'a> {
         let mut nums = from(&values.nums, self.first.nums).iter().copied();
         let mut num = || nums.next().unwrap_or(chartscript_maths::NA);
         match &self.kind {
-            SignalKind::Alert { message } => Effect::Alert { message },
+            SignalKind::Alert { message } => Effect::Alert {
+                message: match message {
+                    Message::Written(text) => text,
+                    Message::Made => made,
+                },
+            },
             SignalKind::Enter(units) => {
                 let side = from(&values.words, self.first.words).first();
                 Effect::Enter(Entry {
@@ -223,6 +237,16 @@ impl SignalKind {
             Self::Enter(_) => Side::of_word(word) != Side::Flat,
             Self::Alert { .. } | Self::Exit { .. } | Self::Cancel => true,
         }
+    }
+
+    /// Whether it fires with a text that the run made.
+    pub(crate) const fn takes_made(&self) -> bool {
+        matches!(
+            self,
+            Self::Alert {
+                message: Message::Made
+            }
+        )
     }
 
     /// How many values it fires with.

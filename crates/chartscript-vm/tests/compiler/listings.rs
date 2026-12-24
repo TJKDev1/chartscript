@@ -658,6 +658,29 @@ w0 = 1
     check_listing(code, expected);
 }
 
+// ADR 0014, "Text": the values stand side by side, and what comes after the text has a charge of its own, because
+// the text pays for its bytes itself.
+#[test]
+fn a_text_prints_its_values() {
+    let code = "when close > open { alert(\"C {close:2} {close > 1} {open}\") }";
+    let expected = "\
+n0 = close
+n1 = open
+n2 = 1
+0: charge 2
+1: less w0, n1, n0
+2: when_close w0, sw0, 10
+3: copy n3, n0
+4: charge 4
+5: less w0, n2, n0
+6: copy n4, n1
+7: print t0, n3, 2, w0
+8: charge 2
+9: fire e0
+";
+    check_listing(code, expected);
+}
+
 // ADR 0014: an order takes its values side by side, in the order of the parameters, and `na` for one that's
 // left out. Reading a field of `position` copies nothing, and `position` itself its four values.
 #[test]

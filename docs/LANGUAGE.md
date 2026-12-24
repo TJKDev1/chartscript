@@ -686,7 +686,8 @@ usual reason a script runs out.
 
 A script that runs out of fuel in a bar's final
 pass stops, and the error names the line it was on. A tick that runs out is skipped, and the open
-bar keeps what the last tick gave ([ADR 0014](adr/0014-the-vm.md)).
+bar keeps what the last tick gave ([ADR 0014](adr/0014-the-vm.md)). The same goes for a run that makes a
+text longer than 1,024 bytes.
 
 ### Events: `when`
 

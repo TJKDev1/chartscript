@@ -57,6 +57,10 @@ impl Writer {
             *registers = end.max(*registers);
         }
         self.instructions.push(instruction);
+        if instruction.pays_itself() {
+            // What comes after it is paid for after it, so that a run stops where one in source order would.
+            self.charge = None;
+        }
         if let Some(target) = instruction.target() {
             self.charge = None;
             if let Some(label) = self

@@ -5,12 +5,13 @@ use alloc::collections::BTreeSet;
 use chartscript_check::builtins::{Builtin, Param, ParamType, Passing, ValueType};
 use chartscript_maths::{NA, read_literal};
 use chartscript_syntax::Span;
-use chartscript_syntax::ast::{self, AstNode, CallSuffix, WhenStmt, WhenTiming};
+use chartscript_syntax::ast::{self, AstNode, CallSuffix, Expr, WhenStmt, WhenTiming};
 
 use super::calls::moved;
 use super::expressions::Goal;
+use super::inputs::without_brackets;
 use super::{Lowered, Lowerer, Stop};
-use crate::effects::{EnterUnits, ExitSide, Signal, SignalKind, Unit};
+use crate::effects::{EnterUnits, ExitSide, Message, Signal, SignalKind, Unit};
 use crate::instruction::{Instruction, Timing};
 use crate::ir::{Address, Lasting, Op, When};
 use crate::prices;
@@ -86,7 +87,7 @@ impl<'a> Lowerer<'a> {
         let first = arguments.args().next().and_then(ast::Arg::value);
         Ok(match name {
             "alert" => SignalKind::Alert {
-                message: self.literal_text(first.ok_or(bug)?)?,
+                message: self.message(first.ok_or(bug)?)?,
             },
             "enter" => SignalKind::Enter(EnterUnits {
                 size: self.unit_of("size", arguments).ok_or(bug)?,
@@ -105,6 +106,17 @@ impl<'a> Lowerer<'a> {
             "cancel" => SignalKind::Cancel,
             _ => return Err(bug),
         })
+    }
+
+    /// The message `written` of an alert. One with a `{…}` is printed here, so that the alert comes right after.
+    fn message(&mut self, written: Expr<'a>) -> Lowered<Message> {
+        if let Some(Expr::Text(text)) = without_brackets(written)
+            && text.value().is_none()
+        {
+            self.print(text)?;
+            return Ok(Message::Made);
+        }
+        self.literal_text(written).map(Message::Written)
     }
 
     /// The unit of the argument for the parameter `name`, if there is one.
