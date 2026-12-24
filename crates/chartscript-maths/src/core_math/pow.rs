@@ -137,7 +137,8 @@ fn logarithm(x: f64) -> (DoubleDouble, f64) {
         high: sum.high,
         low: sum.low + (whole_low + rest.low),
     };
-    if parts.exponent == 0 && found.low.abs() > found.high.abs() * CANCELS {
+    let is_large = (found.high.abs() * CANCELS..).contains(&found.low.abs());
+    if parts.exponent == 0 && is_large {
         (DoubleDouble::sum(found.high, found.low), ERROR_NEAR_ONE)
     } else {
         (found, ERROR)
@@ -168,7 +169,8 @@ fn quick(x: f64, y: f64) -> Option<f64> {
     /// Between these the result is surely a normal number: -0x1.483b8cca421afp+9 and 0x1.62e42e709a95bp+9. The lower end
     /// is CORE-MATH's, found by experiment to keep the low part of the result from underflowing. We don't scale that
     /// part, so a lower end would do too, and only save time.
-    const PRECISE: core::ops::RangeInclusive<f64> = -656.465_234_071_996_6..=709.782_667_232_018_3;
+    const LEAST_PRECISE: f64 = -656.465_234_071_996_6;
+    const LARGEST_PRECISE: f64 = 709.782_667_232_018_3;
 
     let (ln_x, error) = logarithm(x);
     let product = DoubleDouble::product(y, ln_x.high);
@@ -176,14 +178,11 @@ fn quick(x: f64, y: f64) -> Option<f64> {
         high: product.high,
         low: fma(y, ln_x.low, product.low),
     };
-    if r.high > TOO_LARGE {
-        return Some(f64::INFINITY);
-    }
-    if r.high < TOO_SMALL {
-        return Some(0.0);
-    }
-    if !PRECISE.contains(&r.high) {
-        return None;
+    match r.high {
+        TOO_LARGE.. => return Some(f64::INFINITY),
+        ..TOO_SMALL => return Some(0.0),
+        LEAST_PRECISE..=LARGEST_PRECISE => {}
+        _ => return None,
     }
     let steps = Steps::nearest(r.high);
     let found = exponential(r, steps);
@@ -213,7 +212,7 @@ fn exponential(r: DoubleDouble, steps: Steps) -> DoubleDouble {
 fn accurate(x: f64, y: f64) -> f64 {
     let y_parts = Parts::of(y.abs());
     let y_exponent = y_parts.exponent.saturating_sub(53);
-    let y_huge = Wide256::scaled(y < 0.0, y_parts.scaled, y_exponent);
+    let y_huge = Wide256::scaled(y.is_sign_negative(), y_parts.scaled, y_exponent);
     let r = accurate_logarithm(x).multiply(y_huge);
     // `e^1024` is far past the largest number, and `e^-1024` far below the smallest.
     if r.exponent >= 10 {
@@ -274,7 +273,9 @@ fn accurate_exponential(r: Wide256) -> Wide256 {
 
 #[cfg(test)]
 mod tests {
-    use super::{accurate, quick};
+    use super::{accurate, exponential, quick};
+    use crate::core_math::double_double::DoubleDouble;
+    use crate::core_math::steps::Steps;
 
     /// Whether the quick calculation leaves `x^y` undecided. If it doesn't, it has to be right.
     fn is_undecided(x: f64, y: f64) -> bool {
@@ -302,8 +303,48 @@ mod tests {
             let x = 1.0 + (a - 60.2) / 90_000.0;
             near = near.strict_add(u32::from(is_undecided(x, (b - 30.1) * 1_661.0)));
         }
-        // Twice the error is about a 900th of a number's last bit, or near an `x` of 1 about a 12th.
+        // Twice the error is about a 900th of a number's last bit, or near an `x` of 1 about a 12th. With far fewer than
+        // the 162 there, the error that `quick` allows for would be too small.
         assert!(far < 60, "{far} of 14,042 undecided");
-        assert!(near < 1_200, "{near} of 7,021 undecided near 1");
+        assert!(
+            (120..250).contains(&near),
+            "{near} of 7,021 undecided near 1"
+        );
+    }
+
+    // A result that's surely 0 or too large needs no accurate calculation, and nearly every subnormal one does.
+    #[test]
+    fn the_quick_calculation_tells_what_is_out_of_range() {
+        assert_eq!(quick(10.0, 400.0), Some(f64::INFINITY));
+        assert_eq!(quick(10.0, -400.0), Some(0.0));
+        assert_eq!(quick(2.0, -1_060.0), None);
+        assert_eq!(quick(2.0, 1_023.999_999_999_999_9), None);
+    }
+
+    // The error that `quick` allows for is about 2^-64, so what this one adds has to be well below that.
+    #[test]
+    fn the_quick_exponential_is_precise() {
+        // Each with `e^x` before its power of 2, in two parts, worked out to 80 digits. These `x` lose much in the
+        // product, so that its low part counts, and little before it.
+        for (x, power) in [
+            (
+                0x4077_5128_F08E_65DE,
+                [0x3FF2_C364_E763_51CF, 0x3C92_5FF8_DDC4_BE77],
+            ),
+            (
+                0x4072_D47A_33A3_4786,
+                [0x3FF9_3148_63CD_F72B, 0x3C90_28B0_665A_A1E4],
+            ),
+        ] {
+            let high = f64::from_bits(x);
+            let found = exponential(DoubleDouble { high, low: 0.0 }, Steps::nearest(high));
+            let exact = DoubleDouble::from_bits(power);
+            let off = (found.high - exact.high) + (found.low - exact.low);
+            // 2^-69
+            assert!(
+                off.abs() < 1.694_065_894_508_600_7e-21,
+                "e^{high}: off by {off:e}"
+            );
+        }
     }
 }

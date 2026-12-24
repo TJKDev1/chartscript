@@ -125,7 +125,7 @@ impl Wide256 {
         }
         let [halved, low_halved] = shifted_down([high, low], 1);
         Self {
-            bits: [TOP | halved, low_halved],
+            bits: [TOP.saturating_add(halved), low_halved],
             ..self.times_power(1)
         }
     }
@@ -169,10 +169,13 @@ impl Wide256 {
             }
         }
         let [.., third, a, b, c, d] = places;
-        let joined = |high, low| (u128::from(high) << 64) | u128::from(low);
+        let joined = |high, low| (u128::from(high) << 64).saturating_add(u128::from(low));
         let bits = [joined(d, c), joined(b, a)];
-        let spare = u32::from(bits[0] < TOP);
+        // 0 or 1: both numbers have their top bit.
+        let spare = bits[0].leading_zeros();
         let [high, low] = shifted_up(bits, spare);
+        // The bit that moves in, if one does.
+        let last = (third >> 63) & u64::from(spare);
         Self {
             is_negative: self.is_negative != other.is_negative,
             exponent: self
@@ -180,7 +183,7 @@ impl Wide256 {
                 .saturating_add(other.exponent)
                 .saturating_add(1)
                 .saturating_sub_unsigned(spare),
-            bits: [high, low | u128::from((third >> 63) & u64::from(spare))],
+            bits: [high, low.saturating_add(u128::from(last))],
         }
     }
 
@@ -247,7 +250,7 @@ fn shifted_up([high, low]: [u128; 2], places: u32) -> [u128; 2] {
     match places {
         0 => [high, low],
         1..=127 => [
-            (high << places) | (low >> 128_u32.saturating_sub(places)),
+            (high << places).saturating_add(low >> 128_u32.saturating_sub(places)),
             low << places,
         ],
         _ => {
@@ -263,7 +266,7 @@ fn shifted_down([high, low]: [u128; 2], places: u32) -> [u128; 2] {
         0 => [high, low],
         1..=127 => [
             high >> places,
-            (high << 128_u32.saturating_sub(places)) | (low >> places),
+            (high << 128_u32.saturating_sub(places)).saturating_add(low >> places),
         ],
         _ => {
             let more = places.saturating_sub(128);
@@ -387,6 +390,19 @@ mod tests {
                 [TOP | last | (half - 1), u128::MAX],
                 1.0 + 2.0 * f64::EPSILON,
             ),
+            // The first ones that aren't so near.
+            (0, [TOP | half, (1 << 16) - 1], 1.0),
+            (0, [TOP | half, 1 << 16], 1.0_f64.next_up()),
+            (
+                0,
+                [TOP | last | (half - 1), u128::MAX - (1 << 16) + 1],
+                1.0 + 2.0 * f64::EPSILON,
+            ),
+            (
+                0,
+                [TOP | last | (half - 1), u128::MAX - (1 << 16)],
+                1.0_f64.next_up(),
+            ),
             // Nearly a whole last place.
             (0, [TOP | (last - 1), u128::MAX], 1.0_f64.next_up()),
             (0, [u128::MAX, u128::MAX], 2.0),
@@ -411,14 +427,14 @@ mod tests {
                 "2^{exponent} × {bits:X?}: {found:e}"
             );
         }
-        assert!(
-            !nearest(1024, [TOP | last, 0]).is_finite(),
-            "past the largest"
-        );
-        // Far past it, where the bits would round up to the next power of 2.
+    }
+
+    #[test]
+    fn past_the_largest_number_it_is_infinite() {
+        // The largest bits would round up to the next power of 2.
         for exponent in [1024, 1025, 5_000] {
             for bits in [[TOP, 0], [u128::MAX, u128::MAX]] {
-                let found = nearest(exponent, bits);
+                let found = Wide256::plus(0, bits).times_power(exponent).nearest();
                 assert_eq!(
                     found.to_bits(),
                     f64::INFINITY.to_bits(),

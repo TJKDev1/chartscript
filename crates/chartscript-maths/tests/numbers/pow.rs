@@ -7,9 +7,59 @@ use crate::samples::{FOREIGN, Random, cases_in, edges};
 #[test]
 fn hard_inputs_are_rounded_correctly() {
     let cases = cases_in(include_str!("pow.txt"));
-    assert_eq!(cases.len(), 2_691, "every line is a case");
+    assert_eq!(cases.len(), 3_855, "every line is a case");
     for [x, y, result] in cases {
         assert_eq!(pow(x, y).to_bits(), result.to_bits(), "pow({x:e}, {y:e})");
+    }
+}
+
+// Near an `x` of 1 the error of the quick logarithm is larger than elsewhere. With the smaller one these would come
+// out wrong. They were found at random.
+#[test]
+fn hard_inputs_near_one_are_rounded_correctly() {
+    for [x, y, result] in [
+        [
+            0x3FEF_E067_4C55_EDDA,
+            0xC0F0_2F8F_8C21_262C,
+            0x5708_9927_5E9F_CC1B,
+        ],
+        [
+            0x3FEF_E153_78FD_340E,
+            0x40E7_A545_C8E5_C9A5,
+            0x2F8E_1655_9FAD_F63E,
+        ],
+        [
+            0x3FEF_E337_7A83_9536,
+            0x40F4_474E_D1A1_9489,
+            0x2592_A338_FB8A_BB86,
+        ],
+        [
+            0x3FEF_E283_0741_A933,
+            0xC0EE_75B7_278B_6358,
+            0x5437_5105_6A66_E07F,
+        ],
+        [
+            0x3FF0_0F04_55D1_6B1A,
+            0x40F2_D0E9_4A87_C2BD,
+            0x595D_E4ED_8D6D_CFA0,
+        ],
+        [
+            0x3FF0_0CD4_835F_9BDF,
+            0xC0F6_F328_3E2B_C397,
+            0x256D_1BA1_13CD_AFA6,
+        ],
+        [
+            0x3FF0_0BD3_D858_DD00,
+            0xC0F4_BE72_CD00_4A74,
+            0x29D7_5B57_0CBA_7F44,
+        ],
+        [
+            0x3FF0_0FEA_11C0_CD2A,
+            0x40EE_7805_5ACE_F8AE,
+            0x55C1_1DBA_3999_6333,
+        ],
+    ] {
+        check(f64::from_bits(x), f64::from_bits(y), f64::from_bits(result));
     }
 }
 

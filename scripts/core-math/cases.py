@@ -262,6 +262,21 @@ def pow_rows(source):
     }
 
 
+def cubes_in_the_middle():
+    """Powers exactly in the middle: the cube of an odd number has 54 bits if it's 2^53 or more, and `(x^2)^1.5` is the
+    same."""
+    for root in range(1, 2**18, 2):
+        if root**3 >= 2**53:
+            for x, y in ((float(root), 3.0), (float(root * root), 1.5)):
+                yield 0, (x, y), *pow_result(x, y)
+
+
+def shows_in_the_quick_calculation(x, y):
+    """Whether an error in a table of the quick calculation counts for `x^y`: the calculation isn't left out, as for
+    a subnormal result, and the logarithm isn't made much smaller by `y`."""
+    return abs(y) > 0.5 and -650 < y * math.log(x) < 700
+
+
 def pow_groups(sources):
     getcontext().prec = DIGITS["pow"]
     finite, hard = results_of("pow", sources)
@@ -273,15 +288,17 @@ def pow_groups(sources):
     special = [one for one in finite if one[3] is None or one[1][0] <= 0 or abs(one[1][0]) == 1]
     every = lambda ones, count: ones[:: max(1, len(ones) // count)][:count]
     rows = pow_rows(Source(sources / "pow/qint.h"))
+    in_quick = [one for one in others if shows_in_the_quick_calculation(*one[1])]
     return [
         *(
             (f"The first power exactly in the middle that rounds up, and the first that rounds down, for each entry of {table}", first_of_each(worked_out_middle, row, 1))
             for table, row in rows.items()
         ),
         *(
-            (f"The 2 other powers nearest the middle on each side of it, for each entry of {table}", first_of_each(others, row, 2))
+            (f"The 3 other powers nearest the middle on each side of it, for each entry of {table}", first_of_each(in_quick, row, 3))
             for table, row in rows.items()
         ),
+        ("A cube exactly in the middle that rounds up, and one that rounds down, for each entry of `FINE_INVERSES`", first_of_each(cubes_in_the_middle(), rows["`FINE_INVERSES`"], 1)),
         ("Powers that are exactly in the middle between two numbers, from all of CORE-MATH's", every(middle, 100)),
         ("The other powers nearest to one", others[:1000]),
         ("The other powers with a subnormal result nearest to one", [one for one in others if is_subnormal(one[2])][:200]),
