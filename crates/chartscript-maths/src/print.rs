@@ -114,7 +114,7 @@ impl fmt::Display for Fixed {
         let places = usize::from(self.places);
         let Some(scaled) = scaled_to_places(self.x, self.places) else {
             // Whole already, so there's nothing to round.
-            let sign = if self.x < 0.0 { "-" } else { "" };
+            let sign = if self.x.is_sign_negative() { "-" } else { "" };
             write!(f, "{sign}{}", Whole::of(self.x).ok_or(fmt::Error)?)?;
             return match places {
                 0 => Ok(()),
