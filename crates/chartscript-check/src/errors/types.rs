@@ -326,6 +326,13 @@ pub enum TypeError {
     },
     /// An assignment to a list (LANGUAGE.md §5).
     ListAssigned,
+    /// A list that changes inside a `for` over it (ADR 0017).
+    ListChangedInItsLoop,
+    /// A list that a function is passed and changes (ADR 0017).
+    ListParameterChanged,
+    /// `push`, `set`, `remove` or `clear` on a list that isn't a name declared with `let` or `state`, such as one
+    /// that a call gives (ADR 0017).
+    ListNotDeclared,
     /// A `for` over a value that isn't a list.
     ForOverNonList {
         /// What the value is.
@@ -865,6 +872,21 @@ impl TypeError {
                 f,
                 "`{text}` is a list, so it can't be assigned after its declaration; change it \
                  with `push`, `set`, `remove` or `clear`"
+            ),
+            Self::ListChangedInItsLoop => write!(
+                f,
+                "`{text}` can't change inside a `for` over its own items; loop over its places with `at` \
+                 instead"
+            ),
+            Self::ListParameterChanged => write!(
+                f,
+                "`{text}` is a parameter, and a function can't change a list it's passed; change a copy, as \
+                 in `let copy = {text}`"
+            ),
+            Self::ListNotDeclared => write!(
+                f,
+                "`{text}` only changes a list declared with `let` or `state`; declare this one first, and \
+                 call `{text}` on its name"
             ),
             Self::ForOverNonList { found } => write!(
                 f,

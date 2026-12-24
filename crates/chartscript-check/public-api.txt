@@ -1189,11 +1189,14 @@ pub chartscript_check::TypeError::ListAsSeries
 pub chartscript_check::TypeError::ListAsSeries::function: chartscript_check::ScriptText
 pub chartscript_check::TypeError::ListAsSeries::parameter: chartscript_check::ScriptText
 pub chartscript_check::TypeError::ListAssigned
+pub chartscript_check::TypeError::ListChangedInItsLoop
 pub chartscript_check::TypeError::ListInList
 pub chartscript_check::TypeError::ListInRecord
 pub chartscript_check::TypeError::ListItemType
 pub chartscript_check::TypeError::ListItemType::found: chartscript_check::TypeName
 pub chartscript_check::TypeError::ListItemType::holds: chartscript_check::TypeName
+pub chartscript_check::TypeError::ListNotDeclared
+pub chartscript_check::TypeError::ListParameterChanged
 pub chartscript_check::TypeError::MethodNotCalled
 pub chartscript_check::TypeError::MissingArgument
 pub chartscript_check::TypeError::MissingArgument::function: chartscript_check::ScriptText

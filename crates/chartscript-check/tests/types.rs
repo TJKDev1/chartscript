@@ -1171,6 +1171,81 @@ mod tests {
         );
     }
 
+    // GRAMMAR.md §5 and ADR 0017: a list can't change inside a `for` over it, at any depth.
+    #[test]
+    fn a_list_cannot_change_inside_a_for_over_it() {
+        let lists =
+            "state xs = list(capacity: 5)\nxs.push(1)\nlet ys = list(capacity: 5)\nys.push(1)\n";
+        for change in [
+            "xs.push(2)",
+            "xs.set(0, 2)",
+            "xs.remove(0)",
+            "xs.clear()",
+            "(xs).clear()",
+        ] {
+            for around in [
+                "for x in xs { CHANGE }",
+                "for x in (xs) { CHANGE }",
+                "for x in xs { if x > 1 { for i in 0..3 { CHANGE } } }",
+                "for x in xs { for y in ys { CHANGE } }",
+                "for x in xs { for y in xs { }\nCHANGE }",
+            ] {
+                fails(
+                    &format!("{lists}{}", around.replace("CHANGE", change)),
+                    "xs",
+                    "`xs` can't change inside a `for` over its own items; loop over its places with `at` \
+                     instead",
+                );
+            }
+        }
+        for code in [
+            "for x in xs { ys.push(x) }\nxs.clear()",
+            "for x in xs { let a = xs.at(0) + xs.size() }",
+            "for i in 0..xs.size() { xs.remove(0) }",
+            // A `for` over an `if` expression copies the list first (ADR 0023).
+            "for x in if close > 1 then xs else ys { xs.clear() }",
+        ] {
+            checks(&format!("{lists}{code}"));
+        }
+    }
+
+    // GRAMMAR.md §5 and ADR 0017: only a list declared with `let` or `state` changes. A function can't change one
+    // it's passed, and one without a name is gone after the statement.
+    #[test]
+    fn only_a_declared_list_changes() {
+        let parameter = "`xs` is a parameter, and a function can't change a list it's passed; change a copy, \
+                         as in `let copy = xs`";
+        for change in ["xs.push(1)", "xs.set(0, 1)", "(xs).remove(0)", "xs.clear()"] {
+            for body in [
+                change.to_owned(),
+                format!("for x in xs {{ {change} }}"),
+                format!("let n = xs.size()\n{change}"),
+            ] {
+                let code =
+                    format!("fn f(xs) {{\n{body}\nreturn 0\n}}\nlet a = f(list(capacity: 2))");
+                fails(&code, "xs", parameter);
+            }
+        }
+        for (call, method) in [
+            ("list(capacity: 2).push(1)", "push"),
+            ("pick(xs).clear()", "clear"),
+            ("(if close > 1 then xs else xs).remove(0)", "remove"),
+        ] {
+            fails(
+                &format!("fn pick(a) = a\nlet xs = list(capacity: 2)\nxs.set(0, 1)\n{call}"),
+                method,
+                &format!(
+                    "`{method}` only changes a list declared with `let` or `state`; declare this one first, and \
+                     call `{method}` on its name"
+                ),
+            );
+        }
+        checks(
+            "fn f(xs) {\nlet copy = xs\ncopy.push(1)\nstate own = list(capacity: 2)\nown.push(xs.at(0))\n\
+             return copy.size()\n}\nlet a = f(list(capacity: 2))",
+        );
+    }
+
     // LANGUAGE.md §7: the values passed to something that can't be called are checked too.
     #[test]
     fn values_passed_to_what_cannot_be_called() {
