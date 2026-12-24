@@ -885,6 +885,19 @@ mod tests {
                 );
             }
         }
+        // An output in a function has the placement rules' error alone.
+        for code in [
+            "fn f(x, t) {\n    plot(x, t)\n    return x\n}",
+            "fn f(x) {\n    plot(x, \"A\")\n    return x\n}\nplot(close, \"A\")",
+        ] {
+            let found = errors(code);
+            assert_eq!(found.len(), 1, "{found:?}");
+            assert!(
+                found[0]
+                    .1
+                    .starts_with("`plot` is an output, which a function can't call")
+            );
+        }
         // A title of another type has the type checker's error alone.
         assert_eq!(errors("plot(close, 5)").len(), 1);
     }
