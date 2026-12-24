@@ -1,7 +1,8 @@
 //! The check of a finished program. The VM relies on what it proves, and never panics even so:
 //!
-//! - every register, slot, ring, jump target, cost and call that's named exists, each filled register
-//!   has a value of its file, and no instruction writes one;
+//! - every register, slot, ring, output's value, jump target, cost and call that's named exists, each
+//!   filled register has a value of its file, and no instruction writes one;
+//! - each of the outputs' values is drawn, and each colour they can have is in the table;
 //! - each ring starts where the one before it ends, and the memory a machine allocates is within the
 //!   limits;
 //! - each charge is for something and is the sum of its operations' costs, and all of them add up to
@@ -10,9 +11,11 @@
 //!   the start of a loop goes through a charge, so nothing runs for free and nothing runs forever;
 //! - each call is expanded from one before it, so the calls that led somewhere come to an end.
 
+use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
 use super::{BarField, Cost, Fill, NameKind, Program, Ring};
+use crate::colors::{Color, ColorId};
 use crate::instruction::{Access, File, Final};
 use crate::registers::Size;
 use crate::{MAX_OPERATIONS, MAX_STORAGE};
@@ -28,6 +31,8 @@ impl Program {
             && self.rings_fit(File::Word)
             && self.memory_fits()
             && self.names_exist()
+            && self.outputs_fit()
+            && self.colors_exist()
             && self.calls_end()
             && self.costs_add_up()
             && self.stretches_are_paid_for()
@@ -67,12 +72,52 @@ impl Program {
         self.registers.bytes() <= most && kept <= MAX_STORAGE
     }
 
+    /// Whether each colour that an output can have is in the table, and those of a `mix` come before it.
+    fn colors_exist(&self) -> bool {
+        let is_before =
+            |id: ColorId, end: usize| usize::try_from(id.index()).is_ok_and(|at| at < end);
+        let colors = self.colors.colors();
+        let of_outputs = self.outputs.iter().flat_map(|output| &output.colors);
+        of_outputs.copied().all(|id| is_before(id, colors.len()))
+            && colors
+                .iter()
+                .enumerate()
+                .all(|(place, color)| match *color {
+                    Color::Written(_) => true,
+                    Color::Mix { a, b, .. } => is_before(a, place) && is_before(b, place),
+                })
+    }
+
+    /// Whether the outputs' values follow each other, and are all that's drawn. Each run draws all of them,
+    /// so each has an instruction. Outputs are never in a block, so that instruction runs.
+    fn outputs_fit(&self) -> bool {
+        let mut left =
+            [self.draws.nums, self.draws.words].map(|count| (0..count).collect::<BTreeSet<u32>>());
+        let [nums, words] = &mut left;
+        for (file, place) in self.instructions.iter().filter_map(|found| found.drawn()) {
+            match file {
+                File::Num => nums.remove(&place),
+                File::Word => words.remove(&place),
+            };
+        }
+        if !nums.is_empty() || !words.is_empty() {
+            return false;
+        }
+        let end = self
+            .outputs
+            .iter()
+            .try_fold(Size::default(), |next, output| {
+                (output.first == next).then(|| next.plus(output.size()))
+            });
+        end == Some(self.draws)
+    }
+
     /// Whether each of the script's own names has a register.
     fn names_exist(&self) -> bool {
         self.names.iter().all(|name| {
             let registers = match name.kind {
                 NameKind::Number => self.registers.nums,
-                NameKind::Bool | NameKind::Side => self.registers.words,
+                NameKind::Bool | NameKind::Side | NameKind::Color => self.registers.words,
             };
             name.register < registers
         })
@@ -205,7 +250,11 @@ impl Program {
                 .zip(end)
                 .is_some_and(|(kept, past)| past <= kept.count)
         });
-        registers_exist && target_exists && slots_exist && ring_exists
+        let place_exists = instruction.drawn().is_none_or(|(file, place)| match file {
+            File::Num => place < self.draws.nums,
+            File::Word => place < self.draws.words,
+        });
+        registers_exist && target_exists && slots_exist && ring_exists && place_exists
     }
 
     const fn slots_of(&self, file: File) -> u32 {
@@ -253,7 +302,9 @@ mod tests {
     use chartscript_maths::RangeEnd;
     use chartscript_syntax::Span;
 
+    use crate::colors::{Color, ColorId, ColorTable, Role, WrittenColor};
     use crate::instruction::{Final, UnaryOp};
+    use crate::outputs::{Output, OutputKind, Texts};
     use crate::program::{BarField, CallSite, Cost, Fill, Name, NameKind, Origin, Program, Ring};
     use crate::registers::{Num, Size, Word};
 
@@ -271,6 +322,16 @@ mod tests {
         }
     }
 
+    const fn output(kind: OutputKind, first: Size) -> Output {
+        Output {
+            span: Span::new(0, 0),
+            kind,
+            colors: vec![],
+            texts: Texts::None,
+            first,
+        }
+    }
+
     /// A program with one filled register and three others in each file, whose operations cost
     /// `units`.
     fn program(instructions: Vec<Final>, units: &[u32]) -> Program {
@@ -282,6 +343,9 @@ mod tests {
             words: vec![Fill::Constant(1)],
             registers: Size { nums: 4, words: 4 },
             names: vec![],
+            outputs: vec![],
+            draws: Size::default(),
+            colors: ColorTable::default(),
             slots: Size { nums: 1, words: 0 },
             num_rings: vec![],
             word_rings: vec![Ring {
@@ -322,6 +386,20 @@ mod tests {
         }
     }
 
+    const fn draw_num(place: u32) -> Final {
+        Final::DrawNum {
+            place,
+            from: Num(0),
+        }
+    }
+
+    const fn draw_word(place: u32) -> Final {
+        Final::DrawWord {
+            place,
+            from: Word(0),
+        }
+    }
+
     #[test]
     fn a_program_names_only_registers_it_has() {
         for (instruction, sound) in [
@@ -336,10 +414,98 @@ mod tests {
             (not(1, 0), true),
             (not(0, 1), false),
             (not(4, 0), false),
+            (draw_num(0), false),
+            (draw_word(0), false),
         ] {
             let found = program(vec![charge(1, 0), instruction], &[1]);
             assert_eq!(found.is_sound(), sound, "{instruction}");
         }
+    }
+
+    #[test]
+    fn the_outputs_values_follow_each_other() {
+        let first = output(OutputKind::PaintBackground, Size::default());
+        let after = |nums, words| output(OutputKind::PaintCandles, Size { nums, words });
+        for (outputs, sound) in [
+            (vec![first.clone(), after(1, 1)], true),
+            (vec![first.clone(), after(1, 0)], false),
+            (vec![first.clone(), after(0, 1)], false),
+            (vec![first], false),
+        ] {
+            let found = drawing(outputs, &[draw_num(0), draw_word(0), draw_word(1)]);
+            assert_eq!(found.is_sound(), sound, "{:?}", found.outputs);
+        }
+    }
+
+    /// A program with a number and two words to draw.
+    fn drawing(outputs: Vec<Output>, draws: &[Final]) -> Program {
+        let mut instructions = vec![charge(1, 0)];
+        instructions.extend(draws);
+        Program {
+            outputs,
+            draws: Size { nums: 1, words: 2 },
+            ..program(instructions, &[1])
+        }
+    }
+
+    #[test]
+    fn every_value_of_an_output_is_drawn() {
+        let outputs = vec![
+            output(OutputKind::PaintBackground, Size::default()),
+            output(OutputKind::PaintCandles, Size { nums: 1, words: 1 }),
+        ];
+        for (draws, sound) in [
+            (vec![draw_num(0), draw_word(0), draw_word(1)], true),
+            (vec![draw_word(1), draw_word(0), draw_num(0)], true),
+            (vec![draw_num(0), draw_word(0)], false),
+            (vec![draw_word(0), draw_word(1)], false),
+            (
+                vec![draw_num(0), draw_word(0), draw_word(1), draw_word(2)],
+                false,
+            ),
+            (
+                vec![draw_num(0), draw_num(1), draw_word(0), draw_word(1)],
+                false,
+            ),
+        ] {
+            let found = drawing(outputs.clone(), &draws);
+            assert_eq!(found.is_sound(), sound, "{draws:?}");
+        }
+    }
+
+    // A host looks up the colours of an output and those of a `mix` in the program's list.
+    #[test]
+    fn every_colour_is_in_the_table() {
+        let written = |role| Color::Written(WrittenColor::role(role));
+        let mut table = ColorTable::default();
+        let up = table.place(written(Role::Up)).unwrap();
+        let down = table.place(written(Role::Down)).unwrap();
+        let mix = |a, b| Color::Mix {
+            a,
+            b,
+            share: 0.5,
+            opacity: None,
+        };
+        let mixed = table.place(mix(up, down)).unwrap();
+        let with = |colors: Vec<ColorId>, known: &ColorTable| {
+            let mut painted = output(OutputKind::PaintCandles, Size::default());
+            painted.colors = colors;
+            let instructions = vec![charge(1, 0), draw_word(0)];
+            let found = Program {
+                outputs: vec![painted],
+                draws: Size::WORD,
+                colors: known.clone(),
+                ..program(instructions, &[1])
+            };
+            found.is_sound()
+        };
+        assert!(with(vec![up, mixed], &table));
+        let mut smaller = ColorTable::default();
+        smaller.place(written(Role::Up)).unwrap();
+        assert!(with(vec![up], &smaller));
+        assert!(!with(vec![up, down], &smaller), "an output's");
+        smaller.place(mix(up, down)).unwrap();
+        assert!(!with(vec![up], &smaller), "a `mix` of itself");
     }
 
     #[test]

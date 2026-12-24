@@ -14,12 +14,14 @@ mod execute;
 mod memory;
 
 use alloc::vec::Vec;
+use core::{fmt, mem};
 
 use chartscript_syntax::{LineIndex, Span};
-use core::fmt;
 
 use crate::bars::Bars;
+use crate::colors::ColorId;
 use crate::error::{Caller, write_position};
+use crate::outputs::{Drawn, Values};
 use crate::program::{BarField, Fill, NameKind, Program, callers};
 use crate::settings::Side;
 use memory::Memory;
@@ -42,9 +44,17 @@ pub const UNITS_PER_RUN: u32 = 1_000_000;
 /// ```
 /// use chartscript_check::check;
 /// use chartscript_syntax::parse;
-/// use chartscript_vm::{Bars, Machine, Pass, RunError, Settings, Value, compile};
+/// use chartscript_vm::{
+///     Bars, Color, Drawn, Machine, OutputKind, Pass, Role, RunError, Settings, WrittenColor, compile,
+/// };
 ///
-/// let source = "chartscript 1\nindicator \"x\"\nstate total = 0\ntotal = total[1] + close\n";
+/// let source = "\
+/// chartscript 1
+/// indicator \"x\"
+/// state total = 0
+/// total = total[1] + close
+/// plot(total, \"Total\")
+/// ";
 /// let tree = parse(source).expect("the script is under 1 MiB");
 /// let program = compile(&check(&tree), &Settings::new()).expect("the script compiles");
 /// let mut machine = Machine::new(program);
@@ -52,34 +62,46 @@ pub const UNITS_PER_RUN: u32 = 1_000_000;
 /// let run = |machine: &mut Machine, close: &[f64], pass| {
 ///     machine.run(&Bars { close, ..Bars::default() }, pass)
 /// };
-/// // What the host shows: `total`, after the last run that finished.
-/// let mut shown = Value::Number(0.0);
-/// let total = |machine: &Machine| machine.values(source).next().expect("it has one name").1;
+/// // What stays the same on every bar, such as a title, is there before the first run.
+/// let plot = &machine.program().outputs()[0];
+/// assert!(matches!(&plot.kind, OutputKind::Plot { title, .. } if title == "Total"));
+///
+/// // Every colour the plot can have. The host knows what `accent` looks like in its theme.
+/// let colors = machine.program().colors();
+/// for id in &plot.colors {
+///     let place = usize::try_from(id.index()).expect("at most 256 colours");
+///     assert_eq!(colors[place], Color::Written(WrittenColor::role(Role::Accent)));
+/// }
+///
+/// // What the chart shows on the bar of the last run that finished. A run that fails leaves it.
+/// let shown = |machine: &Machine| match machine.drawn().next() {
+///     Some(Drawn::Plot { value, .. }) => Some(value),
+///     _ => None,
+/// };
+/// assert_eq!(shown(&machine), None, "nothing has run");
 ///
 /// // Two bars have closed, and the third is open.
 /// let mut close = [2.0, 5.0, 4.0];
 /// for _ in 0..2 {
-///     match run(&mut machine, &close, Pass::Close) {
-///         Ok(()) => shown = total(&machine),
+///     if let Err(error) = run(&mut machine, &close, Pass::Close) {
 ///         // The script has stopped for good: the user sees why, and it isn't run again.
-///         Err(error) => panic!("{}", error.located(source)),
+///         panic!("{}", error.located(source));
 ///     }
 /// }
-/// assert_eq!(shown, Value::Number(7.0));
+/// assert_eq!(shown(&machine), Some(7.0));
 ///
 /// for price in [4.5, 3.0] {
 ///     close[2] = price;
-///     match run(&mut machine, &close, Pass::Tick) {
-///         Ok(()) => shown = total(&machine),
+///     if let Err(error) = run(&mut machine, &close, Pass::Tick) {
 ///         // The chart keeps showing the tick before this one, and the next tick can run.
-///         Err(error) => println!("{}", error.located(source)),
+///         println!("{}", error.located(source));
 ///     }
 /// }
-/// assert_eq!(shown, Value::Number(10.0), "each tick starts from the last closed bar");
+/// assert_eq!(shown(&machine), Some(10.0), "each tick starts from the last closed bar");
 ///
 /// close[2] = 3.5;
 /// run(&mut machine, &close, Pass::Close)?;
-/// assert_eq!(total(&machine), Value::Number(10.5));
+/// assert_eq!(shown(&machine), Some(10.5));
 ///
 /// // The exchange corrects the first bar.
 /// close[0] = 1.0;
@@ -87,7 +109,7 @@ pub const UNITS_PER_RUN: u32 = 1_000_000;
 /// for _ in &close {
 ///     run(&mut machine, &close, Pass::Close)?;
 /// }
-/// assert_eq!(total(&machine), Value::Number(9.5));
+/// assert_eq!(shown(&machine), Some(9.5));
 /// # Ok::<(), RunError>(())
 /// ```
 #[derive(Clone, Debug)]
@@ -97,12 +119,19 @@ pub struct Machine {
     words: Memory<u32>,
     /// The registers that hold a value of the bar, at most one for each field, and which it is.
     bar_values: Vec<(u32, BarField)>,
+    /// What the outputs draw: in the run in progress, and in the last one that finished.
+    drawing: Values,
+    drawn: Values,
+    /// Whether a run has finished since the start.
+    has_drawn: bool,
     /// How many bars have closed, which is the row of the bar a run is for.
     closed: usize,
     /// The pass of the run in progress, or of the most recent one.
     pass: Pass,
     /// The units the most recent run used.
     spent: u32,
+    /// How many colours runs made that the table lacks.
+    missed_colors: u32,
     /// The error of a closing run, which stops the script for good, because it may have written only
     /// some of the slots and rings.
     stopped: Option<RunError>,
@@ -153,6 +182,8 @@ pub enum Value {
     Bool(bool),
     /// A side.
     Side(Side),
+    /// A colour, or `None` for `na`.
+    Color(Option<ColorId>),
 }
 
 impl Machine {
@@ -165,14 +196,19 @@ impl Machine {
         let bar_values = bar_values(&program.nums)
             .chain(bar_values(&program.words))
             .collect();
+        let values = Values::new(program.draws);
         let mut machine = Self {
             program,
             nums,
             words,
             bar_values,
+            drawing: values.clone(),
+            drawn: values,
+            has_drawn: false,
             closed: 0,
             pass: Pass::Tick,
             spent: 0,
+            missed_colors: 0,
             stopped: None,
         };
         machine.set_constants();
@@ -185,9 +221,11 @@ impl Machine {
         self.nums.clear();
         self.words.clear();
         self.set_constants();
+        self.has_drawn = false;
         self.closed = 0;
         self.pass = Pass::Tick;
         self.spent = 0;
+        self.missed_colors = 0;
         self.stopped = None;
     }
 
@@ -203,6 +241,12 @@ impl Machine {
                 self.words.set(register, *value);
             }
         }
+    }
+
+    /// The program it runs.
+    #[must_use]
+    pub const fn program(&self) -> &Program {
+        &self.program
     }
 
     /// How many bars have closed. The next run is for the bar at this row, counted from 0.
@@ -230,8 +274,8 @@ impl Machine {
     /// A [`RunError`] if the script runs out of fuel. After a failed [`Pass::Tick`] the bar can run
     /// again, and the next run starts as if the tick hadn't happened. A failed [`Pass::Close`] stops
     /// the script for good: every later run gives the same error and does nothing. After either,
-    /// [`values`](Self::values) mixes what the run gave before it stopped with what the run before it
-    /// left, so keep showing the values of the last run that finished.
+    /// [`drawn`](Self::drawn) still gives the last run that finished. [`values`](Self::values) mixes what
+    /// the run gave before it stopped with what the run before it left.
     ///
     /// Also if no column of `bars` has a row for this bar. Such a run changes nothing, whichever pass
     /// it is.
@@ -250,6 +294,11 @@ impl Machine {
         self.pass = pass;
         self.fill_from(bars);
         let result = self.execute(bars);
+        if result.is_ok() {
+            // Every run gives every output its values, so what the other set holds doesn't matter.
+            mem::swap(&mut self.drawing, &mut self.drawn);
+            self.has_drawn = true;
+        }
         if pass == Pass::Close {
             if let Err(error) = &result {
                 self.stopped = Some(error.clone());
@@ -292,7 +341,7 @@ impl Machine {
         }
     }
 
-    /// Each number, bool and side the script declares outside its blocks and functions, with its
+    /// Each number, bool, side and colour the script declares outside its blocks and functions, with its
     /// name, as the most recent run left it. `source` is the script that was compiled. For tests and
     /// debuggers: what a script draws comes from its outputs.
     pub fn values<'a>(&'a self, source: &'a str) -> impl Iterator<Item = (&'a str, Value)> + 'a {
@@ -301,9 +350,25 @@ impl Machine {
                 NameKind::Number => Value::Number(self.nums.get(name.register)),
                 NameKind::Bool => Value::Bool(self.words.get(name.register) != 0),
                 NameKind::Side => Value::Side(Side::of_word(self.words.get(name.register))),
+                NameKind::Color => Value::Color(ColorId::of_word(self.words.get(name.register))),
             };
             (name.at.text(source), value)
         })
+    }
+
+    /// How many colours the runs since the start made that aren't in [`Program::colors`]. It's 0, unless the
+    /// compiler has a bug: such a colour draws nothing. For tests, which can't see that otherwise.
+    #[must_use]
+    pub const fn missed_colors(&self) -> u32 {
+        self.missed_colors
+    }
+
+    /// What each of the program's [`outputs`](Program::outputs) draws, in the same order, on the bar of
+    /// the last run that finished. A run that fails leaves it as it was, so a host can always show it.
+    /// It's empty until the first run has finished, and after a [`restart`](Self::restart).
+    pub fn drawn(&self) -> impl Iterator<Item = Drawn<'_>> + '_ {
+        let outputs = self.program.outputs.iter().filter(|_| self.has_drawn);
+        outputs.map(|output| output.drawn(&self.drawn))
     }
 }
 
@@ -352,8 +417,31 @@ mod tests {
     use chartscript_check::check;
     use chartscript_syntax::parse;
 
-    use super::Machine;
-    use crate::{Settings, compile};
+    use super::{Machine, Pass};
+    use crate::colors::ColorTable;
+    use crate::{Bars, Settings, compile};
+
+    // A colour that the table lacks is a mistake in the compiler, which the tests see by this count.
+    #[test]
+    fn a_colour_that_is_not_in_the_table_is_counted() {
+        let source = "chartscript 1\nindicator \"t\"\nlet c = fade(up, 40%)\n";
+        let tree = parse(source).unwrap();
+        let program = compile(&check(&tree), &Settings::new()).unwrap();
+        let mut broken = Machine::new(program.clone());
+        broken.program.colors = ColorTable::default();
+        let bars = Bars {
+            close: &[1.0, 2.0],
+            ..Bars::default()
+        };
+        for (mut machine, missed) in [(Machine::new(program), 0), (broken, 1)] {
+            machine.run(&bars, Pass::Close).unwrap();
+            assert_eq!(machine.missed_colors(), missed);
+            machine.run(&bars, Pass::Close).unwrap();
+            assert_eq!(machine.missed_colors(), missed * 2);
+            machine.restart();
+            assert_eq!(machine.missed_colors(), 0);
+        }
+    }
 
     // ADR 0023: the time of a run is at most a fixed multiple of its units. So what a run does before
     // its first charge doesn't grow with the script, here with 5,000 constants it never reads and 100

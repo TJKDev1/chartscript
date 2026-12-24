@@ -105,6 +105,9 @@ fn calls_cost_their_arguments_and_body() {
         ("max(close, open, high, low)", 5),
         ("clamp(close, low, high)", 4),
         ("record(a: 1, b: 2).b", 3),
+        ("fade(up, 40%)", 3),
+        ("mix(up, down, 40%)", 4),
+        ("fade(mix(up, down, 40%), 50%)", 4 + 3),
     ] {
         let declared = units(before, &format!("let x = {value}"));
         assert_eq!(declared, expected + 1, "`let x = {value}`");
@@ -172,4 +175,22 @@ Line 8, column 9: 1
 Line 8, column 5: 1
 ";
     assert_eq!(costs, expected, "each operation where it's written");
+}
+
+// LANGUAGE.md §8: an output is a call, so it costs 1 and 1 for each argument that's written.
+#[test]
+fn an_output_costs_what_a_call_does() {
+    for (code, expected) in [
+        ("plot(close, \"C\")", 3),
+        ("plot(close, \"C\", color: up, width: 2, offset: 1)", 6),
+        ("plot(close - open, \"C\")", 4),
+        ("hline(50, \"H\")", 3),
+        ("marker(close > open, \"M\")", 4),
+        ("fill(open, close)", 3),
+        ("paint_candles(fade(up, 40%))", 2 + 3),
+        ("paint_background(up)", 2),
+        ("show(\"r\", \"c\", close)", 4),
+    ] {
+        assert_eq!(units("", code), expected, "`{code}`");
+    }
 }

@@ -9,11 +9,16 @@ use chartscript_vm::{
 };
 
 /// A script with `code` from line 3 on.
-fn script(code: &str) -> String {
+pub(crate) fn script(code: &str) -> String {
     format!("chartscript 1\nindicator \"t\"\n{code}\n")
 }
 
 fn program_of(source: &str) -> Program {
+    program_with(source, &Settings::new())
+}
+
+/// The program of `source` with its inputs as `settings` has them.
+pub(crate) fn program_with(source: &str, settings: &Settings) -> Program {
     let tree = parse(source).unwrap();
     let checked = check(&tree);
     let messages: Vec<String> = checked
@@ -22,7 +27,7 @@ fn program_of(source: &str) -> Program {
         .map(|error| error.message(source).to_string())
         .collect();
     assert_eq!(messages, Vec::<String>::new(), "the checker takes {source}");
-    match compile(&checked, &Settings::new()) {
+    match compile(&checked, settings) {
         Ok(program) => program,
         Err(error) => panic!("{}\n{source}", error.located(source)),
     }
@@ -41,6 +46,9 @@ fn written(value: Value) -> String {
         Value::Number(number) => number.to_string(),
         Value::Bool(holds) => holds.to_string(),
         Value::Side(side) => format!("{side:?}"),
+        Value::Color(color) => {
+            color.map_or_else(|| String::from("na"), |id| id.index().to_string())
+        }
         _ => panic!("a value the tests don't know"),
     }
 }
@@ -797,6 +805,7 @@ fn the_seeds_of_the_fuzz_target_run() {
         include_str!("../../../../fuzz/seeds/vm/functions.cs"),
         include_str!("../../../../fuzz/seeds/vm/history.cs"),
         include_str!("../../../../fuzz/seeds/vm/loops.cs"),
+        include_str!("../../../../fuzz/seeds/vm/outputs.cs"),
         include_str!("../../../../fuzz/seeds/vm/records.cs"),
         include_str!("../../../../fuzz/seeds/vm/state.cs"),
         include_str!("../../../../fuzz/seeds/vm/values.cs"),

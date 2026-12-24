@@ -2,6 +2,7 @@
 
 - Status: accepted, amended by [ADR 0023](0023-what-an-operation-costs.md) (what each operation
   costs, what the 250,000 operations count, the bytes an operation takes and the colours of outputs)
+  and [ADR 0027](0027-which-colours-a-script-can-make.md) (which colours a script can make, at most 256)
 - Date: 2026-12-14
 - Issue: #7
 
@@ -122,13 +123,14 @@ role, a hex literal, an input, `fade` with a constant opacity or `mix` with a co
 look the result up in a table the compiler builds from every colour that can reach them. The colour
 table is also the list that gives a plot one settings entry per colour (LANGUAGE.md §8).
 
-The table holds at most 4,096 colours. A colour mixed from its own history, as in `state c = up`
-then `c = mix(c[1], down, 10%)`, would make a new one on every bar, so the compiler stops at the
-`fade` or `mix` that feeds back, and at the one that passes the cap otherwise:
+The table holds at most 256 colours. A colour mixed from itself, as in `state c = up` then
+`c = mix(c[1], down, 10%)`, would make a new one on every bar, so the compiler stops at the `mix` that
+feeds back. A `fade` may feed back, because it replaces the opacity.
+[ADR 0027](0027-which-colours-a-script-can-make.md) says which colours count:
 
 ```
-Line 6, column 9: this `mix` takes a colour made from its own history, so it would make a new colour on every bar; mix colours that don't depend on it
-Line 9, column 13: the colours that reach this `mix` make more than 4,096 colours, and a script can have at most 4,096
+Line 6, column 9: this `mix` can take a colour it made itself, because its result goes back into a name it reads; keep the result in a name of its own, as in `let mixed = mix(…)`, and don't assign that back
+Line 9, column 13: this script can make more than 256 colours, the most it can have; it passes the limit here; a `mix` makes one for each pair of colours it can be given
 ```
 
 **Records** have at most 64 fields, counting the fields of the records inside them. Each field is a
@@ -521,8 +523,8 @@ node's to decide (#33).
   came from.
 - A script with many calls of a large function compiles to a large program. The 250,000-operation
   limit bounds it, and the state-per-call rule already costs memory per call.
-- A script can't build a colour from numbers, and a colour that feeds back through history is an
-  error.
+- A script can't build a colour from numbers, and a `mix` that can take a colour it made itself is an
+  error ([ADR 0027](0027-which-colours-a-script-can-make.md)).
 - Loading history can take several engine steps, and the engine needs a way for a node to continue
   in the next step (TJKDev1/achartengine#459).
 - Kernels must state their memory and their most work (ADR 0012). The VM's tests check each against

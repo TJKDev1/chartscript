@@ -13,7 +13,8 @@ use chartscript_syntax::{Span, SyntaxToken};
 use super::expressions::Goal;
 use super::history::{HistoryOf, Read};
 use super::inputs::without_brackets;
-use super::{Lowered, Lowerer, Stop};
+use super::outputs::is_output;
+use super::{Lowered, Lowerer, Stop, all_at};
 use crate::instruction::{BinaryOp, Instruction, UnaryOp};
 use crate::ir::{Address, Call, Op};
 use crate::missing::Missing;
@@ -33,6 +34,12 @@ enum Callee {
     /// `record`
     Record,
     Maths(Maths),
+    /// `fade(color, opacity)`
+    Fade,
+    /// `mix(a, b, share)`
+    Mix,
+    /// One that draws, such as `plot`.
+    Output(&'static Builtin),
     /// A built-in the compiler can't translate yet.
     Missing(&'static Builtin),
 }
@@ -52,8 +59,8 @@ enum Shape<'a> {
     Type(Type),
     /// A record that `record(…)` just made, which the checker keeps no type for on its own.
     Made(CallSuffix<'a>),
-    /// A number or a word, which has no fields.
-    Scalar,
+    /// One value without fields, of this size.
+    Scalar(Size),
 }
 
 /// Where a field is in its record.
@@ -96,6 +103,11 @@ impl<'a> Lowerer<'a> {
             Start::Call(Callee::Maths(function), call) => {
                 self.maths_call(*function, call, for_call)
             }
+            Start::Call(Callee::Fade | Callee::Mix, call) => self.color_call(call, for_call),
+            // It gives no value, so nothing reads one there.
+            Start::Call(Callee::Output(builtin), call) => self
+                .output(builtin, call.arguments, call.at)
+                .map(|()| all_at(Address::Local(0))),
             Start::Call(Callee::Missing(builtin), call) => self.missing_call(builtin, call),
         };
         let value = found?;
@@ -125,10 +137,7 @@ impl<'a> Lowerer<'a> {
         };
         let callee = match meaning {
             Some(Resolution::Declared(id)) => Callee::Function(id),
-            Some(Resolution::Builtin(builtin)) if builtin.name == "record" => Callee::Record,
-            Some(Resolution::Builtin(builtin)) => {
-                maths(builtin.name).map_or(Callee::Missing(builtin), Callee::Maths)
-            }
+            Some(Resolution::Builtin(builtin)) => callee_of(builtin),
             Some(Resolution::Unresolved | _) | None => return Err(Stop::Bug(span)),
         };
         Ok((Start::Call(callee, call), count.saturating_sub(1)))
@@ -142,12 +151,15 @@ impl<'a> Lowerer<'a> {
         postfix: PostfixExpr<'a>,
     ) -> Lowered<Registers<Address>> {
         let types = self.checked.types();
-        let of_type = |ty: Option<Type>| ty.map_or(Shape::Scalar, Shape::Type);
+        let of_type = |ty: Option<Type>| ty.map_or(Shape::Scalar(Size::NUM), Shape::Type);
         let (mut shape, done) = match start {
             Start::Value(base) => (of_type(types.of_expression(base.syntax().id())), 0),
             Start::Call(Callee::Function(id), _) => (of_type(types.of_declaration(*id)), 1),
             Start::Call(Callee::Record, call) => (Shape::Made(call.arguments), 1),
-            Start::Call(Callee::Maths(_) | Callee::Missing(_), _) => (Shape::Scalar, 1),
+            Start::Call(Callee::Fade | Callee::Mix, _) => (Shape::Scalar(Size::WORD), 1),
+            Start::Call(Callee::Maths(_) | Callee::Output(_) | Callee::Missing(_), _) => {
+                (Shape::Scalar(Size::NUM), 1)
+            }
         };
         let mut place = value;
         let mut of = match start {
@@ -177,7 +189,7 @@ impl<'a> Lowerer<'a> {
                     let size = match shape {
                         Shape::Type(ty) => self.size_of(ty, at)?,
                         Shape::Made(call) => self.size_made(call)?,
-                        Shape::Scalar => Size::NUM,
+                        Shape::Scalar(size) => size,
                     };
                     let read = Read {
                         of: of.unwrap_or(HistoryOf::Computed),
@@ -210,7 +222,7 @@ impl<'a> Lowerer<'a> {
         let layout = match shape {
             Shape::Type(ty) => self.record_layout(ty, span)?,
             Shape::Made(call) => self.made_layout(call)?,
-            Shape::Scalar => return Err(Stop::Bug(span)),
+            Shape::Scalar(_) => return Err(Stop::Bug(span)),
         };
         let place = layout.iter().find(|place| place.name == name);
         place
@@ -337,7 +349,7 @@ impl<'a> Lowerer<'a> {
     /// Has the argument `arg`, whose value is `value`, checked in each copy of the code if it's a
     /// constant of a built-in that depends on the settings or on a function's arguments. The
     /// checker has checked every other.
-    fn check_constant(&mut self, arg: Arg<'a>, value: Registers<Address>) {
+    pub(super) fn check_constant(&mut self, arg: Arg<'a>, value: Registers<Address>) {
         if let Some((found, span)) = self.checked_later(arg) {
             let check = Op::CheckConstant {
                 value: value.num,
@@ -413,6 +425,35 @@ impl<'a> Lowerer<'a> {
         let args = self.arguments(call.arguments)?;
         self.release(mark);
         self.maths_on(function, &args, call.at, result.num)?;
+        Ok(result)
+    }
+
+    /// A call of `fade`, which has two arguments, or of `mix`, which has three.
+    fn color_call(
+        &mut self,
+        call: &Called<'a>,
+        hint: Option<Registers<Address>>,
+    ) -> Lowered<Registers<Address>> {
+        let result = self.hint_or_fresh(hint, Size::WORD);
+        let mark = self.mark();
+        let args = self.arguments(call.arguments)?;
+        self.release(mark);
+        let to = result.word;
+        let instruction = match args.as_slice() {
+            [x, opacity] => Instruction::Fade {
+                to,
+                x: x.word,
+                opacity: opacity.num,
+            },
+            [a, b, share] => Instruction::Mix {
+                to,
+                a: a.word,
+                b: b.word,
+                share: share.num,
+            },
+            _ => return Err(Stop::Bug(call.at)),
+        };
+        self.emit(prices::call(count(&args)), call.at, instruction);
         Ok(result)
     }
 
@@ -500,6 +541,17 @@ const fn moved(at: Registers<Address>, by: Size) -> Registers<Address> {
     Registers {
         num: Num(at.num.0.after(by.nums)),
         word: Word(at.word.0.after(by.words)),
+    }
+}
+
+/// What a call of `builtin` calls.
+fn callee_of(builtin: &'static Builtin) -> Callee {
+    match builtin.name {
+        "record" => Callee::Record,
+        "fade" => Callee::Fade,
+        "mix" => Callee::Mix,
+        name if is_output(name) => Callee::Output(builtin),
+        name => maths(name).map_or(Callee::Missing(builtin), Callee::Maths),
     }
 }
 

@@ -5,7 +5,10 @@ use core::cmp::Ordering;
 
 use chartscript_check::check;
 use chartscript_syntax::parse;
-use chartscript_vm::{Bars, Machine, Pass, RunError, RunErrorKind, Settings, Value, compile};
+use chartscript_vm::{
+    Bars, Color, ColorId, Dash, Drawn, Machine, OutputKind, Paint, Pass, Program, RunError,
+    RunErrorKind, Settings, Shown, Value, WrittenColor, compile,
+};
 
 use crate::generator::Writer;
 use crate::reference::{self, Outcome, Reference, Stop};
@@ -70,14 +73,165 @@ impl Prices {
     }
 }
 
+/// The colour `id` of `program`, as the evaluator has it.
+fn color_of(program: &Program, id: ColorId) -> reference::Color {
+    let index = usize::try_from(id.index()).unwrap();
+    match program.colors()[index] {
+        Color::Written(WrittenColor { paint, opacity }) => {
+            let name = match paint {
+                Paint::Role(role) => format!("{role:?}").to_lowercase(),
+                Paint::Rgb([red, green, blue]) => format!("#{red:02x}{green:02x}{blue:02x}"),
+                _ => panic!("a paint the tests don't know"),
+            };
+            reference::Color::Written(name, opacity)
+        }
+        Color::Mix {
+            a,
+            b,
+            share,
+            opacity,
+        } => {
+            let [first, second] = [a, b].map(|part| Box::new(color_of(program, part)));
+            reference::Color::Mix(first, second, share, opacity)
+        }
+        _ => panic!("a colour the tests don't know"),
+    }
+}
+
+/// What `drawn` draws, as the evaluator has it.
+fn values_of(program: &Program, drawn: Drawn<'_>) -> Vec<reference::Value> {
+    use reference::Value::{Bool, Name, Num};
+    let color =
+        |id: Option<ColorId>| reference::Value::Color(id.map(|found| color_of(program, found)));
+    // No name of the generator has two words.
+    let dash = |found: Dash| Name(format!("{found:?}").to_lowercase());
+    match drawn {
+        Drawn::Plot {
+            value,
+            color: tint,
+            width,
+            kind,
+            dash: line,
+        } => {
+            let shown = Name(format!("{kind:?}").to_lowercase());
+            vec![Num(value), color(tint), Num(width), shown, dash(line)]
+        }
+        Drawn::Hline {
+            color: tint,
+            dash: line,
+        } => vec![color(tint), dash(line)],
+        Drawn::Marker {
+            shown,
+            at,
+            color: tint,
+            shape,
+            place,
+            ..
+        } => vec![
+            Bool(shown),
+            Name(format!("{shape:?}").to_lowercase()),
+            Name(format!("{place:?}").to_lowercase()),
+            Num(at),
+            color(tint),
+        ],
+        Drawn::Fill {
+            a,
+            b,
+            color: tint,
+            opacity,
+        } => vec![Num(a), Num(b), color(tint), Num(opacity)],
+        Drawn::PaintCandles { color: tint } => vec![color(tint)],
+        Drawn::PaintBackground {
+            color: tint,
+            opacity,
+        } => vec![color(tint), Num(opacity)],
+        Drawn::Show {
+            value, color: tint, ..
+        } => {
+            let shown = match value {
+                Shown::Number(number) => Num(number),
+                Shown::Bool(holds) => Bool(holds),
+                Shown::Text(_) | _ => panic!("the generator shows no text"),
+            };
+            vec![shown, color(tint)]
+        }
+        _ => panic!("an output the tests don't know"),
+    }
+}
+
+/// Whether both are `na`, or the same value.
+fn same_drawn(found: &reference::Value, expected: &reference::Value) -> bool {
+    use reference::Value::{Bool, Color as Tint, Name, Num};
+    match (found, expected) {
+        (Num(a), Num(b)) => (a.is_nan() && b.is_nan()) || a.partial_cmp(b) == Some(Ordering::Equal),
+        (Bool(a), Bool(b)) => a == b,
+        (Tint(a), Tint(b)) => a == b,
+        (Name(a), Name(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// Checks what `machine` drew, and that each colour is one its output can have (ADR 0027).
+fn check_drawn(machine: &Machine, expected: &[reference::Drawn], (source, run): (&str, &str)) {
+    let program = machine.program();
+    let drawn: Vec<_> = machine.drawn().collect();
+    assert_eq!(
+        drawn.len(),
+        expected.len(),
+        "how much {run} draws in\n{source}"
+    );
+    for ((output, found), (name, wanted)) in program.outputs().iter().zip(drawn).zip(expected) {
+        let values = values_of(program, found);
+        // What never changes is in the program.
+        let (fixed, changing): (Vec<_>, Vec<_>) = wanted
+            .iter()
+            .partition(|(param, _)| param == "price" || param == "offset");
+        for (param, right) in fixed {
+            let known = match output.kind {
+                OutputKind::Hline { price, .. } => price,
+                OutputKind::Plot { offset, .. } | OutputKind::Marker { offset, .. } => {
+                    f64::from(i32::try_from(offset).unwrap())
+                }
+                OutputKind::Fill
+                | OutputKind::PaintCandles
+                | OutputKind::PaintBackground
+                | OutputKind::Show
+                | _ => panic!("`{name}` has no `{param}`"),
+            };
+            assert!(
+                same_drawn(&reference::Value::Num(known), right),
+                "`{param}` of {} is {known} and not {right:?} in\n{source}",
+                output.span.text(source)
+            );
+        }
+        assert_eq!(values.len(), changing.len(), "`{name}`");
+        for (value, (param, right)) in values.iter().zip(changing) {
+            assert!(
+                same_drawn(value, right),
+                "`{param}` of {} after {run} is {value:?} and not {right:?} in\n{source}",
+                output.span.text(source)
+            );
+            if let reference::Value::Color(Some(color)) = value {
+                let mut known = output.colors.iter().map(|id| color_of(program, *id));
+                assert!(
+                    known.any(|can| can == *color),
+                    "{} can have {color:?} in\n{source}",
+                    output.span.text(source)
+                );
+            }
+        }
+    }
+}
+
 /// Whether both are `na`, or the same value. `0` and `-0` are one number (ADR 0013).
-fn same(found: Value, expected: &reference::Value) -> bool {
+fn same(program: &Program, found: Value, expected: &reference::Value) -> bool {
     match (found, expected) {
         (Value::Number(a), reference::Value::Num(b)) => {
             (a.is_nan() && b.is_nan()) || a.partial_cmp(b) == Some(Ordering::Equal)
         }
         (Value::Bool(a), reference::Value::Bool(b)) => a == *b,
         (Value::Side(a), reference::Value::Side(b)) => a == *b,
+        (Value::Color(a), reference::Value::Color(b)) => a.map(|id| color_of(program, id)) == *b,
         _ => false,
     }
 }
@@ -114,10 +268,16 @@ fn check_run(
     for (name, found) in machine.values(source) {
         let wanted = &expected.names[name];
         assert!(
-            same(found, wanted),
+            same(machine.program(), found, wanted),
             "`{name}` after {run} is {found:?} and not {wanted:?} in\n{source}"
         );
     }
+    assert_eq!(
+        machine.missed_colors(),
+        0,
+        "every colour is known in\n{source}"
+    );
+    check_drawn(machine, &expected.drawn, (source, run));
 }
 
 /// How many scripts ran to the end, and how many runs were compared that ran out of fuel.

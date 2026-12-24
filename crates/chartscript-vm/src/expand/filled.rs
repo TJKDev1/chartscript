@@ -93,10 +93,16 @@ fn fill_of<V: Copy>(
         Global::Bar(field) => Some(Fill::Bar(*field)),
         Global::Input(index) => match inputs.get(*index).copied().flatten()? {
             InputValue::Column(field) => Some(Fill::Bar(field)),
-            value @ (InputValue::Number(_) | InputValue::Bool(_) | InputValue::Side(_)) => {
-                value_of(value).map(Fill::Constant)
-            }
+            value @ (InputValue::Number(_)
+            | InputValue::Bool(_)
+            | InputValue::Side(_)
+            | InputValue::Color(_)
+            | InputValue::Dash(_)
+            | InputValue::PlotKind(_)
+            | InputValue::Shape(_)
+            | InputValue::Place(_)) => value_of(value).map(Fill::Constant),
         },
+        Global::Color(color) => value_of(InputValue::Color(*color)).map(Fill::Constant),
     }
 }
 

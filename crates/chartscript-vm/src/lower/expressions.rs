@@ -13,17 +13,22 @@ use chartscript_syntax::{Span, SyntaxKind, SyntaxToken};
 
 use super::inputs::{side, without_brackets};
 use super::{Lowered, Lowerer, Stop, all_at};
+use crate::colors::{Role, WrittenColor};
 use crate::instruction::{BinaryOp, Comparison, Equality, Instruction, UnaryOp};
 use crate::ir::{Address, Global, Op, Target};
 use crate::missing::Missing;
+use crate::outputs::{Dash, Named, Place, PlotKind, Shape};
 use crate::prices;
 use crate::program::BarField;
 use crate::registers::{Num, Registers, Size, Word};
+use crate::settings::Side;
 
 /// The file an operand of a comparison is in, or what's missing for its type.
 enum Compared {
     Nums,
     Words,
+    /// The word file too, where `na` is the same as nothing.
+    Colors,
     Missing(Missing),
 }
 
@@ -132,7 +137,9 @@ impl<'a> Lowerer<'a> {
             });
         }
         if kind == SyntaxKind::Color {
-            return self.missing(Missing::Values(ValueType::Color), span);
+            let text = literal.token().map(SyntaxToken::text);
+            let color = text.and_then(WrittenColor::literal);
+            return Ok(self.constant_color(color.ok_or(Stop::Bug(span))?));
         }
         if kind == SyntaxKind::Timeframe {
             return self.missing(Missing::Values(ValueType::Timeframe), span);
@@ -173,18 +180,20 @@ impl<'a> Lowerer<'a> {
         span: Span,
     ) -> Lowered<Registers<Address>> {
         if let BuiltinKind::Constant(ty) = builtin.kind {
-            return match ty {
-                ConstantType::Color => self.missing(Missing::Values(ValueType::Color), span),
-                ConstantType::Side => {
-                    let word = side(builtin.name).ok_or(Stop::Bug(span))?;
-                    Ok(self.constant_word(word))
+            let name = builtin.name;
+            let word = match ty {
+                ConstantType::Color => {
+                    let role = Role::named(name).ok_or(Stop::Bug(span))?;
+                    return Ok(self.constant_color(WrittenColor::role(role)));
                 }
-                ConstantType::Dash
-                | ConstantType::PlotKind
-                | ConstantType::Shape
-                | ConstantType::Place
-                | _ => self.missing(Missing::Values(ty.value_type()), span),
+                ConstantType::Side => side(name).map(Side::word),
+                ConstantType::Dash => Dash::named(name).map(Named::word),
+                ConstantType::PlotKind => PlotKind::named(name).map(Named::word),
+                ConstantType::Shape => Shape::named(name).map(Named::word),
+                ConstantType::Place => Place::named(name).map(Named::word),
+                _ => None,
             };
+            return Ok(self.constant_word(word.ok_or(Stop::Bug(span))?));
         }
         match BarField::named(builtin.name) {
             Some(BarField::IsClosed) => {
@@ -238,16 +247,22 @@ impl<'a> Lowerer<'a> {
     ) -> Lowered<Registers<Address>> {
         let span = test.syntax().span();
         let operand = test.operand();
-        if operand.and_then(|found| self.type_of(found)) == Some(ValueType::Color) {
-            return self.missing(Missing::Values(ValueType::Color), span);
-        }
+        let is_color = operand.and_then(|found| self.type_of(found)) == Some(ValueType::Color);
         let result = self.hint_or_fresh(hint, Size::WORD);
         let mark = self.mark();
         let x = self.value(operand, span)?;
         self.release(mark);
-        let is_na = Instruction::IsNa {
-            to: result.word,
-            x: x.num,
+        let is_na = if is_color {
+            // The word of `na` is 0, and so is that of `false`.
+            Instruction::Not {
+                to: result.word,
+                x: x.word,
+            }
+        } else {
+            Instruction::IsNa {
+                to: result.word,
+                x: x.num,
+            }
         };
         self.emit(prices::OPERATION, span, is_na);
         if test.is_negated() {
@@ -286,33 +301,43 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    /// `a + b - c`, `a * b` or `a ?? b`, on numbers.
+    /// `a + b - c`, `a * b` or `a ?? b`, on numbers, and `a ?? b` on colours.
     fn arithmetic_chain(
         &mut self,
         binary: BinaryExpr<'a>,
         hint: Option<Registers<Address>>,
     ) -> Lowered<Registers<Address>> {
         let span = binary.syntax().span();
-        // `+` joins text too, and `??` takes colours.
-        if let Some(ty @ (ValueType::Text | ValueType::Color)) = self.type_of(Expr::Binary(binary))
-        {
-            return self.missing(Missing::Values(ty), span);
+        let ty = self.type_of(Expr::Binary(binary));
+        if ty == Some(ValueType::Text) {
+            // `+` joins text too.
+            return self.missing(Missing::Values(ValueType::Text), span);
         }
-        let result = self.hint_or_fresh(hint, Size::NUM);
+        let is_color = ty == Some(ValueType::Color);
+        let size = if is_color { Size::WORD } else { Size::NUM };
+        let result = self.hint_or_fresh(hint, size);
         let mark = self.mark();
-        let mut left = self.value(binary.first(), span)?.num;
+        let mut left = self.value(binary.first(), span)?;
         for step in binary.steps() {
-            let right = self.value(step.operand, span)?.num;
+            let right = self.value(step.operand, span)?;
             self.release(mark);
             let op = step.op().and_then(arithmetic).ok_or(Stop::Bug(span))?;
-            let instruction = Instruction::Binary {
-                op,
-                to: result.num,
-                a: left,
-                b: right,
+            let instruction = if is_color {
+                Instruction::CoalesceColors {
+                    to: result.word,
+                    a: left.word,
+                    b: right.word,
+                }
+            } else {
+                Instruction::Binary {
+                    op,
+                    to: result.num,
+                    a: left.num,
+                    b: right.num,
+                }
             };
             self.emit(prices::OPERATION, step.operator.span(), instruction);
-            left = result.num;
+            left = result;
         }
         Ok(result)
     }
@@ -357,17 +382,18 @@ impl<'a> Lowerer<'a> {
             None | Some(ValueType::Number | ValueType::Fraction | ValueType::Risk) => {
                 Compared::Nums
             }
-            Some(ValueType::Bool | ValueType::Side) => Compared::Words,
             Some(
-                ty @ (ValueType::Text
-                | ValueType::Color
+                ValueType::Bool
+                | ValueType::Side
                 | ValueType::Dash
                 | ValueType::PlotKind
                 | ValueType::Shape
-                | ValueType::Place
-                | ValueType::Timeframe
-                | ValueType::Symbol),
-            ) => Compared::Missing(Missing::Values(ty)),
+                | ValueType::Place,
+            ) => Compared::Words,
+            Some(ValueType::Color) => Compared::Colors,
+            Some(ty @ (ValueType::Text | ValueType::Timeframe | ValueType::Symbol)) => {
+                Compared::Missing(Missing::Values(ty))
+            }
             Some(_) => return Err(Stop::Bug(span)),
         };
         if let Compared::Missing(what) = file {
@@ -379,19 +405,27 @@ impl<'a> Lowerer<'a> {
         let b = self.value(step.operand, span)?;
         self.release(mark);
         let op = step.op().ok_or(Stop::Bug(span))?;
-        let instruction = if matches!(file, Compared::Words) {
-            Instruction::CompareWords {
-                op: if op == ast::BinaryOp::NotEqual {
-                    Equality::NotEqual
-                } else {
-                    Equality::Equal
-                },
-                to: result.word,
+        let equality = if op == ast::BinaryOp::NotEqual {
+            Equality::NotEqual
+        } else {
+            Equality::Equal
+        };
+        let to = result.word;
+        let instruction = match file {
+            Compared::Nums => compare_nums(op, to, a.num, b.num).ok_or(Stop::Bug(span))?,
+            Compared::Words => Instruction::CompareWords {
+                op: equality,
+                to,
                 a: a.word,
                 b: b.word,
-            }
-        } else {
-            compare_nums(op, result.word, a.num, b.num).ok_or(Stop::Bug(span))?
+            },
+            Compared::Colors => Instruction::CompareColors {
+                op: equality,
+                to,
+                a: a.word,
+                b: b.word,
+            },
+            Compared::Missing(what) => return self.missing(what, span),
         };
         self.emit(prices::OPERATION, step.operator.span(), instruction);
         Ok(result)
@@ -408,6 +442,7 @@ impl<'a> Lowerer<'a> {
         let ty = self.checked.types().of_expression(choice.syntax().id());
         let size = self.size_of(ty.ok_or(Stop::Bug(span))?, span)?;
         let result = self.hint_or_fresh(hint, size);
+        let colors = self.new_choice(ty.ok_or(Stop::Bug(span))?, size, span);
         let mark = self.mark();
         let end = self.new_label();
         for branch in choice.branches() {
@@ -422,6 +457,7 @@ impl<'a> Lowerer<'a> {
             };
             self.emit(prices::giving(size.values()), at, skip);
             self.value_into(branch.value(), at, Goal::part(result, size))?;
+            self.add_choice(colors, result.word, at);
             self.release(mark);
             let target = Target::Label(end);
             self.emit(0, at, Instruction::Jump { target });
@@ -429,8 +465,10 @@ impl<'a> Lowerer<'a> {
         }
         let otherwise = choice.else_branch().and_then(ElseExprBranch::value);
         self.value_into(otherwise, span, Goal::part(result, size))?;
+        self.add_choice(colors, result.word, span);
         self.release(mark);
         self.step(0, span, Op::Label(end));
+        self.end_choice(colors, result.word, span);
         self.step(0, span, Op::Forget(result.num, size.nums));
         Ok(result)
     }

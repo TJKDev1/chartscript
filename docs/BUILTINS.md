@@ -237,7 +237,30 @@ slightly below it. A `digits` that isn't a whole number from 0 to 20 gives `na`.
 | Signature | Returns |
 |---|---|
 | `fade(color, opacity)` | Colour: `color` at that opacity, a constant fraction from 0% to 100%: `fade(up, 40%)`. A theme role stays a role, so a restyled theme carries through |
-| `mix(a, b, share)` | Colour: `share` of the way from colour `a` to `b`, mixed in OKLCH: `mix(down, up, 50%)`. `share` is a constant fraction from 0% to 100%, so each mix is one settings entry |
+| `mix(a, b, share)` | Colour: `share` of the way from colour `a` to `b`, mixed in OKLCH: `mix(down, up, 50%)`. `share` is a constant fraction from 0% to 100%, so each pair of colours gives one settings entry |
+
+`fade` replaces the opacity a colour has, so `fade(fade(up, 50%), 40%)` is `fade(up, 40%)`, and
+`fade(up, 100%)` is `up`. A colour can fade its own history, and the script then has two colours:
+
+```chartscript
+let tint = up
+tint = if flip then up else fade(tint[1], 40%)
+```
+
+A `mix` has no opacity of its own until a `fade` gives it one, so `fade(mix(up, down, 50%), 100%)` is
+another colour than the `mix` ([ADR 0027](adr/0027-which-colours-a-script-can-make.md) says when two
+colours are the same).
+
+A name has every colour that's assigned to it, wherever it's read, and `x[1]` has the colours of `x`. So
+the result of a `mix` can't go back into a name it reads, directly or through other names, whether on the
+same bar, in a loop or through history. That's an error at the `mix`:
+
+```
+Line 6, column 9: this `mix` can take a colour it made itself, because its result goes back into a name it reads; keep the result in a name of its own, as in `let mixed = mix(…)`, and don't assign that back
+```
+
+A script can make at most 256 colours, those it writes included. `fade` makes one for each colour it's
+given, and `mix` one for each pair, so a `mix` of two names with 16 colours each makes 256 by itself.
 
 ## 6. Averages
 
@@ -484,14 +507,18 @@ fixed entry in the settings window. Each gives no value.
 - A `plot` draws a gap where `value` or `color` is `na`. A fraction plots as its plain value: `25%`
   plots 0.25.
 - `offset: 25` draws each value 25 bars to the right, and a negative offset to the left. The values
-  stay on their own bar for the script and for history. An offset is a constant.
+  stay on their own bar for the script and for history. An offset is a constant. One past 4,294,967,295
+  bars counts as that many.
+- `width:` is in logical pixels, which a screen's scale enlarges. `na` and a width below 0 count as 0, and 0
+  draws nothing.
+- An `hline` is one line, so the newest bar's `color:` and `dash:` hold for all of it.
 - A `marker` sits above the bar's high or below its low on the chart, or at the top or bottom of a
   pane, as `place:` says. A number in `at:` puts it at that value instead. `text:` is a few
   characters shown beside the shape. Markers fire nothing; alerts go in `when`.
 - `fill` takes any two number series. Its colour can change from bar to bar, and `na` leaves a gap.
 - The `opacity:` of `fill` and `paint_background`, and of `box` (§14), may change from bar to bar. A
   constant one is from 0% to 100%, and a computed one is kept between them when the script runs. One
-  that is `na` draws nothing.
+  that is `na` draws nothing. It's multiplied by the colour's own.
 - A `paint_candles` colour of `na` lets the layer below show through.
 - `show` takes text for `row` and `column`, and a number, text or bool for `value`.
 
