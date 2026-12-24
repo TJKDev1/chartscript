@@ -36,4 +36,8 @@ highlight = "all"
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+# A commit, never a branch or a tag, which can move.
+required-git-spec = "rev"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# The engine, for `achart-indicator-maths` in chartscript-vm (ADR 0012), until it's on crates.io.
+allow-git = ["https://github.com/TJKDev1/achartengine"]

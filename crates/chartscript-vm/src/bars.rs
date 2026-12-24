@@ -1,7 +1,9 @@
 //! The bars a script runs on, and what it reads of them (BUILTINS.md §4).
 
+use achart_indicator_maths::Bar;
 use chartscript_maths::{NA, add, divide, finite_or_na, multiply};
 
+use crate::kernels::unless_na;
 use crate::program::BarField;
 
 /// The columns of the chart's bars, oldest first, which a host lends for a run.
@@ -56,6 +58,18 @@ impl Bars<'_> {
             BarField::Time => self.time.get(row).copied().map_or(NA, milliseconds),
             BarField::BarIndex => i64::try_from(row).map_or(NA, whole_number),
             BarField::IsClosed => NA,
+        }
+    }
+
+    /// The bar `row` as a kernel takes it.
+    pub(crate) fn whole(&self, row: usize) -> Bar {
+        let price = |field| unless_na(self.num(field, row));
+        Bar {
+            open: price(BarField::Open),
+            high: price(BarField::High),
+            low: price(BarField::Low),
+            close: price(BarField::Close),
+            volume: price(BarField::Volume),
         }
     }
 }

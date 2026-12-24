@@ -274,8 +274,54 @@ impl Writer {
         )
     }
 
+    /// An indicator, which gives a number or a bool.
+    fn indicator(&mut self) -> String {
+        self.made = self.made.strict_add(1);
+        let name = format!("v{}", self.made);
+        // One in another, and one in a condition.
+        let a = if self.random.below(4) == 0 {
+            format!("ema({}, 2)", self.number(0))
+        } else {
+            self.number(0)
+        };
+        let b = self.number_name();
+        let length = self.random.pick(&["1", "2", "3", "n", "n * 2 - 1"]);
+        let is_bool = self.random.below(3) == 0;
+        let call = if is_bool {
+            let cross = self.random.pick(&["crossover", "crossunder"]);
+            if self.random.below(3) == 0 {
+                format!("{cross}({a}, {b}) and {}", self.bool_name())
+            } else {
+                format!("{cross}({a}, {b})")
+            }
+        } else {
+            match self.random.below(4) {
+                0 => format!("atr({length})"),
+                1 => format!("sma({a}, {length})"),
+                2 => format!("rsi({a}, {length})"),
+                _ => format!("ema({a}, {length})"),
+            }
+        };
+        let names = |of: &mut Names| {
+            if is_bool {
+                of.bools.push(name.clone());
+            } else {
+                of.numbers.push(name.clone());
+            }
+        };
+        names(&mut self.known);
+        names(&mut self.historic);
+        if is_bool && self.random.below(3) == 0 {
+            return format!("let {name} = false\nif {call} {{ {name} = true }}\n");
+        }
+        format!("let {name} = {call}\n")
+    }
+
     /// Statements outside every block that keep something from bar to bar.
     fn keeping(&mut self, functions: usize) -> String {
+        if self.random.below(4) == 0 {
+            return self.indicator();
+        }
         self.made = self.made.strict_add(1);
         let name = format!("v{}", self.made);
         let back = self.index();
@@ -552,12 +598,10 @@ impl Writer {
 
     fn number(&mut self, functions: usize) -> String {
         if self.random.below(1_000) < self.missing {
-            return String::from(self.random.pick(&[
-                "exp(close)",
-                "log(close)",
-                "pow(close, 2)",
-                "ema(close, 3)",
-            ]));
+            return String::from(
+                self.random
+                    .pick(&["exp(close)", "log(close)", "pow(close, 2)"]),
+            );
         }
         if self.room == 0 {
             return match self.random.below(3) {

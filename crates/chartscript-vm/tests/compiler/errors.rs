@@ -29,12 +29,8 @@ fn settings_that_give_a_wrong_constant_are_refused() {
         "Line 5, column 20: `sma` needs a whole number for `length`; these settings make it 7.5",
         "not whole, through a `let`"
     );
-    // 5,000 doubled is the most, so what's left to say is that `sma` isn't there yet.
-    let most = error_with(doubled, &set(5_000.0));
-    assert_eq!(
-        most, "Line 4, column 9: ChartScript can't run `sma` yet",
-        "at the most"
-    );
+    let most = compile_source(&script(doubled), &set(5_000.0));
+    assert!(most.is_ok(), "at the most");
 }
 
 // ADR 0014, "Compiling": a value from a function's parameter is worked out in each copy.
@@ -261,8 +257,8 @@ fn every_kind_of_constant_is_checked_with_the_settings() {
 fn what_is_missing_says_so() {
     for (code, expected) in [
         (
-            "let x = ema(close, 5)",
-            "Line 3, column 9: ChartScript can't run `ema` yet",
+            "let x = exp(close)",
+            "Line 3, column 9: ChartScript can't run `exp` yet",
         ),
         (
             "marker(true, \"m\", text: \"C {close}\")",
@@ -432,7 +428,7 @@ fn a_missing_kind_of_script_says_so() {
 // What isn't called or read doesn't need to compile, so it isn't missing.
 #[test]
 fn a_function_that_nothing_calls_is_left_out() {
-    let source = script("fn f(a) = ema(a, 5)\ninput tf = 1h \"T\"\nlet x = 1");
+    let source = script("fn f(a) = exp(a)\ninput tf = 1h \"T\"\nlet x = 1");
     assert!(compile_source(&source, &[]).is_ok(), "`f` isn't called");
 }
 

@@ -227,8 +227,8 @@ Memory is laid out when the node is built. It has four areas:
   the `state` lists. It holds what the last closed bar left. A run reads a `state`'s slots into
   registers where the `state` is declared and works on it there. Only a run that closes the bar
   writes the slots, so a tick has nothing to put back.
-- **Kernels,** one for each stateful built-in call. A kernel keeps its own window of `Option<f64>`
-  values, 16 bytes each, and states the most memory it holds (ADR 0012). A tick calls `peek` and the
+- **Kernels,** one for each stateful built-in call. A kernel keeps its own window of
+  values, 8 bytes each, and its docs say how many (ADR 0012). A tick calls `peek` and the
   final pass calls `push`, so a tick never changes a kernel and kernels need no copy.
 - **History rings,** one for each series whose history the script reads. A series read at most `D`
   bars back gets a ring of `D` values, and the 5,000-bar fallback of ADR 0006 gives 5,000.
@@ -244,7 +244,8 @@ read of its history needs one.
 The few stateful built-ins that ChartScript keeps, `value_when` among them (ADR 0012), compile to
 `state` slots and rings, as a library function would.
 
-Nothing allocates after the node is built except text: each join or interpolation makes a new one.
+Nothing allocates after the node is built except text: each join or interpolation makes a new one. A
+machine that starts over makes its kernels again, and frees the old ones first.
 Each text value lives in a register, a slot, a ring entry or a list item, and is at most 1,024
 bytes, so the limits below bound it.
 
@@ -487,7 +488,8 @@ across the limit. A number counts 8 bytes, a `word` 4 and a text 1,024, and the 
 - each `state` and each `when`'s condition, twice, for the slot and the value a run works on;
 - each ring, its length times its value's size;
 - each list, its capacity times its item's size, twice for a `state` list;
-- each kernel, the most memory its docs state;
+- each kernel, the values that its docs say its windows hold, at 8 bytes each. One without a window, such
+  as `ema`, holds a few numbers and counts nothing, because the operations bound how many there are;
 - each clock's block, and its carried state and kernels once more for the second copy;
 - each clock's rings, once more for the log of the entries a tick overwrites (#95).
 

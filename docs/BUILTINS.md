@@ -311,7 +311,7 @@ volume so far in the period is 0, it's `na`.
 
 | Signature | Kind | Returns |
 |---|---|---|
-| `tr()` | Plain | Number: the true range: the largest of `high − low`, `abs(high − close[1])` and `abs(low − close[1])`. On the first bar, `high − low` |
+| `tr()` | Plain | Number: the true range: the largest of `high − low`, `abs(high − close[1])` and `abs(low − close[1])`. On the first bar, and after a bar without a close, `high − low` |
 | `atr(length)` | Running | Number: `rma(tr(), length)` |
 | `stdev(src, length)` | Window | Number: the population standard deviation, which divides by `length` |
 | `bbands(src, length: 20, mult: 2)` | Window | Record `upper`, `mid`, `lower`: `mid = sma(src, length)`, and the bands `mult` standard deviations away |

@@ -3,10 +3,11 @@
 //! - every register, slot, ring, output's value, alert, jump target, cost and call that's named exists, each
 //!   filled register has a value of its file, and no instruction writes one;
 //! - each of the outputs' values is drawn, and each colour they can have is in the table;
+//! - each kernel takes its lengths, and one instruction runs it;
 //! - each ring starts where the one before it ends, and the memory a machine allocates is within the
 //!   limits;
 //! - each charge is for something and is the sum of its operations' costs, and all of them add up to
-//!   the program's operations;
+//!   the program's operations and what they cost extra;
 //! - everything an operation pays for stands after a charge in its own stretch, and every way back to
 //!   the start of a loop goes through a charge, so nothing runs for free and nothing runs forever;
 //! - each call is expanded from one before it, so the calls that led somewhere come to an end.
@@ -35,6 +36,7 @@ impl Program {
             && self.names_exist()
             && self.outputs_fit()
             && self.signals_fit()
+            && self.kernels_fit()
             && self.colors_exist()
             && self.calls_end()
             && self.costs_add_up()
@@ -78,7 +80,10 @@ impl Program {
             nums: places(&self.num_rings),
             words: places(&self.word_rings),
         };
-        let kept = self.slots.bytes().saturating_add(rings.bytes());
+        let kernels = self.kernels.iter().map(|call| call.window_bytes());
+        let kept = kernels
+            .fold(self.slots.bytes(), u64::saturating_add)
+            .saturating_add(rings.bytes());
         let most = BYTES_PER_OPERATION.saturating_mul(u64::from(MAX_OPERATIONS));
         self.registers.bytes() <= most && kept <= MAX_STORAGE
     }
@@ -95,6 +100,14 @@ impl Program {
             (signal.first == next).then(|| next.plus(signal.size()))
         });
         end == Some(self.fires)
+    }
+
+    /// Whether each kernel takes its lengths, and one instruction runs it, which is of its kind. A kernel that
+    /// ran twice on a bar would count it as two.
+    fn kernels_fit(&self) -> bool {
+        let run = self.instructions.iter().filter_map(|found| found.kernel());
+        let own = (0..).zip(self.kernels.iter().map(|call| call.kind));
+        run.eq(own) && self.kernels.iter().all(|call| call.start().is_ok())
     }
 
     /// Whether each colour that an output can have is in the table, and those of a `mix` come before it.
@@ -193,7 +206,7 @@ impl Program {
             }
             total = total.saturating_add(paid);
         }
-        costs.next().is_none() && total == self.operations
+        costs.next().is_none() && total == self.operations.saturating_add(self.extra_units())
     }
 
     /// Whether every stretch has at most one charge, before all that's paid for, and every jump back
@@ -330,6 +343,7 @@ mod tests {
     use crate::colors::{Color, ColorId, ColorTable, Role, WrittenColor};
     use crate::effects::{ExitSide, Signal, SignalKind, Unit};
     use crate::instruction::{Final, UnaryOp};
+    use crate::kernels::{KernelCall, KernelKind};
     use crate::outputs::{Output, OutputKind, Texts};
     use crate::program::{BarField, CallSite, Cost, Fill, Name, NameKind, Origin, Program, Ring};
     use crate::registers::{Num, Size, Word};
@@ -385,6 +399,7 @@ mod tests {
             }],
             keeping: 1,
             operations: units.iter().sum(),
+            kernels: vec![],
         }
     }
 
@@ -545,6 +560,50 @@ mod tests {
         }
     }
 
+    #[test]
+    fn each_kernel_is_run_once() {
+        let call = |kind, length| KernelCall {
+            kind,
+            lengths: [length, 0, 0, 0],
+        };
+        let run = |kind, kernel| Final::Kernel {
+            kind,
+            kernel,
+            to: (Num(1), Word(1)),
+            args: (Num(0), Word(0)),
+        };
+        let (sma, ema) = (KernelKind::Sma, KernelKind::Ema);
+        let both = vec![call(sma, 3), call(ema, 3)];
+        // The operation costs 1, and the `sma` its 3 bars.
+        for (kernels, instructions, sound) in [
+            (both.clone(), vec![run(sma, 0), run(ema, 1)], true),
+            (both.clone(), vec![run(ema, 0), run(sma, 1)], false),
+            (both.clone(), vec![run(sma, 0)], false),
+            (
+                both.clone(),
+                vec![run(sma, 0), run(ema, 1), run(ema, 1)],
+                false,
+            ),
+            (both, vec![run(ema, 1), run(sma, 0)], false),
+            (vec![call(sma, 0)], vec![run(sma, 0)], false),
+        ] {
+            let mut paid = vec![charge(4, 0)];
+            paid.extend(&instructions);
+            let found = Program {
+                kernels,
+                operations: 1,
+                ..program(paid, &[1, 3])
+            };
+            assert_eq!(found.is_sound(), sound, "{instructions:?}");
+            // A window that nothing pays for.
+            let unpaid = Program {
+                kernels: vec![call(sma, 3)],
+                ..program(vec![charge(1, 0), run(sma, 0)], &[1])
+            };
+            assert!(!unpaid.is_sound());
+        }
+    }
+
     // An order reads its values, and one that takes none from a file names a register there that means nothing.
     #[test]
     fn an_order_reads_registers_that_exist() {
@@ -569,6 +628,33 @@ mod tests {
                     "{file} from {first} on"
                 );
             }
+        }
+    }
+
+    // The same for a kernel: `sma` takes and gives a number, `crossover` takes two and gives a bool, and `atr`
+    // takes nothing.
+    #[test]
+    fn a_kernel_reads_and_writes_registers_that_exist() {
+        let (sma, crossover, atr) = (KernelKind::Sma, KernelKind::Crossover, KernelKind::Atr);
+        for (kind, args, to, sound) in [
+            (sma, (3, 9), (1, 9), true),
+            (sma, (4, 9), (1, 9), false),
+            (sma, (3, 9), (4, 9), false),
+            (crossover, (2, 9), (9, 1), true),
+            (crossover, (3, 9), (9, 1), false),
+            (crossover, (2, 9), (9, 4), false),
+            (atr, (9, 9), (1, 9), true),
+        ] {
+            let run = Final::Kernel {
+                kind,
+                kernel: 0,
+                to: (Num(to.0), Word(to.1)),
+                args: (Num(args.0), Word(args.1)),
+            };
+            let name = kind.name();
+            assert!(run.uses().all(|used| used.count > 0), "{name}");
+            let found = program(vec![], &[]);
+            assert_eq!(found.has_all_of(run), sound, "{name} {args:?} {to:?}");
         }
     }
 

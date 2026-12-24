@@ -12,6 +12,9 @@ categories.workspace = true
 authors.workspace = true
 
 [dependencies]
+# The indicators' kernels, the code AChart's own indicators run (ADR 0012). Its values are part of the
+# language, so it's pinned to a commit, and a PR that moves the pin says which outputs change.
+achart-indicator-maths = { version = "0.0.0", git = "https://github.com/TJKDev1/achartengine", rev = "cf62c5fbddbc73d6a82eb50576ab44e813b7bd7d" }
 chartscript-check = { path = "../chartscript-check", version = "0.0.0" }
 chartscript-maths = { path = "../chartscript-maths", version = "0.0.0" }
 chartscript-syntax = { path = "../chartscript-syntax", version = "0.0.0" }

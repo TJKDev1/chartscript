@@ -97,6 +97,8 @@ pub enum StoragePart {
     State,
     /// The history of a value.
     History,
+    /// What an indicator such as `sma` looks back over.
+    Indicator,
 }
 
 /// Why an input doesn't take the setting it was given.
@@ -191,6 +193,7 @@ impl CompileError {
                 match largest {
                     StoragePart::State => "`state`",
                     StoragePart::History => "history",
+                    StoragePart::Indicator => "indicator",
                 }
             ),
             CompileErrorKind::TooManyColors => write!(

@@ -23,6 +23,7 @@ use crate::bars::Bars;
 use crate::colors::ColorId;
 use crate::effects::Fired;
 use crate::error::{Caller, write_position};
+use crate::kernels::Kernel;
 use crate::outputs::{Drawn, Values};
 use crate::program::{BarField, Fill, NameKind, Program, callers};
 use crate::settings::Side;
@@ -133,6 +134,9 @@ pub struct Machine {
     drawn: Values,
     /// Whether a run has finished since the start.
     has_drawn: bool,
+    /// The kernels of the program, each as the last closed bar left it. Each is `Some`, because
+    /// `Program::is_sound` has started every one.
+    kernels: Vec<Option<Kernel>>,
     /// Which alerts and orders have fired, and the values they last did with.
     firing: Firing,
     effects: Values,
@@ -220,6 +224,7 @@ impl Machine {
             .collect();
         let effects = Values::new(program.fires);
         let account = first_account(&program);
+        let kernels = started(&program).collect();
         let values = Values::new(program.draws);
         let firing = Firing::new(program.signals.len());
         let mut machine = Self {
@@ -233,6 +238,7 @@ impl Machine {
             has_drawn: false,
             firing,
             effects,
+            kernels,
             account,
             is_live: false,
             live_from: usize::MAX,
@@ -249,13 +255,16 @@ impl Machine {
 
     /// Goes back to before the first bar, as if the machine were new. It also starts a script again
     /// that an error had stopped, and forgets [which bars are live](Self::set_live_from) and the
-    /// [account](Self::set_account). It allocates nothing.
+    /// [account](Self::set_account). It allocates only what the indicators look back over.
     pub fn restart(&mut self) {
         self.nums.clear();
         self.words.clear();
         self.set_constants();
         self.has_drawn = false;
         self.firing.clear();
+        // The old windows go before the new ones come, so that both never take room at once.
+        self.kernels.clear();
+        self.kernels.extend(started(&self.program));
         self.account = first_account(&self.program);
         self.is_live = false;
         self.live_from = usize::MAX;
@@ -529,6 +538,11 @@ const fn account_field<V>(fill: &Fill<V>) -> Option<AccountField> {
         Fill::Account(field) => Some(*field),
         Fill::Constant(_) | Fill::Bar(_) => None,
     }
+}
+
+/// The kernels of `program` before the first bar.
+fn started(program: &Program) -> impl Iterator<Item = Option<Kernel>> + '_ {
+    program.kernels.iter().map(|call| call.start().ok())
 }
 
 /// The account of the strategy `program` before its first order.

@@ -13,6 +13,7 @@ mod colors;
 mod constants;
 mod filled;
 mod history;
+mod kernels;
 mod outputs;
 mod solve;
 mod storage;
@@ -27,6 +28,7 @@ use crate::colors::Color;
 use crate::error::{CompileError, CompileErrorKind, LimitPassed};
 use crate::instruction::{File, Final, Instruction};
 use crate::ir::{Address, Body, Call, ColorStep, Named, Op, Script, Step, Target, UnrolledLoop};
+use crate::kernels::KernelCall;
 use crate::outputs::Output;
 use crate::program::{CallSite, Name, NameKind, Origin, Program, callers};
 use crate::registers::{Num, Registers, Size, Word};
@@ -80,6 +82,8 @@ struct Expander<'a> {
     /// The call or unrolled loop in the script's own code that's being expanded.
     outermost: Option<(Span, LimitPassed)>,
     operations: u32,
+    /// The kernels of the calls expanded so far.
+    kernels: Vec<KernelCall>,
 }
 
 /// A body being expanded.
@@ -163,6 +167,7 @@ impl<'a> Expander<'a> {
             outputs: Vec::new(),
             outermost: None,
             operations: 0,
+            kernels: Vec::new(),
         })
     }
 
@@ -229,6 +234,9 @@ impl<'a> Expander<'a> {
             Op::Lasting(lasting) => self
                 .lasting(frame, lasting, origin)
                 .ok_or_else(|| internal(step.at))?,
+            Op::Kernel(kernel) => self
+                .kernel(frame, kernel, origin)
+                .ok_or_else(|| internal(step.at))?,
             Op::Colors(colors) => self.color_step(frame, colors),
             Op::Output(output) => self
                 .output(frame, output)
@@ -281,6 +289,7 @@ impl<'a> Expander<'a> {
                     | Op::CheckIndex(_)
                     | Op::Forget(..)
                     | Op::Lasting(_)
+                    | Op::Kernel(_)
                     | Op::Colors(_)
                     | Op::Output(_)
                     | Op::Exit
@@ -558,6 +567,7 @@ impl<'a> Expander<'a> {
             word_rings: layout.word_rings,
             keeping: layout.keeping,
             operations: self.operations,
+            kernels: self.kernels,
         })
     }
 }
@@ -776,8 +786,7 @@ n1 = 5
         assert_eq!(listing(code), expected, "two passes of one pass each");
     }
 
-    // BUILTINS.md §2: a constant is checked in each copy, for a built-in that compiles too. Only the
-    // tests have one: `sma`, which gives the larger of its arguments.
+    // BUILTINS.md §2: a constant is checked in each copy, for a built-in that compiles too.
     #[test]
     fn a_built_in_that_compiles_has_its_constants_checked() {
         let code = |length| format!("fn f(n) = sma(close, n * 2)\nlet a = f(3) + f({length})");

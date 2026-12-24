@@ -15,6 +15,7 @@ use chartscript_syntax::Span;
 use crate::colors::WrittenColor;
 use crate::effects::Signal;
 use crate::instruction::{Instruction, Timing};
+use crate::kernels::{KernelKind, MOST_LENGTHS};
 use crate::missing::Missing;
 use crate::outputs::Output;
 use crate::program::{BarField, NameKind};
@@ -236,6 +237,8 @@ pub(crate) enum Op {
     Forget(Num<Address>, u32),
     /// Starts, reads or keeps what lasts from bar to bar.
     Lasting(Lasting),
+    /// Runs a kernel of its own for each copy of the call.
+    Kernel(KernelStep),
     /// Notes which colours a value can have.
     Colors(ColorStep),
     /// An output, whose values the instructions before it have drawn.
@@ -244,6 +247,17 @@ pub(crate) enum Op {
     Exit,
     /// Something the compiler can't translate yet.
     Missing(Missing),
+}
+
+/// A call of a built-in that a kernel works out.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct KernelStep {
+    pub(crate) kind: KernelKind,
+    /// Its lengths, which are constants in each copy.
+    pub(crate) lengths: [Option<Num<Address>>; MOST_LENGTHS],
+    /// Where its other arguments are, side by side.
+    pub(crate) args: Registers<Address>,
+    pub(crate) to: Registers<Address>,
 }
 
 /// What an output's step adds to the [`Output`].

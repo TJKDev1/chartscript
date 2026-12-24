@@ -7,7 +7,8 @@ use chartscript_vm::{CompileErrorKind, Program, Settings, compile};
 
 use crate::generator::Writer;
 
-/// Checks that the costs of `program` add up to its operations, and so do its charges.
+/// Checks that the costs of `program` add up to its operations and the lengths of its windows, which cost
+/// extra (ADR 0023), and so do its charges.
 fn check_prices(program: &Program, listing: &str, source: &str) {
     let last_number = |line: &str| -> u32 { line.rsplit(' ').next().unwrap().parse().unwrap() };
     let costs: u32 = program
@@ -21,7 +22,14 @@ fn check_prices(program: &Program, listing: &str, source: &str) {
         .filter(|line| line.contains(": charge "))
         .map(last_number)
         .sum();
-    assert_eq!(costs, program.operations(), "the costs of\n{source}");
+    // `sma` is the one kernel with a window that the generator writes.
+    let windows: u32 = listing
+        .lines()
+        .filter(|line| line.contains(": sma ") && line.starts_with('k'))
+        .map(last_number)
+        .sum();
+    let expected = program.operations().strict_add(windows);
+    assert_eq!(costs, expected, "the costs of\n{source}");
     assert_eq!(charges, costs, "the charges of\n{source}");
 }
 

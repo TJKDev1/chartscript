@@ -10,13 +10,14 @@ use chartscript_syntax::Span;
 use chartscript_syntax::ast::{AstNode, CallSuffix, Expr};
 
 use super::inputs::without_brackets;
-use super::{Lowered, Lowerer, Stop};
+use super::{Lowered, Lowerer, Stop, all_at};
 use crate::colors::{Role, WrittenColor};
 use crate::instruction::{File, Instruction};
 use crate::ir::{Address, Global, Op, OutputStep};
 use crate::missing::Missing;
 use crate::outputs::{Dash, Named, Output, OutputKind, Place, PlotKind, Shape, ShownAs, Texts};
 use crate::prices;
+use crate::program::BarField;
 use crate::registers::{Registers, Size};
 
 /// An argument of an output.
@@ -129,13 +130,16 @@ impl<'a> Lowerer<'a> {
     }
 
     /// The default of the optional parameter `param`, as BUILTINS.md writes it.
-    fn default_of(&mut self, param: &Param) -> Option<(File, Registers<Address>)> {
+    pub(super) fn default_of(&mut self, param: &Param) -> Option<(File, Registers<Address>)> {
         let Passing::Optional { default } = param.passing else {
             return None;
         };
         let ParamType::Value(ty) = param.ty else {
             return None;
         };
+        if let Some(field) = BarField::named(default) {
+            return Some((File::Num, all_at(self.globals.num(Global::Bar(field)).0)));
+        }
         let word = match ty {
             ValueType::Number | ValueType::Fraction => {
                 let number = if default == "na" {
@@ -167,7 +171,7 @@ impl<'a> Lowerer<'a> {
 
     /// The register of a colour the script writes.
     pub(super) fn constant_color(&mut self, color: WrittenColor) -> Registers<Address> {
-        super::all_at(self.globals.word(Global::Color(color)).0)
+        all_at(self.globals.word(Global::Color(color)).0)
     }
 
     /// The text `expr`, which has to be a literal without a `{…}` until text runs (#25).
