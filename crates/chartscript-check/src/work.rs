@@ -11,12 +11,23 @@
 //! - A copy of text or of a list, a sort, or reading a number: `count_steps` with its length.
 //! - A lookup in a map or a sorted list: `count_steps(1)`.
 //!
+//! Add a script that reaches the loop to `chartscript-syntax/src/work/growth/checker_cases.rs`, which
+//! both crates run.
+//!
 //! The steps are counted for each place in the code. A function that many places share, such as
 //! [`walk`](crate::walk::walk), has `#[cfg_attr(test, track_caller)]`, so its steps count for the
 //! place that calls it.
 
 #[cfg(test)]
+mod passes;
+
+// `chartscript-syntax` has the same tests of its own work, so the two share the scripts and the count.
+#[cfg(test)]
+#[path = "../../chartscript-syntax/src/work/growth.rs"]
 mod growth;
+#[cfg(test)]
+#[path = "../../chartscript-syntax/src/work/steps.rs"]
+mod steps;
 
 #[cfg(test)]
 pub(crate) use steps::count_steps;
@@ -43,38 +54,11 @@ pub(crate) trait Counted: Iterator + Sized {
 
 impl<I: Iterator> Counted for I {}
 
-/// The count, which only the tests have.
+/// The tree of `source`, and the steps that checking it takes, for the growth test.
 #[cfg(test)]
-mod steps {
-    use alloc::collections::BTreeMap;
-    use core::cell::RefCell;
-    use core::panic::Location;
-
-    /// The steps at each place, by its line and file.
-    pub(super) type Steps = BTreeMap<(u32, &'static str), u64>;
-
-    std::thread_local! {
-        /// The steps counted on this thread. Each test has a thread of its own.
-        static STEPS: RefCell<Steps> = const { RefCell::new(BTreeMap::new()) };
-    }
-
-    /// Counts `steps` of work at the caller's place.
-    #[track_caller]
-    pub(crate) fn count_steps(steps: usize) {
-        count_at(Location::caller(), steps);
-    }
-
-    /// Counts `steps` of work at `place`.
-    pub(super) fn count_at(place: &'static Location<'static>, steps: usize) {
-        let more = u64::try_from(steps).unwrap();
-        STEPS.with_borrow_mut(|counted| {
-            let known = counted.entry((place.line(), place.file())).or_default();
-            *known = known.strict_add(more);
-        });
-    }
-
-    /// The steps counted since the last call.
-    pub(super) fn take_steps() -> Steps {
-        STEPS.take()
-    }
+fn tree_and_steps(source: &str) -> (chartscript_syntax::SyntaxTree, steps::Steps) {
+    let tree = chartscript_syntax::parse(source).unwrap();
+    steps::take_steps();
+    let _checked = crate::check(&tree);
+    (tree, steps::take_steps())
 }

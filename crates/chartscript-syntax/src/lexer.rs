@@ -19,6 +19,7 @@ use crate::errors::{SyntaxError, SyntaxErrorKind};
 use crate::span::Span;
 use crate::token::{SyntaxKind, Token, keyword};
 use crate::version_line::{self, LanguageVersion, VersionLine};
+use crate::work::count_steps;
 
 pub(crate) use literals::number_value;
 
@@ -155,6 +156,7 @@ impl<'a> Lexer<'a> {
         let mut errors = self.errors;
         let mut tokens = brackets::close_brackets(self.tokens, &mut errors);
         statement_ends::mark_statement_ends(self.source, &mut tokens);
+        count_steps(errors.len());
         errors.sort_by_key(|error| error.span.start);
         Lexed {
             tokens,
@@ -174,6 +176,7 @@ impl<'a> Lexer<'a> {
     /// (ADR 0015, "Limits").
     fn lex_to_end(&mut self) {
         while self.pos < self.end {
+            count_steps(1);
             let before = self.pos;
             self.lex_token();
             if self.pos == before {

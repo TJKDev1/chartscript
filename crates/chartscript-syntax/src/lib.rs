@@ -37,6 +37,9 @@
 #![no_std]
 
 extern crate alloc;
+// For `std::thread_local!`, which holds the tests' count of steps (`work/steps.rs`).
+#[cfg(test)]
+extern crate std;
 
 pub mod ast;
 mod bytes;
@@ -50,6 +53,7 @@ mod testing;
 mod token;
 mod tree;
 mod version_line;
+mod work;
 
 pub use change::Change;
 pub use errors::{Bracket, Expected, Fix, Nesting, SyntaxError, SyntaxErrorKind};

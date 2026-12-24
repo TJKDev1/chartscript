@@ -16,6 +16,7 @@ use alloc::vec::Vec;
 use crate::errors::{Bracket, SyntaxError, SyntaxErrorKind};
 use crate::span::Span;
 use crate::token::{SyntaxKind, Token};
+use crate::work::count_steps;
 
 /// The first words of a line that close the `(` and `[` still open: none of them can appear
 /// inside brackets in a valid script, so valid scripts are unaffected.
@@ -66,11 +67,9 @@ struct Open {
 /// A `)` or `]` closes only within the innermost `{` or `{…}` in text, and a `}` closes that one,
 /// so it's enough to know which that is and how many of each bracket are open inside it. Every
 /// entry carries those counts for its own `{…}`, so each answer reads only the innermost entry.
-/// `steps` counts every entry read or written, for the tests' bound on the work.
 #[derive(Default)]
 struct OpenBrackets {
     stack: Vec<Open>,
-    steps: usize,
 }
 
 impl OpenBrackets {
@@ -84,7 +83,7 @@ impl OpenBrackets {
             Some(_) | None => (0, 0),
         };
         let one_if = |wanted| usize::from(kind == wanted);
-        self.step();
+        count_steps(1);
         self.stack.push(Open {
             kind,
             span,
@@ -94,18 +93,18 @@ impl OpenBrackets {
     }
 
     fn pop(&mut self) -> Option<Open> {
-        self.step();
+        count_steps(1);
         self.stack.pop()
     }
 
-    fn innermost(&mut self) -> Option<Open> {
-        self.step();
+    fn innermost(&self) -> Option<Open> {
+        count_steps(1);
         self.stack.last().copied()
     }
 
     /// Whether a closing token for an opening `kind` has one to close: for a `)` or `]`, one of
     /// its kind in the innermost `{…}`, and for a `}`, that `{…}` itself.
-    fn can_close(&mut self, kind: SyntaxKind) -> bool {
+    fn can_close(&self, kind: SyntaxKind) -> bool {
         let Some(inner) = self.innermost() else {
             return false;
         };
@@ -118,15 +117,11 @@ impl OpenBrackets {
         // The `{` or `{…}` that holds the innermost `(` and `[` sits just below them.
         let inside = inner.parens.saturating_add(inner.squares);
         let below = self.stack.len().saturating_sub(1).checked_sub(inside);
-        self.step();
+        count_steps(1);
         below
             .and_then(|index| self.stack.get(index))
             .map(|open| open.kind)
             == Some(kind)
-    }
-
-    fn step(&mut self) {
-        self.steps = self.steps.saturating_add(1);
     }
 }
 
@@ -165,6 +160,7 @@ impl<'a> Closer<'a> {
     }
 
     fn take(&mut self, token: Token) {
+        count_steps(1);
         if token.kind.is_trivia() {
             self.at_line_start |= token.kind == SyntaxKind::LineEnd;
             self.trivia.push(token);
@@ -277,12 +273,8 @@ fn bracket(kind: SyntaxKind) -> Option<Bracket> {
 
 #[cfg(test)]
 mod tests {
-    use alloc::string::String;
-    use alloc::vec::Vec;
-
-    use super::Closer;
     use crate::errors::{SyntaxError, SyntaxErrorKind};
-    use crate::lexer::{Lexer, lex};
+    use crate::lexer::lex;
     use crate::span::Span;
     use crate::testing::{failures, owned, script, shape, tokens_after_version_line};
     use crate::token::SyntaxKind as K;
@@ -475,37 +467,6 @@ mod tests {
             "{ \" { x } \" }",
             "a text inside a block"
         );
-    }
-
-    /// The steps the closer takes for `source`'s tokens, and the number of tokens.
-    fn steps(source: &str) -> (usize, usize) {
-        let mut lexer = Lexer::new(source);
-        lexer.lex_to_end();
-        let count = lexer.tokens.len();
-        let mut errors = Vec::new();
-        let mut closer = Closer::new(count, &mut errors);
-        for token in lexer.tokens {
-            closer.take(token);
-        }
-        (closer.open.steps, count)
-    }
-
-    // ADR 0001, "Hostile input": closing brackets that close nothing cost a fixed number of steps
-    // each, however many brackets of another kind are open.
-    #[test]
-    fn unmatched_closing_brackets_take_linear_steps() {
-        let count = 200_000;
-        for (open, close) in [("[", ")"), ("(", "}"), ("{", "]"), ("([", "}")] {
-            let mut source = String::new();
-            source.extend(core::iter::repeat_n(open, count));
-            source.extend(core::iter::repeat_n(close, count));
-            let (taken, tokens) = steps(&source);
-            assert!(taken >= count, "{open}{close}: every bracket is a step");
-            assert!(
-                taken <= tokens.saturating_mul(6),
-                "{open}{close}: {taken} steps for {tokens} tokens"
-            );
-        }
     }
 
     // ADR 0001, "Hostile input": many brackets left open before a long token don't each copy it.
