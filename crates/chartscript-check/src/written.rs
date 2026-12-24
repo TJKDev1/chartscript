@@ -141,3 +141,35 @@ pub(crate) fn literal_text(value: Expr<'_>) -> Option<String> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use chartscript_syntax::ast::{AstNode as _, Item, Script, Stmt};
+    use chartscript_syntax::parse;
+
+    use super::written_number;
+
+    // LANGUAGE.md §2: a strategy's option is a literal, or `-` before one.
+    #[test]
+    fn a_written_number() {
+        for (written, number) in [
+            ("5", Some(5.0)),
+            ("25%", Some(0.25)),
+            ("-5", Some(-5.0)),
+            ("not 5", None),
+            ("(5)", None),
+            ("2 * 5", None),
+            ("na", None),
+            ("close", None),
+        ] {
+            let source = alloc::format!("chartscript 1\nindicator \"x\"\nlet a = {written}\n");
+            let tree = parse(&source).unwrap();
+            let mut items = Script::cast(tree.root()).unwrap().items();
+            let Some(Item::Stmt(Stmt::Let(declared))) = items.next() else {
+                panic!("a `let`");
+            };
+            let value = declared.value().unwrap();
+            assert_eq!(written_number(value), number, "{written}");
+        }
+    }
+}
