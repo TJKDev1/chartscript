@@ -513,6 +513,8 @@ impl core::panic::unwind_safe::UnwindSafe for chartscript_vm::Role
 #[non_exhaustive] pub enum chartscript_vm::RunErrorKind
 pub chartscript_vm::RunErrorKind::NoBar
 pub chartscript_vm::RunErrorKind::OutOfFuel
+pub chartscript_vm::RunErrorKind::TextTooLong
+pub chartscript_vm::RunErrorKind::TextTooLong::bytes: u32
 impl core::clone::Clone for chartscript_vm::RunErrorKind
 pub fn chartscript_vm::RunErrorKind::clone(&self) -> Self
 impl core::cmp::Eq for chartscript_vm::RunErrorKind

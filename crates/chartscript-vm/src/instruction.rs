@@ -23,7 +23,8 @@ pub(crate) type Final = Instruction<u32, u32>;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Instruction<P, T> {
     /// Takes the price of its whole stretch from the run's fuel. A stretch is the instructions from
-    /// one jump or label to the next, so all of them run or none does. The charge stands where the
+    /// one jump, label or [`Print`](Self::Print) to the next, so once it's paid for, only a `Print` at
+    /// its end can stop the run. The charge stands where the
     /// first cost arises, so a copy that costs nothing by itself can come before it. The program's
     /// costs from `costs` on say which operations it pays for.
     Charge { units: u32, costs: u32 },
@@ -223,6 +224,15 @@ pub(crate) enum Instruction<P, T> {
         condition: Word<P>,
         slot: u32,
         done: T,
+    },
+    /// Makes the text of the template at `template` among the program's, for the alert after it. It prints `size` values, side by side
+    /// from `nums` and `words` on. Its charge doesn't include the bytes: the instruction pays for those itself, as
+    /// it makes them.
+    Print {
+        template: u32,
+        nums: Num<P>,
+        words: Word<P>,
+        size: Size,
     },
     /// Fires the alert or the order at `signal` among the program's, unless it has fired on this bar. It
     /// takes `size` values, side by side from `nums` and `words` on.
@@ -593,6 +603,17 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
                 slot,
                 done: target_at(done),
             },
+            Self::Print {
+                template,
+                nums,
+                words,
+                size,
+            } => Instruction::Print {
+                template,
+                nums: num(nums),
+                words: word(words),
+                size,
+            },
             Self::Fire {
                 signal,
                 nums,
@@ -642,6 +663,7 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
             | Self::Kernel { .. }
             | Self::TrueRange { .. }
             | Self::ValueWhen { .. }
+            | Self::Print { .. }
             | Self::Fire { .. } => None,
         }
     }
@@ -669,6 +691,19 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
             return Some((File::Word, place));
         }
         None
+    }
+
+    /// The template of the text that the instruction makes, if it makes one, and how many values it prints.
+    pub(crate) const fn printed(self) -> Option<(u32, Size)> {
+        if let Self::Print { template, size, .. } = self {
+            return Some((template, size));
+        }
+        None
+    }
+
+    /// Whether running it takes units besides those of its charge.
+    pub(crate) const fn pays_as_it_runs(self) -> bool {
+        matches!(self, Self::Print { .. })
     }
 
     /// The signal the instruction fires, if it fires one, and how many values it gives it.
@@ -773,7 +808,13 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
                     words(Write, to.word, size.words),
                 ]
             }
-            Self::Fire {
+            Self::Print {
+                nums: first_num,
+                words: first_word,
+                size,
+                ..
+            }
+            | Self::Fire {
                 nums: first_num,
                 words: first_word,
                 size,
@@ -942,6 +983,7 @@ impl<P, T> Instruction<P, T> {
             | Self::Kernel { .. }
             | Self::TrueRange { .. }
             | Self::ValueWhen { .. }
+            | Self::Print { .. }
             | Self::Fire { .. } => true,
         }
     }
@@ -1106,6 +1148,19 @@ impl fmt::Display for Final {
                 slot,
                 done,
             } => write!(f, "when_{} {condition}, sw{slot}, {done}", timing.name()),
+            Self::Print {
+                template,
+                nums,
+                words,
+                size,
+            } => {
+                write!(f, "print t{template}")?;
+                let values = Registers {
+                    num: nums,
+                    word: words,
+                };
+                write_values(f, values, size)
+            }
             Self::Fire {
                 signal,
                 nums,

@@ -2,6 +2,7 @@
 
 mod check;
 
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::{fmt, iter};
 
@@ -16,6 +17,7 @@ use crate::kernels::{Kernel, KernelCall};
 use crate::outputs::Output;
 use crate::registers::Size;
 use crate::strategy::{AccountField, StrategyOptions};
+use crate::texts::Template;
 use crate::value_when::ValueWhenCall;
 
 /// A script compiled for one set of settings. It doesn't change once it's made.
@@ -45,6 +47,8 @@ pub struct Program {
     pub(crate) signals: Vec<Signal>,
     /// How many values of each file they fire with.
     pub(crate) fires: Size,
+    /// The texts that runs print.
+    pub(crate) templates: Vec<Template>,
     /// The options of the header, for a strategy.
     pub(crate) strategy: Option<StrategyOptions>,
     /// Every colour the script can make.
@@ -268,8 +272,8 @@ impl Program {
     }
 
     /// The bytes the program, its registers and the values its outputs draw take, at most 192 for each
-    /// operation (ADR 0023). The texts of the outputs and the alerts, and the outputs' colours, aren't counted, because the source's
-    /// length and [`MAX_OUTPUT_COLORS`](crate::MAX_OUTPUT_COLORS) bound them.
+    /// operation (ADR 0023). The characters of texts and the outputs' colours aren't counted: the source's
+    /// length, a run's fuel and [`MAX_OUTPUT_COLORS`](crate::MAX_OUTPUT_COLORS) bound them.
     #[must_use]
     pub fn size_in_bytes(&self) -> usize {
         // A machine keeps what the outputs draw in the run in progress and in the last one.
@@ -302,10 +306,14 @@ impl Program {
             self.kernels
                 .len()
                 .saturating_mul(size_of::<Option<Kernel>>()),
-            // The bar it last fired on, and its place in the list of what a run fired.
+            // The bar it last fired on, and its place in the list of what a run fired, without the characters.
             self.signals
                 .len()
-                .saturating_mul(size_of::<(Option<usize>, u32)>()),
+                .saturating_mul(size_of::<(Option<usize>, u32, String)>()),
+            size_of_val(self.templates.as_slice()),
+            self.templates.iter().fold(0, |total, template| {
+                total.saturating_add(size_of_val(template.pieces.as_slice()))
+            }),
             size_of_val(self.num_rings.as_slice()),
             size_of_val(self.word_rings.as_slice()),
         ]
@@ -317,7 +325,8 @@ impl Program {
     /// The program as text, for tests and for reading: a line for each register that's filled
     /// before a run, one for each ring with the bars it keeps, one for each kernel with its lengths and its `mult`
     /// or `factor` (`k0: bbands 20 x2`), one for each `value_when` with its `occurrence` and its rings
-    /// (`m0: value_when 3 hn0 hw0`), and then one for each instruction, with its index. `n0` is a register of the
+    /// (`m0: value_when 3 hn0 hw0`), one for each text that a run prints, with what it prints in it
+    /// (`t0: "C {num:2} {bool}"`), and then one for each instruction, with its index. `n0` is a register of the
     /// `num` file, `sn0` a slot of `state` in it and `hn0` a ring, and `w0`, `sw0` and `hw0` are those of the
     /// `word` file.
     #[must_use]
@@ -358,6 +367,9 @@ impl Program {
                     write!(f, " hw{ring}")?;
                 }
                 writeln!(f)?;
+            }
+            for (index, template) in self.templates.iter().enumerate() {
+                writeln!(f, "t{index}: {template}")?;
             }
             for (index, instruction) in self.instructions.iter().enumerate() {
                 writeln!(f, "{index}: {instruction}")?;

@@ -174,7 +174,8 @@ impl<'a> Lowerer<'a> {
         all_at(self.globals.word(Global::Color(color)).0)
     }
 
-    /// The text `expr`, which has to be a literal without a `{…}` until text runs (#25).
+    /// The text `expr`, which has to be a literal without a `{…}`: only an alert's message can have one yet
+    /// (#25).
     pub(super) fn literal_text(&mut self, expr: Expr<'a>) -> Lowered<String> {
         let span = expr.syntax().span();
         let missing = Missing::Values(ValueType::Text);

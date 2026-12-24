@@ -209,6 +209,7 @@ fn a_when_costs_its_condition() {
         ("when true { }", 1),
         ("when close > 1 on every tick { }", 2),
         ("when true { alert(\"a\") }", 3),
+        ("when true { alert(\"a {close} {open}\") }", 5),
         ("when true { cancel() }", 2),
         ("when true { exit(all) }", 3),
         ("when true { enter(long, size: 1) }", 4),

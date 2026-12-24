@@ -338,7 +338,8 @@ peak = max(peak[1] ?? high, high)
   Each bound, step and choice has the default's type, and is written out too: a literal, a negative
   number, or text without a `{…}`. A name, brackets, arithmetic and `na` aren't. A part
   that isn't written out gives that error, and one for a text that's too long (§5), but none for an
-  undeclared name in it, because declaring the name wouldn't help. An input whose default is a bar field has no range, step or choices.
+  undeclared name in it, because declaring the name wouldn't help. An input whose default is a bar
+  field has no range, step or choices.
 - An input can't contradict itself: `from` isn't above `to`, `step` is above 0, and the default is in
   the range, or one of the choices. The default needn't be a whole number of steps from `from`:
   `14 from 2 to 200 step 5` starts at 14. Nor does `step` limit the value. It's what the settings
@@ -687,7 +688,8 @@ usual reason a script runs out.
 
 A script that runs out of fuel in a bar's final
 pass stops, and the error names the line it was on. A tick that runs out is skipped, and the open
-bar keeps what the last tick gave ([ADR 0014](adr/0014-the-vm.md)).
+bar keeps what the last tick gave ([ADR 0014](adr/0014-the-vm.md)). The same goes for a run that makes a
+text longer than 1,024 bytes.
 
 ### Events: `when`
 

@@ -13,7 +13,9 @@
 mod execute;
 mod firing;
 mod memory;
+mod printer;
 
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::{fmt, mem};
 
@@ -22,7 +24,7 @@ use chartscript_syntax::{LineIndex, Span};
 use crate::bars::Bars;
 use crate::colors::ColorId;
 use crate::effects::Fired;
-use crate::error::{Caller, write_position};
+use crate::error::{Caller, grouped, write_position};
 use crate::kernels::Kernel;
 use crate::outputs::{Drawn, Values};
 use crate::program::{BarField, Fill, NameKind, Program, callers};
@@ -142,6 +144,8 @@ pub struct Machine {
     /// Which alerts and orders have fired, and the values they last did with.
     firing: Firing,
     effects: Values,
+    /// The text that a run printed last. An alert that fires copies it, so that in a loop each pass can print the next.
+    printed: String,
     /// What a strategy reads of its account.
     account: Account,
     /// Whether the bar of the most recent run was live when the run started.
@@ -193,6 +197,11 @@ pub struct RunError {
 pub enum RunErrorKind {
     /// The run used up its [`UNITS_PER_RUN`].
     OutOfFuel,
+    /// The run made a text longer than 1,024 bytes.
+    TextTooLong {
+        /// The bytes it would have.
+        bytes: u32,
+    },
     /// The bars given have no row for the bar the run is for, so nothing ran.
     NoBar,
 }
@@ -241,6 +250,7 @@ impl Machine {
             has_drawn: false,
             firing,
             effects,
+            printed: String::new(),
             kernels,
             times_held,
             account,
@@ -323,11 +333,11 @@ impl Machine {
     ///
     /// # Errors
     ///
-    /// A [`RunError`] if the script runs out of fuel. After a failed [`Pass::Tick`] the bar can run
-    /// again, and the next run starts as if the tick hadn't happened. A failed [`Pass::Close`] stops
-    /// the script for good: every later run gives the same error and does nothing. After either,
-    /// [`drawn`](Self::drawn) still gives the last run that finished. [`values`](Self::values) mixes what
-    /// the run gave before it stopped with what the run before it left.
+    /// A [`RunError`] if the script runs out of fuel, or makes a text that's too long. After a failed
+    /// [`Pass::Tick`] the bar can run again, and the next run starts as if the tick hadn't happened. A
+    /// failed [`Pass::Close`] stops the script for good: every later run gives the same error and does
+    /// nothing. After either, [`drawn`](Self::drawn) still gives the last run that finished.
+    /// [`values`](Self::values) mixes what the run gave before it stopped with what the run before it left.
     ///
     /// Also if no column of `bars` has a row for this bar. Such a run changes nothing, whichever pass
     /// it is.
@@ -509,14 +519,14 @@ impl Machine {
     /// # Ok::<(), RunError>(())
     /// ```
     pub fn fired(&self) -> impl Iterator<Item = Fired<'_>> + '_ {
-        let signals = self.firing.fired().iter().filter_map(|signal| {
-            let index = usize::try_from(*signal).ok()?;
-            self.program.signals.get(index)
-        });
-        signals.map(move |signal| Fired {
-            span: signal.span,
-            is_live: self.is_live,
-            effect: signal.effect(&self.effects),
+        self.firing.fired().filter_map(|(signal, printed)| {
+            let index = usize::try_from(signal).ok()?;
+            let found = self.program.signals.get(index)?;
+            Some(Fired {
+                span: found.span,
+                is_live: self.is_live,
+                effect: found.effect(&self.effects, printed),
+            })
         })
     }
 }
@@ -562,23 +572,34 @@ impl RunError {
     /// has no place.
     #[must_use]
     pub fn located<'a>(&'a self, source: &'a str) -> impl fmt::Display + 'a {
-        fmt::from_fn(move |f| match self.kind {
-            RunErrorKind::OutOfFuel => {
+        fmt::from_fn(move |f| {
+            if self.kind != RunErrorKind::NoBar {
                 let lines = LineIndex::new(source);
                 write_position(f, (source, &lines), self.span, self.calls.iter().copied())?;
-                write!(
-                    f,
-                    ": the script ran out of fuel on bar {}; each run of a bar gets 1,000,000 \
-                         units",
-                    self.bar
-                )
+                f.write_str(": ")?;
             }
+            self.write_message(f)
+        })
+    }
+
+    fn write_message(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.kind {
+            RunErrorKind::OutOfFuel => write!(
+                f,
+                "the script ran out of fuel on bar {}; each run of a bar gets 1,000,000 units",
+                self.bar
+            ),
+            RunErrorKind::TextTooLong { bytes } => write!(
+                f,
+                "this text would be {} bytes long; text can be at most 1,024 bytes",
+                grouped(bytes.into())
+            ),
             RunErrorKind::NoBar => write!(
                 f,
                 "the script can't run on bar {}, because the bars given end before it",
                 self.bar
             ),
-        })
+        }
     }
 }
 

@@ -18,4 +18,6 @@ mod reference;
 #[cfg(test)]
 mod runs;
 #[cfg(test)]
+mod texts;
+#[cfg(test)]
 mod whens;

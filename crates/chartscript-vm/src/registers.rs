@@ -1,7 +1,8 @@
 //! Where values live: registers in one file for each kind of value (ADR 0014, "Values").
 //!
 //! `num` holds numbers, fractions and multiples of the stop, and `word` bools, sides and the other
-//! types that are an index into a table. The text file comes with text (#25).
+//! types that are an index into a table. The text file comes with values of type
+//! `text` (#25).
 
 use core::fmt;
 

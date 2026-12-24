@@ -27,7 +27,7 @@ pub struct Output {
     pub(crate) first: Size,
 }
 
-/// The texts of an [`Output`], which are literals until a run can make text (#25).
+/// The texts of an [`Output`]. They're literals: only an alert's message can have a `{…}` yet (#25).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Texts {
     None,

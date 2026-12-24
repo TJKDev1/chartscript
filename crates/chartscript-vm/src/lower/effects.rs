@@ -5,12 +5,13 @@ use alloc::collections::BTreeSet;
 use chartscript_check::builtins::{Builtin, Param, ParamType, Passing, ValueType};
 use chartscript_maths::{NA, read_literal};
 use chartscript_syntax::Span;
-use chartscript_syntax::ast::{self, AstNode, CallSuffix, WhenStmt, WhenTiming};
+use chartscript_syntax::ast::{self, AstNode, CallSuffix, Expr, WhenStmt, WhenTiming};
 
 use super::calls::moved;
 use super::expressions::Goal;
+use super::inputs::without_brackets;
 use super::{Lowered, Lowerer, Stop};
-use crate::effects::{EnterUnits, ExitSide, Signal, SignalKind, Unit};
+use crate::effects::{EnterUnits, ExitSide, Message, Signal, SignalKind, Unit};
 use crate::instruction::{Instruction, Timing};
 use crate::ir::{Address, Lasting, Op, When};
 use crate::prices;
@@ -75,7 +76,8 @@ impl<'a> Lowerer<'a> {
         Ok(())
     }
 
-    /// What the effect `name` is, with what `arguments` say of it before the first bar.
+    /// What the effect `name` is, with what `arguments` say of it before the first bar. If an alert's message has
+    /// a `{…}`, this also writes the code that prints it.
     fn signal_kind(
         &mut self,
         name: &str,
@@ -86,7 +88,7 @@ impl<'a> Lowerer<'a> {
         let first = arguments.args().next().and_then(ast::Arg::value);
         Ok(match name {
             "alert" => SignalKind::Alert {
-                message: self.literal_text(first.ok_or(bug)?)?,
+                message: self.message(first.ok_or(bug)?)?,
             },
             "enter" => SignalKind::Enter(EnterUnits {
                 size: self.unit_of("size", arguments).ok_or(bug)?,
@@ -105,6 +107,17 @@ impl<'a> Lowerer<'a> {
             "cancel" => SignalKind::Cancel,
             _ => return Err(bug),
         })
+    }
+
+    /// The message `written` of an alert. One with a `{…}` is printed here, so that the alert comes right after.
+    fn message(&mut self, written: Expr<'a>) -> Lowered<Message> {
+        if let Some(Expr::Text(text)) = without_brackets(written)
+            && text.value().is_none()
+        {
+            self.print(text)?;
+            return Ok(Message::Printed);
+        }
+        self.literal_text(written).map(Message::Literal)
     }
 
     /// The unit of the argument for the parameter `name`, if there is one.
@@ -161,7 +174,7 @@ impl<'a> Lowerer<'a> {
 }
 
 /// Where the value of `param`, one of `params`, is among the values of its effect, and its size. `None` for a
-/// text and for the side of an `exit`, which are the same on every bar.
+/// text, which isn't among them, and for the side of an `exit`, which is the same on every bar.
 fn place_of(param: &Param, params: &[Param]) -> Option<(Size, Size)> {
     let mut place = Size::default();
     for other in params {

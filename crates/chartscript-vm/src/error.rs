@@ -223,7 +223,7 @@ impl CompileError {
 }
 
 /// `number` with a comma between each group of three digits: `32,768`.
-fn grouped(number: u64) -> String {
+pub(crate) fn grouped(number: u64) -> String {
     let digits = format!("{number}");
     let mut out = String::new();
     for (index, digit) in digits.chars().enumerate() {

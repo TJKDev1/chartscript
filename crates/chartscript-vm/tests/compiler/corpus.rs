@@ -69,15 +69,12 @@ const MISSING: &[(&str, &str)] = &[
     ("higher-timeframe-average", "`bars`"),
     ("lorentzian-classification", "libraries"),
     ("lorentzian-classification", "lists"),
-    ("ma-cross-strategy", "text"),
+    ("ma-cross-strategy", "this use of text"),
     ("opening-range", "`bars`"),
     ("rsi-divergence", "`segment`"),
     ("smart-money-concepts", "lists"),
-    ("squeeze-momentum", "text"),
+    ("squeeze-momentum", "this use of text"),
     ("supertrend", "`label`"),
-    ("ut-bot", "text"),
-    ("wavetrend", "text"),
-    ("williams-vix-fix", "text"),
     ("zigzag", "lists"),
 ];
 

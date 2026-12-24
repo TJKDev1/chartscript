@@ -1,32 +1,13 @@
 //! When the block of a `when` runs, and what it fires, worked out by hand (LANGUAGE.md §8; ADR 0002,
 //! ADR 0014, "`when`, alerts and orders").
 
-use chartscript_vm::{Bars, Effect, Fired, Machine, Pass, RunError, Settings, Value};
+use chartscript_vm::{Bars, Effect, Fired, Machine, Pass, Value};
 
-use crate::runs::{program_with, script};
+use crate::runs::{machine_of, messages, run, script};
 
-fn machine_of(source: &str) -> Machine {
-    Machine::new(program_with(source, &Settings::new()))
-}
-
-/// Runs `machine` on its next bar, which opens at 2 and has this close.
-fn run(machine: &mut Machine, close: f64, pass: Pass) -> Result<(), RunError> {
-    let rows = machine.closed_bars().strict_add(1);
-    let bars = Bars {
-        open: &vec![2.0; rows],
-        close: &vec![close; rows],
-        ..Bars::default()
-    };
-    machine.run(&bars, pass)
-}
-
-/// What the last run of `machine` fired.
-fn messages(machine: &Machine) -> String {
-    let fired = machine.fired().map(|fired| match fired.effect {
-        Effect::Alert { message } => message,
-        Effect::Enter(_) | Effect::Exit { .. } | Effect::Cancel | _ => panic!("only alerts"),
-    });
-    fired.collect::<Vec<_>>().join(" ")
+/// What the last run of `machine` fired, in one line.
+fn fired_by(machine: &Machine) -> String {
+    messages(machine).join(" ")
 }
 
 /// Four bars that open at 2: the closes of each one's ticks, and its final close.
@@ -44,7 +25,7 @@ fn on_bars(code: &str) -> Vec<String> {
     let mut machine = machine_of(&source);
     let mut fired_on = |close: f64, pass: Pass| {
         run(&mut machine, close, pass).unwrap();
-        let fired = messages(&machine);
+        let fired = fired_by(&machine);
         if fired.is_empty() {
             String::from(".")
         } else {
@@ -104,7 +85,7 @@ when close > open on tick {
     for close in [3.0, 1.0, 4.0] {
         run(&mut machine, close, Pass::Tick).unwrap();
         let (_, value) = machine.values(&source).next().unwrap();
-        found.push((value, messages(&machine)));
+        found.push((value, fired_by(&machine)));
     }
     let expected = [(3.0, "a"), (0.0, ""), (4.0, "")]
         .map(|(value, fired)| (Value::Number(value), fired.to_owned()));
@@ -240,22 +221,22 @@ when true on every tick { alert(\"a\") }
 for i in 0..close * 1_000 { }";
     let mut machine = machine_of(&script(code));
     run(&mut machine, 2_000.0, Pass::Tick).unwrap_err();
-    assert_eq!(messages(&machine), "", "out of fuel after the alert");
+    assert_eq!(fired_by(&machine), "", "out of fuel after the alert");
     run(&mut machine, 1.0, Pass::Tick).unwrap();
-    assert_eq!(messages(&machine), "a", "the next tick");
+    assert_eq!(fired_by(&machine), "a", "the next tick");
     run(&mut machine, 2_000.0, Pass::Tick).unwrap_err();
-    assert_eq!(messages(&machine), "");
+    assert_eq!(fired_by(&machine), "");
     run(&mut machine, 1.0, Pass::Tick).unwrap();
-    assert_eq!(messages(&machine), "", "it has fired on this bar");
+    assert_eq!(fired_by(&machine), "", "it has fired on this bar");
     machine.run(&Bars::default(), Pass::Tick).unwrap_err();
-    assert_eq!(messages(&machine), "", "no bar");
+    assert_eq!(fired_by(&machine), "", "no bar");
     run(&mut machine, 1.0, Pass::Close).unwrap();
     run(&mut machine, 1.0, Pass::Tick).unwrap();
-    assert_eq!(messages(&machine), "a", "the next bar");
+    assert_eq!(fired_by(&machine), "a", "the next bar");
     run(&mut machine, 2_000.0, Pass::Close).unwrap_err();
-    assert_eq!(messages(&machine), "", "the script has stopped");
+    assert_eq!(fired_by(&machine), "", "the script has stopped");
     run(&mut machine, 1.0, Pass::Tick).unwrap_err();
-    assert_eq!(messages(&machine), "", "for good");
+    assert_eq!(fired_by(&machine), "", "for good");
 }
 
 // A host finds the statement of an alert by its place.

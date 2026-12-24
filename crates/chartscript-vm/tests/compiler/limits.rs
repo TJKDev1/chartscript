@@ -239,6 +239,8 @@ fn whens_take_at_most_192_bytes_an_operation() {
         "when true { }",
         "when true { cancel() }",
         "when true { alert(\"\") }",
+        "when true { alert(\"{close}\") }",
+        "when true { alert(\"a{close}b{open}c{close > open}d\") }",
         "when true { exit(all) }",
         "when true { enter(long, size: 1) }",
         "let p# = position",

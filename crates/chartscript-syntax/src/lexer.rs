@@ -22,6 +22,7 @@ use crate::version_line::{self, LanguageVersion, VersionLine};
 use crate::work::count_steps;
 
 pub(crate) use literals::number_value;
+pub(crate) use text::digits_value;
 
 /// A script's tokens, ready for the parser, and the errors found while reading them.
 #[derive(Clone, Debug, PartialEq, Eq)]

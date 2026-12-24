@@ -29,6 +29,7 @@ mod kernels;
 mod outputs;
 mod statements;
 mod strategies;
+mod texts;
 mod value_when;
 
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -54,6 +55,7 @@ use crate::outputs::Output;
 use crate::program::NameKind;
 use crate::registers::{Num, Registers, Size, Word};
 use crate::strategy::{AccountField, StrategyOptions};
+use crate::texts::Template;
 use colors::BodyColors;
 use globals::Globals;
 
@@ -86,6 +88,7 @@ pub(crate) fn lower_unrolling(
         value_when_steps: Vec::new(),
         draws: Size::default(),
         signals: Vec::new(),
+        templates: Vec::new(),
         fires: Size::default(),
         strategy: None,
         account_history_at: BTreeMap::new(),
@@ -104,6 +107,7 @@ pub(crate) fn lower_unrolling(
         value_when_steps: lowerer.value_when_steps,
         draws: lowerer.draws,
         signals: lowerer.signals,
+        templates: lowerer.templates,
         fires: lowerer.fires,
         strategy: lowerer.strategy,
     })
@@ -150,6 +154,8 @@ struct Lowerer<'a> {
     /// The alerts and orders so far, and how many values of each file they fire with.
     signals: Vec<Signal>,
     fires: Size,
+    /// The texts with a `{…}` so far.
+    templates: Vec<Template>,
     /// The options of the header, for a strategy.
     strategy: Option<StrategyOptions>,
     /// Where the values of the account whose history something reads are among `input_histories`.

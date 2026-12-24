@@ -142,7 +142,9 @@ have at most 64`.
 whose result would pass 1,024 bytes is a run-time error (Running out, below):
 `Line 7, column 12: this text would be 1,300 bytes long; text can be at most 1,024 bytes`. The checker
 refuses a text with more than 1,024 bytes written out, its escapes read and its `{…}` left aside, so such
-a script never runs.
+a script never runs. A run pays for a text's bytes while it makes them, so it stops in the text if the
+fuel runs out there. An alert that fires keeps the message it had then, so later passes of a loop don't
+change it.
 
 ### Compiling
 
@@ -202,13 +204,13 @@ when the node is built and nothing writes.
 | State | `load_state_num d, slot`, `store_state_num slot, a` |
 | Built-ins | `call_builtin id, args, results, kernel` |
 | Lists | `list_push list, item`, `list_at d, list, i`, `list_set list, i, item`, `list_remove list, i`, `list_size d, list`, `list_clear list`, `list_next item, list, t` |
-| Text | `text_join d, a, b`, `format_num d, a, decimals` |
+| Text | `text_join d, a, b`, `print template, nums, words` |
 | Outputs and effects | `output col, a`, `when_check id, cond, mode, t`, `effect id, kind, args`, `draw kind, key, args` |
 | Fuel | `charge units` |
 
 `d` is the register written, `a` and `b` are registers read, and `t` is a jump target. `loop_next`
 and `list_next` move a loop to its next number or item, or jump to `t` when there is none. `charge`
-takes the units of the source operations up to the next jump or jump target (Fuel, below).
+takes the units of the source operations up to the next jump, jump target or `print` (Fuel, below).
 
 Every number result goes through the finiteness check of ADR 0013. `and` and `or` jump past their
 right side when the left decides, which is safe because a stateful call can't sit there (§9).
@@ -386,7 +388,9 @@ carried state, so a tick's rollback leaves it alone. A statement that has fired 
 and neither does `enter` with `flat`, which is no order. One that fires adds a record to the run's
 effects: the statement, the kind, its evaluated arguments, and whether the run is live. The host decides
 from that whether an alert or order is sent (LANGUAGE.md §3). So a run records at most one effect per
-statement.
+statement. An alert that has fired on this bar still makes its message, pays for it, and stops the script if
+it's too long. A reload has no ticks, so its final pass makes the message, and it has to stop on the same bar
+as the live run did.
 
 A run is live if its bar arrived after the script was added. The host says from which row on that is. A host
 that never says it sends nothing, and a bar that has had a run before that never becomes live. After a
@@ -452,7 +456,7 @@ The extras:
 
 Copying the carried state, the ring writes, saving lists on `close`, a clock's second copy and
 putting back its ring log cost nothing, because the layout fixes or bounds their size (Clocks).
-The VM charges each stretch of instructions between jumps at once, and when the budget runs out it
+The VM charges each stretch of instructions between jumps and `print`s at once, and when the budget runs out it
 reports the operation a run in source order would have stopped at.
 
 **Running out.** A final pass that runs out of fuel, or hits another run-time error, stops the

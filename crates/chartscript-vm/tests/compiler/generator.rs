@@ -185,7 +185,22 @@ impl Writer {
         if self.is_strategy && self.random.below(3) > 0 {
             self.order()
         } else {
-            format!("alert(\"{name}\")\n")
+            format!("alert(\"{}\")\n", self.message(name))
+        }
+    }
+
+    /// The message of an alert, which can have values in it.
+    fn message(&mut self, name: &str) -> String {
+        match self.random.below(4) {
+            0 => format!("{name} at {{{}}}", self.number(0)),
+            1 => format!(
+                "{{{}:0_2}}{{{}}}{{{}:1_0}} {name}",
+                self.number(0),
+                self.bool(),
+                self.number(0)
+            ),
+            2 => format!("{{{}:20}}", self.number_name()),
+            _ => name.to_owned(),
         }
     }
 

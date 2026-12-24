@@ -275,11 +275,11 @@ fn what_is_missing_says_so() {
         ),
         (
             "marker(true, \"m\", text: \"C {close}\")",
-            "Line 3, column 25: ChartScript can't run text yet",
+            "Line 3, column 25: ChartScript can't run this use of text yet",
         ),
         (
             "let row = \"r\"\nshow(row, \"c\", 1)",
-            "Line 3, column 11: ChartScript can't run text yet",
+            "Line 3, column 11: ChartScript can't run this use of text yet",
         ),
         (
             "let x = pow(close, 2)",
@@ -291,7 +291,7 @@ fn what_is_missing_says_so() {
         ),
         (
             "let x = \"a\"",
-            "Line 3, column 9: ChartScript can't run text yet",
+            "Line 3, column 9: ChartScript can't run this use of text yet",
         ),
         (
             "let x = 1d",
@@ -302,8 +302,12 @@ fn what_is_missing_says_so() {
             "Line 3, column 21: ChartScript can't run `label` yet",
         ),
         (
-            "when close > open { alert(\"C {close}\") }",
-            "Line 3, column 27: ChartScript can't run text yet",
+            "when close > open { alert(\"C \" + \"D\") }",
+            "Line 3, column 27: ChartScript can't run this use of text yet",
+        ),
+        (
+            "when close > open { alert(\"On {1h}\") }",
+            "Line 3, column 32: ChartScript can't run timeframes yet",
         ),
     ] {
         assert_eq!(error_of(code), expected, "{code}");
@@ -320,7 +324,7 @@ fn what_is_missing_is_found_where_it_is_read() {
         ),
         (
             "input name = \"a\" \"N\"\nlet x = name",
-            "Line 4, column 9: ChartScript can't run text yet",
+            "Line 4, column 9: ChartScript can't run this use of text yet",
         ),
         (
             "fn f(a) = exp(a)\nlet x = f(close)",

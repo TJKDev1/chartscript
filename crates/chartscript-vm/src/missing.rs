@@ -35,7 +35,8 @@ impl fmt::Display for Missing {
 /// Values of type `ty`, in a trader's words.
 const fn values(ty: ValueType) -> &'static str {
     match ty {
-        ValueType::Text => "text",
+        // Only the message of an alert can have a `{…}` yet (#25).
+        ValueType::Text => "this use of text",
         ValueType::Color => "colours",
         ValueType::Dash => "line styles",
         ValueType::PlotKind => "plot kinds",

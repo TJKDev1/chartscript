@@ -4,8 +4,8 @@
 use chartscript_check::check;
 use chartscript_syntax::parse;
 use chartscript_vm::{
-    Bars, Machine, Pass, Program, RunError, RunErrorKind, Settings, Side, UNITS_PER_RUN, Value,
-    compile,
+    Bars, Effect, Machine, Pass, Program, RunError, RunErrorKind, Settings, Side, UNITS_PER_RUN,
+    Value, compile,
 };
 
 /// A script with `code` from line 3 on.
@@ -31,6 +31,31 @@ pub(crate) fn program_with(source: &str, settings: &Settings) -> Program {
         Ok(program) => program,
         Err(error) => panic!("{}\n{source}", error.located(source)),
     }
+}
+
+/// A machine that runs `source`, with its inputs at their defaults.
+pub(crate) fn machine_of(source: &str) -> Machine {
+    Machine::new(program_with(source, &Settings::new()))
+}
+
+/// Runs `machine` on its next bar, which opens at 2 and has this close.
+pub(crate) fn run(machine: &mut Machine, close: f64, pass: Pass) -> Result<(), RunError> {
+    let rows = machine.closed_bars().strict_add(1);
+    let bars = Bars {
+        open: &vec![2.0; rows],
+        close: &vec![close; rows],
+        ..Bars::default()
+    };
+    machine.run(&bars, pass)
+}
+
+/// The messages that the last run of `machine` fired.
+pub(crate) fn messages(machine: &Machine) -> Vec<&str> {
+    let fired = machine.fired().map(|fired| match fired.effect {
+        Effect::Alert { message } => message,
+        Effect::Enter(_) | Effect::Exit { .. } | Effect::Cancel | _ => panic!("only alerts"),
+    });
+    fired.collect()
 }
 
 /// What the name `name` holds.
