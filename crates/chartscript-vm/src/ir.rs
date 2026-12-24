@@ -17,6 +17,7 @@ use crate::effects::Signal;
 use crate::instruction::{Instruction, Timing};
 use crate::kernels::{KernelKind, MOST_LENGTHS};
 use crate::missing::Missing;
+use crate::moments::MomentsStep;
 use crate::outputs::Output;
 use crate::program::{BarField, NameKind};
 use crate::registers::{Num, Registers, Size, Word};
@@ -45,6 +46,8 @@ pub(crate) struct Script {
     /// The calls of built-ins that a kernel works out. They're kept apart to keep an [`Op`] small, because the
     /// walk through nested calls passes them along and has little stack.
     pub(crate) kernel_steps: Vec<KernelStep>,
+    /// The calls of `value_when`, kept apart for the same reason.
+    pub(crate) moments_steps: Vec<MomentsStep>,
     /// How many values of each file they draw.
     pub(crate) draws: Size,
     /// The alerts and orders, in source order. Each is only in the script's own code, outside every loop that's
@@ -243,6 +246,9 @@ pub(crate) enum Op {
     /// Runs the kernel of the call at this index in [`Script::kernel_steps`]. Each copy of the call has a kernel
     /// of its own.
     Kernel(usize),
+    /// Runs a call of `value_when`, the one at this index in [`Script::moments_steps`]. Each copy of the call
+    /// keeps its own values.
+    ValueWhen(usize),
     /// Notes which colours a value can have.
     Colors(ColorStep),
     /// An output, whose values the instructions before it have drawn.

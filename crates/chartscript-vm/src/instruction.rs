@@ -201,6 +201,15 @@ pub(crate) enum Instruction<P, T> {
         to: Registers<P>,
         args: Registers<P>,
     },
+    /// Runs the call `call` of `value_when` among the program's. Its condition is the first word at `args`, and its
+    /// `src`, with this many numbers and words, comes after that. What it gives goes to `to`.
+    ValueWhen {
+        call: u32,
+        nums: u8,
+        words: u8,
+        to: Registers<P>,
+        args: Registers<P>,
+    },
     /// `tr()`, the true range of the bar (BUILTINS.md §8). It reads the node's inputs, as [`BarNum`](Self::BarNum)
     /// does.
     TrueRange { to: Num<P> },
@@ -535,6 +544,25 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
                 from: word(from),
             },
             Self::TrueRange { to } => Instruction::TrueRange { to: num(to) },
+            Self::ValueWhen {
+                call,
+                nums,
+                words,
+                to,
+                args,
+            } => Instruction::ValueWhen {
+                call,
+                nums,
+                words,
+                to: Registers {
+                    num: num(to.num),
+                    word: word(to.word),
+                },
+                args: Registers {
+                    num: num(args.num),
+                    word: word(args.word),
+                },
+            },
             Self::Kernel {
                 kind,
                 kernel,
@@ -611,6 +639,7 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
             | Self::DrawWord { .. }
             | Self::Kernel { .. }
             | Self::TrueRange { .. }
+            | Self::ValueWhen { .. }
             | Self::Fire { .. } => None,
         }
     }
@@ -644,6 +673,17 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
     pub(crate) const fn fired(self) -> Option<(u32, Size)> {
         if let Self::Fire { signal, size, .. } = self {
             return Some((signal, size));
+        }
+        None
+    }
+
+    /// The call of `value_when` that the instruction runs, if it runs one, and the size of its `src`.
+    pub(crate) fn moments(self) -> Option<(u32, Size)> {
+        if let Self::ValueWhen {
+            call, nums, words, ..
+        } = self
+        {
+            return Some((call, size_of_moment(nums, words)));
         }
         None
     }
@@ -701,6 +741,21 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
                     words(Read, args.word, given.words),
                     nums(Write, to.num, results.nums),
                     words(Write, to.word, results.words),
+                ]
+            }
+            Self::ValueWhen {
+                nums: num_count,
+                words: word_count,
+                to,
+                args,
+                ..
+            } => {
+                let size = size_of_moment(num_count, word_count);
+                [
+                    nums(Read, args.num, size.nums),
+                    words(Read, args.word, size.plus(Size::WORD).words),
+                    nums(Write, to.num, size.nums),
+                    words(Write, to.word, size.words),
                 ]
             }
             Self::Fire {
@@ -871,6 +926,7 @@ impl<P, T> Instruction<P, T> {
             | Self::When { .. }
             | Self::Kernel { .. }
             | Self::TrueRange { .. }
+            | Self::ValueWhen { .. }
             | Self::Fire { .. } => true,
         }
     }
@@ -1017,6 +1073,18 @@ impl fmt::Display for Final {
                 write_values(f, args, kind.args())
             }
             Self::TrueRange { to } => write!(f, "true_range {to}"),
+            Self::ValueWhen {
+                call,
+                nums,
+                words,
+                to,
+                args,
+            } => {
+                let size = size_of_moment(nums, words);
+                write!(f, "value_when m{call}")?;
+                write_values(f, to, size)?;
+                write_values(f, args, size.plus(Size::WORD))
+            }
             Self::When {
                 timing,
                 condition,
@@ -1139,6 +1207,14 @@ impl Equality {
             Self::Equal => "equal",
             Self::NotEqual => "not_equal",
         }
+    }
+}
+
+/// The size of the `src` of an [`Instruction::ValueWhen`].
+fn size_of_moment(nums: u8, words: u8) -> Size {
+    Size {
+        nums: nums.into(),
+        words: words.into(),
     }
 }
 

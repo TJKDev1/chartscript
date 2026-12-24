@@ -379,7 +379,8 @@ mod tests {
     use crate::prices;
     use crate::registers::Size;
 
-    /// The stateful built-ins of BUILTINS.md §4 and §6 to §10 that no kernel works out yet.
+    /// The stateful built-ins of BUILTINS.md §4 and §6 to §10 that no kernel works out: `vwap` is missing, and
+    /// `value_when` is the VM's own.
     const MISSING: &[&str] = &["value_when", "vwap"];
 
     fn builtin_of(kind: KernelKind) -> &'static Builtin {

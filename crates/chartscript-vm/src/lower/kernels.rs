@@ -1,15 +1,18 @@
-//! Calls of the built-ins that a kernel works out (ADR 0012).
+//! Calls of the built-ins that keep something from bar to bar: those that a kernel works out, and `value_when`
+//! (ADR 0012).
 
 use alloc::vec::Vec;
 
-use chartscript_check::builtins::{Builtin, Constancy, ParamType};
+use chartscript_check::Type;
+use chartscript_check::builtins::{Builtin, Constancy, Param, ParamType};
 use chartscript_syntax::Span;
-use chartscript_syntax::ast::AstNode as _;
+use chartscript_syntax::ast::{AstNode as _, CallSuffix};
 
 use super::calls::{Called, moved};
 use super::{Lowered, Lowerer, Stop};
 use crate::ir::{Address, KernelStep, Op};
 use crate::kernels::{KernelKind, MOST_LENGTHS, size_of_value};
+use crate::moments::MomentsStep;
 use crate::prices;
 use crate::registers::{Registers, Size};
 
@@ -48,14 +51,7 @@ impl<'a> Lowerer<'a> {
         let mut multiple = None;
         let mut values = Vec::new();
         for param in builtin.signature.ok_or(bug)?.params {
-            let given = arguments.args().zip(places).find(|(arg, _)| {
-                let passed = self.checked.types().parameter(arg.syntax().id());
-                passed.is_some_and(|found| found.param.name == param.name)
-            });
-            let place = match given {
-                Some((_, place)) => *place,
-                None => self.default_of(param).ok_or(bug)?.1,
-            };
+            let place = self.argument_of(param, *arguments, places).ok_or(bug)?;
             if matches!(param.constancy, Constancy::Length { .. }) {
                 *free.next().ok_or(bug)? = Some(place.num);
             } else if param.constancy == Constancy::Constant {
@@ -79,6 +75,83 @@ impl<'a> Lowerer<'a> {
         self.kernel_steps.push(step);
         self.step(prices::call(count), *at, Op::Kernel(index));
         Ok(())
+    }
+
+    /// The call `call` of `value_when`, which is `builtin`.
+    pub(super) fn value_when(
+        &mut self,
+        builtin: &'static Builtin,
+        call: &Called<'a>,
+        hint: Option<Registers<Address>>,
+    ) -> Lowered<Registers<Address>> {
+        let ty = self.kept_type(call.arguments);
+        let size = self.size_of(ty.ok_or(Stop::Bug(call.at))?, call.at)?;
+        let to = self.hint_or_fresh(hint, size);
+        let mark = self.mark();
+        let places = self.arguments(call.arguments)?;
+        self.keep_moments(builtin, (call, &places), (to, size))?;
+        self.release(mark);
+        Ok(to)
+    }
+
+    /// The type of the `src` among the `arguments` of a `value_when`, which is also that of the call.
+    pub(super) fn kept_type(&self, arguments: CallSuffix<'a>) -> Option<Type> {
+        let types = self.checked.types();
+        let mut args = arguments.args();
+        let src = args.find(|arg| {
+            let passed = types.parameter(arg.syntax().id());
+            passed.is_some_and(|found| found.param.name == "src")
+        });
+        types.of_expression(src?.value()?.syntax().id())
+    }
+
+    /// Runs a call of `value_when`, as [`run_kernel`](Self::run_kernel) does a kernel's. It puts what it gives,
+    /// which has this `size`, at `to`.
+    fn keep_moments(
+        &mut self,
+        builtin: &'static Builtin,
+        written: (&Called<'a>, &[Registers<Address>]),
+        (to, size): (Registers<Address>, Size),
+    ) -> Lowered<()> {
+        let (Called { arguments, at, .. }, places) = written;
+        let bug = Stop::Bug(*at);
+        self.note_keeper(*at)?;
+        let [cond, src, back] = builtin.signature.ok_or(bug)?.params else {
+            return Err(bug);
+        };
+        let mut place_of = |param| self.argument_of(param, *arguments, places).ok_or(bug);
+        let values = [(place_of(cond)?, Size::WORD), (place_of(src)?, size)];
+        let occurrence = place_of(back)?.num;
+        let args = self.side_by_side(&values, size.plus(Size::WORD), *at);
+        let count = u32::try_from(places.len()).unwrap_or(u32::MAX);
+        let units = prices::call(count).saturating_add(prices::copying(size.values()));
+        let index = self.moments_steps.len();
+        self.moments_steps.push(MomentsStep {
+            size,
+            occurrence,
+            args,
+            to,
+        });
+        self.step(units, *at, Op::ValueWhen(index));
+        Ok(())
+    }
+
+    /// Where the value of `param` is: that of its argument among `arguments`, whose values are at `places`, or its
+    /// default.
+    fn argument_of(
+        &mut self,
+        param: &Param,
+        arguments: CallSuffix<'a>,
+        places: &[Registers<Address>],
+    ) -> Option<Registers<Address>> {
+        let given = arguments.args().zip(places).find(|(arg, _)| {
+            let passed = self.checked.types().parameter(arg.syntax().id());
+            passed.is_some_and(|found| found.param.name == param.name)
+        });
+        match given {
+            Some((_, place)) => Some(*place),
+            None => self.default_of(param).map(|(_, place)| place),
+        }
     }
 
     /// The `values`, each of this size, side by side in each file. One alone stays where it is.

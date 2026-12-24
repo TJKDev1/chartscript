@@ -29,6 +29,7 @@ use crate::error::{CompileError, CompileErrorKind, LimitPassed};
 use crate::instruction::{File, Final, Instruction};
 use crate::ir::{Address, Body, Call, ColorStep, Named, Op, Script, Step, Target, UnrolledLoop};
 use crate::kernels::KernelCall;
+use crate::moments::Moments;
 use crate::outputs::Output;
 use crate::program::{CallSite, Name, NameKind, Origin, Program, callers};
 use crate::registers::{Num, Registers, Size, Word};
@@ -84,6 +85,8 @@ struct Expander<'a> {
     operations: u32,
     /// The kernels of the calls expanded so far.
     kernels: Vec<KernelCall>,
+    /// What the calls of `value_when` expanded so far keep.
+    moments: Vec<Moments>,
 }
 
 /// A body being expanded.
@@ -168,6 +171,7 @@ impl<'a> Expander<'a> {
             outermost: None,
             operations: 0,
             kernels: Vec::new(),
+            moments: Vec::new(),
         })
     }
 
@@ -197,6 +201,7 @@ impl<'a> Expander<'a> {
             span: step.at,
             call: frame.call,
         };
+        let bug = || internal(step.at);
         let mut callee = None;
         match step.op {
             Op::Pay => {}
@@ -231,16 +236,11 @@ impl<'a> Expander<'a> {
             Op::Forget(first, count) => {
                 self.constants.forget(self.num(frame, first).0, count);
             }
-            Op::Lasting(lasting) => self
-                .lasting(frame, lasting, origin)
-                .ok_or_else(|| internal(step.at))?,
-            Op::Kernel(kernel) => self
-                .kernel(frame, kernel, origin)
-                .ok_or_else(|| internal(step.at))?,
+            Op::Lasting(lasting) => self.lasting(frame, lasting, origin).ok_or_else(bug)?,
+            Op::Kernel(kernel) => self.kernel(frame, kernel, origin).ok_or_else(bug)?,
+            Op::ValueWhen(call) => self.value_when(frame, call, origin).ok_or_else(bug)?,
             Op::Colors(colors) => self.color_step(frame, colors),
-            Op::Output(output) => self
-                .output(frame, output)
-                .ok_or_else(|| internal(step.at))?,
+            Op::Output(output) => self.output(frame, output).ok_or_else(bug)?,
             Op::Exit => self.exit(frame, step.at)?,
             Op::Missing(missing) => {
                 return Err(self.error(frame, step.at, CompileErrorKind::Missing(missing)));
@@ -290,6 +290,7 @@ impl<'a> Expander<'a> {
                     | Op::Forget(..)
                     | Op::Lasting(_)
                     | Op::Kernel(_)
+                    | Op::ValueWhen(_)
                     | Op::Colors(_)
                     | Op::Output(_)
                     | Op::Exit
@@ -568,6 +569,7 @@ impl<'a> Expander<'a> {
             keeping: layout.keeping,
             operations: self.operations,
             kernels: self.kernels,
+            moments: self.moments,
         })
     }
 }

@@ -20,6 +20,7 @@ use crate::colors::{Color, ColorId};
 use crate::effects::Signal;
 use crate::instruction::{Access, File, Final};
 use crate::kernels::KernelCall;
+use crate::moments::Moments;
 use crate::registers::Size;
 use crate::strategy::AccountField;
 use crate::{MAX_OPERATIONS, MAX_STORAGE};
@@ -38,6 +39,7 @@ impl Program {
             && self.outputs_fit()
             && self.signals_fit()
             && self.kernels_fit()
+            && self.moments_fit()
             && self.colors_exist()
             && self.calls_end()
             && self.costs_add_up()
@@ -110,6 +112,29 @@ impl Program {
         let listed = (0..).zip(self.kernels.iter().map(|call| call.kind));
         let suits = |call: &KernelCall| call.has_its_multiple() && call.start().is_ok();
         run.eq(listed) && self.kernels.iter().all(suits)
+    }
+
+    /// Whether each call of `value_when` has rings that hold its values, and one instruction runs it.
+    fn moments_fit(&self) -> bool {
+        let mut run = self.instructions.iter().filter_map(|found| found.moments());
+        let all_fit = (0..).zip(&self.moments).all(|(call, moments)| {
+            let fits = |rings: &[Ring], ring: Option<u32>, count: u32| {
+                let Some(index) = ring else {
+                    return count == 0;
+                };
+                let found = usize::try_from(index).ok().and_then(|at| rings.get(at));
+                let kept = Moments::kept(moments.occurrence);
+                found.is_some_and(|known| {
+                    (known.bars, known.count, known.state) == (kept, count, None) && count > 0
+                })
+            };
+            run.next().is_some_and(|(named, size)| {
+                named == call
+                    && fits(&self.num_rings, moments.nums, size.nums)
+                    && fits(&self.word_rings, moments.words, size.words)
+            })
+        });
+        all_fit && run.next().is_none()
     }
 
     /// Whether each colour that an output can have is in the table, and those of a `mix` come before it.
@@ -402,6 +427,7 @@ mod tests {
             keeping: 1,
             operations: units.iter().sum(),
             kernels: vec![],
+            moments: vec![],
         }
     }
 

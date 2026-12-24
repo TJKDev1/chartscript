@@ -326,6 +326,13 @@ fn copied(instruction: Final) -> Option<(u32, u32, u32)> {
     if let Instruction::WordHistory { to, now, count, .. } = instruction {
         return Some((to.0, now.0, u32::from(count)));
     }
+    if let Instruction::ValueWhen {
+        to, args, words, ..
+    } = instruction
+    {
+        // The condition comes first. A value of an earlier bar came from the same code.
+        return Some((to.word.0, args.word.0.saturating_add(1), u32::from(words)));
+    }
     None
 }
 

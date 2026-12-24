@@ -46,6 +46,8 @@ enum Callee {
     Mix,
     /// `tr()`
     TrueRange,
+    /// `value_when(cond, src, occurrence)`
+    ValueWhen(&'static Builtin),
     /// One that draws, such as `plot`.
     Output(&'static Builtin),
     /// One that a kernel works out, such as `ema`.
@@ -123,6 +125,9 @@ impl<'a> Lowerer<'a> {
                 self.kernel_call(*kind, builtin, call, for_call)
             }
             Start::Call(Callee::TrueRange, call) => Ok(self.true_range(call.at, for_call)),
+            Start::Call(Callee::ValueWhen(builtin), call) => {
+                self.value_when(builtin, call, for_call)
+            }
             Start::Call(callee, call) => self.statement_call(callee, call),
         };
         let value = found?;
@@ -156,6 +161,7 @@ impl<'a> Lowerer<'a> {
             | Callee::Maths(_)
             | Callee::Kernel(..)
             | Callee::TrueRange
+            | Callee::ValueWhen(_)
             | Callee::Fade
             | Callee::Mix => return Err(Stop::Bug(call.at)),
         }
@@ -212,6 +218,7 @@ impl<'a> Lowerer<'a> {
             Start::Call(Callee::Record, call) => (Shape::Made(call.arguments), 1),
             Start::Call(Callee::Fade | Callee::Mix, _) => (Shape::Scalar(Size::WORD), 1),
             Start::Call(Callee::Kernel(kind, builtin), _) => (kernel_shape(*kind, builtin), 1),
+            Start::Call(Callee::ValueWhen(_), call) => (of_type(self.kept_type(call.arguments)), 1),
             Start::Call(
                 Callee::Maths(_)
                 | Callee::TrueRange
@@ -660,6 +667,7 @@ fn callee_of(builtin: &'static Builtin) -> Callee {
         "fade" => Callee::Fade,
         "mix" => Callee::Mix,
         "tr" => Callee::TrueRange,
+        "value_when" => Callee::ValueWhen(builtin),
         name if is_output(name) => Callee::Output(builtin),
         name if is_effect(name) => Callee::Effect(builtin),
         name => {

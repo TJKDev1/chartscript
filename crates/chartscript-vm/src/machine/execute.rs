@@ -252,6 +252,13 @@ impl Machine {
                 to,
                 args,
             } => self.run_kernel((kind, kernel), to, args, bars),
+            Instruction::ValueWhen {
+                call,
+                nums,
+                words,
+                to,
+                args,
+            } => self.value_when(call, (nums, words), to, args),
             Instruction::TrueRange { to } => {
                 let bar = bars.whole(self.closed);
                 let previous_close = self.row_back(Some(1)).and_then(|row| bars.whole(row).close);
@@ -337,6 +344,46 @@ impl Machine {
         }
         if size.words > 0 {
             self.words.set(to.word.0, results.word);
+        }
+    }
+
+    /// Runs the call `call` of `value_when`, for a `src` with `size` numbers and words after its condition at `args`,
+    /// and puts what it gives at `to`.
+    fn value_when(&mut self, call: u32, size: (u8, u8), to: Registers<u32>, args: Registers<u32>) {
+        let index = usize::try_from(call).unwrap_or(usize::MAX);
+        let kept = self.program.moments.get(index).copied();
+        let Some((moments, held)) = kept.zip(self.held.get_mut(index)) else {
+            return;
+        };
+        let holds = self.words.get(args.word.0) != 0;
+        let read = |put, now, count: u8| Read {
+            to: put,
+            now,
+            column: 0,
+            count: count.into(),
+            // A ring counts these bars instead of all of them.
+            bar: *held,
+            back: Some(moments.back(holds)),
+        };
+        let of_nums = read(to.num.0, args.num.0, size.0);
+        let of_words = read(to.word.0, args.word.0.saturating_add(1), size.1);
+        let keeps = holds && self.pass == Pass::Close;
+        if let Some(ring) = moments.nums {
+            let found = ring_at(&self.program.num_rings, ring);
+            self.nums.read(found, of_nums);
+            if keeps {
+                self.nums.keep(found, of_nums.now, *held);
+            }
+        }
+        if let Some(ring) = moments.words {
+            let found = ring_at(&self.program.word_rings, ring);
+            self.words.read(found, of_words);
+            if keeps {
+                self.words.keep(found, of_words.now, *held);
+            }
+        }
+        if keeps {
+            *held = held.saturating_add(1);
         }
     }
 

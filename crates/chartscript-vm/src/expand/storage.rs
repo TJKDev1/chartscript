@@ -124,6 +124,22 @@ impl Storage {
         self.kernels.push((bytes, origin));
     }
 
+    /// Makes a ring in each file for a `value_when` at `origin` that keeps `kept` values of `size`, and gives
+    /// them. They count as an indicator's window, and not as history, so a run pays nothing to keep them.
+    pub(super) fn add_moments(
+        &mut self,
+        size: Size,
+        kept: u32,
+        origin: Origin,
+    ) -> (Option<u32>, Option<u32>) {
+        let bytes = size.bytes().saturating_mul(u64::from(kept));
+        self.note_kernel(bytes, origin);
+        (
+            self.nums.add_whole(kept, size.nums),
+            self.words.add_whole(kept, size.words),
+        )
+    }
+
     /// Notes that `size` registers from `offset` on of `history` are read `bars` back, at `origin`.
     pub(super) fn note_read(
         &mut self,
@@ -237,6 +253,28 @@ impl Storage {
 }
 
 impl Rings {
+    /// Adds a ring of `kept` times `count` values that isn't the history of a name, unless `count` is 0.
+    fn add_whole(&mut self, kept: u32, count: u32) -> Option<u32> {
+        let ring = u32::try_from(self.rings.len()).ok()?;
+        (count > 0).then(|| {
+            self.push(Ring {
+                start: self.places,
+                bars: kept,
+                count,
+                state: None,
+            });
+            ring
+        })
+    }
+
+    fn push(&mut self, ring: Ring) {
+        self.rings.push(ring);
+        // Far past the limit on storage before it could pass a `u32`.
+        self.places = self
+            .places
+            .saturating_add(ring.bars.saturating_mul(ring.count));
+    }
+
     /// Adds a ring of `bars` for each run of `registers`, of a `state` whose first slot is `slot` if
     /// it's one.
     fn add(&mut self, registers: &mut ReadRegisters, bars: u32, slot: Option<u32>) -> Vec<Run> {
@@ -244,14 +282,12 @@ impl Rings {
         registers.first_ring = Some(first_ring);
         let runs: Vec<Run> = registers.runs(first_ring).collect();
         for run in &runs {
-            self.rings.push(Ring {
+            self.push(Ring {
                 start: self.places,
                 bars,
                 count: run.count,
                 state: slot.map(|first| first.saturating_add(run.first)),
             });
-            // Far past the limit on storage before it could pass a `u32`.
-            self.places = self.places.saturating_add(bars.saturating_mul(run.count));
         }
         runs
     }

@@ -56,6 +56,7 @@ mod kernels;
 mod lower;
 mod machine;
 mod missing;
+mod moments;
 mod outputs;
 mod prices;
 mod program;
