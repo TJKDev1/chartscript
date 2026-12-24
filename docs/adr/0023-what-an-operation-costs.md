@@ -1,7 +1,8 @@
 # 0023: What an operation costs
 
 - Status: accepted, amended by [ADR 0027](0027-which-colours-a-script-can-make.md) (at most 256 colours
-  in a script, not 4,096) and on 2026-12-24 (#24: the run that changes a `state` list pays for its copy)
+  in a script, not 4,096) and on 2026-12-24 (#24: the run that changes a `state` list pays for its copy; #28:
+  `pow` costs 2 more than its call)
 - Date: 2026-12-23
 - Issue: #120
 
@@ -84,6 +85,10 @@ The extras:
 - **Text:** a join or a text with `{…}` adds 1 for every 16 bytes it makes, rounded up. `==` and `!=`
   on text add 1 for every 16 bytes of the shorter side, rounded down, and a drawing with a `key:` 1
   for every 16 bytes of the key, rounded down.
+- **`pow`:** 2 more than its call, so `pow(x, y)` costs 5. No operation should take more than about 1 µs in WASM
+  for each unit it costs (#157). At its slowest, for a result close to the middle between two numbers, `pow`
+  takes 4.9 µs, and nothing in the script says when that happens. So the price is the same for every `pow`,
+  though an ordinary one takes 1 µs. `exp` and `log` take 0.7 µs at most, so the 2 for their call covers them.
 - **Windows, inner bars and drawings taken back:** unchanged. ADR 0014 gives them under "Window
   built-ins", "`intrabar_delta` and `intrabar_high_time`" and "Drawings". `sma(close, 50)` costs 53:
   the call, two arguments and the window.

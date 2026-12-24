@@ -177,9 +177,9 @@ is `na`, and so is a maths function with an `na` argument: `pow(na, 0)` and `pow
 Window built-in, and `rising`, `falling`, `pivot_high` and `pivot_low`, cost the sum of their
 arguments that count bars on top: `length`, `left`, `right`, `k`, `d`, `conversion`, `base` and
 `span_b`, defaults included. `sma(close, 50)` costs 53, and `donchian()` 21. `intrabar_delta` and
-`intrabar_high_time` cost the number of inner bars on top. These prices are an
-upper bound fixed with the language version, not a measure of the work. On a `bars` clock a call
-pays its price once for each `tf` bar it steps on ([ADR 0014](adr/0014-the-vm.md)).
+`intrabar_high_time` cost the number of inner bars on top, and `pow` 2: `pow(x, 2)` costs 5. These
+prices are an upper bound fixed with the language version, not a measure of the work. On a `bars`
+clock a call pays its price once for each `tf` bar it steps on ([ADR 0014](adr/0014-the-vm.md)).
 
 **Markets without volume.** `vwap`, `vwma` and `mfi` need volume. On a market whose source has none,
 the compiler warns, and they give `na`.

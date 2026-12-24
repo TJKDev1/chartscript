@@ -4,8 +4,8 @@ use alloc::vec::Vec;
 
 use achart_indicator_maths::true_range;
 use chartscript_maths::{
-    abs, add, ceil, divide, equal, floor, less, less_or_equal, max, min, multiply, negate,
-    range_passes, range_value, remainder, round, sqrt, subtract, whole_index,
+    abs, add, ceil, divide, equal, exp, floor, less, less_or_equal, log, max, min, multiply,
+    negate, pow, range_passes, range_value, remainder, round, sqrt, subtract, whole_index,
 };
 
 use super::memory::Read;
@@ -637,6 +637,8 @@ fn unary(op: UnaryOp, x: f64) -> f64 {
         UnaryOp::Floor => floor(x),
         UnaryOp::Ceil => ceil(x),
         UnaryOp::Sqrt => sqrt(x),
+        UnaryOp::Log => log(x),
+        UnaryOp::Exp => exp(x),
     }
 }
 
@@ -650,6 +652,7 @@ fn binary(op: BinaryOp, a: f64, b: f64) -> f64 {
         BinaryOp::Min => min(a, b),
         BinaryOp::Max => max(a, b),
         BinaryOp::Round => round(a, b),
+        BinaryOp::Power => pow(a, b),
         BinaryOp::Coalesce => {
             if a.is_nan() {
                 b

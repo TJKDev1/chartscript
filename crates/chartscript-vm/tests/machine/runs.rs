@@ -544,6 +544,35 @@ let c = (close + 1)[back]",
     );
 }
 
+// BUILTINS.md §2 and §5: the number nearest the exact result, and `na` where there is none.
+#[test]
+fn exp_log_and_pow() {
+    let code = "\
+let a = exp(close)
+let b = log(close)
+let c = pow(close, 3)
+let d = pow(close, 0.5)
+let e = pow(close, 0)
+let f = log(exp(1))
+let g = pow(10, close * 200)";
+    check_bars(
+        code,
+        &[1.0, 0.0, -2.0, f64::NAN, 4.0],
+        &[
+            (
+                "a",
+                "2.718281828459045 1 0.1353352832366127 na 54.598150033144236",
+            ),
+            ("b", "0 na na na 1.3862943611198906"),
+            ("c", "1 0 -8 na 64"),
+            ("d", "1 0 na na 2"),
+            ("e", "1 1 1 na 1"),
+            ("f", "1 1 1 1 1"),
+            ("g", &format!("1{} 1 0 na na", "0".repeat(200))),
+        ],
+    );
+}
+
 // BUILTINS.md §5.
 #[test]
 fn maths_with_three_arguments() {

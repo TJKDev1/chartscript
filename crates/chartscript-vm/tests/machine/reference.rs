@@ -1,8 +1,8 @@
 //! A script worked out straight from its syntax tree, one bar after another, to compare the VM with.
 //!
 //! It's written from LANGUAGE.md, and has its own code for everything but four things that are tested
-//! elsewhere: the parser, the indicators' kernels (in the engine), and `round` and the printing of numbers
-//! (both in `chartscript-maths`, against exact decimals). It keeps every value of every bar, looks names up by their
+//! elsewhere: the parser, the indicators' kernels (in the engine), and two in `chartscript-maths`: `round` and the
+//! printing of numbers (against exact decimals), and `exp`, `log` and `pow` (against exact results). It keeps every value of every bar, looks names up by their
 //! text, and counts units as it goes (LANGUAGE.md §8). It covers what the generator writes, and panics on
 //! anything else.
 
@@ -19,7 +19,7 @@ mod indicators;
 use alloc::collections::{BTreeMap, BTreeSet};
 use core::cmp::Ordering;
 
-use chartscript_maths::{Fixed, Shortest, round};
+use chartscript_maths::{Fixed, Shortest, exp, log, pow, round};
 use chartscript_syntax::ast::{
     AssignOp, AstNode, BinaryExpr, BinaryOp, Block, CallSuffix, Expr, FnBody, FnDecl, ForStmt,
     IfStmt, Item, PostfixExpr, Script, Stmt, Suffix, Text, TextPart, UnaryOp, WhenStmt,
@@ -1105,7 +1105,13 @@ impl<'a> Reference<'a> {
             .filter(|(_, value)| name == "record" && matches!(value, Value::Record(_)))
             .map(|(_, value)| value.size())
             .sum();
-        self.pay(written.strict_add(1).strict_add(copied.strict_div(8)), at);
+        // `pow` costs 2 more than its call (LANGUAGE.md §8).
+        let extra = if name == "pow" {
+            2
+        } else {
+            copied.strict_div(8)
+        };
+        self.pay(written.strict_add(1).strict_add(extra), at);
         let nums = |given: &[(Option<String>, Value)]| -> Vec<f64> {
             given.iter().map(|(_, value)| value.num()).collect()
         };
@@ -1160,6 +1166,12 @@ impl<'a> Reference<'a> {
             }
             "abs" => Value::Num(nums(&args)[0].abs()),
             "sqrt" => Value::Num(finite(nums(&args)[0].sqrt())),
+            "log" => Value::Num(log(nums(&args)[0])),
+            "exp" => Value::Num(exp(nums(&args)[0])),
+            "pow" => {
+                let given = nums(&args);
+                Value::Num(pow(given[0], given[1]))
+            }
             "floor" => Value::Num(nums(&args)[0].floor()),
             "ceil" => Value::Num(nums(&args)[0].ceil()),
             _ => {

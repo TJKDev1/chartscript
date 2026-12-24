@@ -243,7 +243,9 @@ fn combined(op: BinaryOp, left: Known, right: Known) -> Option<Known> {
         BinaryOp::Multiply => multiply,
         BinaryOp::Divide => divide,
         BinaryOp::Remainder => remainder,
-        BinaryOp::Min | BinaryOp::Max | BinaryOp::Round | BinaryOp::Coalesce => return None,
+        BinaryOp::Min | BinaryOp::Max | BinaryOp::Round | BinaryOp::Power | BinaryOp::Coalesce => {
+            return None;
+        }
     };
     if let Some(((a, _), (b, _))) = left.value().zip(right.value()) {
         return Some(Known::only(maths(a, b), made_from));
@@ -272,6 +274,7 @@ fn combined(op: BinaryOp, left: Known, right: Known) -> Option<Known> {
         | BinaryOp::Min
         | BinaryOp::Max
         | BinaryOp::Round
+        | BinaryOp::Power
         | BinaryOp::Coalesce => return None,
     };
     // A sum, a difference and a product of whole numbers are whole, rounded or not.

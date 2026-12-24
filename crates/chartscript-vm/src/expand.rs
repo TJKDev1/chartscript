@@ -712,7 +712,9 @@ n1 = 1
     #[test]
     fn a_loop_without_passes_leaves_its_body_out() {
         for range in ["1..1", "3..=2"] {
-            let code = format!("let t = 0\nfor i in {range} {{ let u = t\nt = exp(u) }}\nt = 7");
+            let code = format!(
+                "let t = 0\nfor i in {range} {{ let u = t\nt = intrabar_delta(1m) + u }}\nt = 7"
+            );
             let (script, _) = unrolled(&code);
             let program = expand(&script, &Settings::new()).unwrap();
             let listing = program.listing().to_string();
@@ -724,8 +726,8 @@ n1 = 1
             assert_eq!(program.registers.nums, filled + 3, "`t`, `i` and the start");
         }
         assert_eq!(
-            error("for i in 0..1 { let x = exp(close) }"),
-            "Line 3, column 25: ChartScript can't run `exp` yet",
+            error("for i in 0..1 { let x = intrabar_delta(1m) }"),
+            "Line 3, column 25: ChartScript can't run `intrabar_delta` yet",
             "with a pass"
         );
     }

@@ -399,7 +399,7 @@ fn nothing_after_a_plain_return_is_compiled() {
         "let a = x + 1\nlet b = a[1]",
         "let a = x[1] + y[2]",
         "state s = 0\ns = 1\nif c { return 0 }",
-        "return exp(x)",
+        "return intrabar_delta(1m) + x",
     ] {
         let program = compile_code(&ends.replace("REST", rest));
         assert_eq!(
@@ -413,7 +413,7 @@ fn nothing_after_a_plain_return_is_compiled() {
 fn f(x, c) {
     if c {
         return x
-        return exp(x)
+        return intrabar_delta(1m) + x
     }
     return x + 1
 }
