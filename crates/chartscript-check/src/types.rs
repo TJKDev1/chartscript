@@ -22,6 +22,7 @@ mod calls;
 mod checker;
 mod expressions;
 mod header;
+pub(crate) mod settings;
 pub(crate) mod table;
 mod texts;
 
@@ -34,7 +35,7 @@ use crate::builtins::{Builtin, Param, ValueType};
 use crate::errors::CheckError;
 use crate::names::{DeclarationId, Names};
 use crate::work::count_steps;
-use table::{Slot, TypeTable};
+use table::TypeTable;
 
 /// Works out the type of every expression and declaration in `tree`, whose names are `names`
 /// (LANGUAGE.md §5).
@@ -91,13 +92,12 @@ impl Types {
     #[cfg_attr(test, track_caller)]
     pub fn kind(&self, ty: Type) -> TypeKind<'_> {
         count_steps(1);
-        match self.table.slot(ty) {
-            Slot::Value(value) => TypeKind::Value(*value),
-            Slot::Record(fields) => TypeKind::Record(fields),
-            Slot::List(item) => TypeKind::List(*item),
-            Slot::Nothing => TypeKind::Nothing,
-            Slot::Unknown | Slot::Var { .. } | Slot::Link(_) => TypeKind::Unknown,
-        }
+        self.table.kind(ty)
+    }
+
+    /// Whether values of the record type `record` have history.
+    pub(crate) fn record_history(&self, record: Type) -> settings::RecordHistory<'_> {
+        settings::record_history(&self.table, record)
     }
 
     /// The constant the name `node` means, where ADR 0004 picks it over the script's own

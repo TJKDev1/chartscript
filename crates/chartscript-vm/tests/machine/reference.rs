@@ -66,6 +66,8 @@ fn empty_item(name: &str) -> Value {
     let (number, color) = (Value::Num(f64::NAN), Value::Color(None));
     match name.split_at(2).0 {
         "ln" => number,
+        "lb" => Value::Bool(false),
+        "ls" => Value::Side(Side::Flat),
         "lc" => color,
         "lr" => {
             let fields = [("x", number), ("y", Value::Bool(false)), ("z", color)];
@@ -899,13 +901,14 @@ impl<'a> Reference<'a> {
     }
 
     fn postfix(&mut self, postfix: PostfixExpr<'a>, frame: &mut Frame) -> Value {
-        // Brackets change nothing: `(x)[1]` is `x[1]`, and `(p[1]).price` is `p[1].price`.
+        // `(x)[1]` is `x[1]`, and `(p[1]).price` copies one field, as `p[1].price` does.
         let mut parts = vec![postfix];
         let mut base = postfix.base().unwrap();
         loop {
+            let reads_field = matches!(parts[0].suffixes().next(), Some(Suffix::Field(_)));
             base = match base {
                 Expr::Paren(inner) => inner.expr().unwrap(),
-                Expr::Postfix(inner) => {
+                Expr::Postfix(inner) if reads_field => {
                     parts.insert(0, inner);
                     inner.base().unwrap()
                 }

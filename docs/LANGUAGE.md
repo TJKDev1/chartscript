@@ -194,7 +194,9 @@ there, so `state side = flat` is fine.
 
 **How a type is inferred.** A `let` or a `state` takes the type of its first value and keeps it, so
 assigning a value of another type later is an error. A list's items take the type of what the
-script pushes or sets, wherever that is in the script. A bare `na` is a number unless something
+script pushes or sets, wherever that is in the script. But an operator such as `+` on items whose type
+nothing above it says makes them numbers, as it does with a parameter (below). So with a list of text, the
+first `push` goes above the `+` that joins its items. A bare `na` is a number unless something
 uses it as a colour ([ADR 0005](adr/0005-values-of-every-type.md)). A list can't hold lists, and a
 record's field can't hold one.
 
@@ -293,6 +295,8 @@ The errors for history and `na`:
 | `value_when(close > open, p)`, for the same `p` | this record's `style` is a dash, a setting with no history; pass `value_when` a record without it |
 | `xs.push(dashed)`, for a list `xs` | a dash is a setting, which has no history; pass `push` a number, bool, text, colour or side |
 | `xs.push(p)`, for the same `p` | this record's `style` is a dash, a setting with no history; pass `push` a record without it |
+| `list(capacity: 2)`, whose items are only used as `dash: xs.at(0)` | a list can't hold a dash, which is a setting without history |
+| `list(capacity: 2)`, whose items are only used as such a `p` | a list can't hold a record whose `style` is a dash, which is a setting without history |
 | `y[1]`, for a `let y` inside an `if` block | `y` is declared inside `if`, so it has no history; declare it above the `if` with `let`, and assign it in the block |
 | `y[1]`, for a `let y` after `if c { return 0 }` | `y` is declared after an `if` with a `return` in it, which ends the function on some bars, so `y` has no history; declare it above that `if` |
 | `i[1]`, for `for i in 0..3` | `i` is a loop variable, which has no history; use it as an index instead, as in `close[i]` |

@@ -1388,6 +1388,190 @@ mod tests {
         checks("let xs = list(capacity: 2)\nlet y = xs.at(0)\nlet n = xs.size()");
     }
 
+    // LANGUAGE.md §5: one mistake gives one error, whatever the order of the lines. A wrong item doesn't say what the
+    // list holds, so a right one after it gets none.
+    #[test]
+    fn a_wrong_item_gives_one_error() {
+        let lists = "let xs = list(capacity: 2)\nlet ys = list(capacity: 2)\n";
+        let no_lists = "a list can't hold lists";
+        fails(
+            &format!("{lists}xs.push(ys)\nlet n = xs.at(0).size()"),
+            "ys",
+            no_lists,
+        );
+        fails(&format!("{lists}xs.push(ys)\nxs.push(1)"), "ys", no_lists);
+        fails(&format!("{lists}xs.push(1)\nxs.push(ys)"), "ys", no_lists);
+        fails(
+            "let xs = list(capacity: 2)\nlet n = xs.at(0).size()\nxs.push(1)",
+            "1",
+            "this list holds a list; this is a number",
+        );
+        let dash = "a dash is a setting, which has no history; pass `push` a number, bool, text, colour or side";
+        for code in [
+            "xs.push(dashed)\nxs.push(1)\nlet n = xs.at(0) + 1",
+            "xs.push(1)\nxs.push(dashed)\nlet n = xs.at(0) + 1",
+            "let n = xs.at(0) + 1\nxs.push(dashed)",
+        ] {
+            fails(&format!("{lists}{code}"), "dashed", dash);
+        }
+        fails(
+            &format!("{lists}xs.push(1)\nxs.push(\"a\")"),
+            "\"a\"",
+            "this list holds numbers; this is text",
+        );
+    }
+
+    // ADR 0005: a list's items aren't settings, also when only the use of an item says that they are.
+    #[test]
+    fn a_list_whose_items_turn_out_to_be_settings() {
+        let list = "let xs = list(capacity: 2)\n";
+        for (code, found) in [
+            ("plot(close, \"C\", dash: xs.at(0))", "a dash"),
+            ("plot(close, \"C\", kind: xs.at(0))", "a plot kind"),
+            ("let s = xs.at(0) == 5%", "a fraction"),
+            ("let s = if close > 1 then xs.at(0) else dashed", "a dash"),
+        ] {
+            fails(
+                &format!("{list}{code}"),
+                "list(capacity: 2)",
+                &format!("a list can't hold {found}, which is a setting without history"),
+            );
+        }
+        fails(
+            &format!(
+                "{list}let s = if close > 1 then xs.at(0) else record(a: 1, look: record(style: dashed))"
+            ),
+            "list(capacity: 2)",
+            "a list can't hold a record whose `look.style` is a dash, which is a setting without history",
+        );
+        // The error is at the `push` if there's one, before the use or after it.
+        for code in [
+            "xs.push(dashed)\nplot(close, \"C\", dash: xs.at(0))",
+            "plot(close, \"C\", dash: xs.at(0))\nxs.push(dashed)",
+        ] {
+            fails(
+                &format!("{list}{code}"),
+                "dashed",
+                "a dash is a setting, which has no history; pass `push` a number, bool, text, colour or side",
+            );
+        }
+        // A use of an item above the `push` changes nothing.
+        fails(
+            "fn f(v, c) {\n    let xs = list(capacity: 2)\n    let p = if c then xs.at(0) else record(a: v)\n    \
+             xs.push(record(a: v))\n    return 0\n}\nlet n = f(dashed, true)",
+            "record(a: v)",
+            "this record's `a` is a dash, a setting with no history; pass `push` a record without it",
+        );
+        // A record whose field is known only from a call.
+        fails(
+            "fn f(v) {\n    let xs = list(capacity: 2)\n    xs.push(record(a: v))\n    return 0\n}\nlet n = f(dashed)",
+            "record(a: v)",
+            "this record's `a` is a dash, a setting with no history; pass `push` a record without it",
+        );
+    }
+
+    // LANGUAGE.md §7: a comparison with a record gives one error, also when the other side is known later.
+    #[test]
+    fn a_comparison_of_records_gives_one_error() {
+        let message =
+            "`==` doesn't compare records; compare their fields, as in `a.price == b.price`";
+        fails(
+            "fn f(a) = a == record(x: 1)\nlet s = f(record(x: 1))",
+            "record(x: 1)",
+            message,
+        );
+        fails(
+            "fn f(a) = record(x: 1) == a\nlet s = f(record(x: 1))",
+            "record(x: 1)",
+            message,
+        );
+        // `na` can't have fields, so the sides differ, and that's the one error.
+        let sides = "fn f(a) {\n    let none = na\n    let p = a.price\n    return a == none\n}\n\
+                     let s = f(record(price: 1))";
+        assert_eq!(errors(sides).len(), 1, "{:?}", errors(sides));
+    }
+
+    // LANGUAGE.md §5: each line order gives the same errors.
+    #[test]
+    fn two_mistakes_give_two_errors_in_any_order() {
+        let list = "let xs = list(capacity: 2)\nlet y = xs.at(0)\n";
+        for lines in ["let t = \"{y}\"\ny.push(1)", "y.push(1)\nlet t = \"{y}\""] {
+            let code = format!("{list}{lines}");
+            let mut found: Vec<String> = errors(&code)
+                .into_iter()
+                .map(|(_, message)| message)
+                .collect();
+            found.sort();
+            assert_eq!(
+                found,
+                [
+                    "`{…}` in text prints a number, text, a bool or a timeframe; this is a list of numbers",
+                    "a list can't hold lists",
+                ],
+                "{code}"
+            );
+        }
+    }
+
+    // BUILTINS.md §13 and §14: a parameter that takes any of several types doesn't pick one for a value whose type a
+    // line further down gives.
+    #[test]
+    fn a_choice_of_types_waits_for_the_type() {
+        let list = "state xs = list(capacity: 2)\nshow(\"Row\", \"Col\", xs.at(0))\n";
+        for item in ["\"a\"", "1", "true"] {
+            checks(&format!("{list}xs.push({item})"));
+        }
+        fails(
+            &format!("{list}xs.push(up)"),
+            "xs.at(0)",
+            "`show`'s `value` takes a number, text or a bool; this is a colour",
+        );
+        fails(
+            "let x = na\nshow(\"Row\", \"Col\", x)\nx = up",
+            "x",
+            "`show`'s `value` takes a number, text or a bool; this is a colour",
+        );
+        checks("let x = na\nshow(\"Row\", \"Col\", x)\nx = 2");
+        checks("show(\"Row\", \"Col\", na)");
+    }
+
+    // LANGUAGE.md §7: a list that only a call says is one has no other methods either, and a record's field can't be
+    // called.
+    #[test]
+    fn a_method_that_a_late_list_does_not_have() {
+        fails(
+            "fn f(xs) = xs.get(0)\nlet n = f(list(capacity: 2))",
+            "get",
+            "a list has no `get`; did you mean `at`?",
+        );
+        fails(
+            "fn f(p) = p.price(0)\nlet n = f(record(price: 1))",
+            "p.price(0)",
+            "this is a number, so it can't be called",
+        );
+    }
+
+    // LANGUAGE.md §5: the field that holds a list by mistake is still a field.
+    #[test]
+    fn a_list_in_a_record_gives_one_error() {
+        fails(
+            "let xs = list(capacity: 2)\nlet r = record(items: xs)\nlet n = r.items.size()",
+            "xs",
+            "a record's field can't hold a list",
+        );
+    }
+
+    // ADR 0017: assigning a list to a name that a later line makes one is the same mistake.
+    #[test]
+    fn a_list_assigned_to_an_open_name() {
+        fails(
+            "fn f(a) {\n    let b = a\n    b = list(capacity: 2)\n    return 0\n}\nlet n = f(list(capacity: 2))",
+            "b",
+            "`b` is a list, so it can't be assigned after its declaration; change it with `push`, `set`, \
+             `remove` or `clear`",
+        );
+    }
+
     // LANGUAGE.md §7: the values passed to something that can't be called are checked too.
     #[test]
     fn values_passed_to_what_cannot_be_called() {

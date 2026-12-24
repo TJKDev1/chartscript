@@ -16,7 +16,7 @@ use crate::errors::{
 };
 use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
 use crate::returns::EarlyReturns;
-use crate::types::table::MAX_FIELDS;
+use crate::types::settings::{RecordHistory, RecordSetting, has_history};
 use crate::types::{Type, TypeKind, Types};
 use crate::walk::{Visitor, is_skipped, is_written_out, walk};
 use crate::work::{Counted as _, count_steps};
@@ -90,26 +90,6 @@ struct Compound {
     /// The value after the operator.
     value: Span,
     brackets: Brackets,
-}
-
-/// Whether a record type has history.
-#[derive(Clone, Debug)]
-enum RecordHistory<'a> {
-    Kept,
-    /// It has a field that's a setting.
-    Setting(RecordSetting<'a>),
-    /// It has more fields than a record may, which is an error where it's built.
-    TooLarge,
-}
-
-/// The first field of a record that's a setting, for the error on reading the record's history.
-#[derive(Clone, Debug)]
-struct RecordSetting<'a> {
-    /// Its name after those of the fields around it: `style`, or `line` and `style`.
-    path: Vec<&'a str>,
-    found: ValueType,
-    /// The first field that has history, the same way, if the record has one.
-    path_with_history: Option<Vec<&'a str>>,
 }
 
 /// What a literal index is: `x[1]`, `x[-1]`, `x[1.5]`, `x[na]`, or computed.
@@ -207,7 +187,7 @@ impl<'a> Visitor<'a> for Walker<'a> {
         } else if kind == SyntaxKind::PostfixExpr {
             self.check_history_reads(node);
         } else if kind == SyntaxKind::Arg {
-            self.check_kept(node);
+            self.check_series(node);
         } else if kind == SyntaxKind::BinaryExpr {
             self.check_na_comparisons(node);
         } else if kind == SyntaxKind::NameExpr {
@@ -467,13 +447,13 @@ impl<'a> Walker<'a> {
         IndexRead::Earlier
     }
 
-    /// Checks that the argument `node` has a history if it's for a parameter that keeps it, such as
-    /// `value_when`'s `src` or the item of a `push` (ADR 0005). The types pass refuses a list there.
-    fn check_kept(&mut self, node: SyntaxNode<'a>) {
+    /// Checks that the argument `node` has a history if it's for a parameter that reads the past, such as
+    /// `value_when`'s `src`. The types pass refuses a list there.
+    fn check_series(&mut self, node: SyntaxNode<'a>) {
         let Some(passed) = self.types.parameter(node.id()) else {
             return;
         };
-        if !matches!(passed.param.ty, ParamType::Series | ParamType::Item) {
+        if passed.param.ty != ParamType::Series {
             return;
         }
         let Some(value) = Arg::cast(node).and_then(Arg::value) else {
@@ -510,7 +490,7 @@ impl<'a> Walker<'a> {
             TypeKind::Value(found) => (!has_history(found)).then_some(NoHistory::Setting(found)),
             TypeKind::List(_) => Some(NoHistory::List),
             TypeKind::Record(_) => match self.record_history(ty) {
-                RecordHistory::Kept => None,
+                RecordHistory::Kept { .. } => None,
                 RecordHistory::Setting(setting) => Some(NoHistory::RecordWithSetting(setting)),
                 RecordHistory::TooLarge => Some(NoHistory::ErrorElsewhere),
             },
@@ -553,7 +533,7 @@ impl<'a> Walker<'a> {
             };
             let fields = match self.types.kind(ty) {
                 TypeKind::Record(fields) => fields,
-                // What comes after a list is a method, which reads the list itself.
+                // A list has no fields, so what comes after it reads the list itself.
                 TypeKind::List(_) => return Some(ty),
                 TypeKind::Value(_) | TypeKind::Nothing | TypeKind::Unknown => return None,
             };
@@ -572,50 +552,9 @@ impl<'a> Walker<'a> {
         if let Some(known) = self.records.get(&record) {
             return known.clone();
         }
-        let found = self.find_record_setting(record);
+        let found = self.types.record_history(record);
         self.records.insert(record, found.clone());
         found
-    }
-
-    /// Looks for the first field, by name and depth first, of the record type `record` that's a
-    /// setting, and the first one that has history.
-    ///
-    /// A record holds at most [`MAX_FIELDS`] fields, nested ones included (ADR 0014). One that has
-    /// more has an error, but it still has its type, which can stand for more fields than there's
-    /// memory for. So the walk stops there.
-    fn find_record_setting(&self, record: Type) -> RecordHistory<'a> {
-        let types = self.types;
-        // Each field met, as its name and the place in `met` of the field it's in.
-        let mut met: Vec<(&str, Option<usize>)> = Vec::new();
-        let mut setting = None;
-        let mut with_history = None;
-        let mut stack: Vec<(&str, Type, Option<usize>)> = Vec::new();
-        push_fields(&mut stack, types.kind(record), None);
-        while let Some((name, ty, parent)) = stack.pop() {
-            count_steps(1);
-            let place = met.len();
-            if place == MAX_FIELDS {
-                return RecordHistory::TooLarge;
-            }
-            met.push((name, parent));
-            let kind = types.kind(ty);
-            match kind {
-                TypeKind::Value(found) if !has_history(found) => {
-                    setting = setting.or(Some((place, found)));
-                }
-                TypeKind::Value(_) => with_history = with_history.or(Some(place)),
-                TypeKind::Record(_) => push_fields(&mut stack, kind, Some(place)),
-                TypeKind::List(_) | TypeKind::Nothing | TypeKind::Unknown => {}
-            }
-        }
-        let Some((place, found)) = setting else {
-            return RecordHistory::Kept;
-        };
-        RecordHistory::Setting(RecordSetting {
-            path: field_path(&met, place),
-            found,
-            path_with_history: with_history.map(|other| field_path(&met, other)),
-        })
     }
 
     /// The error for history on the declaration `of`, if it has none: a loop variable, or a name
@@ -765,38 +704,6 @@ const fn is_assign_op(kind: SyntaxKind) -> bool {
     )
 }
 
-/// Pushes the fields of `record`, if it's a record, onto `stack` so they pop in order, each with
-/// `parent`, the place of the field they're in.
-fn push_fields<'t>(
-    stack: &mut Vec<(&'t str, Type, Option<usize>)>,
-    record: TypeKind<'t>,
-    parent: Option<usize>,
-) {
-    if let TypeKind::Record(fields) = record {
-        stack.extend(
-            fields
-                .iter()
-                .rev()
-                .map(|field| (field.name(), field.ty(), parent))
-                .counted(),
-        );
-    }
-}
-
-/// The names of the fields around the one at `place` in `met`, outermost first, and then its own:
-/// `line`, `style`.
-fn field_path<'t>(met: &[(&'t str, Option<usize>)], place: usize) -> Vec<&'t str> {
-    let mut names = Vec::new();
-    let mut next = Some(place);
-    while let Some((name, parent)) = next.and_then(|at| met.get(at)) {
-        count_steps(1);
-        names.push(*name);
-        next = *parent;
-    }
-    names.reverse();
-    names
-}
-
 /// The kinds of node whose `Block` child is an `if`, `when` or `for` block, and its keyword. A
 /// function's body is no such block. A table, because clippy wants every kind of the syntax
 /// crate's `SyntaxKind` named in a `match`.
@@ -843,26 +750,6 @@ fn compound_of(statement: AssignStmt<'_>, name: Span) -> Option<Compound> {
         value: value.map_or(name, |found| found.syntax().span()),
         brackets,
     })
-}
-
-/// Whether values of type `value` have history: numbers, bools, text, colours and sides. The rest
-/// are settings, which come from literals and inputs (ADR 0005).
-const fn has_history(value: ValueType) -> bool {
-    match value {
-        ValueType::Number
-        | ValueType::Bool
-        | ValueType::Text
-        | ValueType::Color
-        | ValueType::Side => true,
-        ValueType::Dash
-        | ValueType::PlotKind
-        | ValueType::Shape
-        | ValueType::Place
-        | ValueType::Timeframe
-        | ValueType::Fraction
-        | ValueType::Risk
-        | ValueType::Symbol => false,
-    }
 }
 
 /// The comparison `op` is, if it's one.

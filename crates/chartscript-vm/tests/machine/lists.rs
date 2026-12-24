@@ -430,6 +430,45 @@ fn a_restart_empties_a_list_after_a_failed_close() {
     check_items(&machine, &source, &[], 3);
 }
 
+// BUILTINS.md §12: the most items a list holds. It has gone round here, so its oldest item is in the middle of the
+// ring when items go from both ends and from between.
+#[test]
+fn the_longest_list_goes_round() {
+    let code = "\
+state xs = list(capacity: 10_000)
+for i in 0..4_000 { xs.push(bar_index * 4_000 + i) }
+let size = xs.size()
+let newest = xs.at(0)
+let oldest = xs.at(9_999)
+let gone = xs.at(10_000)
+if close == 2 {
+    xs.remove(0)
+    xs.remove(xs.size() - 1)
+    xs.remove(5_000)
+}
+let left = xs.size()
+let first = xs.at(0)
+let before = xs.at(4_999)
+let after = xs.at(5_000)
+let last = xs.at(xs.size() - 1)";
+    check_bars(
+        code,
+        &[1.0, 1.0, 1.0, 2.0, 1.0],
+        &[
+            ("size", "4000 8000 10000 10000 10000"),
+            ("newest", "3999 7999 11999 15999 19999"),
+            ("oldest", "na na 2000 6000 9998"),
+            ("gone", "na na na na na"),
+            ("left", "4000 8000 10000 9997 10000"),
+            ("first", "3999 7999 11999 15998 19999"),
+            // On the fourth bar the `remove` took 10,998, between these two.
+            ("before", "na 3000 7000 10999 14999"),
+            ("after", "na 2999 6999 10997 14998"),
+            ("last", "0 0 2000 6001 9998"),
+        ],
+    );
+}
+
 /// The units of a run at `close` that closes its bar.
 fn units(machine: &mut Machine, close: f64) -> u32 {
     run(machine, close, Pass::Close).unwrap();

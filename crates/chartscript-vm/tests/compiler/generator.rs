@@ -35,7 +35,8 @@ struct Names {
     colors: Vec<String>,
     /// Records of a number `x`, a bool `y` and a colour `z`.
     records: Vec<String>,
-    /// Lists. A name starts with `ln` for one of numbers, `lc` for colours and `lr` for such records.
+    /// Lists. A name starts with `ln` for one of numbers, `lb` for bools, `ls` for sides, `lc` for colours and `lr`
+    /// for such records.
     lists: Vec<String>,
 }
 
@@ -449,7 +450,7 @@ impl Writer {
     /// A `let` or a `state` of a list, and something for it to hold, which says what type its items have.
     fn new_list(&mut self, keyword: &str, functions: usize) -> String {
         self.made = self.made.strict_add(1);
-        let kind = self.random.pick(&["ln", "lc", "lr"]);
+        let kind = self.random.pick(&["ln", "lb", "ls", "lc", "lr"]);
         let name = format!("{kind}{}", self.made);
         let capacity = self.random.pick(&["1", "2", "3", "n", "n * 2", "40"]);
         let first = self.item(kind, functions);
@@ -464,6 +465,8 @@ impl Writer {
     fn item(&mut self, kind: &str, functions: usize) -> String {
         match kind {
             "ln" => format!("{} + 0", self.number(functions)),
+            "lb" => self.bool(),
+            "ls" => self.side(),
             "lc" => self.color(),
             _ => self.record(functions),
         }
@@ -551,6 +554,8 @@ impl Writer {
         let variable = format!("i{name}");
         match list.split_at(2).0 {
             "ln" => self.known.numbers.push(variable.clone()),
+            "lb" => self.known.bools.push(variable.clone()),
+            "ls" => self.known.sides.push(variable.clone()),
             "lc" => self.known.colors.push(variable.clone()),
             _ => self.known.records.push(variable.clone()),
         }
@@ -571,6 +576,7 @@ impl Writer {
         };
         let read = match list.split_at(2).0 {
             "ln" => format!("{list}.at(0)[{back}]"),
+            "lr" if self.random.below(2) == 0 => format!("({list}.at(1)).x[{back}]"),
             "lr" => format!("{list}.at(1).x[{back}]"),
             _ => format!("{list}.size()[{back}]"),
         };
@@ -632,7 +638,12 @@ impl Writer {
                     "let {name} = 0\nfor i{name} in 0..{end} {{ {name} += {read}[i{name}] ?? {value} }}\n"
                 )
             }
-            _ => format!("let {name} = {read}[{back}] ?? {value}\n"),
+            _ => match self.historic.records.last().cloned() {
+                Some(record) if self.random.below(2) == 0 => {
+                    format!("let {name} = ({record}[{back}]).x ?? {value}\n")
+                }
+                _ => format!("let {name} = {read}[{back}] ?? {value}\n"),
+            },
         }
     }
 
@@ -870,7 +881,10 @@ impl Writer {
             },
             12 => {
                 let item = self.item_of_list("ln");
-                let field = self.item_of_list("lr").map(|record| format!("{record}.x"));
+                // Brackets around the item change nothing.
+                let (open, close) = [("", ""), ("(", ")")][self.random.below(2)];
+                let record = self.item_of_list("lr");
+                let field = record.map(|found| format!("{open}{found}{close}.x"));
                 item.or(field).unwrap_or(a)
             }
             0..=2 => {
@@ -911,10 +925,11 @@ impl Writer {
         }
         self.room = self.room.strict_sub(1);
         let out = match self.random.below(12) {
-            11 => match self.item_of_list("lr") {
-                Some(record) => format!("{record}.y"),
-                None => self.bool_name(),
-            },
+            11 => {
+                let field = self.item_of_list("lr").map(|record| format!("{record}.y"));
+                let item = self.item_of_list("lb").or(field);
+                item.unwrap_or_else(|| self.bool_name())
+            }
             9 => format!(
                 "(({}) is {}na)",
                 self.color(),
@@ -963,6 +978,11 @@ impl Writer {
         let (a, b) = [(); 2]
             .map(|()| self.choose(|writer| &writer.known.sides))
             .into();
+        if self.random.below(4) == 0
+            && let Some(item) = self.item_of_list("ls")
+        {
+            return item;
+        }
         if self.room > 0 && self.random.below(3) == 0 {
             format!("(if {} then {a} else {b})", self.bool_name())
         } else {

@@ -7,10 +7,11 @@ use chartscript_syntax::ast::{AstNode as _, Expr, PostfixExpr, Suffix};
 
 use super::inputs::without_brackets;
 
-/// A postfix expression without the brackets in it. Brackets change nothing and cost nothing (ADR 0023), so
-/// `(p[1]).price` is `p[1].price`, which copies one field.
+/// A postfix expression without the brackets in front of a field. Brackets cost nothing (ADR 0023), so `(p[1]).price`
+/// is `p[1].price`, which copies one field. In front of an index they stay: `(p.price)[1]` is the history of a value
+/// worked out for the read, and not that of `p` (ADR 0003).
 pub(super) struct Chain<'a> {
-    /// What it starts with, which isn't a postfix expression itself.
+    /// What it starts with, without its brackets.
     pub(super) base: Expr<'a>,
     pub(super) links: Vec<Link<'a>>,
 }
@@ -28,7 +29,9 @@ impl<'a> Chain<'a> {
         // The outermost first.
         let mut parts = Vec::from([postfix]);
         let mut base = without_brackets(postfix.base()?)?;
-        while let Expr::Postfix(inner) = base {
+        while let (Expr::Postfix(inner), Some(Suffix::Field(_))) =
+            (base, parts.last()?.suffixes().next())
+        {
             parts.push(inner);
             base = without_brackets(inner.base()?)?;
         }

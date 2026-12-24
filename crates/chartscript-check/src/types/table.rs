@@ -18,7 +18,7 @@ use alloc::vec::Vec;
 
 use chartscript_syntax::Span;
 
-use super::{Field, Type};
+use super::{Field, Type, TypeKind};
 use crate::builtins::{TYPE_KEYWORDS, ValueType};
 use crate::errors::TypeName;
 use crate::kept::Kept;
@@ -186,6 +186,18 @@ impl TypeTable {
         self.slots
             .get(self.find(ty).index())
             .unwrap_or(&Slot::Unknown)
+    }
+
+    /// What `ty` is, for the passes after this one.
+    #[cfg_attr(test, track_caller)]
+    pub(super) fn kind(&self, ty: Type) -> TypeKind<'_> {
+        match self.slot(ty) {
+            Slot::Value(value) => TypeKind::Value(*value),
+            Slot::Record(fields) => TypeKind::Record(fields),
+            Slot::List(item) => TypeKind::List(*item),
+            Slot::Nothing => TypeKind::Nothing,
+            Slot::Unknown | Slot::Var { .. } | Slot::Link(_) => TypeKind::Unknown,
+        }
     }
 
     /// The type `ty` stands for, following links.

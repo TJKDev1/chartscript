@@ -389,6 +389,19 @@ fn the_constants_of_lists_are_checked() {
     );
 }
 
+// A bare `na` that nothing gives a type is a number (LANGUAGE.md §5), also where a call takes several types.
+#[test]
+fn a_bare_na_is_a_number_where_a_call_takes_several_types() {
+    let listing = compile_source(
+        &script("let x = na\nshow(\"r\", \"c\", x)\nshow(\"r\", \"d\", na)"),
+        &[],
+    )
+    .unwrap()
+    .listing()
+    .to_string();
+    assert_eq!(listing.matches(": draw dn").count(), 2, "{listing}");
+}
+
 // The error is where a script reads what's missing, in a function too.
 #[test]
 fn what_is_missing_is_found_where_it_is_read() {

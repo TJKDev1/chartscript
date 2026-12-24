@@ -31,7 +31,7 @@ use crate::builtins::{
     Builtin, BuiltinKind, Param, ParamType, Passing, Returns, Signature, ValueType, builtin,
     list_methods,
 };
-use crate::errors::{TypeError, TypeName};
+use crate::errors::TypeError;
 use crate::kept::{Kept, ScriptText};
 use crate::names::Resolution;
 use crate::names::suggest::closest;
@@ -59,13 +59,6 @@ struct CalleeParam<'s> {
     takes: Takes,
     /// The built-in's parameter, for a built-in.
     builtin: Option<&'static Param>,
-}
-
-/// What a parameter wanted, for an error about another value.
-#[derive(Clone, Copy)]
-enum Wanted {
-    Type(Type),
-    OneOf(&'static [ValueType]),
 }
 
 /// What a parameter takes.
@@ -176,6 +169,17 @@ const SHOWN_PARAMS: usize = 8;
 /// A parameter's name as an error writes it: `src`, or `size:` for one passed by name.
 fn written_name(param: &CalleeParam<'_>, kept: &Kept) -> ScriptText {
     kept.copy(&Written(param, Shown::WithoutDefault).to_string())
+}
+
+/// The same for a parameter of a built-in.
+pub(super) fn builtin_param_name(param: &'static Param, kept: &Kept) -> ScriptText {
+    let written = CalleeParam {
+        name: param.name,
+        passing: param.passing,
+        takes: Takes::Builtin(param.ty),
+        builtin: Some(param),
+    };
+    written_name(&written, kept)
 }
 
 /// A parameter as BUILTINS.md writes it: `src`, `size:` or `color: accent`, with its default or
@@ -665,7 +669,10 @@ impl<'a> Checker<'a> {
                 Values::arguments(callee, args(), item, Some(span), gives)
             }
             Operand::Value(typed) => {
-                if !self.table.is_unknown(typed.ty) {
+                // A field of a value whose type isn't known yet can turn out to be a method that a list doesn't have.
+                if matches!(before, Some(Suffix::Field(_))) {
+                    self.breaks(Rule::Called, typed.ty, span);
+                } else if !self.table.is_unknown(typed.ty) {
                     self.type_error_with(span, |table, kept| {
                         let found = table.describe(typed.ty, kept);
                         TypeError::NotCallable { found }
@@ -722,16 +729,19 @@ impl<'a> Checker<'a> {
             self.type_error(name.span(), TypeError::NamedTwice);
             return;
         }
-        if self.breaks(Rule::NoListInRecord, typed.ty, span_of(arg.value())) {
-            return;
-        }
+        let is_list = self.breaks(Rule::NoListInRecord, typed.ty, span_of(arg.value()));
         if record.fields.len() == MAX_FIELDS {
             record.too_large = true;
             return;
         }
         record.fields.push(Field {
             name: self.table.field_name(name.text()),
-            ty: typed.ty,
+            // A field with an error is still there, so reading it gives no second one.
+            ty: if is_list {
+                TypeTable::unknown()
+            } else {
+                typed.ty
+            },
         });
     }
 
@@ -973,7 +983,12 @@ impl<'a> Checker<'a> {
             return Typed::unknown();
         }
         let wanted = match param.takes {
-            Takes::Builtin(ParamType::Item) => return self.list_item(typed, item, span),
+            Takes::Builtin(ParamType::Item) => {
+                if let (Some(items), Some(method)) = (item, callee.builtin) {
+                    self.check_item(typed, items, span, method.name);
+                }
+                return typed;
+            }
             // A value that keeps its history, such as `value_when`'s `src`, isn't a list.
             Takes::Builtin(ParamType::Series) => {
                 let rule = Rule::NoListAsSeries {
@@ -989,7 +1004,18 @@ impl<'a> Checker<'a> {
                 }
                 return typed;
             }
-            Takes::Builtin(ParamType::OneOf(allowed)) => self.one_of(typed.ty, allowed),
+            Takes::Builtin(ParamType::OneOf(allowed)) => {
+                // Only a built-in has such a parameter.
+                if let (Some(builtin), Some(known)) = (callee.builtin, param.builtin) {
+                    let rule = Rule::OneOf {
+                        builtin,
+                        param: known,
+                        types: allowed,
+                    };
+                    self.breaks(rule, typed.ty, span);
+                }
+                return typed;
+            }
             Takes::Builtin(ParamType::Value(ty)) => self.mismatch(TypeTable::value(ty), typed.ty),
             Takes::Type(ty) => self.parameter_mismatch(ty, typed.ty, span),
         };
@@ -1022,7 +1048,7 @@ impl<'a> Checker<'a> {
 
     /// What a parameter of a function the script declares, of type `ty`, wanted, if `found` isn't
     /// it. A call that fixes the type, with its value at `span`, is noted for later errors.
-    fn parameter_mismatch(&mut self, ty: Type, found: Type, span: Span) -> Option<Wanted> {
+    fn parameter_mismatch(&mut self, ty: Type, found: Type, span: Span) -> Option<Type> {
         let open = self.table.is_var(ty);
         let wanted = self.mismatch(ty, found);
         if open && !self.table.is_var(ty) {
@@ -1036,7 +1062,7 @@ impl<'a> Checker<'a> {
         &mut self,
         callee: &Callee<'_>,
         param: &CalleeParam<'_>,
-        wanted: Wanted,
+        wanted: Type,
         (found_ty, span): (Type, Span),
     ) {
         let fixed_by = match param.takes {
@@ -1046,10 +1072,7 @@ impl<'a> Checker<'a> {
         self.type_error_with(span, |table, kept| {
             let function = kept.copy(callee.name);
             let parameter = written_name(param, kept);
-            let expected = match wanted {
-                Wanted::Type(ty) => table.describe(ty, kept),
-                Wanted::OneOf(types) => TypeName::OneOf(types),
-            };
+            let expected = table.describe(wanted, kept);
             let found = table.describe(found_ty, kept);
             match fixed_by {
                 Some(call) => TypeError::ParameterTypeFixed {
@@ -1070,44 +1093,10 @@ impl<'a> Checker<'a> {
     }
 
     /// What a parameter that takes `expected` wanted, if `found` isn't it.
-    fn mismatch(&mut self, expected: Type, found: Type) -> Option<Wanted> {
+    fn mismatch(&mut self, expected: Type, found: Type) -> Option<Type> {
         // Unifying changes nothing when it fails, so `expected` still is what it was before.
         let failed = self.table.unify(expected, found).is_err();
-        failed.then_some(Wanted::Type(expected))
-    }
-
-    /// What a parameter that takes any of `types` wanted, if `found` is none of them.
-    fn one_of(&mut self, found: Type, types: &'static [ValueType]) -> Option<Wanted> {
-        if self.table.is_var(found)
-            && let Some(first) = types.first()
-            && self.table.unify(found, TypeTable::value(*first)).is_err()
-        {
-            return Some(Wanted::OneOf(types));
-        }
-        let fits = self.table.is_unknown(found)
-            || self
-                .value_type(found)
-                .is_some_and(|value| types.contains(&value));
-        (!fits).then_some(Wanted::OneOf(types))
-    }
-
-    /// Checks an item given to `push` or `set` is of the list's type.
-    fn list_item(&mut self, typed: Typed, items: Option<Type>, span: Span) -> Typed {
-        if self.breaks(Rule::NoListInList, typed.ty, span) {
-            return typed;
-        }
-        let Some(item) = items else {
-            return typed;
-        };
-        if let Err(mismatch) = self.table.unify(item, typed.ty)
-            && !self.report_if_too_large(mismatch, span)
-        {
-            self.type_error_with(span, |table, kept| TypeError::ListItemType {
-                holds: table.describe(item, kept),
-                found: table.describe(typed.ty, kept),
-            });
-        }
-        typed
+        failed.then_some(expected)
     }
 
     /// Reports the first required parameter no argument gave. Every parameter before it was

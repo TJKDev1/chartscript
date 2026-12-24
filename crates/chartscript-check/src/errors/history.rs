@@ -47,17 +47,17 @@ pub enum HistoryError {
         /// The index between the brackets.
         index: Span,
     },
-    /// A setting passed for a value that's kept, such as `value_when`'s `src` or the item of a `push`
+    /// A setting passed for a value that's kept from bar to bar, such as `value_when`'s `src`
     /// (ADR 0005).
     SettingAsSeries {
-        /// The built-in, or the list's method.
+        /// The built-in.
         function: &'static str,
         /// The value's type.
         found: ValueType,
     },
     /// A record with a field that's a setting, passed for such a value (ADR 0005, ADR 0007).
     RecordWithSettingAsSeries {
-        /// The built-in, or the list's method.
+        /// The built-in.
         function: &'static str,
         /// The field, with the fields around it for one inside another record.
         field: ScriptText,
@@ -181,22 +181,12 @@ impl HistoryError {
                     None => write!(f, "remove `[{}]`", quoted(index.text(source))),
                 }
             }
-            Self::SettingAsSeries { function, found } => write!(
-                f,
-                "{} is a setting, which has no history; pass `{function}` a number, bool, text, \
-                 colour or side",
-                Articled(value_name(*found)),
-            ),
+            Self::SettingAsSeries { function, found } => write_setting(f, function, *found),
             Self::RecordWithSettingAsSeries {
                 function,
                 field,
                 found,
-            } => write!(
-                f,
-                "this record's `{field}` is {}, a setting with no history; pass `{function}` a \
-                 record without it",
-                Articled(value_name(*found)),
-            ),
+            } => write_record_with_setting(f, function, field, *found),
             Self::HistoryOfBlockName { keyword } => write!(
                 f,
                 "`{text}` is declared inside `{block}`, so it has no history; declare it above \
@@ -302,4 +292,31 @@ fn write_compared_with_na(
             operator.text()
         ),
     }
+}
+
+/// Writes that a value of type `found` is a setting, which `function` doesn't take because it has no history.
+pub(super) fn write_setting(
+    f: &mut fmt::Formatter<'_>,
+    function: &str,
+    found: ValueType,
+) -> fmt::Result {
+    write!(
+        f,
+        "{} is a setting, which has no history; pass `{function}` a number, bool, text, colour or side",
+        Articled(value_name(found)),
+    )
+}
+
+/// The same for a record whose field `field` is one, of type `found`.
+pub(super) fn write_record_with_setting(
+    f: &mut fmt::Formatter<'_>,
+    function: &str,
+    field: &ScriptText,
+    found: ValueType,
+) -> fmt::Result {
+    write!(
+        f,
+        "this record's `{field}` is {}, a setting with no history; pass `{function}` a record without it",
+        Articled(value_name(found)),
+    )
 }
