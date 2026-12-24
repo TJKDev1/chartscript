@@ -1,5 +1,6 @@
 //! The loop that runs a program, one instruction after another.
 
+use achart_indicator_maths::true_range;
 use chartscript_maths::{
     abs, add, ceil, divide, equal, floor, less, less_or_equal, max, min, multiply, negate,
     range_passes, range_value, remainder, round, sqrt, subtract, whole_index,
@@ -276,6 +277,12 @@ impl Machine {
                         self.words.set(to.1.0, results.word);
                     }
                 }
+            }
+            Instruction::TrueRange { to } => {
+                let bar = bars.whole(self.closed);
+                let before = self.row_back(Some(1)).and_then(|row| bars.whole(row).close);
+                let range = true_range(bar.high, bar.low, before);
+                self.nums.set(to.0, range.unwrap_or(chartscript_maths::NA));
             }
             Instruction::When {
                 timing,

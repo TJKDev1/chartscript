@@ -541,7 +541,7 @@ impl Digest {
 }
 
 /// Scripts that use every kind of number: averages by hand, loops, rounding, and the indicators.
-const OF_ALL_KINDS: [&str; 4] = [
+const OF_ALL_KINDS: [&str; 5] = [
     "\
 state average = na
 average = (average[1] ?? close) + ((close ?? 100) - (average[1] ?? close)) * 2 / 21
@@ -574,6 +574,23 @@ let strength = rsi(close, 14)
 let range = atr(7)
 let up = crossover(fast, slow)
 let down = crossunder(fast, slow)",
+    "\
+let averages = rma(close, 5) + wma(close, 4) + vwma(close, 3) + hma(close, 9)
+let hist = macd(close).hist
+let swing = stoch(k: 3).d + cci() + mfi() + roc(close, 7)
+let spread = stdev(close, 20) + tr() + donchian().mid
+let trend = adx(length: 5, smoothing: 3).adx
+let cloud = ichimoku(conversion: 3, base: 7, span_b: 12)
+let ahead = cloud.span_a - cloud.span_b
+let candle = heikin_ashi()
+let body = candle.close - candle.open
+let ends = highest(close, 9) - lowest(close, 4) + sum(close, 6) + change(close)
+let line = linreg(close, 11, offset: 2)
+let since = bars_since(cross(close, line))
+let rises = rising(close, 2)
+let falls = falling(close, 3)
+let top = pivot_high(high)
+let bottom = pivot_low(low, left: 2, right: 1)",
 ];
 
 // ADR 0013: every platform gives the same bits. The tests run on this machine and on WASM, and each
@@ -590,11 +607,21 @@ fn the_bits_of_the_values_are_the_same_everywhere() {
             }
         })
         .collect();
+    let high: Vec<f64> = closes.iter().map(|close| close + 1.7).collect();
+    let low: Vec<f64> = closes.iter().map(|close| close - 0.9).collect();
+    let bars = Bars {
+        open: &low,
+        high: &high,
+        low: &low,
+        close: &closes,
+        volume: &high,
+        time: &[],
+    };
     for code in OF_ALL_KINDS {
         let source = script(code);
         let mut machine = Machine::new(program_of(&source));
         for _ in 0..closes.len() {
-            assert_eq!(run_on(&mut machine, &closes, Pass::Close), Ok(()), "{code}");
+            assert_eq!(machine.run(&bars, Pass::Close), Ok(()), "{code}");
             for (_, value) in machine.values(&source) {
                 digest.number(match value {
                     Value::Number(number) => number.to_bits(),
@@ -607,7 +634,7 @@ fn the_bits_of_the_values_are_the_same_everywhere() {
             }
         }
     }
-    assert_eq!(format!("{:016x}", digest.0), "6355137612656b22");
+    assert_eq!(format!("{:016x}", digest.0), "513c4f17d76d56a5");
 }
 
 // BUILTINS.md §4: what a script reads of the bars, now and earlier. The digits of `a` are the volume,

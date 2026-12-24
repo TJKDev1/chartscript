@@ -20,15 +20,20 @@ fn values(machine: &Machine, source: &str) -> Vec<String> {
 
 /// What each name of `code` holds after each bar that closes at `closes`, joined by spaces.
 fn on_bars(code: &str, closes: &[f64]) -> Vec<String> {
-    let source = script(code);
-    let mut machine = Machine::new(program_with(&source, &Settings::new()));
     let bars = Bars {
         close: closes,
         ..Bars::default()
     };
+    on_whole_bars(code, &bars)
+}
+
+/// What each name of `code` holds after each of `bars`, joined by spaces.
+fn on_whole_bars(code: &str, bars: &Bars<'_>) -> Vec<String> {
+    let source = script(code);
+    let mut machine = Machine::new(program_with(&source, &Settings::new()));
     let mut lines: Vec<Vec<String>> = Vec::new();
-    for _ in closes {
-        machine.run(&bars, Pass::Close).unwrap();
+    for _ in bars.close {
+        machine.run(bars, Pass::Close).unwrap();
         lines.push(values(&machine, &source));
     }
     let names = lines[0].len();
@@ -40,6 +45,16 @@ fn on_bars(code: &str, closes: &[f64]) -> Vec<String> {
     };
     (0..names).map(|name| of_name(name).join(" ")).collect()
 }
+
+/// Four bars. Their `hlc3` is 9, 11, 11 and 8.667.
+const FOUR_BARS: Bars<'static> = Bars {
+    time: &[],
+    open: &[8.0, 9.0, 12.0, 10.0],
+    high: &[10.0, 12.0, 13.0, 11.0],
+    low: &[8.0, 9.0, 10.0, 7.0],
+    close: &[9.0, 12.0, 10.0, 8.0],
+    volume: &[100.0, 200.0, 100.0, 300.0],
+};
 
 const NONE: f64 = f64::NAN;
 
@@ -56,6 +71,72 @@ fn averages() {
             // last one to the close.
             "2 3 6 na 3.5 4.25 3.625",
             "2 4 9 na 1 5 3",
+        ]
+    );
+}
+
+// BUILTINS.md §6.
+#[test]
+fn weighted_averages() {
+    let code = "let a = rma(close, 3)\nlet b = wma(close, 3)";
+    assert_eq!(
+        on_bars(code, &[1.0, 2.0, 6.0, 10.0]),
+        [
+            // The mean of the first three, then a third of the way to 10.
+            "na na 3 5.333",
+            // (1 + 2 × 2 + 3 × 6) / 6, then (2 + 2 × 6 + 3 × 10) / 6.
+            "na na 3.833 7.333",
+        ]
+    );
+    // Along a straight line Hull's average has no lag, so it's the close. It needs 4 bars, and 2 of those.
+    let hull = on_bars("let h = hma(close, 4)", &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+    assert_eq!(hull, ["na na na na 5 6"]);
+    // (9 × 100 + 12 × 200) / 300, (12 × 200 + 10 × 100) / 300 and (10 × 100 + 8 × 300) / 400.
+    let by_volume = on_whole_bars("let v = vwma(close, 2)", &FOUR_BARS);
+    assert_eq!(by_volume, ["na 11 11.333 8.5"]);
+}
+
+// BUILTINS.md §7.
+#[test]
+fn stoch() {
+    let code = "\
+let fast = stoch(length: 2, d: 2)
+let k = fast.k
+let d = fast.d
+let slow = stoch(length: 2, k: 2, d: 1).k";
+    assert_eq!(
+        on_whole_bars(code, &FOUR_BARS),
+        [
+            // 12 between 8 and 12, 10 between 9 and 13, and 8 between 7 and 13.
+            "na 100 25 16.667",
+            "na na 62.5 20.833",
+            "na na 62.5 20.833",
+        ]
+    );
+}
+
+// BUILTINS.md §7.
+#[test]
+fn other_oscillators() {
+    let code = "let c = cci(src: close, length: 3)\nlet r = roc(close, 1)";
+    assert_eq!(
+        on_bars(code, &[1.0, 2.0, 6.0, 10.0, 2.0]),
+        [
+            // 6 is 3 above the mean, and the three are 2 from it on average: 3 / (0.015 × 2). The others are 4
+            // from a mean of 6, and 8 / 3 on average.
+            "na na 100 100 -100",
+            "na 100 200 66.667 -80",
+        ]
+    );
+    // The flow rises by 11 × 200 on bar 1, stays level on bar 2 and falls by 8.667 × 300 on bar 3.
+    let of_bars = "let m = mfi(3)\nlet n = mfi(length: 2)\nlet c = cci(length: 2)";
+    assert_eq!(
+        on_whole_bars(of_bars, &FOUR_BARS),
+        [
+            "na na na 45.833",
+            "na na 100 0",
+            // The source is `hlc3` unless the script gives one. Two equal values are no distance apart.
+            "na 66.667 na -66.667",
         ]
     );
 }
@@ -109,10 +190,150 @@ let whole = m[1].macd";
     assert_eq!(defaults[0], defaults[1]);
 }
 
+// BUILTINS.md §8.
+#[test]
+fn ranges_and_bands() {
+    let code = "\
+let t = tr()
+let s = stdev(close, 2)
+let bands = donchian(2)
+let upper = bands.upper
+let mid = bands.mid
+let lower = bands.lower";
+    assert_eq!(
+        on_whole_bars(code, &FOUR_BARS),
+        [
+            "2 3 3 4",
+            // Half the distance between the two closes.
+            "na 1.5 1 1",
+            "na 12 13 13",
+            "na 10 11 10",
+            "na 8 9 7",
+        ]
+    );
+}
+
+// BUILTINS.md §8.
+#[test]
+fn adx() {
+    let code = "\
+let a = adx(length: 2, smoothing: 1)
+let line = a.adx
+let plus = a.plus
+let minus = a.minus";
+    // +DM is 2, 1 and 0 from bar 1 on, and −DM 0, 0 and 3. Their averages over 2 are 1.5 and 0.75, and 0 and
+    // 1.5. The `atr` is 2.75 and 3.375 on those bars.
+    assert_eq!(
+        on_whole_bars(code, &FOUR_BARS),
+        ["na na 100 33.333", "na na 54.545 22.222", "na na 0 44.444"]
+    );
+}
+
+// BUILTINS.md §8.
+#[test]
+fn ichimoku() {
+    let code = "\
+let i = ichimoku(conversion: 1, base: 2, span_b: 3)
+let a = i.conversion
+let b = i.base
+let c = i.span_a
+let d = i.span_b
+let e = i.lagging";
+    assert_eq!(
+        on_whole_bars(code, &FOUR_BARS),
+        [
+            "9 10.5 11.5 9",
+            "na 10 11 10",
+            "na 10.25 11.25 9.5",
+            "na na 10.5 10",
+            "9 12 10 8",
+        ]
+    );
+}
+
+// BUILTINS.md §4.
+#[test]
+fn heikin_ashi() {
+    let code = "\
+let ha = heikin_ashi()
+let a = ha.open
+let b = ha.high
+let c = ha.low
+let d = ha.close";
+    assert_eq!(
+        on_whole_bars(code, &FOUR_BARS),
+        [
+            // Halfway the bar's own open and close, then halfway those of the last candle.
+            "8.5 8.625 9.563 10.406",
+            "10 12 13 11",
+            "8 8.625 9.563 7",
+            // The mean of the bar's four prices.
+            "8.75 10.5 11.25 9",
+        ]
+    );
+}
+
+// BUILTINS.md §9.
+#[test]
+fn windows() {
+    let code = "\
+let a = highest(close, 2)
+let b = lowest(close, 2)
+let c = sum(close, 2)
+let d = change(close)
+let e = change(close, 2)
+let f = linreg(close, 3)
+let g = linreg(close, 3, offset: 1)
+let h = bars_since(close > 4)";
+    assert_eq!(
+        on_bars(code, &[1.0, 5.0, 2.0, 2.0]),
+        [
+            "na 5 5 2",
+            "na 1 2 2",
+            "na 6 7 4",
+            "na 4 -3 0",
+            "na na 1 -3",
+            // The line has its mean, 2.667 and 3, on the middle bar, and rises 0.5 a bar and then falls 1.5.
+            "na na 3.167 1.5",
+            "na na 2.667 3",
+            "na 0 1 2",
+        ]
+    );
+}
+
+// BUILTINS.md §10: equal values are neither rising nor a pivot.
+#[test]
+fn rising_and_pivots() {
+    let code = "let up = rising(close, 2)\nlet down = falling(10 - close, 2)\nlet other = falling(close, 2)";
+    let up = "false false true false true";
+    assert_eq!(
+        on_bars(code, &[1.0, 2.0, 3.0, 3.0, 5.0]),
+        [up, up, "false false false false false"]
+    );
+    let pivots = "\
+let a = pivot_high(close, left: 1, right: 1)
+let b = pivot_low(10 - close, left: 1, right: 1)
+let c = pivot_high(close, left: 2, right: 1)
+let d = pivot_high(close, left: 1, right: 2)
+let e = pivot_low(close, left: 1, right: 1)";
+    assert_eq!(
+        on_bars(pivots, &[1.0, 3.0, 2.0, 2.0, 4.0, 1.0]),
+        [
+            // The bars of 3 and 4, each confirmed one bar later.
+            "false false true false false true",
+            "false false true false false true",
+            // 3 has one bar before it, and 4 one after it.
+            "false false false false false true",
+            "false false false true false false",
+            "false false false false false false",
+        ]
+    );
+}
+
 // BUILTINS.md §8: `atr` reads the bar itself.
 #[test]
 fn atr_reads_the_bar() {
-    let source = script("let a = atr(2)");
+    let source = script("let a = atr(2)\nlet t = tr()");
     let of_closes = |closes: &[f64]| {
         let mut machine = Machine::new(program_with(&source, &Settings::new()));
         let bars = Bars {
@@ -129,16 +350,22 @@ fn atr_reads_the_bar() {
         found
     };
     // The ranges are 2, 3 and `15 − 10`. Their average starts at (2 + 3) / 2, and then is (2.5 + 5) / 2.
-    assert_eq!(of_closes(&[9.0, 10.0, 15.0]), ["na", "2.5", "3.75"]);
+    assert_eq!(
+        of_closes(&[9.0, 10.0, 15.0]),
+        ["na", "2", "2.5", "3", "3.75", "5"]
+    );
     // After a bar without a close the range is `15 − 14`.
-    assert_eq!(of_closes(&[9.0, NONE, 15.0]), ["na", "2.5", "1.75"]);
+    assert_eq!(
+        of_closes(&[9.0, NONE, 15.0]),
+        ["na", "2", "2.5", "3", "1.75", "1"]
+    );
 }
 
 // BUILTINS.md §10: `false`, and never `na`, when a value is `na`.
 #[test]
 fn crosses() {
     let code = "let over = crossover(close, 3)\nlet under = crossunder(close, 3)\n\
-                let other = crossover(3, close)";
+                let other = crossover(3, close)\nlet either = cross(close, 3)";
     // Bar 1 is at 3, not below it. Bar 5 comes after an `na`, so it has nothing to cross from.
     assert_eq!(
         on_bars(code, &[4.0, 3.0, 4.0, 2.0, NONE, 4.0]),
@@ -146,6 +373,7 @@ fn crosses() {
             "false false true false false false",
             "false false false true false false",
             "false false false true false false",
+            "false false true true false false",
         ]
     );
 }
@@ -166,7 +394,11 @@ fn the_ends_of_the_rules() {
 #[test]
 fn a_tick_keeps_nothing() {
     let code = "let a = sma(close, 2)\nlet b = ema(close, 3)\nlet c = crossover(close, 5)\n\
-                let r = rsi(close, 2)\nlet t = atr(2)";
+                let r = rsi(close, 2)\nlet t = atr(2)\n\
+                let h = hma(close, 2)\nlet v = vwma(close, 2)\nlet s = stoch(length: 2, d: 2).d\n\
+                let m = mfi(2)\nlet x = adx(length: 2, smoothing: 2).adx\nlet i = ichimoku(conversion: 1, base: 2, span_b: 3).span_a\n\
+                let k = heikin_ashi().open\nlet n = bars_since(close > 5)\nlet u = tr()\n\
+                let w = rising(close, 1)\nlet p = pivot_low(close, left: 1, right: 1)\nlet q = linreg(close, 3)";
     let source = script(code);
     let program = program_with(&source, &Settings::new());
     let mut live = Machine::new(program.clone());
@@ -294,6 +526,15 @@ fn a_window_costs_its_length() {
         ("atr(50)", 2),
         ("crossover(close, 3)", 3),
         ("crossunder(close, 3)", 3),
+        ("tr()", 1),
+        ("heikin_ashi()", 1),
+        ("linreg(close, 50, offset: 3)", 54),
+        ("pivot_high(close, left: 5, right: 7)", 16),
+        ("stoch(length: 5, k: 2, d: 3)", 14),
+        (
+            "ichimoku(conversion: 9, base: 26, span_b: 52, shift: 26)",
+            92,
+        ),
     ] {
         assert_eq!(units(&format!("let a = {call}")), expected + 2, "{call}");
     }

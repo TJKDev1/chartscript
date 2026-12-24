@@ -17,7 +17,9 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use core::cmp::Ordering;
 
 use achart_indicator_maths::{
-    Atr, Bar, CrossInput, Crossover, Crossunder, Ema, Indicator, MAX_LENGTH, Rsi, Sma,
+    Adx, Atr, Bar, BarsSince, Cci, Change, Cross, CrossInput, Crossover, Crossunder, Donchian, Ema,
+    Falling, HeikinAshi, Highest, Hma, Ichimoku, Indicator, Linreg, Lowest, MAX_LENGTH, Macd, Mfi,
+    PivotHigh, PivotLow, Rising, Rma, Roc, Rsi, Sma, Stdev, Stoch, Sum, Vwma, VwmaInput, Wma,
 };
 use chartscript_maths::round;
 use chartscript_syntax::ast::{
@@ -177,8 +179,8 @@ pub(crate) struct Reference<'a> {
     /// The same on this bar.
     now: BTreeMap<Path, Value>,
     /// The arguments of each indicator on every closed bar, and on this one.
-    arguments: BTreeMap<Path, Vec<Vec<f64>>>,
-    arguments_now: BTreeMap<Path, Vec<f64>>,
+    arguments: BTreeMap<Path, Vec<Vec<Value>>>,
+    arguments_now: BTreeMap<Path, Vec<Value>>,
     /// The first value of each `state`.
     initial: BTreeMap<Path, Value>,
     /// What each run pays first, for what the script keeps.
@@ -927,9 +929,23 @@ impl<'a> Reference<'a> {
                     pair.map(|(a, b)| Color::Mix(Box::new(a), Box::new(b), args[2].1.num(), None)),
                 )
             }
-            "ema" | "sma" | "rsi" | "atr" | "crossover" | "crossunder" => {
-                self.indicator((name, call), &nums(&args), at, frame)
+            "tr" => {
+                let price = |column: &[f64], row: usize| column.get(row).copied().and_then(known);
+                let (high, low) = (
+                    price(self.bars.high, self.row),
+                    price(self.bars.low, self.row),
+                );
+                let before = self
+                    .row
+                    .checked_sub(1)
+                    .and_then(|row| price(self.bars.close, row));
+                let ranges = high.zip(low).map(|(top, bottom)| {
+                    let gaps = before.map(|close| (top - close).abs().max((bottom - close).abs()));
+                    gaps.map_or(top - bottom, |gap| gap.max(top - bottom))
+                });
+                Value::Num(ranges.map_or(f64::NAN, finite))
             }
+            _ if lengths_of(name).is_some() => self.indicator((name, call), args, at, frame),
             "min" | "max" => Value::Num(least_or_most(name, &nums(&args))),
             "round" => {
                 let given = nums(&args);
@@ -955,45 +971,146 @@ impl<'a> Reference<'a> {
     fn indicator(
         &mut self,
         (name, call): (&str, CallSuffix<'a>),
-        args: &[f64],
+        args: Vec<(Option<String>, Value)>,
         at: Span,
         frame: &Frame,
     ) -> Value {
         let path = format!("{}>{}", frame.pass_path, call.syntax().id().get());
         let bar = |column: &[f64], row: usize| column.get(row).copied().and_then(known);
-        let bars: Vec<Bar> = (0..=self.row)
-            .map(|row| Bar {
-                open: bar(self.bars.open, row),
-                high: bar(self.bars.high, row),
-                low: bar(self.bars.low, row),
-                close: bar(self.bars.close, row),
-                volume: bar(self.bars.volume, row),
-            })
-            .collect();
-        let mut given = self.arguments.get(&path).cloned().unwrap_or_default();
-        given.push(args.to_vec());
-        if self.looking.is_none() {
-            self.arguments_now.insert(path, args.to_vec());
-        }
-        let first = given
-            .iter()
-            .map(|on_bar| on_bar.first().copied().and_then(known));
-        let pairs = given.iter().map(|on_bar| CrossInput {
-            a: on_bar.first().copied().and_then(known),
-            b: on_bar.get(1).copied().and_then(known),
+        let bars = (0..=self.row).map(|row| Bar {
+            open: bar(self.bars.open, row),
+            high: bar(self.bars.high, row),
+            low: bar(self.bars.low, row),
+            close: bar(self.bars.close, row),
+            volume: bar(self.bars.volume, row),
         });
-        // The last argument is a length, except of the crosses.
-        let length = || whole(*args.last().unwrap());
+        let (mut values, lengths) = split_lengths(name, args);
+        if name == "cci" && values.is_empty() {
+            let sum =
+                [self.bars.high, self.bars.low, self.bars.close].map(|column| column[self.row]);
+            values.push(Value::Num(finite(sum.iter().sum::<f64>() / 3.0)));
+        }
+        let mut given = self.arguments.get(&path).cloned().unwrap_or_default();
+        given.push(values.clone());
+        if self.looking.is_none() {
+            self.arguments_now.insert(path, values);
+        }
+        let paid = match name {
+            "stoch" | "ichimoku" => 3,
+            "pivot_high" | "pivot_low" => 2,
+            "ema" | "rma" | "rsi" | "macd" | "atr" | "adx" => 0,
+            _ => 1,
+        };
+        self.pay(lengths.iter().take(paid).sum(), at);
+        let number_at = |place: usize| {
+            let on_bars = given.iter();
+            on_bars.map(move |on_bar| on_bar.get(place).and_then(|value| known(value.num())))
+        };
+        let first = || number_at(0);
+        let pairs = || {
+            number_at(0)
+                .zip(number_at(1))
+                .map(|(a, b)| CrossInput { a, b })
+        };
         let number = |found: Option<f64>| Value::Num(found.unwrap_or(f64::NAN));
-        let extra = if name == "sma" { length() } else { 0 };
-        self.pay(extra, at);
+        let record = |fields: &[(&str, Option<f64>)]| {
+            let named = fields
+                .iter()
+                .map(|(field, value)| ((*field).to_owned(), number(*value)));
+            Value::Record(named.collect())
+        };
+        let length = |place: usize| lengths[place];
         match name {
-            "sma" => number(last_of(Sma::new(length()).unwrap(), first)),
-            "ema" => number(last_of(Ema::new(length()).unwrap(), first)),
-            "rsi" => number(last_of(Rsi::new(length()).unwrap(), first)),
-            "atr" => number(last_of(Atr::new(length()).unwrap(), bars.into_iter())),
-            "crossover" => Value::Bool(last_of(Crossover::new(), pairs)),
-            "crossunder" => Value::Bool(last_of(Crossunder::new(), pairs)),
+            "sma" => number(last_of(Sma::new(length(0)).unwrap(), first())),
+            "ema" => number(last_of(Ema::new(length(0)).unwrap(), first())),
+            "rma" => number(last_of(Rma::new(length(0)).unwrap(), first())),
+            "wma" => number(last_of(Wma::new(length(0)).unwrap(), first())),
+            "hma" => number(last_of(Hma::new(length(0)).unwrap(), first())),
+            "vwma" => {
+                let weighted = first().zip(bars).map(|(src, on_bar)| VwmaInput {
+                    src,
+                    volume: on_bar.volume,
+                });
+                number(last_of(Vwma::new(length(0)).unwrap(), weighted))
+            }
+            "rsi" => number(last_of(Rsi::new(length(0)).unwrap(), first())),
+            "stoch" => {
+                let new = Stoch::new(length(0), length(1), length(2)).unwrap();
+                let found = last_of(new, bars);
+                record(&[("k", found.k), ("d", found.d)])
+            }
+            "macd" => {
+                let new = Macd::new(length(0), length(1), length(2)).unwrap();
+                let found = last_of(new, first());
+                record(&[
+                    ("macd", found.macd),
+                    ("signal", found.signal),
+                    ("hist", found.hist),
+                ])
+            }
+            "cci" => number(last_of(Cci::new(length(0)).unwrap(), first())),
+            "mfi" => number(last_of(Mfi::new(length(0)).unwrap(), bars)),
+            "roc" => number(last_of(Roc::new(length(0)).unwrap(), first())),
+            "atr" => number(last_of(Atr::new(length(0)).unwrap(), bars)),
+            "stdev" => number(last_of(Stdev::new(length(0)).unwrap(), first())),
+            "donchian" => {
+                let found = last_of(Donchian::new(length(0)).unwrap(), bars);
+                record(&[
+                    ("upper", found.upper),
+                    ("mid", found.mid),
+                    ("lower", found.lower),
+                ])
+            }
+            "adx" => {
+                let found = last_of(Adx::new(length(0), length(1)).unwrap(), bars);
+                record(&[
+                    ("adx", found.adx),
+                    ("plus", found.plus),
+                    ("minus", found.minus),
+                ])
+            }
+            "ichimoku" => {
+                let new = Ichimoku::new(length(0), length(1), length(2)).unwrap();
+                let found = last_of(new, bars);
+                record(&[
+                    ("conversion", found.conversion),
+                    ("base", found.base),
+                    ("span_a", found.span_a),
+                    ("span_b", found.span_b),
+                    ("lagging", found.lagging),
+                ])
+            }
+            "heikin_ashi" => {
+                let found = last_of(HeikinAshi::new(), bars);
+                record(&[
+                    ("open", found.open),
+                    ("high", found.high),
+                    ("low", found.low),
+                    ("close", found.close),
+                ])
+            }
+            "highest" => number(last_of(Highest::new(length(0)).unwrap(), first())),
+            "lowest" => number(last_of(Lowest::new(length(0)).unwrap(), first())),
+            "sum" => number(last_of(Sum::new(length(0)).unwrap(), first())),
+            "change" => number(last_of(Change::new(length(0)).unwrap(), first())),
+            "linreg" => number(last_of(Linreg::new(length(0), length(1)).unwrap(), first())),
+            "bars_since" => {
+                let holds = given.iter().map(|on_bar| on_bar[0].bool());
+                number(last_of(BarsSince::new(), holds))
+            }
+            "crossover" => Value::Bool(last_of(Crossover::new(), pairs())),
+            "crossunder" => Value::Bool(last_of(Crossunder::new(), pairs())),
+            "cross" => Value::Bool(last_of(Cross::new(), pairs())),
+            "rising" => Value::Bool(last_of(Rising::new(length(0)).unwrap(), first())),
+            "falling" => Value::Bool(last_of(Falling::new(length(0)).unwrap(), first())),
+            "pivot_high" => Value::Bool(last_of(
+                PivotHigh::new(length(0), length(1)).unwrap(),
+                first(),
+            )),
+            "pivot_low" => Value::Bool(last_of(
+                PivotLow::new(length(0), length(1)).unwrap(),
+                first(),
+            )),
             _ => panic!("the reference doesn't know the indicator `{name}`"),
         }
     }
@@ -1107,6 +1224,54 @@ impl<'a> Reference<'a> {
         self.keep_names(&frame);
         value
     }
+}
+
+/// The lengths of the indicator `name`, each with its default, or `None` if it isn't one. BUILTINS.md §6 to §10.
+fn lengths_of(name: &str) -> Option<&'static [(&'static str, u32)]> {
+    Some(match name {
+        "sma" | "ema" | "rma" | "wma" | "vwma" | "hma" | "rsi" | "roc" | "atr" | "stdev"
+        | "highest" | "lowest" | "sum" | "rising" | "falling" => &[("length", 0)],
+        "stoch" => &[("length", 14), ("k", 1), ("d", 3)],
+        "macd" => &[("fast", 12), ("slow", 26), ("signal", 9)],
+        "cci" | "donchian" => &[("length", 20)],
+        "mfi" => &[("length", 14)],
+        "change" => &[("length", 1)],
+        "linreg" => &[("length", 0), ("offset", 0)],
+        "adx" => &[("length", 14), ("smoothing", 14)],
+        "ichimoku" => &[
+            ("conversion", 9),
+            ("base", 26),
+            ("span_b", 52),
+            ("shift", 26),
+        ],
+        "pivot_high" | "pivot_low" => &[("left", 5), ("right", 5)],
+        "heikin_ashi" | "bars_since" | "crossover" | "crossunder" | "cross" => &[],
+        _ => return None,
+    })
+}
+
+/// The arguments `args` of the indicator `name` that can change from bar to bar, and all its lengths.
+fn split_lengths(name: &str, args: Vec<(Option<String>, Value)>) -> (Vec<Value>, Vec<u32>) {
+    let params = lengths_of(name).unwrap();
+    // The lengths come last, and the values before them have no names in what the generator writes.
+    let values = match name {
+        "crossover" | "crossunder" | "cross" => 2,
+        "stoch" | "mfi" | "atr" | "donchian" | "adx" | "ichimoku" | "heikin_ashi" => 0,
+        _ => 1,
+    };
+    let mut varying = Vec::new();
+    let mut lengths: Vec<u32> = params.iter().map(|(_, default)| *default).collect();
+    for (place, (param, value)) in args.into_iter().enumerate() {
+        let by_name = |known: String| params.iter().position(|(own, _)| *own == known).unwrap();
+        let is_length = param.as_ref().is_some_and(|known| known != "src");
+        if place < values && !is_length {
+            varying.push(value);
+        } else {
+            let length = param.map_or_else(|| place.strict_sub(values), by_name);
+            lengths[length] = whole(value.num());
+        }
+    }
+    (varying, lengths)
 }
 
 /// What `kernel` gives for the last of `inputs`, after all of those before it.

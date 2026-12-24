@@ -291,11 +291,23 @@ fn colours_take_at_most_192_bytes_an_operation() {
 
 #[test]
 fn indicators_take_at_most_192_bytes_an_operation() {
-    check_bytes("", "let x# = ema(a, 3)");
-    check_bytes("", "let x# = sma(a, 1)");
-    check_bytes("", "let x# = rsi(a, 3)");
-    check_bytes("", "let x# = atr(3)");
-    check_bytes("", "let x# = crossover(a, 3)");
+    // What a kernel holds doesn't depend on the call, so the ones with few operations take the most.
+    for call in [
+        "ema(a, 3)",
+        "sma(a, 1)",
+        "rsi(a, 3)",
+        "atr(3)",
+        "crossover(a, 3)",
+        "tr()",
+        "heikin_ashi()",
+        "mfi(length: 1)",
+        "donchian(length: 1)",
+        "adx()",
+        "stoch()",
+        "ichimoku()",
+    ] {
+        check_bytes("", &format!("let x# = {call}"));
+    }
 }
 
 #[test]

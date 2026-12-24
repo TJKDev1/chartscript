@@ -201,6 +201,9 @@ pub(crate) enum Instruction<P, T> {
         to: (Num<P>, Word<P>),
         args: (Num<P>, Word<P>),
     },
+    /// `tr()`, the true range of the bar (BUILTINS.md §8). It reads the node's inputs, as [`BarNum`](Self::BarNum)
+    /// does.
+    TrueRange { to: Num<P> },
     /// Goes on at `done` unless the block of a `when` runs, which `timing` decides from its condition,
     /// what that was on the last closed bar, and the pass. A run that closes the bar then writes the
     /// condition in the slot `slot`.
@@ -531,6 +534,7 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
                 place,
                 from: word(from),
             },
+            Self::TrueRange { to } => Instruction::TrueRange { to: num(to) },
             Self::Kernel {
                 kind,
                 kernel,
@@ -600,6 +604,7 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
             | Self::DrawNum { .. }
             | Self::DrawWord { .. }
             | Self::Kernel { .. }
+            | Self::TrueRange { .. }
             | Self::Fire { .. } => None,
         }
     }
@@ -732,7 +737,9 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
                 None,
                 None,
             ],
-            Self::SetNum { to, .. } => [nums(Write, to, 1), None, None, None],
+            Self::SetNum { to, .. } | Self::TrueRange { to } => {
+                [nums(Write, to, 1), None, None, None]
+            }
             Self::JumpIf { condition, .. } | Self::When { condition, .. } => {
                 [words(Read, condition, 1), None, None, None]
             }
@@ -857,6 +864,7 @@ impl<P, T> Instruction<P, T> {
             | Self::DrawWord { .. }
             | Self::When { .. }
             | Self::Kernel { .. }
+            | Self::TrueRange { .. }
             | Self::Fire { .. } => true,
         }
     }
@@ -1002,6 +1010,7 @@ impl fmt::Display for Final {
                 write_values(f, to.0, to.1, kind.results())?;
                 write_values(f, args.0, args.1, kind.args())
             }
+            Self::TrueRange { to } => write!(f, "true_range {to}"),
             Self::When {
                 timing,
                 condition,

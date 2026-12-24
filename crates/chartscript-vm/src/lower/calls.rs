@@ -44,6 +44,8 @@ enum Callee {
     Fade,
     /// `mix(a, b, share)`
     Mix,
+    /// `tr()`
+    TrueRange,
     /// One that draws, such as `plot`.
     Output(&'static Builtin),
     /// One that a kernel works out, such as `ema`.
@@ -120,6 +122,7 @@ impl<'a> Lowerer<'a> {
             Start::Call(Callee::Kernel(kind, builtin), call) => {
                 self.kernel_call(*kind, builtin, call, for_call)
             }
+            Start::Call(Callee::TrueRange, call) => Ok(self.true_range(call.at, for_call)),
             Start::Call(callee, call) => self.statement_call(callee, call),
         };
         let value = found?;
@@ -127,6 +130,14 @@ impl<'a> Lowerer<'a> {
             return Ok(value);
         }
         self.suffixes(value, &start, postfix)
+    }
+
+    /// `tr()`, called at `at`.
+    fn true_range(&mut self, at: Span, hint: Option<Registers<Address>>) -> Registers<Address> {
+        let result = self.hint_or_fresh(hint, Size::NUM);
+        let to = result.num;
+        self.emit(prices::call(0), at, Instruction::TrueRange { to });
+        result
     }
 
     /// A call that's a statement of its own, so it's never nested in another, or one that's missing. It gives
@@ -144,6 +155,7 @@ impl<'a> Lowerer<'a> {
             | Callee::Record
             | Callee::Maths(_)
             | Callee::Kernel(..)
+            | Callee::TrueRange
             | Callee::Fade
             | Callee::Mix => return Err(Stop::Bug(call.at)),
         }
@@ -201,7 +213,11 @@ impl<'a> Lowerer<'a> {
             Start::Call(Callee::Fade | Callee::Mix, _) => (Shape::Scalar(Size::WORD), 1),
             Start::Call(Callee::Kernel(kind, builtin), _) => (given_by(*kind, builtin), 1),
             Start::Call(
-                Callee::Maths(_) | Callee::Output(_) | Callee::Effect(_) | Callee::Missing(_),
+                Callee::Maths(_)
+                | Callee::TrueRange
+                | Callee::Output(_)
+                | Callee::Effect(_)
+                | Callee::Missing(_),
                 _,
             ) => (Shape::Scalar(Size::NUM), 1),
         }
@@ -641,6 +657,7 @@ fn callee_of(builtin: &'static Builtin) -> Callee {
         "record" => Callee::Record,
         "fade" => Callee::Fade,
         "mix" => Callee::Mix,
+        "tr" => Callee::TrueRange,
         name if is_output(name) => Callee::Output(builtin),
         name if is_effect(name) => Callee::Effect(builtin),
         name => {
