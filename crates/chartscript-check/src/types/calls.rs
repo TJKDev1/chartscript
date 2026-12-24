@@ -279,6 +279,13 @@ pub(super) struct Arguments<'a> {
     gives: Gives,
 }
 
+impl Arguments<'_> {
+    /// Whether these are a header's options, rather than what a call passes.
+    const fn is_header(&self) -> bool {
+        self.call.is_none()
+    }
+}
+
 /// An argument and the parameter it was matched to.
 #[derive(Clone, Copy)]
 struct Matched<'a> {
@@ -751,9 +758,9 @@ impl<'a> Checker<'a> {
             };
             self.parameters.push((arg.syntax().id(), matched_to));
         }
-        if arguments.call.is_none()
+        if arguments.is_header()
             && let (Some(option), Some(value)) = (found.builtin, arg.value())
-            && !self.is_option_written(option, value)
+            && !self.check_option_written(option, value)
         {
             // It isn't typed, so it gets no second error.
             return Some((None, Expect::default()));
@@ -788,7 +795,7 @@ impl<'a> Checker<'a> {
             None => typed,
         };
         let option = callee.params.get(index).and_then(|param| param.builtin);
-        if arguments.call.is_none()
+        if arguments.is_header()
             && let (Some(param), Some(written)) = (option, value)
         {
             self.option_range(param, written, checked);

@@ -18,7 +18,7 @@ use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
 use crate::returns::EarlyReturns;
 use crate::types::table::MAX_FIELDS;
 use crate::types::{Type, TypeKind, Types};
-use crate::walk::{Visitor, is_skipped, walk};
+use crate::walk::{Visitor, is_skipped, is_written_out, walk};
 use crate::work::{Counted as _, count_steps};
 use crate::written::{bare_na, plain_name};
 
@@ -189,6 +189,9 @@ impl<'a> Visitor<'a> for Walker<'a> {
         let kind = node.kind();
         if is_skipped(self.tree, node) {
             self.note_skipped_assignments(node);
+            return false;
+        }
+        if is_written_out(kind) {
             return false;
         }
         if kind == SyntaxKind::FnDecl {

@@ -498,13 +498,14 @@ mod tests {
         (
             "indicator \"RSI {n}\"",
             "\"RSI {n}\"",
-            "a script's name can't change, so it has no `{…}`; for a plain brace, write `{{`",
+            "a script's name can't change, so it can't have a `{…}`; for plain braces, write `{{` and \
+             `}}`",
         ),
         (
             "strategy \"s\", capital: cap",
             "cap",
-            "`capital:` is written out, such as `10_000`; write the value itself, without a name, \
-             brackets or arithmetic",
+            "`capital:` has to be a plain value, such as `10_000`, because it's read before the script \
+             runs; it can't be `na`, and it can't have a name, brackets or arithmetic",
         ),
         (
             "strategy \"s\", capital: 0",
@@ -519,8 +520,9 @@ mod tests {
         (
             "strategy \"s\", pyramiding: 0",
             "0",
-            "`pyramiding:` has to be a whole number from 1, because it's the most entries a position \
-             can have; this one is 0",
+            "`pyramiding:` has to be a whole number from 1 to 1,000, because it's the most entries a \
+             position can have, the first one included; this one is 0; write `1` to never add to a \
+             position",
         ),
         // LANGUAGE.md §6: inputs.
         (
@@ -1473,6 +1475,13 @@ mod tests {
                     "na",
                     "cap",
                     "up",
+                    // The later passes have errors of their own for these, but not in a header.
+                    "live",
+                    "all",
+                    "if true then ema(close, 3) else 2",
+                    "enter(long, size: 1)",
+                    "na == na",
+                    "close[-1]",
                 ]
                 .as_slice(),
             ),
@@ -1482,8 +1491,8 @@ mod tests {
         ] {
             for value in values {
                 let message = format!(
-                    "`{option}:` is written out, such as `{example}`; write the value itself, without \
-                     a name, brackets or arithmetic"
+                    "`{option}:` has to be a plain value, such as `{example}`, because it's read before \
+                     the script runs; it can't be `na`, and it can't have a name, brackets or arithmetic"
                 );
                 assert_eq!(
                     errors(&format!("strategy \"s\", {option}: {value}")),
@@ -1510,7 +1519,7 @@ mod tests {
     fn a_strategys_options_have_a_range() {
         for options in [
             "capital: 0.01, fees: 0%, slippage: 0%, pyramiding: 1",
-            "capital: 1e300, fees: 100%, slippage: 100%, pyramiding: 1e300",
+            "capital: 1e300, fees: 100%, slippage: 100%, pyramiding: 1_000",
             "capital: 10_000, fees: 0.05%, slippage: 0.02%, pyramiding: 2.0",
             "slippage: -0%",
         ] {
@@ -1522,8 +1531,8 @@ mod tests {
         }
         let capital =
             "`capital:` has to be above 0, because the account starts with it; this one is ";
-        let entries = "`pyramiding:` has to be a whole number from 1, because it's the most entries a \
-                       position can have; this one is ";
+        let entries = "`pyramiding:` has to be a whole number from 1 to 1,000, because it's the most \
+                       entries a position can have, the first one included; this one is ";
         for (option, value, message) in [
             ("capital", "0", format!("{capital}0")),
             ("capital", "-10_000", format!("{capital}-10,000")),
@@ -1542,9 +1551,15 @@ mod tests {
                 "-1%",
                 "`slippage:` has to be from 0% to 100%; this one is -1%".to_owned(),
             ),
-            ("pyramiding", "0", format!("{entries}0")),
+            (
+                "pyramiding",
+                "0",
+                format!("{entries}0; write `1` to never add to a position"),
+            ),
             ("pyramiding", "-1", format!("{entries}-1")),
             ("pyramiding", "1.5", format!("{entries}1.5")),
+            ("pyramiding", "1_001", format!("{entries}1,001")),
+            ("pyramiding", "1e300", format!("{entries}1e300")),
         ] {
             assert_eq!(
                 errors(&format!("strategy \"s\", {option}: {value}")),
@@ -1557,8 +1572,8 @@ mod tests {
     // LANGUAGE.md §2: a script's name is written out.
     #[test]
     fn a_scripts_name_is_written_out() {
-        let message =
-            "a script's name can't change, so it has no `{…}`; for a plain brace, write `{{`";
+        let message = "a script's name can't change, so it can't have a `{…}`; for plain braces, write \
+                       `{{` and `}}`";
         for (before, after) in [
             ("indicator", " on chart"),
             ("strategy", ", capital: 5"),
@@ -1569,11 +1584,14 @@ mod tests {
                 [],
                 "{before}"
             );
-            assert_eq!(
-                errors(&format!("{before} \"a {{close}}\"{after}")),
-                [("\"a {close}\"".to_owned(), message.to_owned())],
-                "{before}"
-            );
+            for inside in ["close", "equity", "live", "ema(close, 3)", "na == na"] {
+                let name = format!("\"a {{{inside}}}\"");
+                assert_eq!(
+                    errors(&format!("{before} {name}{after}")),
+                    [(name, message.to_owned())],
+                    "{before}"
+                );
+            }
         }
     }
 
@@ -1683,6 +1701,22 @@ mod tests {
             "clse",
             "`clse` isn't declared; did you mean `close`?",
         );
+        // The later passes have errors of their own for these, but not in an input.
+        for value in [
+            "live",
+            "equity",
+            "if true then ema(close, 3) else 2",
+            "enter(long, size: 1)",
+            "na == na",
+            "close[-1]",
+        ] {
+            fails(&format!("input n = {value} \"N\""), value, default);
+            fails(
+                &format!("input n = 15 from {value} to 20 \"N\""),
+                value,
+                &from,
+            );
+        }
         // The names after an input are looked up as before.
         fails(
             "input n = 15 from 10 to 20 \"N\"\nlet x = zz",

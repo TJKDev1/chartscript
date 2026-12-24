@@ -270,8 +270,8 @@ pub enum TypeError {
     },
     /// A script's name with a `{…}` in it (LANGUAGE.md §2).
     ScriptNameNotWrittenOut,
-    /// An option of a strategy's header that isn't written out, such as `close` or `2 * 5`
-    /// (LANGUAGE.md §2).
+    /// An option of a strategy's header that isn't written out, such as `na`, `close` or
+    /// `2 * 5` (LANGUAGE.md §2).
     OptionNotWrittenOut {
         /// The option.
         param: &'static Param,
@@ -744,7 +744,8 @@ impl TypeError {
                  `close`; work out other values in a `let` below the input",
             ),
             Self::ScriptNameNotWrittenOut => f.write_str(
-                "a script's name can't change, so it has no `{…}`; for a plain brace, write `{{`",
+                "a script's name can't change, so it can't have a `{…}`; for plain braces, write `{{` \
+                 and `}}`",
             ),
             Self::OptionNotWrittenOut { param } => {
                 let option = param.name;
@@ -755,8 +756,8 @@ impl TypeError {
                 };
                 write!(
                     f,
-                    "`{option}:` is written out, such as `{example}`; write the value itself, \
-                     without a name, brackets or arithmetic"
+                    "`{option}:` has to be a plain value, such as `{example}`, because it's read before \
+                     the script runs; it can't be `na`, and it can't have a name, brackets or arithmetic"
                 )
             }
             Self::OptionOutOfRange { param, value } => match param.name {
@@ -765,11 +766,19 @@ impl TypeError {
                     "`capital:` has to be above 0, because the account starts with it; this one is \
                      {value}"
                 ),
-                "pyramiding" => write!(
-                    f,
-                    "`pyramiding:` has to be a whole number from 1, because it's the most entries a \
-                     position can have; this one is {value}"
-                ),
+                "pyramiding" => {
+                    // Someone who writes 0 means one entry, as in Pine.
+                    let fix = if value == "0" {
+                        "; write `1` to never add to a position"
+                    } else {
+                        ""
+                    };
+                    write!(
+                        f,
+                        "`pyramiding:` has to be a whole number from 1 to 1,000, because it's the most \
+                         entries a position can have, the first one included; this one is {value}{fix}"
+                    )
+                }
                 option => write!(
                     f,
                     "`{option}:` has to be from 0% to 100%; this one is {value}"

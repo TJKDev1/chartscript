@@ -16,7 +16,7 @@ use super::{Declaration, DeclarationId, DeclarationKind, Names, Resolution};
 use crate::builtins::{BUILTINS, builtin};
 use crate::errors::{CheckError, CheckErrorKind, KeptErrors, NameKind, ScriptValue, TypeError};
 use crate::kept::Kept;
-use crate::walk::{Visitor, is_broken, walk};
+use crate::walk::{Visitor, is_broken, is_written_out, walk};
 use crate::work::{Counted as _, count_steps};
 use crate::written::pine_nz_callee;
 
@@ -615,21 +615,6 @@ fn statement_name(node: SyntaxNode<'_>) -> Option<(SyntaxToken<'_>, DeclarationK
     } else {
         Some((UseDecl::cast(node)?.alias()?, DeclarationKind::Library))
     }
-}
-
-/// Whether a node of `kind` is written out: a header, or a part of an input (LANGUAGE.md §2 and §6).
-const fn is_written_out(kind: SyntaxKind) -> bool {
-    matches!(
-        kind,
-        SyntaxKind::IndicatorHeader
-            | SyntaxKind::StrategyHeader
-            | SyntaxKind::LibraryHeader
-            | SyntaxKind::InputDefault
-            | SyntaxKind::InputFrom
-            | SyntaxKind::InputTo
-            | SyntaxKind::InputStep
-            | SyntaxKind::InputChoices
-    )
 }
 
 /// Whether `name`, a `NameExpr`, is what its parent assigns.

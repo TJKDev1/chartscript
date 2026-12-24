@@ -325,9 +325,10 @@ volume so far in the period is 0, it's `na`.
   otherwise 0, and −DM the same the other way round. `plus = 100 × rma(+DM, length) / atr(length)`, and
   `minus` likewise. `adx = 100 × rma(abs(plus − minus) / (plus + minus), smoothing)`, counting the
   fraction as 0 while `plus + minus` is 0. All three are `na` on the first bar.
-- **`bbands` and `keltner`:** the `mult` is one number for every bar. For bands whose width changes, work
-  them out from `mid` and the deviation: `sma(src, length) + m * stdev(src, length)` is the upper band
-  of `bbands` with a `mult` of `m`, and `ema(src, length) + m * atr(atr_length)` that of `keltner`.
+- **`bbands` and `keltner`:** `mult` is one number for every bar. For a width that changes from bar to
+  bar, work out the bands yourself. The upper band of `bbands` is
+  `sma(src, length) + mult * stdev(src, length)`, and that of `keltner` is
+  `ema(src, length) + mult * atr(atr_length)`. The lower band has `-` in place of `+`.
 - **`supertrend`:** two bands `factor × atr(atr_length)` above and below `hl2`. The lower band only
   moves up and the upper band only moves down while `close` stays inside them. `side` turns `short`
   when `close` falls below the lower band and `long` when it rises above the upper one, and `line` is

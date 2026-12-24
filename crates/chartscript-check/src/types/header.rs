@@ -13,6 +13,9 @@ use crate::errors::{TypeError, shown_number, shown_percent};
 use crate::work::Counted as _;
 use crate::written::written_number;
 
+/// The largest `pyramiding:`, which keeps the entries a host holds for a position to a sensible number.
+const MAX_ENTRIES: f64 = 1_000.0;
+
 impl<'a> Checker<'a> {
     /// Checks the script's name, and the options of a strategy.
     pub(super) fn header(&mut self, header: Header<'a>) {
@@ -40,8 +43,8 @@ impl<'a> Checker<'a> {
         self.suffix_result(values);
     }
 
-    /// Whether the value of the option `param` is written out. One that isn't gets that error alone.
-    pub(super) fn is_option_written(&mut self, param: &'static Param, value: Expr<'a>) -> bool {
+    /// Reports a value of the option `param` that isn't written out, and gives whether it is.
+    pub(super) fn check_option_written(&mut self, param: &'static Param, value: Expr<'a>) -> bool {
         let written = is_written_part(value);
         if !written {
             let span = value.syntax().span();
@@ -74,12 +77,12 @@ impl<'a> Checker<'a> {
     }
 }
 
-/// Whether the option `param` takes `value`: a capital above 0, a share of the price from 0% to 100%,
-/// or a whole number of entries, 1 or more.
+/// Whether the option `param` takes `value`: a capital above 0, fees and slippage from 0% to 100%, and a
+/// whole number of entries from 1 to [`MAX_ENTRIES`].
 fn is_in_range(param: &Param, value: f64) -> bool {
     match param.name {
         "capital" => value > 0.0,
-        "pyramiding" => value >= 1.0 && is_whole(value),
+        "pyramiding" => (1.0..=MAX_ENTRIES).contains(&value) && is_whole(value),
         _ => (0.0..=1.0).contains(&value),
     }
 }

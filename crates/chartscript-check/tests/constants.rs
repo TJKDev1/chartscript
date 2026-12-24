@@ -741,22 +741,31 @@ mod tests {
     fn the_width_of_bands_is_a_constant() {
         checks("input m = 2.5 \"M\"\nlet b = bbands(close, mult: m * 2)");
         checks("let k = keltner(close, mult: -1)\nlet s = supertrend(factor: 0)");
+        let yourself = |builtin, changing, upper| {
+            format!(
+                "{}; for a width that changes from bar to bar, work out the bands yourself: the upper \
+                 one is `{upper}`, and the lower one has `-` in place of `+`",
+                not_constant(builtin, "mult", changing)
+            )
+        };
         for (call, changing, message) in [
             (
                 "bbands(close, mult: close / 100)",
                 "close / 100",
-                "`bbands`'s `mult` must be a constant, such as a literal or an input, and `close / 100` \
-                 isn't one; bands whose width changes from bar to bar are \
-                 `sma(src, length) + mult * stdev(src, length)`"
-                    .to_owned(),
+                yourself(
+                    "bbands",
+                    "close / 100",
+                    "sma(src, length) + mult * stdev(src, length)",
+                ),
             ),
             (
                 "keltner(close, mult: volume)",
                 "volume",
-                "`keltner`'s `mult` must be a constant, such as a literal or an input, and `volume` \
-                 isn't one; bands whose width changes from bar to bar are \
-                 `ema(src, length) + mult * atr(atr_length)`"
-                    .to_owned(),
+                yourself(
+                    "keltner",
+                    "volume",
+                    "ema(src, length) + mult * atr(atr_length)",
+                ),
             ),
             (
                 "supertrend(factor: volume)",

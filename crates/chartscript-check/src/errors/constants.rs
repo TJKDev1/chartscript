@@ -503,7 +503,8 @@ impl ConstantError {
 
 /// "`ema`'s `length` must be a constant: …; `x` isn't one", or, for a `let` assigned again on
 /// a line, "…, and `length` is assigned on line 6, so it isn't one; give the new value its own
-/// `let`". `bbands` and `keltner` also say how to write bands whose width changes.
+/// `let`". For the width of `bbands` or `keltner`, it goes on with how to write bands whose width
+/// changes.
 fn write_not_constant(
     f: &mut fmt::Formatter<'_>,
     builtin: &Builtin,
@@ -512,30 +513,31 @@ fn write_not_constant(
     text: &str,
 ) -> fmt::Result {
     let (name, param_name) = (builtin.name, param.name);
-    match (reassigned, changing_bands(builtin, param)) {
-        (Some((read, line)), _) => write!(
+    match reassigned {
+        Some((read, line)) => write!(
             f,
             "`{name}`'s `{param_name}` must be a constant, and `{read}` is assigned on line \
              {line}, so it isn't one; give the new value its own `let`"
         ),
-        (None, Some(bands)) => write!(
-            f,
-            "`{name}`'s `{param_name}` must be a constant, such as a literal or an input, and `{}` isn't \
-             one; bands whose width changes from bar to bar are `{bands}`",
-            quoted(text)
-        ),
-        (None, None) => write!(
+        None => write!(
             f,
             "`{name}`'s `{param_name}` must be a constant: a literal, an input, or a `let` or \
              arithmetic on them; `{}` isn't one",
             quoted(text)
         ),
+    }?;
+    match upper_band(builtin, param) {
+        Some(upper) if reassigned.is_none() => write!(
+            f,
+            "; for a width that changes from bar to bar, work out the bands yourself: the upper one is \
+             `{upper}`, and the lower one has `-` in place of `+`"
+        ),
+        Some(_) | None => Ok(()),
     }
 }
 
-/// How a script writes the upper band of `builtin` when `param`, which sets its width, changes from bar
-/// to bar.
-fn changing_bands(builtin: &Builtin, param: &Param) -> Option<&'static str> {
+/// How a script writes the upper band of `builtin` itself, if `param` sets how wide its bands are.
+fn upper_band(builtin: &Builtin, param: &Param) -> Option<&'static str> {
     match (builtin.name, param.name) {
         ("bbands", "mult") => Some("sma(src, length) + mult * stdev(src, length)"),
         ("keltner", "mult") => Some("ema(src, length) + mult * atr(atr_length)"),
