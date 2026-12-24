@@ -123,13 +123,13 @@ role, a hex literal, an input, `fade` with a constant opacity or `mix` with a co
 look the result up in a table the compiler builds from every colour that can reach them. The colour
 table is also the list that gives a plot one settings entry per colour (LANGUAGE.md §8).
 
-The table holds at most 256 colours. A colour mixed from its own history, as in `state c = up`
-then `c = mix(c[1], down, 10%)`, would make a new one on every bar, so the compiler stops at the `mix`
-that feeds back. A `fade` may feed back, because it replaces the opacity.
+The table holds at most 256 colours. A colour mixed from itself, as in `state c = up` then
+`c = mix(c[1], down, 10%)`, would make a new one on every bar, so the compiler stops at the `mix` that
+feeds back. A `fade` may feed back, because it replaces the opacity.
 [ADR 0027](0027-which-colours-a-script-can-make.md) says which colours count:
 
 ```
-Line 6, column 9: this `mix` takes a colour made from its own history, so it would make a new colour on every bar; mix colours that don't depend on it
+Line 6, column 9: this `mix` can take a colour it made itself, through a name that's assigned again; give the mixed colour a name of its own, as in `let mixed = mix(…)`
 Line 9, column 13: this script can make more than 256 colours, the most it can have; it passes the limit here
 ```
 

@@ -45,7 +45,7 @@ use crate::missing::Missing;
 use crate::outputs::Output;
 use crate::program::NameKind;
 use crate::registers::{Num, Registers, Size, Word};
-use colors::{BodyColors, NameColors};
+use colors::BodyColors;
 use globals::Globals;
 
 /// Writes `checked`, a script without errors, as flat code.
@@ -74,7 +74,6 @@ pub(crate) fn lower_unrolling(
         input_history_at: BTreeMap::new(),
         outputs: Vec::new(),
         draws: Size::default(),
-        names_colors: NameColors::new(checked, unrolled),
         body: BodyWriter::default(),
     };
     lowerer.run()?;
@@ -124,7 +123,6 @@ struct Lowerer<'a> {
     outputs: Vec<Output>,
     /// How many values of each file the outputs so far draw.
     draws: Size,
-    names_colors: NameColors,
     body: BodyWriter,
 }
 
@@ -272,9 +270,8 @@ impl Lowerer<'_> {
             self.body.current.steps.pop();
         }
         let end = Span::new(0, 0);
-        self.end_colors(end);
         self.step(0, end, Op::Exit);
-        self.recall_ends(end);
+        self.end_returns(end);
         // The histories before the slots: on the first bar, a `state`'s ring gets the initial value,
         // which is in its slot until the save.
         for index in 0..self.body.current.histories.len() {

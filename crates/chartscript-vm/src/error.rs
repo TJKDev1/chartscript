@@ -66,16 +66,11 @@ pub enum CompileErrorKind {
     },
     /// The script can make more than [`MAX_COLORS`](crate::MAX_COLORS) colours.
     TooManyColors,
-    /// The colours of the script take more ways through the code than the compiler follows (ADR 0027).
-    TooManyColorValues,
     /// The outputs' colours, added up, are more than
     /// [`MAX_OUTPUT_COLORS`](crate::MAX_OUTPUT_COLORS).
     TooManyOutputColors,
     /// A `mix` takes a colour that it made itself (ADR 0027).
-    MixFeedsBack {
-        /// The loop an earlier pass of which made the colour, or `None` if an earlier bar did.
-        repeated_by: Option<Span>,
-    },
+    MixFeedsBack,
     /// The compiler can't translate this yet.
     Missing(Missing),
     /// A bug in the compiler.
@@ -203,17 +198,14 @@ impl CompileError {
                 "this script can make more than {MAX_COLORS} colours, the most it can have; it \
                  passes the limit here"
             ),
-            CompileErrorKind::TooManyColorValues => f.write_str(
-                "this script's colours take more ways through its code than the compiler can follow; it \
-                 passes the limit here; choose colours in fewer places",
-            ),
             CompileErrorKind::TooManyOutputColors => f.write_str(
                 "the outputs of this script can have more than 4,096 colours in all; they pass the \
                  limit here",
             ),
-            CompileErrorKind::MixFeedsBack { repeated_by } => {
-                write_feeding_back(f, source, *repeated_by)
-            }
+            CompileErrorKind::MixFeedsBack => f.write_str(
+                "this `mix` can take a colour it made itself, through a name that's assigned again; give \
+                 the mixed colour a name of its own, as in `let mixed = mix(…)`",
+            ),
             CompileErrorKind::Missing(missing) => {
                 write!(f, "ChartScript can't run {missing} yet")
             }
@@ -223,30 +215,6 @@ impl CompileError {
             ),
         }
     }
-}
-
-/// Writes that a `mix` takes its own colour, which an earlier pass of the loop at `repeated_by` made, or
-/// an earlier bar.
-fn write_feeding_back(
-    f: &mut fmt::Formatter<'_>,
-    source: &str,
-    repeated_by: Option<Span>,
-) -> fmt::Result {
-    let Some(repeated) = repeated_by else {
-        return f.write_str(
-            "this `mix` takes a colour made from its own history, so it would make a new colour on \
-             every bar; mix colours that don't depend on it",
-        );
-    };
-    write!(
-        f,
-        "this `mix` takes a colour that an earlier pass of the loop on line {} made with it, so every \
-         pass would make a new colour; work out the mix before the loop, or take the colour from a name \
-         the loop doesn't assign",
-        LineIndex::new(source)
-            .line_column(source, repeated.start)
-            .line
-    )
 }
 
 /// `number` with a comma between each group of three digits: `32,768`.

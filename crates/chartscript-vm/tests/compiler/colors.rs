@@ -72,7 +72,7 @@ const CONDITIONS: &str = "let p = close > open\nlet q = high > open\n";
 
 /// The same as [`check`], with [`CONDITIONS`] before `code`.
 #[track_caller]
-fn check_ways(code: &str, expected: &str) {
+fn check_with_bools(code: &str, expected: &str) {
     check(&format!("{CONDITIONS}{code}"), expected);
 }
 
@@ -140,24 +140,24 @@ fn what_is_never_used_makes_no_colours() {
 // ADR 0027: both sides of a choice.
 #[test]
 fn a_choice_has_the_colours_of_every_side() {
-    check_ways(
+    check_with_bools(
         "let c = if p then up else if q then down else muted",
         "down muted up",
     );
-    check_ways("let c = (if p then up else na) ?? down", "down up");
-    check_ways(
+    check_with_bools("let c = (if p then up else na) ?? down", "down up");
+    check_with_bools(
         "let c = fade(if p then up else down, 40%)",
         "down*40% up*40%",
     );
-    check_ways(
+    check_with_bools(
         "let c = mix(if p then up else down, if q then up else muted, 50%)",
         "mix(down, muted, 50%) mix(down, up, 50%) mix(up, muted, 50%) mix(up, up, 50%)",
     );
-    check_ways(
+    check_with_bools(
         "let c = fade(mix(up, down, 25%), 10%)",
         "mix(up, down, 25%)*10%",
     );
-    check_ways("let c = mix(up, na, 25%)", "");
+    check_with_bools("let c = mix(up, na, 25%)", "");
 }
 
 // ADR 0027: a field has only the colours given to that field.
@@ -165,23 +165,23 @@ fn a_choice_has_the_colours_of_every_side() {
 fn a_field_has_its_own_colours() {
     let records =
         "let r = record(a: up, b: down, n: 1)\nlet s = record(a: muted, b: paper, n: 2)\n";
-    check_ways(&format!("{records}let c = r.b"), "down");
-    check_ways(
+    check_with_bools(&format!("{records}let c = r.b"), "down");
+    check_with_bools(
         &format!("{records}let c = (if p then r else s).a"),
         "muted up",
     );
-    check_ways(
-        &format!("{records}let t = r\nif p {{ t = s }}\nlet c = t.b"),
+    check_with_bools(
+        &format!("{records}let t = r\nt = s\nlet c = t.b"),
         "down paper",
     );
-    check_ways(&format!("{records}fn same(v) = v\nlet c = same(r).a"), "up");
+    check_with_bools(&format!("{records}fn same(v) = v\nlet c = same(r).a"), "up");
 }
 
 // ADR 0027: every `return` of its own copy, and a parameter has its argument's.
 #[test]
 fn a_call_has_the_colours_of_its_returns() {
     let pick = "fn pick(go, a, b) {\nif go { return a }\nreturn b\n}\n";
-    check_ways(&format!("{pick}let c = pick(p, up, down)"), "down up");
+    check_with_bools(&format!("{pick}let c = pick(p, up, down)"), "down up");
     assert_eq!(
         colors_of(&format!(
             "{CONDITIONS}{pick}paint_candles(pick(p, up, down))\npaint_background(pick(q, muted, up))"
@@ -189,190 +189,119 @@ fn a_call_has_the_colours_of_its_returns() {
         ["down up", "muted up"],
         "each copy has its own"
     );
-    check_ways(
-        "fn f(go, a) {\nlet c = a\nif go {\nc = down\nreturn c\n}\nc = fade(c, 50%)\nreturn c\n}\n\
-         let c = f(p, up)",
+    check_with_bools(
+        "fn f(go, a) {\nif go { return down }\nlet c = fade(a, 50%)\nreturn c\n}\nlet c = f(p, up)",
         "down up*50%",
     );
-    check_ways(
+    check_with_bools(
         "fn f(go) {\nfor i in 0..3 {\nif go { return up }\n}\nreturn down\n}\nlet c = f(p)",
         "down up",
     );
 }
 
-// ADR 0027: an assignment reaches a read if a way leads there without another between them.
+// ADR 0027: a name has the colours of everything that's assigned to it, wherever it's read.
 #[test]
-fn a_name_has_the_assignments_that_reach_it() {
-    check_ways("let c = up\nc = down", "down");
-    check_ways("let c = up\nif p { c = down }", "down up");
-    check_ways(
-        "let c = up\nif p { c = down } else { c = muted }",
-        "down muted",
+fn a_name_has_the_colours_of_every_assignment() {
+    for code in [
+        "let c = up\nc = down",
+        "let c = up\nif p { c = down }",
+        "let c = up\nif p { c = down } else { c = down }",
+        "let c = up\nif p { if q { c = down } }",
+        "let c = up\nfor i in 0..3 { c = down }",
+        "let d = up\nlet c = d\nd = down",
+        "let d = up\nd = down\nlet c = d",
+        "let d = up\nlet c = na ?? d\nif p { d = c }\nd = down",
+        "fn f(go) {\nlet d = up\nif go { return d }\nd = down\nreturn d\n}\nlet c = f(p)",
+        "fn f(go) {\nlet d = up\nlet e = d\nif go { d = down }\nreturn e\n}\nlet c = f(p)",
+    ] {
+        check_with_bools(code, "down up");
+    }
+    check_with_bools(
+        "let c = up\nif p { c = down } else if q { c = muted } else { c = paper }",
+        "down muted paper up",
     );
-    check_ways(
-        "let c = up\nif p { c = down } else if q { c = muted }",
-        "down muted up",
-    );
-    check_ways(
-        "let c = up\nif p { if q { c = down } else { c = muted } }",
-        "down muted up",
-    );
-    check_ways(
-        "let c = up\nif p { if q { c = down } else { c = muted } } else { c = paper }",
-        "down muted paper",
-    );
-    check_ways("let c = up\nif p {\nc = down\nc = muted\n}", "muted up");
-    check_ways("let c = up\nif p { let d = c\nc = down\nc = d }", "up");
-    check_ways(
-        "let c = up\nif p { c = down }\nif q { c = muted }",
-        "down muted up",
-    );
-    check_ways(
-        "let c = up\nc = fade(c, 50%)\nc = mix(c, down, 50%)",
-        "mix(up*50%, down, 50%)",
-    );
+    // Only its own assignments: not those of a name that takes its value.
+    check_with_bools("let c = up\nlet d = c\nd = down", "up");
+    // A name that fades itself has the colours from before too.
+    check_with_bools("let c = up\nc = fade(c, 50%)", "up up*50%");
+    check_with_bools("let d = up\nlet c = fade(d, 50%)", "up*50%");
 }
 
-// ADR 0027: a value read before a name changes keeps the colours the name had.
+// ADR 0027: each copy of a function has names of its own, and each pass of an unrolled loop those that
+// it declares.
 #[test]
-fn a_copy_keeps_what_the_name_had() {
-    check_ways("let d = up\nlet c = d\nd = down", "up");
-    check_ways(
-        "let d = up\nlet c = up\nif p {\nc = d\nd = down\n} else {\nd = muted\nc = d\n}",
-        "muted up",
+fn each_copy_has_names_of_its_own() {
+    let pick = "fn pick(go, a, b) {\nlet d = a\nif go { d = b }\nreturn d\n}\n";
+    assert_eq!(
+        colors_of(&format!(
+            "{CONDITIONS}{pick}paint_candles(pick(p, up, down))\npaint_background(pick(q, muted, up))"
+        )),
+        ["down up", "muted up"]
     );
-}
-
-// ADR 0027: a way ends at a `return`, and one goes past an `if` whose branches all return.
-#[test]
-fn a_way_ends_at_a_return() {
-    let f =
-        |body: &str| format!("fn f(p, q) {{\nlet c = up\n{body}\nreturn c\n}}\nlet c = f(p, q)");
-    check_ways(&f("if p {\nc = down\nreturn muted\n}"), "muted up");
-    check_ways(
-        &f("if p {\nc = down\nreturn muted\n} else { c = paper }"),
-        "muted paper",
+    // `last` is `up` in the first pass and `down` in the second, and `d` is another name in each. So
+    // there's no `mix` of `down` with `up`.
+    let code = format!(
+        "{KEEPS}let first = na ?? up\nfor i in 0..2 {{\nt = kept(t)\nlet d = first\nd = muted\n\
+         let e = mix(d, down, 50%)\n}}\nlet c = first"
     );
-    check_ways(
-        &f("if p {\nc = down\nreturn muted\n} else {\nc = paper\nreturn warning\n}"),
-        "muted up warning",
-    );
-    check_ways(
-        &f("if p {\nc = down\nif q { return c } else { return muted }\n}"),
-        "down muted up",
-    );
-}
-
-// ADR 0027: any number of passes, none included.
-#[test]
-fn a_way_makes_any_number_of_passes() {
-    check_ways("let c = up\nfor i in 0..3 { c = down }", "down up");
-    check_ways(
-        "let c = up\nlet d = up\nfor i in 0..3 {\nc = d\nd = down\n}",
-        "down up",
-    );
-    check_ways(
-        "let c = up\nlet d = up\nfor i in 0..3 {\nd = down\nc = d\n}",
-        "down up",
-    );
-    check_ways(
-        "let c = up\nlet d = up\nfor i in 0..3 {\nd = muted\nd = down\nc = d\n}",
-        "down up",
-    );
-    check_ways(
-        "let c = up\nlet d = up\nlet e = up\nfor i in 0..3 {\nc = d\nd = e\ne = down\n}",
-        "down up",
-    );
-    check_ways(
-        "let c = up\nfor i in 0..3 {\nfor j in 0..3 {\nif p { c = down }\n}\nfor j in 0..3 {\n\
-         if q { c = muted }\n}\n}",
-        "down muted up",
-    );
-    // The first loop starts each pass with what the second left.
-    check_ways(
-        "let c = up\nlet d = up\nfor i in 0..3 {\nfor j in 0..3 {\nc = d\nd = down\n}\n\
-         for j in 0..3 { d = muted }\nd = paper\n}",
-        "down paper up",
-    );
-    check_ways(
-        "let c = up\nfor i in 0..3 {\nlet d = down\nd = muted\nc = d\n}",
-        "muted up",
-    );
-    check_ways(
-        "fn f(p) {\nlet c = up\nfor i in 0..3 {\nc = down\nreturn muted\n}\nreturn c\n}\nlet c = f(p)",
-        "muted up",
-    );
+    check_with_bools(&code, "up");
 }
 
 /// A function that keeps state, so a loop that calls it is unrolled.
 const KEEPS: &str = "fn kept(x) = (x + 0)[1]\nlet t = 0\n";
 
-// ADR 0027: the copies of an unrolled loop's body follow each other.
+// ADR 0027: every pass of an unrolled loop assigns the same name, if it's declared before the loop.
 #[test]
-fn the_passes_of_an_unrolled_loop_follow_each_other() {
+fn the_passes_of_an_unrolled_loop_assign_one_name() {
     let two = |body: &str| {
         format!("{KEEPS}let c = up\nlet d = up\nfor i in 0..2 {{\nt = kept(t)\n{body}\n}}")
     };
-    check_ways(&two("c = down"), "down");
-    check_ways(&two("c = d\nd = down"), "down");
-    check_ways(&two("if p { c = down }"), "down up");
-    check_ways(
-        &two("c = mix(c, down, 50%)"),
-        "mix(mix(up, down, 50%), down, 50%)",
-    );
-    check_ways(
-        &format!(
-            "{KEEPS}let c = up\nfor i in 0..2 {{\nt = kept(t)\nfor j in 0..3 {{ c = down }}\nc = fade(c, 50%)\n}}"
-        ),
-        "down*50% up*50%",
-    );
+    check_with_bools(&two("c = down"), "down up");
+    check_with_bools(&two("c = d\nd = down"), "down up");
+    check_with_bools(&two("c = fade(c, 50%)"), "up up*50%");
+    // What an `if` expression gives is another value in each pass.
+    check_with_bools(&two("c = if p then up else down"), "down up");
 }
 
-// ADR 0027: `x[n]` has what `x` can have at the end of a run.
+// ADR 0027: `x[n]` has the same colours as `x`, for any `n`.
 #[test]
-fn history_has_the_colours_of_the_end_of_a_run() {
-    check_ways("let d = if p then up else down\nlet c = d[1]", "down up");
-    check_ways("let d = up\nlet c = d[1]\nd = down", "down");
-    check_ways("let d = up\nlet c = d[0]\nd = down", "up");
-    check_ways(
-        "let d = up\nlet c = d[bar_index mod 2]\nd = down",
+fn history_has_the_colours_of_the_value() {
+    for back in ["0", "1", "bar_index mod 2"] {
+        check_with_bools(
+            &format!("let d = up\nlet c = d[{back}]\nd = down"),
+            "down up",
+        );
+        check_with_bools(
+            &format!("let c = (if p then up else down)[{back}]"),
+            "down up",
+        );
+        check_with_bools(&format!("let c = up[{back}]"), "up");
+        check_with_bools(
+            &format!("input tint = up \"T\"\nlet c = tint[{back}]"),
+            "up",
+        );
+    }
+    check_with_bools("state s = up\nlet c = s[1]\nif p { s = down }", "down up");
+    check_with_bools(
+        "let r = record(a: up, b: down)\nlet c = r[1].b\nr = record(a: muted, b: paper)",
+        "down paper",
+    );
+    check_with_bools(
+        "fn before(x) = x[1]\nlet d = up\nd = down\nlet c = before(d)",
         "down up",
     );
-    check_ways(
-        "let d = up\nlet c = d[1]\nd = muted\nif p { d = down }",
-        "down muted",
-    );
-    check_ways("let c = (if p then up else down)[1]", "down up");
-    check_ways("let c = up[1]", "up");
-    check_ways("input tint = up \"T\"\nlet c = tint[1]", "up");
-    check_ways(
-        "let r = record(a: up, b: down)\nlet c = r[1].b\nr = record(a: muted, b: paper)",
-        "paper",
-    );
-    check_ways(
-        "fn before(x) = x[1]\nlet d = up\nd = down\nlet c = before(d)",
-        "down",
-    );
-    check_ways(
-        "fn f(go) {\nlet d = up\nlet c = d[1]\nif go {\nd = down\nreturn c\n}\nd = muted\nreturn c\n}\n\
-         let c = f(p)",
-        "down muted",
-    );
 }
 
-// ADR 0027: a `state` starts with its initial value or what it had at the end of a run.
+// ADR 0027: the initial value of a `state` is one of its assignments.
 #[test]
-fn a_state_starts_with_what_it_ended_with() {
-    check_ways("state c = up", "up");
-    check_ways("state s = up\nlet c = s[1]\nif p { s = down }", "down up");
-    check_ways(
-        "state s = up\nlet c = s[1]\ns = down\ns = muted",
-        "muted up",
+fn a_state_has_its_initial_value_too() {
+    check_with_bools("state c = up", "up");
+    check_with_bools("state c = up\nc = down", "down up");
+    check_with_bools(
+        "state s = if p then up else muted\ns = down\nlet c = s",
+        "down muted up",
     );
-    check_ways("state c = up\nc = down", "down");
-    check_ways("state s = up\nlet c = s[1]\ns = down", "down up");
-    check_ways("state s = up\ns = down\nlet c = s[0]", "down");
-    check_ways(
+    check_with_bools(
         "fn f(go, a) {\nstate s = a\nif go { s = down }\nreturn s\n}\nlet c = f(p, up)",
         "down up",
     );
@@ -381,52 +310,54 @@ fn a_state_starts_with_what_it_ended_with() {
 // ADR 0027: a `fade` of a colour's own history gives it one more opacity.
 #[test]
 fn a_colour_can_fade_its_own_history() {
-    check_ways(
+    check_with_bools(
         "let c = up\nc = if p then up else fade(c[1], 40%)",
         "up up*40%",
     );
-    check_ways("state c = up\nif p { c = fade(c[1], 40%) }", "up up*40%");
-    check_ways(
+    check_with_bools("state c = up\nif p { c = fade(c[1], 40%) }", "up up*40%");
+    check_with_bools(
         "state c = up\nif p { c = fade(c[1], 40%) } else if q { c = fade(c[1], 20%) }",
         "up up*20% up*40%",
     );
-    check_ways(
+    check_with_bools(
         "let c = up\nfor i in 0..3 { c = fade(c, 40%) }",
         "up up*40%",
     );
     // Every way from `s` back to it fades, so only the initial value isn't faded.
-    check_ways(
+    check_with_bools(
         "state s = up\nlet c = fade(s[1], 20%)\ns = fade(c, 40%)",
         "up*20%",
     );
-    check_ways(
+    check_with_bools(
         "state s = up\nlet c = s[1]\ns = fade(fade(s[1], 20%), 40%)",
         "up up*40%",
     );
     // Two states that take each other's colour, one of them faded.
-    check_ways(
-        "state a = up\nstate b = down\na = fade(b[1], 50%)\nb = a[1]\nlet c = a",
-        "down*50% up*50%",
-    );
-    check_ways(
-        "state a = up\nstate b = down\na = fade(b[1], 50%)\nb = a[1]\nlet c = b",
-        "down*50% up up*50%",
-    );
-    check_ways(
+    let two = "state a = up\nstate b = down\na = fade(b[1], 50%)\nb = a[1]\n";
+    check_with_bools(&format!("{two}let c = a"), "down*50% up up*50%");
+    check_with_bools(&format!("{two}let c = b"), "down down*50% up up*50%");
+    check_with_bools(
         "state c = mix(up, down, 50%)\nif p { c = fade(c[1], 40%) }",
         "mix(up, down, 50%) mix(up, down, 50%)*40%",
     );
 }
 
-const FROM_HISTORY: &str = "this `mix` takes a colour made from its own history, so it would make a \
-                            new colour on every bar; mix colours that don't depend on it";
+const FEEDS_BACK: &str = "this `mix` can take a colour it made itself, through a name that's \
+                          assigned again; give the mixed colour a name of its own, as in `let \
+                          mixed = mix(…)`";
 
-// ADR 0027, "A colour that feeds back".
+// ADR 0027, "A colour that feeds back": on the same bar, in a loop, or through history.
 #[test]
-fn a_mix_cannot_take_its_own_history() {
+fn a_mix_cannot_take_its_own_colour() {
     for (code, place) in [
+        ("let c = up\nc = mix(c, down, 50%)", "Line 4, column 5"),
+        ("let c = up\nc = mix(down, c, 50%)", "Line 4, column 5"),
         ("let c = up\nc = mix(c[1], down, 50%)", "Line 4, column 5"),
-        ("state c = up\nc = mix(down, c[1], 50%)", "Line 4, column 5"),
+        ("state c = up\nc = mix(c[1], down, 50%)", "Line 4, column 5"),
+        (
+            "let c = up\nfor i in 0..3 {\nc = mix(c, down, 50%)\n}",
+            "Line 5, column 5",
+        ),
         (
             "state c = up\nc = fade(mix(c[1], down, 50%), 20%)",
             "Line 4, column 10",
@@ -449,74 +380,44 @@ fn a_mix_cannot_take_its_own_history() {
             "Line 5, column 5",
         ),
         (
-            "fn blend(x) {\nstate s = x\ns = mix(s[1], down, 50%)\nreturn s\n}\nlet c = blend(up)",
+            "fn blend(x) {\nlet s = x\ns = mix(s, down, 50%)\nreturn s\n}\nlet c = blend(up)",
             "Line 5, column 5 (in blend, called on line 8)",
         ),
-        // A loop leads back too, but the history does by itself.
         (
-            "state c = up\nc = c[1]\nfor i in 0..3 { c = mix(c, down, 50%) }",
-            "Line 5, column 21",
+            "fn kept(x) = (x + 0)[1]\nlet t = 0\nlet c = up\nfor i in 0..2 {\nt = kept(t)\n\
+             c = mix(c, down, 50%)\n}",
+            "Line 8, column 5",
         ),
     ] {
-        assert_eq!(error_of(code), format!("{place}: {FROM_HISTORY}"), "{code}");
+        assert_eq!(error_of(code), format!("{place}: {FEEDS_BACK}"), "{code}");
     }
-    // The history of what goes in, and not of what comes out.
-    check_ways(
-        "let c = up\nc = mix(up[1], down, 50%)",
-        "mix(up, down, 50%)",
-    );
-    check_ways(
-        "let d = if p then up else down\nlet c = mix(d, d[1], 50%)",
-        "mix(down, down, 50%) mix(down, up, 50%) mix(up, down, 50%) mix(up, up, 50%)",
-    );
-}
-
-/// The error of a `mix` that the loop on line `line` feeds back to.
-fn from_loop(place: &str, line: u32) -> String {
-    format!(
-        "{place}: this `mix` takes a colour that an earlier pass of the loop on line {line} made with \
-         it, so every pass would make a new colour; work out the mix before the loop, or take the \
-         colour from a name the loop doesn't assign"
-    )
-}
-
-#[test]
-fn a_mix_cannot_take_a_colour_of_an_earlier_pass() {
-    for (code, place, line) in [
-        (
-            "let c = up\nfor i in 0..3 {\nc = mix(c, down, 50%)\n}",
-            "Line 5, column 5",
-            4,
-        ),
-        (
-            "let c = up\nfor i in 0..3 {\nlet d = fade(c, 20%)\nc = mix(d, down, 50%)\n}",
-            "Line 6, column 5",
-            4,
-        ),
-        // The outer loop is the one to mix before.
-        (
-            "let c = up\nfor i in 0..3 {\nfor j in 0..3 {\nc = mix(c, down, 50%)\n}\n}",
-            "Line 6, column 5",
-            4,
-        ),
-        (
-            "let c = up\nfor i in 0..3 {\nc = up\nfor j in 0..3 {\nc = mix(c, down, 50%)\n}\n}",
-            "Line 7, column 5",
-            6,
-        ),
-    ] {
-        assert_eq!(error_of(code), from_loop(place, line), "{code}");
-    }
-    // Each pass starts anew.
-    check_ways(
-        "let c = up\nfor i in 0..3 {\nc = up\nc = mix(c, down, 50%)\n}",
-        "mix(up, down, 50%) up",
-    );
-    // A `mix` that feeds back is the error, also in a script with too many colours.
+    // It's the error in a script with too many colours too.
     let many = shades(300);
     assert_eq!(
         error_of(&format!("{many}\nstate c = up\nc = mix(c[1], down, 50%)")),
-        format!("Line 304, column 5: {FROM_HISTORY}"),
+        format!("Line 304, column 5: {FEEDS_BACK}"),
+    );
+}
+
+// ADR 0027: a second name is always the fix.
+#[test]
+fn a_mix_with_a_name_of_its_own_is_fine() {
+    check_with_bools(
+        "let d = up\nlet c = mix(d, down, 50%)",
+        "mix(up, down, 50%)",
+    );
+    check_with_bools(
+        "let d = up\nif p { d = muted }\nlet c = if q then mix(d, down, 50%) else d",
+        "mix(muted, down, 50%) mix(up, down, 50%) muted up",
+    );
+    check_with_bools(
+        "let c = up\nfor i in 0..3 {\nlet d = mix(up, down, 50%)\nc = d\n}",
+        "mix(up, down, 50%) up",
+    );
+    // The history of what goes in, and not of what comes out.
+    check_with_bools(
+        "let d = if p then up else down\nlet c = mix(d, d[1], 50%)",
+        "mix(down, down, 50%) mix(down, up, 50%) mix(up, down, 50%) mix(up, up, 50%)",
     );
 }
 

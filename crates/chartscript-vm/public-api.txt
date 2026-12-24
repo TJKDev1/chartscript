@@ -69,10 +69,8 @@ pub chartscript_vm::CompileErrorKind::Constant(alloc::boxed::Box<chartscript_che
 pub chartscript_vm::CompileErrorKind::Internal
 pub chartscript_vm::CompileErrorKind::Missing(chartscript_vm::Missing)
 pub chartscript_vm::CompileErrorKind::MixFeedsBack
-pub chartscript_vm::CompileErrorKind::MixFeedsBack::repeated_by: core::option::Option<chartscript_syntax::span::Span>
 pub chartscript_vm::CompileErrorKind::ScriptHasErrors
 pub chartscript_vm::CompileErrorKind::Setting(chartscript_vm::SettingError)
-pub chartscript_vm::CompileErrorKind::TooManyColorValues
 pub chartscript_vm::CompileErrorKind::TooManyColors
 pub chartscript_vm::CompileErrorKind::TooManyOperations(chartscript_vm::LimitPassed)
 pub chartscript_vm::CompileErrorKind::TooManyOutputColors

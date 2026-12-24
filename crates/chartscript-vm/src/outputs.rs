@@ -132,7 +132,7 @@ pub enum Drawn<'a> {
         b: f64,
         /// Its colour.
         color: Option<ColorId>,
-        /// The opacity of the area, on top of the colour's own.
+        /// The opacity of the area, on top of the colour's own: from 0 to 1, and 0 for `na`.
         opacity: f64,
     },
     /// The colour of the candle.
@@ -144,7 +144,7 @@ pub enum Drawn<'a> {
     PaintBackground {
         /// The colour.
         color: Option<ColorId>,
-        /// The opacity of the layer, on top of the colour's own.
+        /// The opacity of the layer, on top of the colour's own: from 0 to 1, and 0 for `na`.
         opacity: f64,
     },
     /// A cell of the readout table.
@@ -327,6 +327,17 @@ impl Reader<'_> {
         self.nums.next().copied().unwrap_or(chartscript_maths::NA)
     }
 
+    /// An opacity that the host can draw. What a script gives can be any number, and it can change from bar
+    /// to bar.
+    fn opacity(&mut self) -> f64 {
+        let given = self.num();
+        if given.is_nan() {
+            0.0
+        } else {
+            given.clamp(0.0, 1.0)
+        }
+    }
+
     fn word(&mut self) -> u32 {
         self.words.next().copied().unwrap_or_default()
     }
@@ -378,14 +389,14 @@ impl Output {
                 a: read.num(),
                 b: read.num(),
                 color: read.color(),
-                opacity: read.num(),
+                opacity: read.opacity(),
             },
             OutputKind::PaintCandles => Drawn::PaintCandles {
                 color: read.color(),
             },
             OutputKind::PaintBackground => Drawn::PaintBackground {
                 color: read.color(),
-                opacity: read.num(),
+                opacity: read.opacity(),
             },
             OutputKind::Show => self.cell(&mut read),
         }

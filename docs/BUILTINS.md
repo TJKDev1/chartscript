@@ -245,12 +245,14 @@ let tint = up
 tint = if flip then up else fade(tint[1], 40%)
 ```
 
-A `mix` can't take a colour made from its own history, because each bar would make a new one, nor one
-that an earlier pass of a loop made with it. Each is an error at the `mix`:
+An opacity below 0% counts as 0%, and one above 100% as 100%.
+
+A name has every colour that's assigned to it, wherever it's read, and `x[1]` has the colours of `x`. So
+a `mix` can't be assigned to a name it reads, on the same bar, in a loop or through history. That's an
+error at the `mix`:
 
 ```
-Line 6, column 9: this `mix` takes a colour made from its own history, so it would make a new colour on every bar; mix colours that don't depend on it
-Line 8, column 13: this `mix` takes a colour that an earlier pass of the loop on line 7 made with it, so every pass would make a new colour; work out the mix before the loop, or take the colour from a name the loop doesn't assign
+Line 6, column 9: this `mix` can take a colour it made itself, through a name that's assigned again; give the mixed colour a name of its own, as in `let mixed = mix(…)`
 ```
 
 A script can make at most 256 colours, those it writes included
@@ -505,6 +507,8 @@ fixed entry in the settings window. Each gives no value.
   pane, as `place:` says. A number in `at:` puts it at that value instead. `text:` is a few
   characters shown beside the shape. Markers fire nothing; alerts go in `when`.
 - `fill` takes any two number series. Its colour can change from bar to bar, and `na` leaves a gap.
+- An `opacity:` below 0% counts as 0%, one above 100% as 100%, and `na` draws nothing. It's on top of the
+  colour's own.
 - A `paint_candles` colour of `na` lets the layer below show through.
 - `show` takes text for `row` and `column`, and a number, text or bool for `value`.
 

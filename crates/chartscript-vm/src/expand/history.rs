@@ -173,14 +173,6 @@ impl<'a> Expander<'a> {
                 },
                 origin,
             );
-            let end = read
-                .end
-                .map(|place| frame.first_place.saturating_add(place));
-            self.colors.note_history(
-                (to.word.0, now.word.0, read.size.words),
-                end,
-                self.constants.value(back.0),
-            );
         }
         Some(())
     }

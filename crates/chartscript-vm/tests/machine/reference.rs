@@ -738,8 +738,9 @@ impl<'a> Reference<'a> {
                 Value::Record(fields.collect())
             }
             "fade" => {
-                let color = args[0].1.color();
-                Value::Color(color.map(|found| found.faded(args[1].1.num())))
+                let opacity = args[1].1.num();
+                let color = args[0].1.color().filter(|_| !opacity.is_nan());
+                Value::Color(color.map(|found| found.faded(opacity.clamp(0.0, 1.0))))
             }
             "mix" => {
                 let pair = args[0].1.color().zip(args[1].1.color());
@@ -823,6 +824,12 @@ impl<'a> Reference<'a> {
         let values = defaults.iter().map(|(param, default)| {
             let value = match *default {
                 "" => given.next().unwrap(),
+                _ if *param == "opacity" && named.contains_key(param) => {
+                    let opacity = named[param].num();
+                    // `na` draws nothing, as 0% does.
+                    let drawn = if opacity.is_nan() { 0.0 } else { opacity };
+                    Value::Num(drawn.clamp(0.0, 1.0))
+                }
                 _ if named.contains_key(param) => named[param].clone(),
                 "none" => Value::Color(None),
                 "na" => Value::Num(f64::NAN),

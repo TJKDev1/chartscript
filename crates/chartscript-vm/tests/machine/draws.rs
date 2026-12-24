@@ -225,6 +225,52 @@ paint_background(down, opacity: 50%)";
     );
 }
 
+// BUILTINS.md §13: an opacity below 0% draws as 0%, one above 100% as 100%, and `na` as 0%.
+#[test]
+fn an_opacity_is_from_0_to_1() {
+    // A division by 0 gives `na` (LANGUAGE.md §5).
+    let changing = "if close == 1 then -50% else if close == 2 then 0% else if close == 3 then 25% \
+                   else if close == 4 then 100% else if close == 5 then 150% else 25% / none";
+    let closes = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+    let expected = [0.0, 0.0, 0.25, 1.0, 1.0, 0.0];
+    for call in ["fill(open, close", "paint_background(up"] {
+        let code = &format!("input none = 0 \"N\"\n{call}, opacity: {changing})");
+        let found = drawn_on(code, &closes, |_, drawn| match drawn {
+            Drawn::Fill { opacity, .. } | Drawn::PaintBackground { opacity, .. } => opacity,
+            Drawn::Plot { .. }
+            | Drawn::Hline { .. }
+            | Drawn::Marker { .. }
+            | Drawn::PaintCandles { .. }
+            | Drawn::Show { .. }
+            | _ => panic!("{drawn:?}"),
+        });
+        assert_eq!(found, expected, "{code}");
+    }
+}
+
+// BUILTINS.md §5: a `fade` keeps its opacity between 0% and 100%, so 150% is the opaque colour itself.
+#[test]
+fn a_fade_is_from_0_to_1() {
+    let source = script("input much = 50% \"M\"\npaint_candles(fade(up, much))");
+    for (much, expected, colors) in [
+        (-0.5, "up 0%", 2),
+        (0.0, "up 0%", 2),
+        (0.25, "up 25%", 2),
+        (1.0, "up 100%", 1),
+        (1.5, "up 100%", 1),
+    ] {
+        let mut settings = Settings::new();
+        settings.set("much", InputValue::Number(much));
+        let mut machine = Machine::new(program_with(&source, &settings));
+        run(&mut machine, &[1.0], &[1.0], Pass::Close);
+        let Some(Drawn::PaintCandles { color }) = machine.drawn().next() else {
+            panic!("candles");
+        };
+        assert_eq!(written(machine.program(), color), expected, "{much}");
+        assert_eq!(machine.program().colors().len(), colors, "{much}");
+    }
+}
+
 // BUILTINS.md §13: a cell shows a number, a bool or text.
 #[test]
 fn a_cell_shows_its_value() {

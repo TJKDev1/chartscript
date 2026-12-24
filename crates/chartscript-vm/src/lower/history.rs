@@ -77,12 +77,6 @@ impl<'a> Lowerer<'a> {
         if matches!(folded, Some(Folded::Settings | Folded::Parameters)) {
             self.step(0, span, Op::CheckIndex(back));
         }
-        let end = match read.of {
-            HistoryOf::Name(id) => self.end_places(id),
-            HistoryOf::Input(_) | HistoryOf::Bar(_) | HistoryOf::Constant | HistoryOf::Computed => {
-                None
-            }
-        };
         let of = match read.of {
             HistoryOf::Name(id) => ReadOf::Name(self.history_of(id, at)?),
             HistoryOf::Input(id) => self.input_read(id, at)?,
@@ -102,7 +96,6 @@ impl<'a> Lowerer<'a> {
             size: read.size,
             back,
             to,
-            end: end.map(|first| first.saturating_add(read.offset.words)),
         }));
         self.step(prices::giving(read.size.values()), at, step);
         Ok(to)
@@ -119,7 +112,6 @@ impl<'a> Lowerer<'a> {
             size: Size::NUM,
             back,
             to: number,
-            end: None,
         }));
         self.step(prices::giving(read.size.values()), at, step);
         let is_before = self.fresh(Size::WORD).word;

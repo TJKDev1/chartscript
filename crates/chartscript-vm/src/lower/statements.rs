@@ -10,7 +10,6 @@ use chartscript_syntax::ast::{
 };
 use chartscript_syntax::{Span, SyntaxKind, SyntaxNode};
 
-use super::colors::Branches;
 use super::expressions::Goal;
 use super::{Lowered, Lowerer, Stop, all_at};
 use crate::instruction::{BinaryOp, Instruction, RANGE_COUNTER_WORDS};
@@ -175,7 +174,6 @@ impl<'a> Lowerer<'a> {
         let mark = self.mark();
         let end = self.new_label();
         let mut branches = choice.branches().peekable();
-        let mut ends = Branches::default();
         while let Some(branch) = branches.next() {
             let at = branch.syntax().span();
             let condition = self.value(branch.condition(), at)?.word;
@@ -187,10 +185,8 @@ impl<'a> Lowerer<'a> {
                 target: Target::Label(next),
             };
             self.emit(prices::OPERATION, at, skip);
-            let colors = self.color_mark();
             self.block(branch.block().ok_or(Stop::Bug(at))?)?;
             let returned = self.ends_in_jump();
-            self.end_branch(colors, at, &mut ends);
             // Nothing is left to jump over after the last branch, and a branch that ends in a
             // `return` never gets to its end.
             let is_last = branches.peek().is_none() && choice.else_branch().is_none();
@@ -200,13 +196,10 @@ impl<'a> Lowerer<'a> {
             }
             self.step(0, at, Op::Label(next));
         }
-        let colors = self.color_mark();
         if let Some(otherwise) = choice.else_branch() {
             self.block(otherwise.block().ok_or(Stop::Bug(span))?)?;
         }
-        self.end_branch(colors, span, &mut ends);
         self.step(0, span, Op::Label(end));
-        self.join_branches(ends, span);
         Ok(())
     }
 
@@ -272,7 +265,6 @@ impl<'a> Lowerer<'a> {
         };
         self.emit(prices::OPERATION, span, start);
         let (next, done) = (self.new_label(), self.new_label());
-        let colors = self.start_passes(node.id(), false, span);
         self.step(0, span, Op::LoopStart(next));
         let pass = Instruction::RangeNext {
             counter,
@@ -283,7 +275,6 @@ impl<'a> Lowerer<'a> {
         self.emit(0, span, pass);
         self.pay(prices::OPERATION, span);
         self.block(block)?;
-        self.end_pass(colors, false, span);
         let target = Target::Label(next);
         self.emit(0, span, Instruction::Jump { target });
         self.step(0, span, Op::Label(done));
@@ -300,7 +291,6 @@ impl<'a> Lowerer<'a> {
     ) -> Lowered<()> {
         let span = node.span();
         let outer_first_label = mem::take(&mut self.body.labels);
-        let colors = self.start_passes(node.id(), true, span);
         let start = self.body.current.steps.len();
         // Holds the place of the loop's step until its end is known.
         self.step(prices::OPERATION, span, Op::Pay);
@@ -315,7 +305,6 @@ impl<'a> Lowerer<'a> {
         if let Err(Stop::Bug(at)) = written {
             return Err(Stop::Bug(at));
         }
-        self.end_pass(colors, true, span);
         let end_step = self.body.current.steps.len();
         self.step(0, span, Op::UnrolledEnd);
         if let Some(step) = self.body.current.steps.get_mut(start) {
@@ -337,8 +326,6 @@ impl<'a> Lowerer<'a> {
         self.give_result(value, span)?;
         let ty = self.checked.types().of_expression(value.syntax().id());
         self.return_colors(ty.ok_or(Stop::Bug(span))?, span)?;
-        self.note_ends(span);
-        self.note_returned();
         self.body.returns = self.body.returns.saturating_add(1);
         self.emit(
             0,

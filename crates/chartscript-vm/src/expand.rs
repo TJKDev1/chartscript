@@ -229,7 +229,7 @@ impl<'a> Expander<'a> {
             Op::Lasting(lasting) => self
                 .lasting(frame, lasting, origin)
                 .ok_or_else(|| internal(step.at))?,
-            Op::Colors(colors) => self.color_step(frame, colors, origin),
+            Op::Colors(colors) => self.color_step(frame, colors),
             Op::Output(output) => self
                 .output(frame, output)
                 .ok_or_else(|| internal(step.at))?,
@@ -238,7 +238,6 @@ impl<'a> Expander<'a> {
                 return Err(self.error(frame, step.at, CompileErrorKind::Missing(missing)));
             }
         }
-        self.check_colors(frame, step.at)?;
         if let Some(current) = self.frames.last_mut() {
             *current = *frame;
         }
@@ -414,17 +413,10 @@ impl<'a> Expander<'a> {
     }
 
     /// Notes what `step` says about the colours of `frame`'s names.
-    fn color_step(&mut self, frame: &Frame<'a>, step: ColorStep, origin: Origin) {
+    fn color_step(&mut self, frame: &Frame<'a>, step: ColorStep) {
         let register = step.registers();
         let first = register.map_or(0, |place| self.word(frame, place).0);
-        self.colors.step(step, frame.first_place, first, origin);
-    }
-
-    /// Stops at `at` if there are more colour values than the compiler keeps.
-    fn check_colors(&self, frame: &Frame<'a>, at: Span) -> Result<(), CompileError> {
-        let is_full = self.colors.is_full();
-        let refused = is_full.then_some(CompileErrorKind::TooManyColorValues);
-        self.accept(frame, at, refused)
+        self.colors.step(step, frame.first_place, first);
     }
 
     /// Checks the index in `back`, written at `at`.

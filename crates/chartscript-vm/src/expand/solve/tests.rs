@@ -1,6 +1,5 @@
 //! [`solve`] against a slow and simple reading of ADR 0027, and what it takes on the worst scripts.
 
-use alloc::borrow::ToOwned as _;
 use alloc::string::{String, ToString as _};
 use alloc::vec::Vec;
 use alloc::{format, vec};
@@ -10,12 +9,13 @@ use chartscript_check::check;
 use chartscript_syntax::{Span, parse};
 
 use super::super::Expander;
-use super::super::colors::{ColorValue, Colors, MOST_VALUES, Made, Maker, NOTHING};
+use super::super::colors::{ColorValue, Colors, Made, Way};
 use super::{Visit, solve};
 use crate::colors::{Color, ColorId, ColorSet, ColorTable, Paint, WrittenColor};
-use crate::error::{CompileError, CompileErrorKind};
+use crate::error::CompileErrorKind;
 use crate::lower::lower;
 use crate::program::Origin;
+use crate::{MAX_OPERATIONS, Settings};
 
 /// Numbers that look random and are the same every time (xorshift64).
 struct Numbers(u64);
@@ -44,49 +44,48 @@ fn origin_of(maker: usize) -> Origin {
     }
 }
 
-/// `count` values that get colours from each other in any way. As in a script, only a name's colours from
-/// bar to bar or from pass to pass come from later values. `mixes` of 8 are mixes, and without
-/// `feeds_back` no value comes from a later one.
+/// `count` values that get colours from each other in any way. As in a script, only a name gets them from
+/// later values, and with `feeds_back` false it doesn't either. `mixes` of 8 are mixes.
 fn any_colors(numbers: &mut Numbers, (count, mixes): (usize, usize), feeds_back: bool) -> Colors {
     let mut colors = Colors::new(&[], &[]);
-    let mut open = Vec::new();
+    let mut names = Vec::new();
     for place in 1..count {
-        let from = u32::try_from(colors.makers.len()).unwrap();
         let (a, b) = (numbers.place(place), numbers.place(place));
         let amount = [0.25, 0.5, 1.0][numbers.below(3)];
-        let (value, made) = if numbers.below(8) < mixes {
-            (ColorValue::Mix { a, b, from }, Made::With(amount))
+        let made = if numbers.below(8) < mixes {
+            let share = amount;
+            Made::Mix { a, b, share }
         } else {
             match numbers.below(8) {
                 0..=2 => {
                     let paint = Paint::Rgb([0, 0, u8::try_from(numbers.below(4)).unwrap()]);
-                    let color = WrittenColor {
-                        paint,
-                        opacity: amount,
-                    };
-                    (ColorValue::Written { from }, Made::Written(color))
+                    let opacity = amount;
+                    Made::Written(WrittenColor { paint, opacity })
                 }
-                3 | 4 => (ColorValue::Fade { x: a, from }, Made::With(amount)),
-                5 => (ColorValue::Either(a, b), Made::ByLoop),
-                6 => (ColorValue::kept(), Made::ByLoop),
-                _ => (ColorValue::repeated(from), Made::ByLoop),
+                3 | 4 => Made::Fade {
+                    x: a,
+                    opacity: amount,
+                },
+                5 => {
+                    colors.add(ColorValue::Either(a, b));
+                    continue;
+                }
+                _ => {
+                    names.push(colors.add(ColorValue::NAME));
+                    continue;
+                }
             }
         };
-        if matches!(value, ColorValue::Kept { .. } | ColorValue::Repeated { .. }) {
-            open.push(u32::try_from(place).unwrap());
-        }
-        let origin = origin_of(colors.makers.len());
-        colors.values.push(value);
-        colors.makers.push(Maker { origin, made });
+        colors.make(made, origin_of(colors.makers.len()));
     }
-    for value in open {
-        for _ in 0..numbers.below(8) {
+    for name in names {
+        for _ in 0..numbers.below(6) {
             let end = if feeds_back {
                 count
             } else {
-                usize::try_from(value).unwrap()
+                usize::try_from(name).unwrap()
             };
-            colors.add_way(value, numbers.place(end));
+            colors.add_way(name, numbers.place(end));
         }
     }
     colors
@@ -124,22 +123,68 @@ fn reached(colors: &Colors) -> Vec<Vec<bool>> {
     reaches
 }
 
-/// The first `mix` that takes its own colour, and whether only loops lead back to it.
-fn first_feeding_back(colors: &Colors) -> Option<(usize, bool)> {
+/// What makes the colours of `value`, if an operation does, and its place among the makers.
+fn maker_of(colors: &Colors, value: ColorValue) -> Option<(usize, Made)> {
+    let ColorValue::Made(maker) = value else {
+        return None;
+    };
+    let place = usize::try_from(maker).unwrap();
+    Some((place, colors.makers[place].made))
+}
+
+/// The first `mix` that takes its own colour.
+fn first_feeding_back(colors: &Colors) -> Option<usize> {
     let reaches = reached(colors);
     let mut own = Vec::new();
     for (place, value) in colors.values.iter().enumerate() {
-        if let ColorValue::Mix { from, .. } = value
+        if let Some((maker, Made::Mix { .. })) = maker_of(colors, *value)
             && reaches[place][place]
         {
-            own.push((*from, place));
+            own.push(maker);
         }
     }
-    let (maker, place) = own.into_iter().min()?;
-    let is_history = colors.values.iter().enumerate().any(|(other, value)| {
-        matches!(value, ColorValue::Kept { .. }) && reaches[place][other] && reaches[other][place]
-    });
-    Some((usize::try_from(maker).unwrap(), !is_history))
+    own.into_iter().min()
+}
+
+/// The colours of the value at `place`, for the sets the others have so far. `None` if the table is full.
+fn colors_so_far(
+    colors: &Colors,
+    place: usize,
+    sets: &[ColorSet],
+    table: &mut ColorTable,
+) -> Option<ColorSet> {
+    let from = inputs(colors, place);
+    let mut set = ColorSet::default();
+    match maker_of(colors, colors.values[place]) {
+        None => {
+            for input in from {
+                set.add_all(sets[input]);
+            }
+        }
+        Some((_, Made::Written(color))) => set.insert(table.place(Color::Written(color))?),
+        Some((_, Made::Fade { opacity, .. })) => {
+            for color in sets[from[0]].iter() {
+                let faded = table.faded(color, opacity).unwrap();
+                set.insert(table.place(faded)?);
+            }
+        }
+        Some((_, Made::Mix { share, .. })) => {
+            let (first, second) = (sets[from[0]], sets[from[1]]);
+            let pairs = first
+                .iter()
+                .flat_map(|a| second.iter().map(move |b| (a, b)));
+            for (a, b) in pairs {
+                let opacity = None;
+                set.insert(table.place(Color::Mix {
+                    a,
+                    b,
+                    share,
+                    opacity,
+                })?);
+            }
+        }
+    }
+    Some(set)
 }
 
 /// Applies every rule to every value until nothing changes. `None` if the table is too small.
@@ -149,58 +194,13 @@ fn slowly(colors: &Colors) -> Option<(ColorTable, Vec<ColorSet>)> {
     let mut changes = true;
     while changes {
         changes = false;
-        for (place, value) in colors.values.iter().enumerate() {
-            let from = inputs(colors, place);
-            let made = |maker: u32| colors.makers[usize::try_from(maker).unwrap()].made;
-            let mut set = sets[place];
-            match *value {
-                ColorValue::Nothing => {}
-                ColorValue::Written { from: maker } => {
-                    let Made::Written(color) = made(maker) else {
-                        panic!("a written colour");
-                    };
-                    set.insert(table.place(Color::Written(color))?);
-                }
-                ColorValue::Either(..) | ColorValue::Kept { .. } | ColorValue::Repeated { .. } => {
-                    for input in from {
-                        set.add_all(sets[input]);
-                    }
-                }
-                ColorValue::Fade { from: maker, .. } => {
-                    for color in sets[from[0]].iter() {
-                        let faded = table.faded(color, amount_of(made(maker))).unwrap();
-                        set.insert(table.place(faded)?);
-                    }
-                }
-                ColorValue::Mix { from: maker, .. } => {
-                    let share = amount_of(made(maker));
-                    let (first, second) = (sets[from[0]], sets[from[1]]);
-                    let pairs = first
-                        .iter()
-                        .flat_map(|a| second.iter().map(move |b| (a, b)));
-                    for (a, b) in pairs {
-                        let opacity = None;
-                        set.insert(table.place(Color::Mix {
-                            a,
-                            b,
-                            share,
-                            opacity,
-                        })?);
-                    }
-                }
-            }
+        for place in 0..colors.values.len() {
+            let set = colors_so_far(colors, place, &sets, &mut table)?;
             changes |= set != sets[place];
             sets[place] = set;
         }
     }
     Some((table, sets))
-}
-
-fn amount_of(made: Made) -> f64 {
-    match made {
-        Made::With(amount) => amount,
-        Made::Written(_) | Made::ByLoop => panic!("a `fade` or a `mix`"),
-    }
 }
 
 /// The colours of `other` in `table`, by their place in `other`, which has each after those it's
@@ -235,26 +235,17 @@ fn places_in(table: &mut ColorTable, other: &ColorTable) -> Vec<ColorId> {
 struct Ends {
     solved: u32,
     with_own_fades: u32,
-    by_history: u32,
-    by_loop: u32,
+    fed_back: u32,
     too_many: u32,
 }
 
 fn check_against_slowly(colors: &Colors, ends: &mut Ends) {
     let found = solve(colors);
-    if let Some((maker, only_loops)) = first_feeding_back(colors) {
+    if let Some(maker) = first_feeding_back(colors) {
         let refused = found.unwrap_err();
+        assert_eq!(refused.kind, CompileErrorKind::MixFeedsBack, "{colors:?}");
         assert_eq!(refused.origin, origin_of(maker), "{colors:?}");
-        let CompileErrorKind::MixFeedsBack { repeated_by } = refused.kind else {
-            panic!("{refused:?} of {colors:?}");
-        };
-        assert_eq!(repeated_by.is_some(), only_loops, "{colors:?}");
-        let end = if only_loops {
-            &mut ends.by_loop
-        } else {
-            &mut ends.by_history
-        };
-        *end = end.strict_add(1);
+        ends.fed_back = ends.fed_back.strict_add(1);
         return;
     }
     let Some((table, sets)) = slowly(colors) else {
@@ -274,9 +265,10 @@ fn check_against_slowly(colors: &Colors, ends: &mut Ends) {
     }
     ends.solved = ends.solved.strict_add(1);
     let reaches = reached(colors);
-    let fades = colors.values.iter().enumerate();
-    let own = fades.filter(|(place, value)| {
-        matches!(value, ColorValue::Fade { .. }) && reaches[*place][*place]
+    let values = colors.values.iter().enumerate();
+    let own = values.filter(|(place, value)| {
+        let made = maker_of(colors, **value);
+        matches!(made, Some((_, Made::Fade { .. }))) && reaches[*place][*place]
     });
     if own.count() > 1 {
         ends.with_own_fades = ends.with_own_fades.strict_add(1);
@@ -294,7 +286,7 @@ fn any_values_have_the_smallest_sets_that_meet_the_rules() {
         check_against_slowly(&colors, &mut ends);
     }
     // Some with many more values, so with larger groups or more colours.
-    for _ in 0..150 {
+    for _ in 0..200 {
         let colors = any_colors(&mut numbers, (60, 0), true);
         check_against_slowly(&colors, &mut ends);
         let mixing = any_colors(&mut numbers, (250, 3), false);
@@ -302,35 +294,40 @@ fn any_values_have_the_smallest_sets_that_meet_the_rules() {
     }
     assert!(ends.solved > 2_000, "{ends:?}");
     assert!(ends.with_own_fades > 100, "{ends:?}");
-    assert!(ends.by_history > 200, "{ends:?}");
-    assert!(ends.by_loop > 50, "{ends:?}");
-    assert!(ends.too_many > 20, "{ends:?}");
+    assert!(ends.fed_back > 200, "{ends:?}");
+    assert!(ends.too_many > 10, "{ends:?}");
 }
 
-/// Expands `code`, and gives the colours it has got to, and how that ended.
-fn expanded(code: &str) -> (Colors, Result<(), String>) {
+/// Expands `code`, and gives its colour values and its operations. It has to compile.
+fn expanded(code: &str) -> (Colors, usize) {
     let source = format!("chartscript 1\nindicator \"t\"\n{code}\n");
     let tree = parse(&source).unwrap();
     let checked = check(&tree);
     assert!(!checked.has_errors(), "the checker takes it");
     let script = lower(&checked).unwrap();
-    let mut expander = Expander::new(&script, &[]).unwrap();
-    let end = expander.run();
-    let told = |error: CompileError| error.located(&source).to_string();
-    (expander.colors, end.map_err(told))
+    let inputs = Settings::new().values_of(&script.inputs).unwrap();
+    let mut expander = Expander::new(&script, &inputs).unwrap();
+    expander.run().unwrap();
+    let operations = usize::try_from(expander.operations).unwrap();
+    (expander.colors, operations)
 }
 
-/// Checks that solving `colors` asks for each input a fixed number of times. An `Either` or a `mix` has
-/// two inputs that [`Colors::size`] doesn't count, and each list of inputs has an end to ask for.
+/// Checks that solving `colors` asks for each input a fixed number of times.
 fn check_visits(colors: &Colors) {
     colors.asked.set(0);
     solve(colors).unwrap();
-    let inputs_and_ends = colors.size().strict_mul(3);
+    // A value has two inputs at most, or its ways, and an end to ask for.
+    let inputs_and_ends = colors
+        .values
+        .len()
+        .strict_mul(3)
+        .strict_add(colors.ways.len());
     let asked = colors.asked.get();
+    // A search asks for each twice, and working out a set once. A group with a `fade` has two searches, and
+    // its sets take two more.
     assert!(
-        asked <= inputs_and_ends.strict_mul(5),
-        "{asked} for {} values and ways",
-        colors.size()
+        asked <= inputs_and_ends.strict_mul(6),
+        "{asked} for {inputs_and_ends} inputs and ends"
     );
 }
 
@@ -353,114 +350,74 @@ fn states_in_a_ring(count: usize, backwards: bool) -> String {
 #[test]
 fn states_that_fade_each_other_are_one_visit() {
     for backwards in [false, true] {
-        let (colors, end) = expanded(&states_in_a_ring(4_000, backwards));
-        assert_eq!(end, Ok(()));
-        assert!(colors.size() > 12_000, "{}", colors.size());
+        let (colors, _) = expanded(&states_in_a_ring(4_000, backwards));
+        assert!(colors.values.len() > 8_000, "{}", colors.values.len());
         check_visits(&colors);
     }
 }
 
-/// `r` and `s`, records of 64 colours each.
-fn two_records() -> String {
-    let record = |first: u32| {
-        let fields: Vec<String> = (0..64_u32)
-            .map(|index| format!("f{index}: #{:06x}", index.strict_add(first)))
-            .collect();
-        format!("record({})", fields.join(", "))
-    };
-    format!(
-        "let p = close > open\nlet r = {}\nlet s = {}\n",
-        record(0),
-        record(64)
-    )
-}
-
-const TOO_MANY_VALUES: &str = "this script's colours take more ways through its code than the \
-                               compiler can follow; it passes the limit here; choose colours in \
-                               fewer places";
-
-/// Expands `repeated` after [`two_records`], often enough to pass a limit, and gives the colours and the
-/// error. A `#` in it is the number of the copy.
-fn filled_with(repeated: &str) -> (Colors, String) {
-    let copies = 600_000_usize.div_ceil(repeated.len());
-    let mut code = two_records();
-    for index in 0..copies {
-        code.push_str(&repeated.replace('#', &index.to_string()));
-    }
-    let (colors, end) = expanded(&code);
-    (colors, end.unwrap_err())
-}
-
-/// A function that assigns records of `fields` colours to 50 names, all read further back, wherever ways
-/// through the code meet: in an `if`, in a loop and at a `return`.
-fn meeting_ways(fields: usize) -> String {
+/// `r` and `s`, records of `fields` colours each, and a function of both.
+fn with_records(fields: usize, body: &str, calls: usize) -> String {
     let record = |color: &str| {
         let written: Vec<String> = (0..fields)
             .map(|index| format!("f{index}: {color}"))
             .collect();
         format!("record({})", written.join(", "))
     };
-    let mut code = "fn f(p, r, s) {\n".to_owned();
-    for name in 0..50 {
-        writeln!(code, "let r{name} = r\nlet h{name} = r{name}[1]").unwrap();
-    }
-    for _ in 0..20 {
-        code.push_str("for i in 0..2 {\nif p {\n");
-        for name in 0..50 {
-            writeln!(code, "r{name} = s").unwrap();
-        }
-        code.push_str("}\nif p { return 1 }\n}\n");
-    }
-    writeln!(code, "return 2\n}}\nlet p = close > open").unwrap();
-    for call in 0..200 {
-        let (r, s) = (record("up"), record("down"));
-        writeln!(code, "let y{call} = f(p, {r}, {s})").unwrap();
+    let (r, s) = (record("up"), record("down"));
+    let mut code = format!(
+        "fn f(p, r, s) {{\n{body}\nreturn r\n}}\nlet p = close > open\nlet r = {r}\nlet s = {s}\n"
+    );
+    for call in 0..calls {
+        writeln!(code, "let y{call} = f(p, r, s)").unwrap();
     }
     code
 }
 
-// ADR 0027, "The work": the scripts that make the most colour values for their operations stop at the
-// limit, so the memory they take is bounded.
+// ADR 0027, "The work": a colour value comes from an operation that copies it, and copying 8 costs 1. So
+// each unit makes fewer than 8 values and 8 ways, and 250,000 make fewer than 2,000,000.
 #[test]
-fn the_worst_scripts_stop_at_the_limit() {
-    // Copying 7 fields costs 1, and 64 cost 8.
-    for (fields, place) in [
-        (7, "Line 104, column 1 (in f, called on line 1235)"),
-        (64, "Line 159, column 1 (in f, called on line 1210)"),
-    ] {
-        let (colors, end) = expanded(&meeting_ways(fields));
-        let error = end.unwrap_err();
-        assert_eq!(
-            error,
-            format!("{place}: {TOO_MANY_VALUES}"),
-            "{fields} fields"
-        );
-        // A step adds at most a value and two ways for each of the 64 fields.
-        assert!(colors.size() > MOST_VALUES, "{fields} fields");
+fn an_operation_makes_fewer_than_8_values_a_unit() {
+    let choice = "let x# = if p then r else s";
+    let chain = "let x# = if p then r else if p then s else if p then r else s";
+    let unnamed = "let x# = (if p then r else s).f0";
+    let assigned = "let x# = r\nx# = s\nif p { x# = r }\nfor i in 0..2 { x# = s }";
+    let state = "state x# = r\nif p { x# = s }";
+    let returns = "if p { return s }\nif p { return r }";
+    for fields in [1, 7, 8, 63, 64] {
+        let mut most = 0_usize;
+        for statement in [choice, chain, unnamed, assigned, state, returns] {
+            // A `state` can't come after a `return` (LANGUAGE.md §9), and nothing else is mixed here.
+            let body: Vec<String> = (0..50)
+                .map(|index| statement.replace('#', &index.to_string()))
+                .collect();
+            let (colors, operations) = expanded(&with_records(fields, &body.join("\n"), 20));
+            let most_of_each = operations.strict_mul(8);
+            let (values, ways) = (colors.values.len(), colors.ways.len());
+            assert!(
+                values < most_of_each,
+                "{values} for {operations}: {statement}"
+            );
+            assert!(ways < most_of_each, "{ways} for {operations}: {statement}");
+            most = most.max(values.strict_mul(10).strict_div(operations));
+            check_visits(&colors);
+        }
+        // So the bound is close to what a script can reach.
         assert!(
-            colors.size() <= MOST_VALUES.strict_add(192),
-            "{fields} fields"
+            fields != 63 || most > 60,
+            "{most} tenths for each operation"
         );
-        check_visits(&colors);
     }
 }
 
-// ADR 0027, "The work": a script that only chooses between records reaches the 250,000 operations first.
+// ADR 0027, "The work": what fewer than 2,000,000 values and ways take. A value on the way of a search isn't
+// in the list of those it has left.
 #[test]
-fn choices_stay_below_the_limit() {
-    let (colors, error) = filled_with("let x# = if p then r else s\n");
-    assert!(error.contains("250,000 operations"), "{error}");
-    assert!(colors.size() > 800_000, "{}", colors.size());
-    check_visits(&colors);
-}
-
-// ADR 0027, "The work": what the limit is in bytes. The compiler keeps a value or a way, a set, whether
-// it's done, and for each of two searches the lowest number, the open values and the way there.
-#[test]
-fn a_colour_value_takes_at_most_104_bytes() {
-    let searches = 2 * (2 * size_of::<u32>() + size_of::<Visit>());
-    let value = size_of::<ColorValue>() + size_of::<ColorSet>() + size_of::<bool>();
-    assert_eq!(size_of::<ColorSet>(), 32);
-    assert!(value + searches <= 104, "{}", value + searches);
-    assert_eq!(NOTHING, 0, "one value for everything without a colour");
+fn the_values_take_at_most_144_mb() {
+    let values = usize::try_from(MAX_OPERATIONS).unwrap() * 8;
+    assert_eq!(values * size_of::<ColorSet>(), 64_000_000, "the sets");
+    let of_value = size_of::<ColorValue>() + size_of::<ColorSet>() + size_of::<u32>();
+    let searching = size_of::<Visit>().max(size_of::<u32>());
+    let all = values * (of_value + searching + size_of::<Way>() + size_of::<u32>());
+    assert_eq!(all, 144_000_000);
 }

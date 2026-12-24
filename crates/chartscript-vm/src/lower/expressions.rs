@@ -165,10 +165,7 @@ impl<'a> Lowerer<'a> {
                 match kind {
                     Some(DeclarationKind::Input) => self.input_value(id, span),
                     Some(DeclarationKind::Library) => self.missing(Missing::Libraries, span),
-                    _ => {
-                        self.recall_colors(id, span);
-                        self.body.names.get(&id).copied().ok_or(bug)
-                    }
+                    _ => self.body.names.get(&id).copied().ok_or(bug),
                 }
             }
             Some(Resolution::Builtin(builtin)) => self.builtin_name(builtin, span),
@@ -460,7 +457,7 @@ impl<'a> Lowerer<'a> {
             };
             self.emit(prices::giving(size.values()), at, skip);
             self.value_into(branch.value(), at, Goal::part(result, size))?;
-            self.add_choice(colors, result, at);
+            self.add_choice(colors, result.word, at);
             self.release(mark);
             let target = Target::Label(end);
             self.emit(0, at, Instruction::Jump { target });
@@ -468,10 +465,10 @@ impl<'a> Lowerer<'a> {
         }
         let otherwise = choice.else_branch().and_then(ElseExprBranch::value);
         self.value_into(otherwise, span, Goal::part(result, size))?;
-        self.add_choice(colors, result, span);
+        self.add_choice(colors, result.word, span);
         self.release(mark);
         self.step(0, span, Op::Label(end));
-        self.end_choice(colors, result, span);
+        self.end_choice(colors, result.word, span);
         self.step(0, span, Op::Forget(result.num, size.nums));
         Ok(result)
     }

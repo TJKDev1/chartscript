@@ -23,9 +23,9 @@ open:
 - **Which colours count.** A script sees them through two limits and through the settings window, so
   two compilers have to count the same ones.
 - **The memory that takes.** The compiler needs the set of colours that can reach each colour value of
-  the expanded code, and a hostile script can have a million such values: a choice between two records
-  makes one for each of their 64 fields. With a table of 4,096 colours a set takes 512 bytes, 512 MB in
-  all, and the plugin has 256 MiB.
+  the expanded code, and a hostile script can have almost 2,000,000 such values: a choice between two
+  records makes one for each of their 64 fields. With a table of 4,096 colours a set takes 512 bytes,
+  1 GB in all, and the plugin has 256 MiB.
 
 ## Options
 
@@ -36,15 +36,23 @@ For a colour that feeds back:
    opacity, so the set is always finite.
 3. **Allow `mix` too, until the table is full.** Almost every such script fills it.
 
+For a name that's assigned again, as in `let c = up` then `if flip { c = down }`:
+
+1. **The assignments that can reach the read,** following the ways through the code. The fewest
+   colours. But the rule has to say what a way is, for branches, loops, `return` and history, and the
+   places where ways meet cost memory that the operations don't bound, so it needs a limit of its own.
+2. **All its assignments, wherever the read is.** One sentence. A script that uses one name for two
+   colours can get a settings entry that never shows.
+
 For the memory:
 
 1. **Keep 4,096 colours** and compress the sets, or work them out in parts. Every way we found needs
    far more code, or time that grows with the square of the script.
-2. **At most 256 colours.** A set takes 32 bytes, 32 MB for a million.
+2. **At most 256 colours.** A set takes 32 bytes, 64 MB for 2,000,000.
 
 ## Decision
 
-Option 2 of both.
+Option 2 of each.
 
 **The limit.** A script's table holds at most 256 colours. `share` and `opacity` are constants, so a
 script writes out each step of a gradient, and nobody writes hundreds. The most in the corpus is about
@@ -63,8 +71,8 @@ for those, whether or not a setting did it, because the limit is on the whole sc
 Code that's never expanded makes none: the body of an unrolled loop without passes, and what follows a
 `return` in the same block. Neither does a role, a hex colour or a colour input that no expanded code
 reads, such as an argument the function doesn't use. Conditions aren't looked at, so both branches of an
-`if` count. The sets are
-the smallest that meet these rules, so it doesn't matter in which order a compiler works them out:
+`if` count. The sets are the smallest that meet these rules, so it doesn't matter in which order a
+compiler works them out:
 
 - A theme role or a hex colour has itself, a colour input has the colour it's set to, and `na` has
   none. An optional parameter that a call leaves out has its default.
@@ -74,28 +82,20 @@ the smallest that meet these rules, so it doesn't matter in which order a compil
 - A field of a record has the colours given to that field.
 - A call has those of every `return` in its own copy of the function, and a parameter has those of its
   argument.
-- A name has those of each assignment that reaches the read. An assignment, or the declaration, reaches
-  a read if some way through the code leads from one to the other without another assignment to the name
-  between them. A way can take any branch of an `if`, pass by an `if` without `else`, and make any number
-  of passes of a loop, none included. It ends at a `return`. The copies of an unrolled loop's body
-  follow each other. What follows an `if` whose branches all return never runs, but it counts, as if a
-  way went past that `if`.
-- `x[n]` has the colours `x` can have at the end of a run, at a `return` too, and for a `state` also
-  those of its initial value. If `n` is the constant 0 it has the ones `x` has at that point, and if `n`
-  isn't a constant it has both.
-- A `state` starts each run with the colours of its initial value and those it can have at the end of a
-  run.
+- A name has the colours of everything that's assigned to it, its declaration included, wherever the
+  read is. A `state`'s initial value is its declaration's. Each copy of a function has names of its own,
+  and so has each copy of an unrolled loop's body, for the names declared in it.
+- `x[n]` has the same colours as `x`, for any `n`.
 
-So a name can be mixed with itself on the same bar, as in `c = mix(c, down, 50%)`.
-
-**A colour that feeds back.** Through history, a `state` or an earlier pass of a loop, these rules can
-lead from a value back to itself. If a way back goes through a `mix`, that's an error, also when there's a
-`fade` on it. The error points at the first such `mix` that's expanded. It's one of these, the second if
-only a loop leads back:
+**A colour that feeds back.** These rules can lead from a value back to itself, in a loop, through
+history or on the same bar, as in `c = mix(c, down, 50%)`. If a way back goes through a `mix`, that's an
+error, also when there's a `fade` on it. In a loop or through history each `mix` could make a new colour
+without end. On the same bar it couldn't, but the sets don't tell the two apart, and one fix always
+works: a name of its own for the mixed colour, as in `let mixed = mix(c, down, 50%)`, that isn't
+assigned back to `c`. The error points at the first such `mix` that's expanded:
 
 ```
-Line 6, column 9: this `mix` takes a colour made from its own history, so it would make a new colour on every bar; mix colours that don't depend on it
-Line 8, column 13: this `mix` takes a colour that an earlier pass of the loop on line 7 made with it, so every pass would make a new colour; work out the mix before the loop, or take the colour from a name the loop doesn't assign
+Line 6, column 9: this `mix` can take a colour it made itself, through a name that's assigned again; give the mixed colour a name of its own, as in `let mixed = mix(…)`
 ```
 
 Without a `mix`, everything on the way back shares its colours, apart from the opacity that a `fade`
@@ -103,20 +103,18 @@ gives. So these sets need no repeated passes: collect the colours that come in f
 `fade` on the way those colours at its opacity, and pass both on to what's reached without another
 `fade`.
 
-**The work.** The compiler visits each colour value of the expanded code, and each way from one value to
-the next, a fixed number of times. The operations don't bound them well enough. Copying 7 colours costs
-1, and each place where ways through the code meet makes new values of them. The worst script we know
-makes about 23 values and ways for each operation, so 250,000 operations could make more than 5,000,000.
-So the compiler has a limit of its own: 1,000,000 values and ways, 4 for each operation a script can
-have. The sets take at most 32 MB, and everything the compiler keeps to work them out about 100 MB.
-Tests count the visits and the bytes on the worst scripts we know. The error points at the operation
-that passes the limit:
+**An opacity outside 0% to 100%.** An input can give `fade` one, and `opacity:` can change from bar to
+bar. The nearest of 0% and 100% counts, so `fade(up, 150%)` is `up` in the table too. An `opacity:` of
+`na` draws nothing. The VM does this, so a host only gets opacities from 0 to 1.
 
-```
-Line 12, column 9: this script's colours take more ways through its code than the compiler can follow; it passes the limit here; choose colours in fewer places
-```
-
-A script that only chooses between records of 64 colours, 13,000 times, stays below it.
+**The work.** The compiler keeps one value for each name and field in each copy, one for each choice and
+each colour that's made, and one link for each assignment. It visits each a fixed number of times. The
+250,000 operations bound them, because copying 8 values costs 1 more
+([ADR 0023](0023-what-an-operation-costs.md)). The worst is a copy of 63 colours for 8 operations, so
+there are fewer than 8 values and 8 links for each operation, and fewer than 2,000,000 of each. The sets
+take at most 64 MB, and everything the compiler keeps to work them out at most 144 MB, so the colours
+need no limit of their own. Tests count the values, links and visits on the worst scripts we know, and the
+bytes for 2,000,000.
 
 ## Consequences
 
@@ -124,6 +122,8 @@ A script that only chooses between records of 64 colours, 13,000 times, stays be
   `fade`.
 - An output's settings entries are the colours these rules give its colour argument. A script that
   picks a colour with a condition that never holds still gets an entry for it.
-- A `mix` of a name that an ordinary loop assigns from it is refused even if the loop makes one pass,
-  because the number of passes isn't known before the first bar.
+- A name that's used again for another colour keeps the entry of the first, as in `let c = up` then
+  `c = fade(c, 50%)`, which has `up` and `up` at 50%. An entry can be too many, and is never missing. A
+  name of its own for the second colour removes it. No script in the corpus does this.
+- `c = mix(c, down, 50%)` needs a second name, even where it would make one colour.
 - Lists of colours (#24) need a rule here: what `at` can give.

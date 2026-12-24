@@ -71,7 +71,7 @@ pub(crate) struct Writer {
 /// The sides, which every script has.
 const SIDES: [&str; 3] = ["long", "short", "flat"];
 
-/// Colours that a `mix` can always take, because they come from no history.
+/// Colours that a `mix` can always take, because none of them is a name that's assigned again.
 const COLORS: [&str; 5] = ["up", "down", "tint", "#7c5cff", "#7c5cff80"];
 
 impl Writer {
@@ -593,7 +593,7 @@ impl Writer {
             5 => format!(
                 "marker({test}, {title}, at: {b}, place: if {test} then below else above, shape: square)"
             ),
-            6 => format!("fill({a}, {b}, color: {color}, opacity: 25%)"),
+            6 => format!("fill({a}, {b}, color: {color}, opacity: if {test} then -25% else 150%)"),
             7 => format!("paint_candles({color})"),
             8 => format!("paint_background({color})"),
             _ if self.random.below(2) == 0 => format!("show(\"r\", {title}, {a})"),

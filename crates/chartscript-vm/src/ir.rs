@@ -86,9 +86,6 @@ pub(crate) struct HistoryRead {
     pub(crate) size: Size,
     pub(crate) back: Num<Address>,
     pub(crate) to: Registers<Address>,
-    /// The places of the colours that the words read can have at the end of a run, if those aren't the
-    /// ones they have here.
-    pub(crate) end: Option<u32>,
 }
 
 /// What a read of history reads.
@@ -131,58 +128,48 @@ pub(crate) struct State {
 
 /// What a step says about the colours a value can have (ADR 0027). It runs nothing.
 ///
-/// The expander follows the code in the order it's written, and notes for each word register which
-/// colours it can hold. That's enough for a value that's worked out and used, but not for a name that a
-/// statement assigns again: which assignments reach a read depends on the ways through the code. So the
-/// lowered code keeps the colours of such a name in *places*, a new one for each assignment and
-/// wherever ways meet.
+/// The expander notes for each word register which colours it can hold, from the instructions that write
+/// it. These steps say what the instructions don't: which registers are a name that a statement assigns
+/// again, and what an `if` expression or a call can give. They keep that in *places* of the body.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum ColorStep {
-    /// The registers hold what's in the places.
-    Recall {
-        to: Word<Address>,
+    /// The registers from `name` on are a new name, which has the colours of the value in them and of
+    /// each [`Assign`](Self::Assign).
+    Name {
         place: u32,
+        name: Word<Address>,
         count: u32,
     },
-    /// The places get what the registers hold.
-    Note {
+    /// An assignment has just put a value in the registers of the name at the places.
+    Assign {
         place: u32,
-        from: Word<Address>,
+        name: Word<Address>,
         count: u32,
     },
     /// Empties the places.
     Clear { place: u32, count: u32 },
-    /// Starts the places of the colours that a name whose history is read has at the end of a run.
-    Keep { place: u32, count: u32 },
     /// Adds what the registers hold to the places.
     Add {
         place: u32,
         from: Word<Address>,
         count: u32,
     },
-    /// Copies places.
-    Copy { place: u32, from: u32, count: u32 },
-    /// Adds what's in the places from `with` on.
-    Join { place: u32, with: u32, count: u32 },
-    /// Before the first pass of the loop at the step's span, whose passes can add to the places.
-    Repeat { place: u32, count: u32 },
-    /// At the end of a pass, or of a run for places that were kept: adds what's in the places from `end`
-    /// on, also for the code before this that a later pass or a later bar runs.
-    Again { place: u32, end: u32, count: u32 },
+    /// The registers hold what's in the places.
+    Recall {
+        to: Word<Address>,
+        place: u32,
+        count: u32,
+    },
 }
 
 impl ColorStep {
     /// The first register it's about, if it's about any.
     pub(crate) const fn registers(self) -> Option<Word<Address>> {
         match self {
+            Self::Name { name, .. } | Self::Assign { name, .. } => Some(name),
+            Self::Add { from, .. } => Some(from),
             Self::Recall { to, .. } => Some(to),
-            Self::Note { from, .. } | Self::Add { from, .. } => Some(from),
-            Self::Clear { .. }
-            | Self::Keep { .. }
-            | Self::Copy { .. }
-            | Self::Join { .. }
-            | Self::Repeat { .. }
-            | Self::Again { .. } => None,
+            Self::Clear { .. } => None,
         }
     }
 }

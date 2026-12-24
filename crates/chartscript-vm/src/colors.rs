@@ -24,7 +24,7 @@ pub enum Color {
         b: ColorId,
         /// From 0 to 1.
         share: f64,
-        /// The opacity that a `fade` of the mix gives it. Without one it's mixed as well.
+        /// The opacity that a `fade` of the mix gives it, from 0 to 1. Without one it's mixed as well.
         opacity: Option<f64>,
     },
 }
@@ -38,8 +38,7 @@ pub enum Color {
 pub struct WrittenColor {
     /// The colour itself.
     pub paint: Paint,
-    /// 1 is opaque. A script's `fade` can give any number, and the host draws one below 0 as 0 and one
-    /// above 1 as 1.
+    /// From 0, which can't be seen, to 1, which is opaque.
     pub opacity: f64,
 }
 
@@ -208,8 +207,13 @@ impl ColorTable {
         Some(id)
     }
 
-    /// The colour `id` at the opacity `opacity`, or `None` for a colour that isn't in the table.
-    pub(crate) fn faded(&self, id: ColorId, opacity: f64) -> Option<Color> {
+    /// The colour `id` at the opacity `given`, or at the nearest from 0 to 1. `None`, which is `na`, at an
+    /// opacity of `na`, and for a colour that isn't in the table.
+    pub(crate) fn faded(&self, id: ColorId, given: f64) -> Option<Color> {
+        if given.is_nan() {
+            return None;
+        }
+        let opacity = given.clamp(0.0, 1.0);
         let index = usize::try_from(id.0).ok()?;
         Some(match *self.colors.get(index)? {
             Color::Written(WrittenColor { paint, .. }) => {
@@ -407,6 +411,9 @@ mod tests {
         assert_eq!(table.fade(up.word(), 0.0), faded.word());
         assert_eq!(table.fade(faded.word(), 1.0), up.word(), "it replaces");
         assert_eq!(table.fade(0, 1.0), 0);
+        assert_eq!(table.fade(up.word(), -0.5), faded.word(), "0% at least");
+        assert_eq!(table.fade(faded.word(), 1.5), up.word(), "100% at most");
+        assert_eq!(table.fade(up.word(), f64::NAN), 0, "no opacity, no colour");
         assert_eq!(table.fade(up.word(), 0.7), 0, "one the script can't make");
     }
 
