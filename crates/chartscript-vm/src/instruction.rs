@@ -676,7 +676,7 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
     )]
     pub(crate) fn uses(self) -> impl Iterator<Item = Use<P>> {
         use Access::{Read, Write};
-        // An effect can take nothing from a file, and then its register there means nothing.
+        // An effect or a kernel can take nothing from a file, and then its register there means nothing.
         let some = |found: Use<P>| Some(found).filter(|used| used.count > 0);
         let nums = |access, first: Num<P>, count| some(Use::new(File::Num, first.0, count, access));
         let words =
@@ -686,10 +686,10 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
             Self::Kernel { kind, to, args, .. } => {
                 let (given, results) = (kind.args(), kind.results());
                 [
-                    nums(Read, args.0, given.nums).filter(|used| used.count > 0),
-                    words(Read, args.1, given.words).filter(|used| used.count > 0),
-                    nums(Write, to.0, results.nums).filter(|used| used.count > 0),
-                    words(Write, to.1, results.words).filter(|used| used.count > 0),
+                    nums(Read, args.0, given.nums),
+                    words(Read, args.1, given.words),
+                    nums(Write, to.0, results.nums),
+                    words(Write, to.1, results.words),
                 ]
             }
             Self::Fire {

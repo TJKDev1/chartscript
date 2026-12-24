@@ -631,6 +631,33 @@ mod tests {
         }
     }
 
+    // The same for a kernel: `sma` takes and gives a number, `crossover` takes two and gives a bool, and `atr`
+    // takes nothing.
+    #[test]
+    fn a_kernel_reads_and_writes_registers_that_exist() {
+        let (sma, crossover, atr) = (KernelKind::Sma, KernelKind::Crossover, KernelKind::Atr);
+        for (kind, args, to, sound) in [
+            (sma, (3, 9), (1, 9), true),
+            (sma, (4, 9), (1, 9), false),
+            (sma, (3, 9), (4, 9), false),
+            (crossover, (2, 9), (9, 1), true),
+            (crossover, (3, 9), (9, 1), false),
+            (crossover, (2, 9), (9, 4), false),
+            (atr, (9, 9), (1, 9), true),
+        ] {
+            let run = Final::Kernel {
+                kind,
+                kernel: 0,
+                to: (Num(to.0), Word(to.1)),
+                args: (Num(args.0), Word(args.1)),
+            };
+            let name = kind.name();
+            assert!(run.uses().all(|used| used.count > 0), "{name}");
+            let found = program(vec![], &[]);
+            assert_eq!(found.has_all_of(run), sound, "{name} {args:?} {to:?}");
+        }
+    }
+
     // A host looks up the colours of an output and those of a `mix` in the program's list.
     #[test]
     fn every_colour_is_in_the_table() {
