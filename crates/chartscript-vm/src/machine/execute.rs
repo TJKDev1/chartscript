@@ -42,10 +42,13 @@ impl Machine {
                 continue;
             }
             if let Instruction::Print {
-                text, nums, words, ..
+                template,
+                nums,
+                words,
+                ..
             } = instruction
             {
-                if let Err(error) = self.print(text, (nums, words), &mut fuel) {
+                if let Err(error) = self.print(template, (nums, words), &mut fuel) {
                     self.spent = UNITS_PER_RUN.saturating_sub(fuel);
                     return Err(error);
                 }
@@ -300,9 +303,13 @@ impl Machine {
                 let found = self.program.signals.get(index);
                 let word = self.words.get(words.0);
                 let fires = found.is_some_and(|known| known.kind.fires_with(word));
-                let takes_made = found.is_some_and(|known| known.kind.takes_made());
-                let made = if takes_made { self.made.as_str() } else { "" };
-                if fires && self.firing.fire(signal, self.closed, made) {
+                let takes_printed = found.is_some_and(|known| known.kind.takes_printed());
+                let printed = if takes_printed {
+                    self.printed.as_str()
+                } else {
+                    ""
+                };
+                if fires && self.firing.fire(signal, self.closed, printed) {
                     let first = found.map_or(Size::default(), |fired| fired.first);
                     for by in 0..size.nums {
                         let value = self.nums.get(nums.0.saturating_add(by));
@@ -391,19 +398,20 @@ impl Machine {
         }
     }
 
-    /// Makes the text at the index `text`, with its values from `nums` and `words` on, and pays for its bytes from
+    /// Makes the text of the template at `index`, with its values from `nums` and `words` on, and pays for its bytes from
     /// `fuel`.
     fn print(
         &mut self,
-        text: u32,
+        index: u32,
         (nums, words): (Num<u32>, Word<u32>),
         fuel: &mut u32,
     ) -> Result<(), RunError> {
-        let index = usize::try_from(text).unwrap_or(usize::MAX);
-        let Some(template) = self.program.texts.get(index) else {
+        let templates = &self.program.templates;
+        let found = usize::try_from(index).ok().and_then(|at| templates.get(at));
+        let Some(template) = found else {
             return Ok(());
         };
-        let mut to = Printer::new(&mut self.made, fuel);
+        let mut to = Printer::new(&mut self.printed, fuel);
         let num = |place: u32| self.nums.get(nums.0.saturating_add(place));
         let word = |place: u32| self.words.get(words.0.saturating_add(place));
         let kind = if template.write(&mut to, num, word).is_err() {

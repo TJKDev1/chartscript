@@ -225,11 +225,11 @@ pub(crate) enum Instruction<P, T> {
         slot: u32,
         done: T,
     },
-    /// Makes the text at `text` among the program's, for the alert after it. It prints `size` values, side by side
+    /// Makes the text of the template at `template` among the program's, for the alert after it. It prints `size` values, side by side
     /// from `nums` and `words` on. Its charge doesn't include the bytes: the instruction pays for those itself, as
     /// it makes them.
     Print {
-        text: u32,
+        template: u32,
         nums: Num<P>,
         words: Word<P>,
         size: Size,
@@ -604,12 +604,12 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
                 done: target_at(done),
             },
             Self::Print {
-                text,
+                template,
                 nums,
                 words,
                 size,
             } => Instruction::Print {
-                text,
+                template,
                 nums: num(nums),
                 words: word(words),
                 size,
@@ -693,16 +693,16 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
         None
     }
 
-    /// The text the instruction makes, if it makes one, and how many values it prints.
+    /// The template of the text that the instruction makes, if it makes one, and how many values it prints.
     pub(crate) const fn printed(self) -> Option<(u32, Size)> {
-        if let Self::Print { text, size, .. } = self {
-            return Some((text, size));
+        if let Self::Print { template, size, .. } = self {
+            return Some((template, size));
         }
         None
     }
 
     /// Whether running it takes units besides those of its charge.
-    pub(crate) const fn pays_itself(self) -> bool {
+    pub(crate) const fn pays_as_it_runs(self) -> bool {
         matches!(self, Self::Print { .. })
     }
 
@@ -1149,12 +1149,12 @@ impl fmt::Display for Final {
                 done,
             } => write!(f, "when_{} {condition}, sw{slot}, {done}", timing.name()),
             Self::Print {
-                text,
+                template,
                 nums,
                 words,
                 size,
             } => {
-                write!(f, "print t{text}")?;
+                write!(f, "print t{template}")?;
                 let values = Registers {
                     num: nums,
                     word: words,

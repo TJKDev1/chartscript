@@ -202,7 +202,7 @@ when the node is built and nothing writes.
 | State | `load_state_num d, slot`, `store_state_num slot, a` |
 | Built-ins | `call_builtin id, args, results, kernel` |
 | Lists | `list_push list, item`, `list_at d, list, i`, `list_set list, i, item`, `list_remove list, i`, `list_size d, list`, `list_clear list`, `list_next item, list, t` |
-| Text | `text_join d, a, b`, `print text, nums, words` |
+| Text | `text_join d, a, b`, `print template, nums, words` |
 | Outputs and effects | `output col, a`, `when_check id, cond, mode, t`, `effect id, kind, args`, `draw kind, key, args` |
 | Fuel | `charge units` |
 

@@ -117,8 +117,8 @@ impl Program {
     /// Whether one instruction makes each text and gives it its values, and each number in it can print.
     fn texts_fit(&self) -> bool {
         let printed = self.instructions.iter().filter_map(|found| found.printed());
-        let own = (0..).zip(self.texts.iter().map(Template::size));
-        printed.eq(own) && self.texts.iter().all(Template::can_print)
+        let own = (0..).zip(self.templates.iter().map(Template::size));
+        printed.eq(own) && self.templates.iter().all(Template::can_print)
     }
 
     /// Whether each text goes to an alert that takes it. The alert comes right after its text, and no jump leads
@@ -135,7 +135,7 @@ impl Program {
                 let signal = usize::try_from(index)
                     .ok()
                     .and_then(|place| self.signals.get(place));
-                if signal.is_some_and(|found| found.kind.takes_made()) != follows_print {
+                if signal.is_some_and(|found| found.kind.takes_printed()) != follows_print {
                     return false;
                 }
                 follows_print = false;
@@ -318,7 +318,7 @@ impl Program {
                 return false;
             }
             charged = charged || is_charge;
-            charged = charged && !instruction.pays_itself();
+            charged = charged && !instruction.pays_as_it_runs();
             if let Some(target) = instruction.target() {
                 charged = false;
                 let to = usize::try_from(target).unwrap_or(usize::MAX);
@@ -478,7 +478,7 @@ mod tests {
             registers: Size { nums: 4, words: 4 },
             names: vec![],
             signals: vec![],
-            texts: vec![],
+            templates: vec![],
             fires: Size::default(),
             strategy: None,
             outputs: vec![],
@@ -663,9 +663,9 @@ mod tests {
         }
     }
 
-    const fn print(text: u32, nums: u32) -> Final {
+    const fn print(template: u32, nums: u32) -> Final {
         Final::Print {
-            text,
+            template,
             nums: Num(0),
             words: Word(0),
             size: Size { nums, words: 0 },
@@ -695,10 +695,10 @@ mod tests {
         };
         Program {
             signals: vec![
-                alert(Message::Made),
-                alert(Message::Written(String::from("a"))),
+                alert(Message::Printed),
+                alert(Message::Literal(String::from("a"))),
             ],
-            texts: texts.iter().map(template).collect(),
+            templates: texts.iter().map(template).collect(),
             ..program(instructions, units)
         }
     }

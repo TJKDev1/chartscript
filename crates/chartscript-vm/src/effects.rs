@@ -38,10 +38,10 @@ pub(crate) enum SignalKind {
 /// The message of an alert.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Message {
-    /// Written out.
-    Written(String),
-    /// With a `{…}`. The run made it just before the alert.
-    Made,
+    /// Without a `{…}`.
+    Literal(String),
+    /// With a `{…}`. The run printed it just before the alert.
+    Printed,
 }
 
 /// The units of the amounts of an `enter`. Their types say them, so they're the same on every bar.
@@ -192,15 +192,15 @@ fn known(number: f64) -> Option<f64> {
 
 impl Signal {
     /// What it does when it fires with its part of `values`, which are in the order of the built-in's
-    /// parameters. `made` is the message, if a run made it.
-    pub(crate) fn effect<'a>(&'a self, values: &Values, made: &'a str) -> Effect<'a> {
+    /// parameters. `printed` is the message, if a run printed it.
+    pub(crate) fn effect<'a>(&'a self, values: &Values, printed: &'a str) -> Effect<'a> {
         let mut nums = from(&values.nums, self.first.nums).iter().copied();
         let mut num = || nums.next().unwrap_or(chartscript_maths::NA);
         match &self.kind {
             SignalKind::Alert { message } => Effect::Alert {
                 message: match message {
-                    Message::Written(text) => text,
-                    Message::Made => made,
+                    Message::Literal(text) => text,
+                    Message::Printed => printed,
                 },
             },
             SignalKind::Enter(units) => {
@@ -239,12 +239,12 @@ impl SignalKind {
         }
     }
 
-    /// Whether it fires with a text that the run made.
-    pub(crate) const fn takes_made(&self) -> bool {
+    /// Whether it fires with a text that the run printed.
+    pub(crate) const fn takes_printed(&self) -> bool {
         matches!(
             self,
             Self::Alert {
-                message: Message::Made
+                message: Message::Printed
             }
         )
     }

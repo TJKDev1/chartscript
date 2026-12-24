@@ -115,9 +115,9 @@ impl<'a> Lowerer<'a> {
             && text.value().is_none()
         {
             self.print(text)?;
-            return Ok(Message::Made);
+            return Ok(Message::Printed);
         }
-        self.literal_text(written).map(Message::Written)
+        self.literal_text(written).map(Message::Literal)
     }
 
     /// The unit of the argument for the parameter `name`, if there is one.

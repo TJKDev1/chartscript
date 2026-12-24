@@ -11,7 +11,7 @@ pub(super) struct Firing {
     /// The bar that each last fired on. A run that fails takes back what it wrote here.
     last: Vec<Option<usize>>,
     /// The signals that the most recent run fired, in the order it got to them, each with the message that the run
-    /// made for it, or an empty text.
+    /// printed for it, or an empty text.
     fired: Vec<(u32, String)>,
 }
 
@@ -36,15 +36,15 @@ impl Firing {
         self.fired.clear();
     }
 
-    /// Fires `signal` on `bar` unless it already has, and says whether it did. `made` is the message, if the run
-    /// made it.
-    pub(super) fn fire(&mut self, signal: u32, bar: usize, made: &str) -> bool {
+    /// Fires `signal` on `bar` unless it already has, and says whether it did. `printed` is the message, if the run
+    /// printed it.
+    pub(super) fn fire(&mut self, signal: u32, bar: usize, printed: &str) -> bool {
         let index = usize::try_from(signal).unwrap_or(usize::MAX);
         let Some(last) = self.last.get_mut(index).filter(|last| **last != Some(bar)) else {
             return false;
         };
         *last = Some(bar);
-        self.fired.push((signal, String::from(made)));
+        self.fired.push((signal, String::from(printed)));
         true
     }
 
@@ -58,10 +58,10 @@ impl Firing {
         }
     }
 
-    /// The signals that the most recent run fired, each with its message if the run made it.
+    /// The signals that the most recent run fired, each with its message if the run printed it.
     pub(super) fn fired(&self) -> impl Iterator<Item = (u32, &str)> + '_ {
         self.fired
             .iter()
-            .map(|(signal, made)| (*signal, made.as_str()))
+            .map(|(signal, printed)| (*signal, printed.as_str()))
     }
 }

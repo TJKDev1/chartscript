@@ -555,7 +555,7 @@ impl<'a> Expander<'a> {
             outputs: drawing.outputs,
             draws: self.script.draws,
             signals: self.script.signals.clone(),
-            texts: self.script.texts.clone(),
+            templates: self.script.templates.clone(),
             fires: self.script.fires,
             strategy: self.script.strategy,
             colors: table,

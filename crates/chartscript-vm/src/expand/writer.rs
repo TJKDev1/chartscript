@@ -57,7 +57,7 @@ impl Writer {
             *registers = end.max(*registers);
         }
         self.instructions.push(instruction);
-        if instruction.pays_itself() {
+        if instruction.pays_as_it_runs() {
             // What comes after it is paid for after it, so that a run stops where one in source order would.
             self.charge = None;
         }

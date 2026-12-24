@@ -47,8 +47,8 @@ pub struct Program {
     pub(crate) signals: Vec<Signal>,
     /// How many values of each file they fire with.
     pub(crate) fires: Size,
-    /// The texts that runs make.
-    pub(crate) texts: Vec<Template>,
+    /// The texts that runs print.
+    pub(crate) templates: Vec<Template>,
     /// The options of the header, for a strategy.
     pub(crate) strategy: Option<StrategyOptions>,
     /// Every colour the script can make.
@@ -310,9 +310,9 @@ impl Program {
             self.signals
                 .len()
                 .saturating_mul(size_of::<(Option<usize>, u32, String)>()),
-            size_of_val(self.texts.as_slice()),
-            self.texts.iter().fold(0, |total, text| {
-                total.saturating_add(size_of_val(text.pieces.as_slice()))
+            size_of_val(self.templates.as_slice()),
+            self.templates.iter().fold(0, |total, template| {
+                total.saturating_add(size_of_val(template.pieces.as_slice()))
             }),
             size_of_val(self.num_rings.as_slice()),
             size_of_val(self.word_rings.as_slice()),

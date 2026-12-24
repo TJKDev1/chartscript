@@ -88,7 +88,7 @@ pub(crate) fn lower_unrolling(
         value_when_steps: Vec::new(),
         draws: Size::default(),
         signals: Vec::new(),
-        texts: Vec::new(),
+        templates: Vec::new(),
         fires: Size::default(),
         strategy: None,
         account_history_at: BTreeMap::new(),
@@ -107,7 +107,7 @@ pub(crate) fn lower_unrolling(
         value_when_steps: lowerer.value_when_steps,
         draws: lowerer.draws,
         signals: lowerer.signals,
-        texts: lowerer.texts,
+        templates: lowerer.templates,
         fires: lowerer.fires,
         strategy: lowerer.strategy,
     })
@@ -155,7 +155,7 @@ struct Lowerer<'a> {
     signals: Vec<Signal>,
     fires: Size,
     /// The texts with a `{…}` so far.
-    texts: Vec<Template>,
+    templates: Vec<Template>,
     /// The options of the header, for a strategy.
     strategy: Option<StrategyOptions>,
     /// Where the values of the account whose history something reads are among `input_histories`.

@@ -42,14 +42,14 @@ impl<'a> Lowerer<'a> {
             next = next.plus(*value_size);
         }
         let print = Instruction::Print {
-            text: u32::try_from(self.texts.len()).unwrap_or(u32::MAX),
+            template: u32::try_from(self.templates.len()).unwrap_or(u32::MAX),
             nums: values.num,
             words: values.word,
             size,
         };
         self.emit(prices::printing(size.values()), at, print);
         self.release(mark);
-        self.texts.push(template);
+        self.templates.push(template);
         Ok(())
     }
 

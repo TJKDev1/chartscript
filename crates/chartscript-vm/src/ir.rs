@@ -57,7 +57,7 @@ pub(crate) struct Script {
     pub(crate) fires: Size,
     /// The texts with a `{…}`, in source order. Only the message of an alert can be one yet, so the program has
     /// each once.
-    pub(crate) texts: Vec<Template>,
+    pub(crate) templates: Vec<Template>,
     /// The options of the header, for a strategy.
     pub(crate) strategy: Option<StrategyOptions>,
 }
