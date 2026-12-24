@@ -1503,6 +1503,45 @@ mod tests {
         }
     }
 
+    // LANGUAGE.md §6: a name in a part of an input gives only the part's error, because declaring it
+    // wouldn't help. A default may be a built-in's name, so a misspelt one is named.
+    #[test]
+    fn an_unknown_name_in_an_input_gives_one_error() {
+        let from = not_written_out("the `from`", "number", "14");
+        for part in ["zz", "n", "later", "zz + 1", "(zz)", "nz(zz)", "clse"] {
+            fails(
+                &format!("input n = 15 from {part} to 20 \"N\"\nlet later = 1"),
+                part,
+                &from,
+            );
+        }
+        fails(
+            "input b = true from zz to zy \"B\"",
+            "zz",
+            "a bool input has no range",
+        );
+        let default = "an input's default is written out, such as `14`, `25%`, `\"EMA\"`, `up` or \
+                       `close`; work out other values in a `let` below the input";
+        for value in ["zz", "n", "later", "clse + 1", "fst"] {
+            fails(
+                &format!("input fast = 9 \"F\"\ninput n = {value} \"N\"\nlet later = 1"),
+                value,
+                default,
+            );
+        }
+        fails(
+            "input src = clse \"S\"",
+            "clse",
+            "`clse` isn't declared; did you mean `close`?",
+        );
+        // The names after an input are looked up as before.
+        fails(
+            "input n = 15 from 10 to 20 \"N\"\nlet x = zz",
+            "zz",
+            "`zz` isn't declared; declare it above this line, as in `let zz = …`",
+        );
+    }
+
     // LANGUAGE.md §6: an input whose default is a bar field has no range, step or choices, and gets
     // one error, at the first.
     #[test]

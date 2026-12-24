@@ -558,8 +558,9 @@ impl<'a> Checker<'a> {
         let typed = if default.is_some_and(|written| is_written_out(written, self.version)) {
             self.expr(default, RISK_ALLOWED)
         } else {
-            // Its parts aren't checked, so the one mistake gives one error.
-            if default.is_some() {
+            // Its parts aren't checked, so the one mistake gives one error. A default that's an
+            // unknown name has one already.
+            if default.is_some_and(|value| !self.is_unresolved(value)) {
                 self.type_error(span_of(default), TypeError::InputDefaultNotWrittenOut);
             }
             Typed::unknown()
@@ -594,6 +595,14 @@ impl<'a> Checker<'a> {
                 constant,
             },
         );
+    }
+
+    /// Whether `value` is a name that means nothing.
+    fn is_unresolved(&self, value: Expr<'a>) -> bool {
+        let Expr::Name(name) = value else {
+            return false;
+        };
+        self.names.resolution(name.syntax().id()) == Some(Resolution::Unresolved)
     }
 
     /// Checks an input's bound, step or choice is written out and has the type of its default,

@@ -323,8 +323,9 @@ peak = max(peak[1] ?? high, high)
   `low`, `close`, `volume`, `hl2`, `hlc3` or `ohlc4`), or `symbol("…")`. Only a number, a fraction
   or a risk input has `from … to` and `step`, and only a number, a text or a risk input has choices.
   Each bound, step and choice has the default's type, and is written out too: a literal, a negative
-  number, or text without a `{…}`. A name, brackets, arithmetic and `na` aren't. An input whose default
-  is a bar field has no range, step or choices.
+  number, or text without a `{…}`. A name, brackets, arithmetic and `na` aren't. A part
+  that isn't written out gives that error alone, even with an undeclared name in it, because declaring the
+  name wouldn't help. An input whose default is a bar field has no range, step or choices.
 - An input can't contradict itself: `from` isn't above `to`, `step` is above 0, and the default is in
   the range, or one of the choices. The default needn't be a whole number of steps from `from`:
   `14 from 2 to 200 step 5` starts at 14. Nor does `step` limit the value. It's what the settings
