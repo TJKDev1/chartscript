@@ -1156,7 +1156,7 @@ impl<'a> Reference<'a> {
             "min" | "max" => Value::Num(least_or_most(name, &nums(&args))),
             "round" => {
                 let given = nums(&args);
-                Value::Num(round(given[0], given[1]))
+                Value::Num(round(given[0], given.get(1).copied().unwrap_or(0.0)))
             }
             "abs" => Value::Num(nums(&args)[0].abs()),
             "sqrt" => Value::Num(finite(nums(&args)[0].sqrt())),

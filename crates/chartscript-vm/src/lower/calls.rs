@@ -4,6 +4,7 @@
 //! line. One that a kernel works out goes in the table in
 //! `crate::kernels`.
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use chartscript_check::builtins::{Builtin, Constancy, Param, Returns, ValueType};
@@ -123,10 +124,11 @@ impl<'a> Lowerer<'a> {
         postfix: PostfixExpr<'a>,
         hint: Option<Registers<Address>>,
     ) -> Lowered<Registers<Address>> {
-        let (start, others) = self.start(postfix)?;
+        let started = self.start(postfix)?;
+        let (start, others) = &*started;
         // Only the last value may use the hint. One that a field is read of is larger.
-        let for_call = if others == 0 { hint } else { None };
-        let found = match &start {
+        let for_call = if *others == 0 { hint } else { None };
+        let found = match start {
             Start::Value(base) => self.value(Some(*base), base.syntax().span()),
             Start::Account(field) => Ok(self.account_value(*field)),
             Start::Method => self.method(postfix, hint),
@@ -144,10 +146,10 @@ impl<'a> Lowerer<'a> {
             },
         };
         let value = found?;
-        if others == 0 {
+        if *others == 0 {
             return Ok(value);
         }
-        self.after_start(value, &start, postfix)
+        self.after_start(value, start, postfix)
     }
 
     /// What the suffixes of `postfix` give after `value`, which `start` gave.
@@ -286,19 +288,20 @@ impl<'a> Lowerer<'a> {
         Ok(all_at(Address::Local(0)))
     }
 
-    /// What `postfix` starts with, and how many suffixes come after that.
-    fn start(&self, postfix: PostfixExpr<'a>) -> Lowered<(Start<'a>, usize)> {
+    /// What `postfix` starts with, and how many suffixes come after that. It's in a box, because
+    /// [`postfix`](Self::postfix) keeps it on its stack while it goes deeper.
+    fn start(&self, postfix: PostfixExpr<'a>) -> Lowered<Box<(Start<'a>, usize)>> {
         let span = postfix.syntax().span();
         let base = postfix.base().ok_or(Stop::Bug(span))?;
         let count = postfix.suffixes().count();
         if self.method_call(postfix).is_some() {
-            return Ok((Start::Method, 0));
+            return Ok(Box::new((Start::Method, 0)));
         }
         if let Some(field) = self.position_field(base, postfix) {
-            return Ok((Start::Account(field), count.saturating_sub(1)));
+            return Ok(Box::new((Start::Account(field), count.saturating_sub(1))));
         }
         let Some(Suffix::Call(arguments)) = postfix.suffixes().next() else {
-            return Ok((Start::Value(base), count));
+            return Ok(Box::new((Start::Value(base), count)));
         };
         let name = base.syntax().span();
         let call = Called {
@@ -315,7 +318,10 @@ impl<'a> Lowerer<'a> {
             Some(Resolution::Builtin(builtin)) => callee_of(builtin),
             Some(Resolution::Unresolved | _) | None => return Err(Stop::Bug(span)),
         };
-        Ok((Start::Call(callee, call), count.saturating_sub(1)))
+        Ok(Box::new((
+            Start::Call(callee, call),
+            count.saturating_sub(1),
+        )))
     }
 
     /// The field that `postfix`, which starts with `base`, reads of `position`, if it's `position.field`.
