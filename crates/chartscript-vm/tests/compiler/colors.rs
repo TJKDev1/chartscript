@@ -481,7 +481,7 @@ fn from_loop(place: &str, line: u32) -> String {
 }
 
 #[test]
-fn a_mix_cannot_take_an_earlier_passs_colour() {
+fn a_mix_cannot_take_a_colour_of_an_earlier_pass() {
     for (code, place, line) in [
         (
             "let c = up\nfor i in 0..3 {\nc = mix(c, down, 50%)\n}",

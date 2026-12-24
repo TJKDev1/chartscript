@@ -119,7 +119,7 @@ impl WrittenColor {
         }
     }
 
-    /// The colour of a literal: `#7c5cff`, or `#7c5cff80` with an opacity in 255ths.
+    /// The colour of a literal: `#7c5cff`, or `#7c5cff80` with an opacity from 0 to 255.
     pub(crate) fn literal(text: &str) -> Option<Self> {
         let mut bytes = [0, 0, 0, u8::MAX];
         let digits = text.strip_prefix('#')?;
