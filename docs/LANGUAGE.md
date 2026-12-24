@@ -587,8 +587,10 @@ marker(crossover(r, lower), "Up", shape: triangle_up, at: lower, color: up)
 show("RSI", "1h", r, color: tint)
 ```
 
-Each plot, level and marker gets an entry in the settings window, and so does each colour a plot's `color:`
-expression can produce. Users can restyle a script there without editing it.
+Each plot, level and marker gets an entry in the settings window, and so does each colour an output can
+have. Users can restyle a script there without editing it. A name counts with every colour assigned to it
+anywhere in the script, so one used for two colours can give an entry that never shows. A second name
+removes it (BUILTINS.md §5).
 
 **Candle and background colours are layers.** Each script that calls `paint_candles` gets a layer in
 the chart's layer list. The top layer decides a candle's colour, and a new script's layer goes on top
@@ -598,7 +600,8 @@ be switched off without hiding the script's plots, and inspecting a candle shows
 it. `paint_background` layers blend by their opacity instead.
 
 **Markers** put a small shape on every bar where a condition holds, like Pine's `plotshape`. A
-marker is one entry in the settings window ([ADR 0008](adr/0008-markers.md)).
+marker is one entry in the settings window, however many bars it shows on, besides those of its colours
+([ADR 0008](adr/0008-markers.md)).
 
 **Readouts.** `show(row, column, value)` fills one cell of the script's readout table, with an optional
 `color:`. The script supplies the values only. Where the table sits, as a chart corner, a panel or a

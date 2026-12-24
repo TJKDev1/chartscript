@@ -4,6 +4,7 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
+use crate::colors::{Paint, WrittenColor};
 use crate::ir::{Address, Global};
 use crate::program::BarField;
 use crate::registers::{Num, Word};
@@ -23,6 +24,8 @@ enum Key {
     Constant(u64),
     Input(usize),
     Bar(BarField),
+    /// A colour and the bits of its opacity.
+    Color(Paint, u64),
 }
 
 impl Globals {
@@ -44,6 +47,7 @@ fn key_of<V>(global: Global<V>, bits: impl Fn(V) -> u64) -> Key {
         Global::Constant(value) => Key::Constant(bits(value)),
         Global::Input(index) => Key::Input(index),
         Global::Bar(field) => Key::Bar(field),
+        Global::Color(WrittenColor { paint, opacity }) => Key::Color(paint, opacity.to_bits()),
     }
 }
 

@@ -3,6 +3,8 @@
 // Clippy's `tests_outside_test_module` wants tests in a `#[cfg(test)]` module, and inside it the
 // helpers may use `unwrap`, `panic!` and indexing, as clippy.toml allows in tests.
 #[cfg(test)]
+mod colors;
+#[cfg(test)]
 mod corpus;
 #[cfg(test)]
 mod errors;

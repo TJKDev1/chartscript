@@ -5,6 +5,8 @@
 #[cfg(test)]
 mod against_reference;
 #[cfg(test)]
+mod draws;
+#[cfg(test)]
 #[path = "../compiler/generator.rs"]
 mod generator;
 #[cfg(test)]

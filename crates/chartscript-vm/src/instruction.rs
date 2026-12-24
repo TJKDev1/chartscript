@@ -165,6 +165,32 @@ pub(crate) enum Instruction<P, T> {
     },
     /// Whether the bar `back` bars ago has closed, with `back` as for [`BarNum`](Self::BarNum).
     IsClosed { to: Word<P>, back: Num<P> },
+    /// Whether two colours are the same, or aren't. `na` is the same as nothing (ADR 0005).
+    CompareColors {
+        op: Equality,
+        to: Word<P>,
+        a: Word<P>,
+        b: Word<P>,
+    },
+    /// `a ?? b`, of colours.
+    CoalesceColors { to: Word<P>, a: Word<P>, b: Word<P> },
+    /// `fade(x, opacity)`, found in the colour table.
+    Fade {
+        to: Word<P>,
+        x: Word<P>,
+        opacity: Num<P>,
+    },
+    /// `mix(a, b, share)`, found in the colour table.
+    Mix {
+        to: Word<P>,
+        a: Word<P>,
+        b: Word<P>,
+        share: Num<P>,
+    },
+    /// Gives an output a number, at `place` among all of theirs.
+    DrawNum { place: u32, from: Num<P> },
+    /// Gives an output a word.
+    DrawWord { place: u32, from: Word<P> },
 }
 
 /// How many words a loop over a range keeps in its `state`.
@@ -412,6 +438,36 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
                 to: word(to),
                 back: num(back),
             },
+            Self::CompareColors { op, to, a, b } => Instruction::CompareColors {
+                op,
+                to: word(to),
+                a: word(a),
+                b: word(b),
+            },
+            Self::CoalesceColors { to, a, b } => Instruction::CoalesceColors {
+                to: word(to),
+                a: word(a),
+                b: word(b),
+            },
+            Self::Fade { to, x, opacity } => Instruction::Fade {
+                to: word(to),
+                x: word(x),
+                opacity: num(opacity),
+            },
+            Self::Mix { to, a, b, share } => Instruction::Mix {
+                to: word(to),
+                a: word(a),
+                b: word(b),
+                share: num(share),
+            },
+            Self::DrawNum { place, from } => Instruction::DrawNum {
+                place,
+                from: num(from),
+            },
+            Self::DrawWord { place, from } => Instruction::DrawWord {
+                place,
+                from: word(from),
+            },
         }
     }
 
@@ -440,7 +496,13 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
             | Self::KeepNums { .. }
             | Self::KeepWords { .. }
             | Self::BarNum { .. }
-            | Self::IsClosed { .. } => None,
+            | Self::IsClosed { .. }
+            | Self::CompareColors { .. }
+            | Self::CoalesceColors { .. }
+            | Self::Fade { .. }
+            | Self::Mix { .. }
+            | Self::DrawNum { .. }
+            | Self::DrawWord { .. } => None,
         }
     }
 
@@ -451,6 +513,17 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
         }
         if let Self::StartWords { slot, count, .. } | Self::SaveWords { slot, count, .. } = self {
             return Some((File::Word, slot, count));
+        }
+        None
+    }
+
+    /// The place among the outputs' values the instruction writes, if it writes one.
+    pub(crate) const fn drawn(self) -> Option<(File, u32)> {
+        if let Self::DrawNum { place, .. } = self {
+            return Some((File::Num, place));
+        }
+        if let Self::DrawWord { place, .. } = self {
+            return Some((File::Word, place));
         }
         None
     }
@@ -501,7 +574,9 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
                 words(Write, to, 1),
                 None,
             ],
-            Self::CompareWords { to, a, b, .. } => [
+            Self::CompareWords { to, a, b, .. }
+            | Self::CompareColors { to, a, b, .. }
+            | Self::CoalesceColors { to, a, b } => [
                 words(Read, a, 1),
                 words(Read, b, 1),
                 words(Write, to, 1),
@@ -585,6 +660,20 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
             Self::IsClosed { to, back, .. } => {
                 [nums(Read, back, 1), words(Write, to, 1), None, None]
             }
+            Self::Fade { to, x, opacity } => [
+                words(Read, x, 1),
+                nums(Read, opacity, 1),
+                words(Write, to, 1),
+                None,
+            ],
+            Self::Mix { to, a, b, share } => [
+                words(Read, a, 1),
+                words(Read, b, 1),
+                nums(Read, share, 1),
+                words(Write, to, 1),
+            ],
+            Self::DrawNum { from, .. } => [nums(Read, from, 1), None, None, None],
+            Self::DrawWord { from, .. } => [words(Read, from, 1), None, None, None],
         };
         uses.into_iter().flatten()
     }
@@ -618,7 +707,13 @@ impl<P, T> Instruction<P, T> {
             | Self::NumHistory { .. }
             | Self::WordHistory { .. }
             | Self::BarNum { .. }
-            | Self::IsClosed { .. } => true,
+            | Self::IsClosed { .. }
+            | Self::CompareColors { .. }
+            | Self::CoalesceColors { .. }
+            | Self::Fade { .. }
+            | Self::Mix { .. }
+            | Self::DrawNum { .. }
+            | Self::DrawWord { .. } => true,
         }
     }
 }
@@ -744,6 +839,14 @@ impl fmt::Display for Final {
                 write!(f, "bar_field {to}, {}, {back}", field.name())
             }
             Self::IsClosed { to, back } => write!(f, "bar_field {to}, is_closed, {back}"),
+            Self::CompareColors { op, to, a, b } => {
+                write!(f, "{}_colors {to}, {a}, {b}", op.name())
+            }
+            Self::CoalesceColors { to, a, b } => write!(f, "coalesce {to}, {a}, {b}"),
+            Self::Fade { to, x, opacity } => write!(f, "fade {to}, {x}, {opacity}"),
+            Self::Mix { to, a, b, share } => write!(f, "mix {to}, {a}, {b}, {share}"),
+            Self::DrawNum { place, from } => write!(f, "draw dn{place}, {from}"),
+            Self::DrawWord { place, from } => write!(f, "draw dw{place}, {from}"),
         }
     }
 }

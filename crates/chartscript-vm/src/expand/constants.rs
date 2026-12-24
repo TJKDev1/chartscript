@@ -92,15 +92,12 @@ impl Constants {
     pub(super) fn new(globals: &[Global<f64>], inputs: &[Option<InputValue>]) -> Self {
         let known = globals.iter().map(|global| match global {
             Global::Constant(value) => Some(Known::constant(*value, ValueFrom::Literals)),
-            Global::Input(index) => match inputs.get(*index).copied().flatten() {
-                Some(InputValue::Number(value)) => {
-                    Some(Known::constant(value, ValueFrom::Settings))
-                }
-                Some(InputValue::Bool(_) | InputValue::Side(_) | InputValue::Column(_)) | None => {
-                    None
-                }
-            },
-            Global::Bar(_) => None,
+            Global::Input(index) => {
+                let input = inputs.get(*index).copied().flatten();
+                let number = input.and_then(InputValue::number);
+                number.map(|value| Known::constant(value, ValueFrom::Settings))
+            }
+            Global::Bar(_) | Global::Color(_) => None,
         });
         Self {
             known: known.collect(),

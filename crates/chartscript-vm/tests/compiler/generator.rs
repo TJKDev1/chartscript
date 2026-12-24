@@ -32,20 +32,30 @@ struct Names {
     numbers: Vec<String>,
     bools: Vec<String>,
     sides: Vec<String>,
-    /// Records of a number `x` and a bool `y`.
+    colors: Vec<String>,
+    /// Records of a number `x`, a bool `y` and a colour `z`.
     records: Vec<String>,
 }
 
 impl Names {
-    fn new(numbers: &[&str], bools: &[&str], sides: &[&str], records: &[&str]) -> Self {
+    fn new(numbers: &[&str], bools: &[&str], colors: &[&str], records: &[&str]) -> Self {
         let owned = |names: &[&str]| names.iter().copied().map(String::from).collect();
         Self {
             numbers: owned(numbers),
             bools: owned(bools),
-            sides: owned(sides),
+            sides: owned(&SIDES),
+            colors: owned(colors),
             records: owned(records),
         }
     }
+}
+
+/// What the function being written gives.
+#[derive(Clone, Copy, Debug)]
+enum Gives {
+    Number,
+    Color,
+    Record,
 }
 
 /// Writes scripts whose types fit, so the checker takes nearly all of them.
@@ -62,12 +72,16 @@ pub(crate) struct Writer {
     room: usize,
     /// Whether the code is in a function, which can't read the bar's names of the script.
     in_function: bool,
+    gives: Gives,
     /// How often a part that's missing is written, out of 1,000.
     missing: usize,
 }
 
 /// The sides, which every script has.
 const SIDES: [&str; 3] = ["long", "short", "flat"];
+
+/// Colours that a `mix` can always take, because none of them is a name that's assigned again.
+const COLORS: [&str; 5] = ["up", "down", "tint", "#7c5cff", "#7c5cff80"];
 
 impl Writer {
     /// A writer of scripts that differ by `seed`. `missing` in 1,000 numbers use a built-in that's
@@ -80,6 +94,7 @@ impl Writer {
             made: 0,
             room: 3,
             in_function: false,
+            gives: Gives::Number,
             missing,
         }
     }
@@ -87,35 +102,23 @@ impl Writer {
     pub(crate) fn script(&mut self) -> String {
         let mut out = String::from("chartscript 1\nindicator \"g\"\n");
         out.push_str(
-            "input n = 5 from 1 to 9 \"N\"\ninput flag = true \"F\"\ninput src = close \"S\"\n",
+            "input n = 5 from 1 to 9 \"N\"\ninput flag = true \"F\"\ninput src = close \"S\"\n\
+             input tint = accent \"T\"\n",
         );
-        self.in_function = true;
-        for function in 0..3 {
-            self.known = Names::new(&["a", "n", "src"], &["b", "flag"], &SIDES, &["r"]);
-            // Any other history would make the function stateful, and it's called in branches.
-            self.historic = Names::new(&["close", "src", "n"], &["is_closed", "flag"], &SIDES, &[]);
-            let body = self.block(function);
-            let result = self.number(function);
-            writeln!(
-                out,
-                "fn f{function}(a: number, b: bool, r) {{\n{body}let last = r.y\nreturn {result}\n}}"
-            )
-            .unwrap();
-        }
-        self.in_function = false;
+        out.push_str(&self.functions());
         for function in 0..2 {
             out.push_str(&self.stateful_function(function));
         }
         self.known = Names::new(
             &["n", "src", "bar_index"],
             &["flag", "is_closed"],
-            &SIDES,
+            &["tint", "paper"],
             &[],
         );
         self.historic = Names::new(
             &["close", "hl2", "src", "n", "bar_index"],
             &["is_closed", "flag"],
-            &SIDES,
+            &["tint", "muted"],
             &[],
         );
         for _ in 0..7 {
@@ -125,15 +128,63 @@ impl Writer {
                 _ => self.statement(3),
             };
             out.push_str(&statement);
+            if self.random.below(2) == 0 {
+                out.push_str(&self.output());
+            }
         }
+        out.push_str(&self.output());
+        out
+    }
+
+    /// The functions that keep nothing: three that give a number, one a colour and one a record.
+    fn functions(&mut self) -> String {
+        let mut out = String::new();
+        self.in_function = true;
+        let functions = [
+            ("f0", Gives::Number),
+            ("f1", Gives::Number),
+            ("f2", Gives::Number),
+            ("c0", Gives::Color),
+            ("p0", Gives::Record),
+        ];
+        for (function, (name, gives)) in functions.into_iter().enumerate() {
+            self.gives = gives;
+            self.known = Names::new(
+                &["a", "n", "src"],
+                &["b", "flag"],
+                &["r.z", "muted"],
+                &["r"],
+            );
+            // Any other history would make the function stateful, and it's called in branches.
+            self.historic = Names::new(
+                &["close", "src", "n"],
+                &["is_closed", "flag"],
+                &["tint", "warning"],
+                &[],
+            );
+            // Each can call the numbered ones before it.
+            let body = self.block(function.min(3));
+            let result = self.given(function.min(3));
+            writeln!(
+                out,
+                "fn {name}(a: number, b: bool, r) {{\n{body}let last = r.y\nreturn {result}\n}}"
+            )
+            .unwrap();
+        }
+        self.in_function = false;
         out
     }
 
     /// A function that keeps `state` and reads the history of its parameters. The second one calls the
     /// first.
     fn stateful_function(&mut self, function: usize) -> String {
-        self.known = Names::new(&["a", "n"], &["b", "flag"], &SIDES, &["r"]);
-        self.historic = Names::new(&["a", "r.x", "n", "low"], &["b", "r.y"], &SIDES, &["r"]);
+        self.known = Names::new(&["a", "n"], &["b", "flag"], &["r.z", "tint"], &["r"]);
+        self.historic = Names::new(
+            &["a", "r.x", "n", "low"],
+            &["b", "r.y"],
+            &["r.z", "tint"],
+            &["r"],
+        );
         let mut body: String = (0..3).map(|_| self.keeping(3)).collect();
         if function > 0 {
             body.push_str(&self.stateful_call(function));
@@ -153,7 +204,13 @@ impl Writer {
         self.made = self.made.strict_add(1);
         let name = format!("v{}", self.made);
         let back = self.index();
-        match self.random.below(4) {
+        match self.random.below(5) {
+            2 => {
+                let out = self.kept_color(&name, back);
+                self.known.colors.push(name.clone());
+                self.historic.colors.push(name);
+                out
+            }
             0 => {
                 let out = self.kept_bool(&name, back);
                 self.known.bools.push(name.clone());
@@ -171,6 +228,7 @@ impl Writer {
                 self.known.records.push(name.clone());
                 self.historic.numbers.push(format!("{name}.x"));
                 self.historic.bools.push(format!("{name}.y"));
+                self.historic.colors.push(format!("{name}.z"));
                 self.historic.records.push(name);
                 out
             }
@@ -236,13 +294,33 @@ impl Writer {
         }
     }
 
+    fn kept_color(&mut self, name: &str, back: &str) -> String {
+        let (value, other, test) = (self.color(), self.color(), self.bool());
+        match self.random.below(4) {
+            0 => {
+                let before = self.bars_before();
+                format!(
+                    "state {name} = {value}\nif {test} {{ {name} = fade({name}[{before}], 25%) }}\n"
+                )
+            }
+            1 => format!("state {name} = {value}\nif {test} {{ {name} = {other} }}\n"),
+            2 => format!("let {name} = ({value})[{back}]\n"),
+            _ => {
+                let read = self.choose(|writer| &writer.historic.colors);
+                format!(
+                    "let {name} = {value}\nif {test} {{ {name} = {read}[{back}] ?? {other} }}\n"
+                )
+            }
+        }
+    }
+
     fn kept_record(&mut self, name: &str, back: &str, functions: usize) -> String {
         let value = self.record(functions);
         if self.random.below(2) == 0 || self.historic.records.is_empty() {
-            let (x, y) = (self.number(functions), self.bool());
+            let (x, y, z) = (self.number(functions), self.bool(), self.color());
             let before = self.bars_before();
             format!(
-                "state {name} = {value}\n{name} = record(x: ({name}[{before}].x ?? 0) + {x}, y: {y})\n"
+                "state {name} = {value}\n{name} = record(x: ({name}[{before}].x ?? 0) + {x}, y: {y}, z: {z})\n"
             )
         } else {
             let read = self.choose(|writer| &writer.historic.records);
@@ -277,7 +355,8 @@ impl Writer {
         let name = format!("v{}", self.made);
         let function = self.random.below(functions);
         let (a, b) = (self.number_name(), self.bool_name());
-        let call = format!("g{function}({a}, {b}, record(x: {a} + 0, y: {b}))");
+        let z = self.color();
+        let call = format!("g{function}({a}, {b}, record(x: {a} + 0, y: {b}, z: {z}))");
         let out = if self.random.below(2) == 0 {
             format!("let {name} = {call}\n")
         } else {
@@ -288,13 +367,26 @@ impl Writer {
         out
     }
 
+    /// A value of the type the function being written gives.
+    fn given(&mut self, functions: usize) -> String {
+        match self.gives {
+            Gives::Number => self.number(functions),
+            Gives::Color => self.color(),
+            // One that `r` isn't, so that the type of `r` doesn't depend on what this gives.
+            Gives::Record => {
+                let (x, y, z) = (self.number(functions), self.bool(), self.color());
+                format!("record(x: {x} + 0, y: {y}, z: {z})")
+            }
+        }
+    }
+
     /// Statements whose names end with them.
     fn block(&mut self, functions: usize) -> String {
         let kept = self.known.clone();
         let count = self.random.below(4);
         let mut out: String = (0..count).map(|_| self.statement(functions)).collect();
         if self.in_function && self.room < 3 && self.random.below(4) == 0 {
-            let value = self.number(functions);
+            let value = self.given(functions);
             writeln!(out, "return {value}").unwrap();
             if self.random.below(3) == 0 {
                 out.push_str("let unused = exp(close)\n");
@@ -307,7 +399,13 @@ impl Writer {
     fn statement(&mut self, functions: usize) -> String {
         self.made = self.made.strict_add(1);
         let name = format!("v{}", self.made);
-        match self.random.below(9) {
+        match self.random.below(11) {
+            9 => {
+                let value = self.color();
+                self.known.colors.push(name.clone());
+                format!("let {name} = {value}\n")
+            }
+            10 => self.color_assignment(),
             0 | 1 => {
                 let value = self.number(functions);
                 self.known.numbers.push(name.clone());
@@ -353,11 +451,27 @@ impl Writer {
                 format!("for {name} in {from}{dots}{to} {{\n{body}}}\n")
             }
             _ if self.in_function => {
-                let (test, value) = (self.bool(), self.number(functions));
+                let (test, value) = (self.bool(), self.given(functions));
                 format!("if {test} {{ return {value} }}\n")
             }
             _ => String::new(),
         }
+    }
+
+    /// Gives a new value to one of the last colours declared, if there's one.
+    fn color_assignment(&mut self) -> String {
+        let value = self.color();
+        let targets = self.known.colors.iter().rev();
+        let own: Vec<String> = targets
+            .filter(|known| known.starts_with('v'))
+            .take(3)
+            .cloned()
+            .collect();
+        if own.is_empty() {
+            return String::new();
+        }
+        let target = &own[self.random.below(own.len())];
+        format!("{target} = {value}\n")
     }
 
     fn number(&mut self, functions: usize) -> String {
@@ -414,7 +528,16 @@ impl Writer {
             return self.bool_name();
         }
         self.room = self.room.strict_sub(1);
-        let out = match self.random.below(9) {
+        let out = match self.random.below(11) {
+            9 => format!(
+                "(({}) is {}na)",
+                self.color(),
+                self.random.pick(&["", "not "])
+            ),
+            10 => {
+                let op = self.random.pick(&["==", "!="]);
+                format!("({} {op} {})", self.color(), self.color())
+            }
             0 => format!("({} and {})", self.bool(), self.bool()),
             1 => format!("({} or {})", self.bool(), self.bool()),
             2 => format!("not ({})", self.bool()),
@@ -461,19 +584,90 @@ impl Writer {
         }
     }
 
+    fn color(&mut self) -> String {
+        let name = self.choose(|writer| &writer.known.colors);
+        if self.room == 0 {
+            return name;
+        }
+        self.room = self.room.strict_sub(1);
+        let out = match self.random.below(9) {
+            8 if !self.in_function => {
+                let (a, b) = (self.number_name(), self.bool_name());
+                format!("c0({a}, {b}, {})", self.record(0))
+            }
+            0 => format!(
+                "fade({}, {})",
+                self.color(),
+                self.random.pick(&["25%", "100%"])
+            ),
+            1 => {
+                let (a, b) = (self.random.pick(&COLORS), self.random.pick(&COLORS));
+                format!("mix({a}, {b}, {})", self.random.pick(&["0%", "50%"]))
+            }
+            2 => format!("({} ?? {})", self.color(), self.color()),
+            3 => {
+                let test = self.bool_name();
+                format!("(if {test} then {} else {})", self.color(), self.color())
+            }
+            4 => format!("(if {} then up else na)", self.bool_name()),
+            5 => format!("{}.z", self.record(0)),
+            6 => {
+                let read = self.choose(|writer| &writer.historic.colors);
+                format!("{read}[{}]", self.index())
+            }
+            _ => name,
+        };
+        self.room = self.room.strict_add(1);
+        out
+    }
+
+    /// A call that draws, with some of what it can leave out.
+    fn output(&mut self) -> String {
+        self.made = self.made.strict_add(1);
+        let title = format!("\"O{}\"", self.made);
+        let (a, b) = (self.number(3), self.number_name());
+        let (test, color) = (self.bool(), self.color());
+        let call = match self.random.below(10) {
+            0 => format!("plot({a}, {title})"),
+            1 => format!(
+                "plot({a}, {title}, dash: if {test} then dashed else dotted, color: {color}, width: {b})"
+            ),
+            2 => format!("plot({a}, {title}, kind: if {test} then steps else line, offset: n - 9)"),
+            3 => format!("hline(n / 2, {title}, color: {color})"),
+            4 => format!("marker({test}, {title}, text: \"m\", color: {color})"),
+            5 => format!(
+                "marker({test}, {title}, at: {b}, place: if {test} then below else above, shape: square)"
+            ),
+            6 => format!("fill({a}, {b}, color: {color}, opacity: if {test} then -25% else 150%)"),
+            7 => format!("paint_candles({color})"),
+            8 => format!("paint_background({color})"),
+            _ if self.random.below(2) == 0 => format!("show(\"r\", {title}, {a})"),
+            _ => format!("show(\"r\", {title}, {test}, color: {color})"),
+        };
+        format!("{call}\n")
+    }
+
     fn record(&mut self, functions: usize) -> String {
         if !self.known.records.is_empty() && (self.room == 0 || self.random.below(2) == 0) {
             return self.choose(|writer| &writer.known.records);
         }
+        if !self.in_function && self.room > 0 && self.random.below(4) == 0 {
+            self.room = self.room.strict_sub(1);
+            let (a, b) = (self.number_name(), self.bool_name());
+            let call = format!("p0({a}, {b}, {})", self.record(0));
+            self.room = self.room.strict_add(1);
+            return call;
+        }
+        let z = self.color();
         let (x, y) = if self.room == 0 {
             (self.number_name(), self.bool_name())
         } else {
             (self.number(functions), self.bool())
         };
         if self.random.below(2) == 0 {
-            format!("record(x: {x} + 0, y: {y})")
+            format!("record(x: {x} + 0, y: {y}, z: {z})")
         } else {
-            format!("record(y: {y}, x: {x} + 0)")
+            format!("record(y: {y}, z: {z}, x: {x} + 0)")
         }
     }
 

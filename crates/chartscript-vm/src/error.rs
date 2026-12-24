@@ -11,7 +11,7 @@ use chartscript_syntax::{LineIndex, Span};
 
 use crate::missing::Missing;
 use crate::settings::{InputType, InputValue};
-use crate::{MAX_CALL_DEPTH, MAX_STORAGE};
+use crate::{MAX_CALL_DEPTH, MAX_COLORS, MAX_STORAGE};
 
 /// The bytes in 1 MiB.
 const MEBIBYTE: u64 = 1_048_576;
@@ -64,6 +64,13 @@ pub enum CompileErrorKind {
         /// What the error points at, the largest part of it.
         largest: StoragePart,
     },
+    /// The script can make more than [`MAX_COLORS`](crate::MAX_COLORS) colours.
+    TooManyColors,
+    /// The outputs' colours, added up, are more than
+    /// [`MAX_OUTPUT_COLORS`](crate::MAX_OUTPUT_COLORS).
+    TooManyOutputColors,
+    /// A `mix` takes a colour that it made itself (ADR 0027).
+    MixFeedsBack,
     /// The compiler can't translate this yet.
     Missing(Missing),
     /// A bug in the compiler.
@@ -186,6 +193,21 @@ impl CompileError {
                     StoragePart::History => "history",
                 }
             ),
+            CompileErrorKind::TooManyColors => write!(
+                f,
+                "this script can make more than {MAX_COLORS} colours, the most it can have; it \
+                 passes the limit here; a `mix` makes one for each pair of colours it can be given"
+            ),
+            CompileErrorKind::TooManyOutputColors => f.write_str(
+                "the colours of this script's outputs, counted again for each output, can come to more \
+                 than 4,096, the most they can; they pass the limit here; use fewer outputs, or give \
+                 them fewer colours",
+            ),
+            CompileErrorKind::MixFeedsBack => f.write_str(
+                "this `mix` can take a colour it made itself, because its result goes back into a name \
+                 it reads; keep the result in a name of its own, as in `let mixed = mix(…)`, and don't \
+                 assign that back",
+            ),
             CompileErrorKind::Missing(missing) => {
                 write!(f, "ChartScript can't run {missing} yet")
             }
@@ -247,6 +269,11 @@ impl fmt::Display for SettingError {
                     InputValue::Bool(_) => f.write_str("is a bool")?,
                     InputValue::Side(_) => f.write_str("is a side")?,
                     InputValue::Column(field) => write!(f, "is the bar's `{}`", field.name())?,
+                    InputValue::Color(_) => f.write_str("is a colour")?,
+                    InputValue::Dash(_) => f.write_str("is a dash")?,
+                    InputValue::PlotKind(_) => f.write_str("is a plot kind")?,
+                    InputValue::Shape(_) => f.write_str("is a marker shape")?,
+                    InputValue::Place(_) => f.write_str("is a place")?,
                 }
                 f.write_str(", and it takes ")?;
                 f.write_str(match takes {
@@ -256,6 +283,11 @@ impl fmt::Display for SettingError {
                     InputType::Bool => "`true` or `false`",
                     InputType::Side => "`long`, `short` or `flat`",
                     InputType::Column => "a bar value such as `close`",
+                    InputType::Color => "a colour such as `up` or `#7c5cff`",
+                    InputType::Dash => "a dash such as `dashed`",
+                    InputType::PlotKind => "a plot kind such as `line`",
+                    InputType::Shape => "a marker shape such as `circle`",
+                    InputType::Place => "`above` or `below`",
                 })
             }
             Self::NotFinite => f.write_str("is `na`, and an input always has a value"),

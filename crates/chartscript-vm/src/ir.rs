@@ -12,10 +12,13 @@ use chartscript_check::builtins::{Builtin, Param, ValueType};
 use chartscript_maths::RangeEnd;
 use chartscript_syntax::Span;
 
+use crate::colors::WrittenColor;
 use crate::instruction::Instruction;
 use crate::missing::Missing;
+use crate::outputs::Output;
 use crate::program::{BarField, NameKind};
-use crate::registers::{Num, Registers, Size};
+use crate::registers::{Num, Registers, Size, Word};
+use crate::settings::InputValue;
 
 /// A script, ready to expand.
 #[derive(Clone, Debug)]
@@ -32,6 +35,11 @@ pub(crate) struct Script {
     pub(crate) names: Vec<Named>,
     /// The inputs whose history something reads, in the script's own code or in a function.
     pub(crate) input_histories: Vec<History>,
+    /// The outputs, in source order, without their colours and with 0 for a number that a setting can
+    /// change.
+    pub(crate) outputs: Vec<Output>,
+    /// How many values of each file they draw.
+    pub(crate) draws: Size,
 }
 
 /// A name of the script's own code that holds one value.
@@ -57,6 +65,8 @@ pub(crate) struct Body {
     pub(crate) state: Size,
     /// Its names whose history something reads. Each copy keeps its own.
     pub(crate) histories: Vec<History>,
+    /// How many places its [`ColorStep`]s use.
+    pub(crate) color_places: u32,
 }
 
 /// A name or an input whose history is read.
@@ -116,6 +126,54 @@ pub(crate) struct State {
     pub(crate) variable: Registers<Address>,
 }
 
+/// What a step says about the colours a value can have (ADR 0027). It runs nothing.
+///
+/// The expander notes for each word register which colours it can hold, from the instructions that write
+/// it. These steps say what the instructions don't: which registers are a name that a statement assigns
+/// again, and what an `if` expression or a call can give. They keep that in *places* of the body.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ColorStep {
+    /// The registers from `name` on are a new name, which has the colours of the value in them and of
+    /// each [`Assign`](Self::Assign).
+    Name {
+        place: u32,
+        name: Word<Address>,
+        count: u32,
+    },
+    /// An assignment has just put a value in the registers of the name at the places.
+    Assign {
+        place: u32,
+        name: Word<Address>,
+        count: u32,
+    },
+    /// Empties the places.
+    Clear { place: u32, count: u32 },
+    /// Adds what the registers hold to the places.
+    Add {
+        place: u32,
+        from: Word<Address>,
+        count: u32,
+    },
+    /// The registers hold what's in the places.
+    Recall {
+        to: Word<Address>,
+        place: u32,
+        count: u32,
+    },
+}
+
+impl ColorStep {
+    /// The first register it's about, if it's about any.
+    pub(crate) const fn registers(self) -> Option<Word<Address>> {
+        match self {
+            Self::Name { name, .. } | Self::Assign { name, .. } => Some(name),
+            Self::Add { from, .. } => Some(from),
+            Self::Recall { to, .. } => Some(to),
+            Self::Clear { .. } => None,
+        }
+    }
+}
+
 /// One step of a [`Body`]: what it costs, where it comes from, and what it does after paying.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Step {
@@ -155,10 +213,24 @@ pub(crate) enum Op {
     Forget(Num<Address>, u32),
     /// Starts, reads or keeps what lasts from bar to bar.
     Lasting(Lasting),
+    /// Notes which colours a value can have.
+    Colors(ColorStep),
+    /// An output, whose values the instructions before it have drawn.
+    Output(OutputStep),
     /// The end of the body, where a `return` goes. What it keeps from bar to bar is saved after it.
     Exit,
     /// Something the compiler can't translate yet.
     Missing(Missing),
+}
+
+/// What an output's step adds to the [`Output`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct OutputStep {
+    /// An index of [`Script::outputs`].
+    pub(crate) index: usize,
+    pub(crate) color: Word<Address>,
+    /// Its price or its offset, if it has one.
+    pub(crate) constant: Option<Num<Address>>,
 }
 
 /// A call of a function.
@@ -235,6 +307,9 @@ pub(crate) enum Global<V> {
     /// The value of the input at this index of [`Script::inputs`].
     Input(usize),
     Bar(BarField),
+    /// A colour the script writes, whose word is known once the colour table is made. Only the `word`
+    /// file has these.
+    Color(WrittenColor),
 }
 
 /// An input, and what its declaration says about its value.
@@ -259,17 +334,10 @@ pub(crate) enum InputKind {
         /// The values it may have, if the declaration lists them.
         choices: Vec<f64>,
     },
-    Bool {
-        default: bool,
-    },
-    /// `long`, `short` or `flat`, as the word it is.
-    Side {
-        default: u32,
-    },
     /// A bar field the user picks, for a default such as `close`.
-    Column {
-        default: BarField,
-    },
+    Column { default: BarField },
+    /// Any other type that's a word: a bool, a side, a colour, a dash and so on.
+    Word { default: InputValue },
     /// A type the compiler can't translate yet.
     Missing(ValueType),
 }

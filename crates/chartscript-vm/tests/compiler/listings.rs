@@ -529,3 +529,90 @@ n3 = high
 ";
     check_listing(code, expected);
 }
+
+// ADR 0014, "Values": a colour is a word, its place in the table from 1. BUILTINS.md §5.
+#[test]
+fn colours() {
+    let code = "\
+let p = close > open
+let c = if p then up else #7c5cff80
+let f = fade(c, 40%)
+let m = mix(c, f, 25%)
+let same = f == m
+let d = m ?? f";
+    let expected = "\
+n0 = close
+n1 = open
+n2 = 0.4
+n3 = 0.25
+w0 = 1
+w1 = 2
+0: charge 3
+1: less w2, n1, n0
+2: jump_if_false w2, 5
+3: copy w3, w0
+4: jump 6
+5: copy w3, w1
+6: charge 14
+7: fade w4, w3, n2
+8: mix w5, w3, w4, n3
+9: equal_colors w6, w4, w5
+10: coalesce w7, w5, w4
+";
+    check_listing(code, expected);
+}
+
+// BUILTINS.md §13: each output draws what can change from bar to bar, its defaults included, in an order
+// of its own.
+#[test]
+fn outputs() {
+    let code = "\
+plot(close, \"Close\", kind: area, color: up, offset: 2)
+hline(50, \"Middle\")
+marker(close > open, \"Up\", at: low, text: \"b\")
+fill(open, close)
+paint_candles(up)
+paint_background(up, opacity: 20%)
+show(\"r\", \"c\", close > open)
+show(\"r\", \"d\", \"text\")";
+    let expected = "\
+n0 = close
+n1 = 1
+n2 = open
+n3 = low
+n4 = 0.1
+n5 = 0.2
+w0 = 2
+w1 = 1
+w2 = 0
+w3 = 2
+w4 = 1
+w5 = 3
+0: charge 32
+1: draw dn0, n0           # the plot: its value, colour, width, kind and dash
+2: draw dw0, w1
+3: draw dn1, n1
+4: draw dw1, w0
+5: draw dw2, w2
+6: draw dw3, w3           # the line: its colour and dash
+7: draw dw4, w4
+8: less w6, n2, n0
+9: draw dw5, w6           # the marker: whether it shows, shape, place, value and colour
+10: draw dw6, w2
+11: draw dw7, w2
+12: draw dn2, n3
+13: draw dw8, w5
+14: draw dn3, n2          # the fill: both sides, colour and opacity
+15: draw dn4, n0
+16: draw dw9, w5
+17: draw dn5, n4
+18: draw dw10, w1         # the candles
+19: draw dw11, w1         # the background: colour and opacity
+20: draw dn6, n5
+21: less w6, n2, n0
+22: draw dw12, w6         # a cell: value and colour
+23: draw dw13, w2
+24: draw dw14, w2         # text isn't a value, so only the colour
+";
+    check_listing(code, expected);
+}
