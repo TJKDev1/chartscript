@@ -561,12 +561,12 @@ impl<'a> Walker<'a> {
             self.push_error(span, PlacementError::FunctionCallsOutput);
             return;
         }
-        let block = self
+        let found = self
             .frames
             .iter()
             .counted()
             .find_map(|frame| block_keyword(&frame.place));
-        if let Some(block) = block {
+        if let Some(block) = found {
             self.push_error(span, PlacementError::OutputInBlock { block, gap });
         }
     }

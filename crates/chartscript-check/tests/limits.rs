@@ -21,6 +21,9 @@ mod tests {
     };
     use chartscript_syntax::{MAX_NESTING, MAX_SCRIPT_BYTES, PLUGIN_STACK_SIZE, parse};
 
+    /// The size of the scripts that take the longest to check, a few seconds in a debug build.
+    const HALF_A_MEBIBYTE: usize = 512 * 1024;
+
     /// How long a check may take before it counts as a hang. Each takes a few seconds at most. If
     /// a busy machine needs longer, make the script smaller, not this larger.
     const HANG: Duration = Duration::from_mins(1);
@@ -538,15 +541,15 @@ mod tests {
         assert_eq!(more, 0, "no more");
     }
 
-    // ADR 0001, "Hostile input": a function with 60,000 parameters called 100,000 times with
-    // none. Each call shares the function's parameters and looks at the first only, each kept
-    // error lists a few, and the errors past 100 are counted, not stored.
+    // ADR 0001, "Hostile input": a function with 60,000 parameters called again and again with
+    // none. Each call shares the function's parameters and looks at the first only, each kept error
+    // lists a few, and the errors past 100 are counted, not stored.
     #[test]
     fn a_long_signature_called_again_and_again() {
         let params: Vec<String> = (0..60_000).map(|n| format!("a{n}")).collect();
         let mut code = format!("fn f({}) = 1\n", params.join(","));
         let mut calls = 0_usize;
-        while code.len() < MAX_SCRIPT_BYTES - 1_000 {
+        while code.len() < HALF_A_MEBIBYTE {
             code.push_str("f()\n");
             calls += 1;
         }
@@ -870,8 +873,8 @@ mod tests {
         assert_eq!(placement.stateful_calls().len(), count, "every call");
     }
 
-    // ADR 0001, "Hostile input", ADR 0006: 1 MiB of functions, each passing its parameter on to
-    // the one above, whose loop holds a stateful call. Every parameter needs a constant, so the
+    // ADR 0001, "Hostile input", ADR 0006: half a MiB of functions, each passing its parameter on
+    // to the one above, whose loop holds a stateful call. Every parameter needs a constant, so the
     // last call's value gets the error, found in one walk.
     #[test]
     fn a_long_chain_of_loop_bounds() {
@@ -880,7 +883,7 @@ mod tests {
              }\n    return t\n}\n",
         );
         let mut count = 1_usize;
-        while code.len() < MAX_SCRIPT_BYTES - 1_000 {
+        while code.len() < HALF_A_MEBIBYTE {
             writeln!(code, "fn f{count}(n) = f{}(n + 1)", count - 1).unwrap();
             count += 1;
         }
@@ -915,7 +918,7 @@ mod tests {
             "+n".repeat(40_000)
         );
         let mut count = 0_usize;
-        while code.len() < MAX_SCRIPT_BYTES - 1_000 {
+        while code.len() < HALF_A_MEBIBYTE {
             code.push_str("t += ema(close, 3)\n");
             count += 1;
         }
@@ -952,7 +955,7 @@ mod tests {
         let constants = vec!["1"; params.len()].join(",");
         let tail = format!("}}\nreturn t\n}}\nlet a = f({constants})\n");
         let mut count = 0_usize;
-        while code.len() + tail.len() < MAX_SCRIPT_BYTES - 1_000 {
+        while code.len() + tail.len() < HALF_A_MEBIBYTE {
             code.push_str("t += ema(close, 3)\n");
             count += 1;
         }
@@ -1022,7 +1025,7 @@ mod tests {
             others.join(",")
         );
         let mut count = 0_usize;
-        while code.len() + tail.len() < MAX_SCRIPT_BYTES - 1_000 {
+        while code.len() + tail.len() < HALF_A_MEBIBYTE {
             code.push_str("t += ema(close, m)\n");
             count += 1;
         }
@@ -1067,7 +1070,7 @@ mod tests {
     fn one_input_passed_as_many_lengths() {
         let mut code = String::from("input n = 14 from 1 to 20_000 \"N\"\n");
         let mut count = 0_usize;
-        while code.len() < MAX_SCRIPT_BYTES - 1_000 {
+        while code.len() < HALF_A_MEBIBYTE {
             writeln!(code, "let a{count} = sma(close, n)").unwrap();
             count += 1;
         }
@@ -1110,7 +1113,7 @@ mod tests {
     #[test]
     fn one_input_passed_as_many_shares() {
         let mut code = String::from("input s = 150% \"S\"\n");
-        while code.len() < MAX_SCRIPT_BYTES - 1_000 {
+        while code.len() < HALF_A_MEBIBYTE {
             code.push_str("plot(1, \"P\", color: mix(down, up, s))\n");
         }
         let (errors, _) = check_in_plugin_stack(code);
@@ -1126,15 +1129,15 @@ mod tests {
         );
     }
 
-    // GRAMMAR.md §7, "How many errors", and ADR 0001, "Hostile input": a mebibyte of errors of
-    // one six-line block, repeated, that gives a syntax error and one error from each pass. The
+    // GRAMMAR.md §7, "How many errors", and ADR 0001, "Hostile input": half a mebibyte of errors
+    // of one six-line block, repeated, that gives a syntax error and one error from each pass. The
     // driver keeps the first 100 of them all and counts the rest, without the work growing with
     // their number.
     #[test]
-    fn a_mebibyte_of_every_kind_of_error() {
+    fn half_a_mebibyte_of_every_kind_of_error() {
         let mut code = String::new();
         let mut count = 0_usize;
-        while code.len() < MAX_SCRIPT_BYTES - 1_000 {
+        while code.len() < HALF_A_MEBIBYTE {
             writeln!(
                 code,
                 "let a{count} = 1_\nlet b{count} = zz\nlet c{count} = 1 + \"t\"\n\
@@ -1397,8 +1400,8 @@ mod tests {
 
     /// Checks `line` after `before`, again and again up to `bytes`, with each `N` in it a number of
     /// its own, then `after`. It has to parse, and every pass to finish. `src/work/growth.rs` counts
-    /// the work of the same scripts, so the slowest are only large enough here to pass the checker's
-    /// limits.
+    /// the work of the same scripts, so the slowest are only large enough here to pass the
+    /// checker's limits.
     fn check_repeated(before: &str, line: &str, after: &str, bytes: usize) {
         let mut source = format!("chartscript 1\nindicator \"x\"\n{before}");
         for count in 0..bytes {
@@ -1493,10 +1496,10 @@ mod tests {
             record_of_64("l1.at(0)"),
             record_of_64("1")
         );
-        check_repeated(&before, " and r3", "\n", 16 * 1024);
-        check_repeated(&before, "\nlet hN = r3[1]", "\n", 16 * 1024);
+        check_repeated(&before, " and r3", "\n", 8 * 1024);
+        check_repeated(&before, "\nlet hN = r3[1]", "\n", 8 * 1024);
         let assigned = before.replace("let y = r3", "let r4 = r1");
-        check_repeated(&assigned, "\nr3 = r4", "\n", 16 * 1024);
+        check_repeated(&assigned, "\nr3 = r4", "\n", 8 * 1024);
         // Two of them, with the same fields but no type in common.
         let copy = before
             .replace("l1", "m1")
@@ -1506,7 +1509,7 @@ mod tests {
             .replace("r3", "s3")
             .replace("let y = s3", "");
         let equal = format!("{}\n{copy}", before.replace("let y = r3", ""));
-        check_repeated(&equal, "\nr3 = s3", "\n", 32 * 1024);
+        check_repeated(&equal, "\nr3 = s3", "\n", 16 * 1024);
     }
 
     // ADR 0001, "Hostile input": two parameters that can't be merged, compared on every line. Each

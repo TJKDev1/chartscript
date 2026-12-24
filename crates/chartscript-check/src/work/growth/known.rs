@@ -1,5 +1,5 @@
-//! The scripts that once took far longer than their size, one or more for each limit that bounds the
-//! checker's work, and two costs that have to be exact.
+//! The scripts that once took far longer than their size, one or more for each limit that bounds
+//! the checker's work, and two costs that have to be exact.
 
 use alloc::format;
 use alloc::vec::Vec;
@@ -237,6 +237,21 @@ fn constants_passed_on() {
             ]),
         ),
         (
+            "a parameter passed on as many lengths",
+            Vec::from([
+                once("fn f0(n) {\n"),
+                up("let tN = ema(close, n) + sma(close, n)\n"),
+                once(END),
+                up("let yN = f0(N)\n"),
+            ]),
+        ),
+    ]);
+}
+
+#[test]
+fn inputs_passed_on() {
+    check_all([
+        (
             "an input passed as many lengths",
             Vec::from([
                 once("input n = 14 from 1 to 20_000 \"n\"\n"),
@@ -262,15 +277,6 @@ fn constants_passed_on() {
             Vec::from([
                 once("input s = 150% \"s\"\n"),
                 up("plot(1, \"p\", color: mix(down, up, s))\n"),
-            ]),
-        ),
-        (
-            "a parameter passed on as many lengths",
-            Vec::from([
-                once("fn f0(n) {\n"),
-                up("let tN = ema(close, n) + sma(close, n)\n"),
-                once(END),
-                up("let yN = f0(N)\n"),
             ]),
         ),
     ]);

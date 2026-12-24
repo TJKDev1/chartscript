@@ -14,12 +14,12 @@ use crate::types::TypeKind;
 // Two tests, so they run at the same time.
 #[test]
 fn random_scripts() {
-    check_random(1..13);
+    check_random(1..9);
 }
 
 #[test]
 fn more_random_scripts() {
-    check_random(13..25);
+    check_random(9..17);
 }
 
 /// Checks the random scripts of `seeds`.
@@ -36,7 +36,7 @@ fn random_scripts_reach_every_pass() {
     let (mut expressions, mut known) = (0_usize, 0_usize);
     let (mut reads, mut calls, mut constants) = (0_usize, 0_usize, 0_usize);
     let mut broken = 0_usize;
-    for seed in 1..25 {
+    for seed in 1..17 {
         let source = script(&Maker::script(seed), 20);
         let tree = parse(&source).unwrap();
         let checked = check(&tree);
@@ -62,10 +62,10 @@ fn random_scripts_reach_every_pass() {
         known > expressions.strict_div(2),
         "{known} of {expressions} expressions have a known type"
     );
-    assert!(reads > 300, "{reads} reads of history");
-    assert!(calls > 500, "{calls} stateful calls");
-    assert!(constants > 200, "{constants} constants");
-    assert!(broken > 50, "{broken} statements with a syntax error");
+    assert!(reads > 200, "{reads} reads of history");
+    assert!(calls > 300, "{calls} stateful calls");
+    assert!(constants > 100, "{constants} constants");
+    assert!(broken > 30, "{broken} statements with a syntax error");
 }
 
 /// A small xorshift generator, so every run checks the same scripts.

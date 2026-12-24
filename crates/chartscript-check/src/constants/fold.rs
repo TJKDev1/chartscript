@@ -254,9 +254,9 @@ impl<'a> Folder<'a> {
     ) -> Result<Option<Part>, Option<Assigned>> {
         match expr {
             Expr::Literal(literal) => {
-                let token = literal.token();
-                count_steps(token.map_or(0, |found| found.text().len()));
-                let value = match token {
+                let written = literal.token();
+                count_steps(written.map_or(0, |token| token.text().len()));
+                let value = match written {
                     Some(token) if token.kind() == SyntaxKind::NaKw => Value::Number(f64::NAN),
                     _ => literal.number().map_or(Value::Unknown, Value::Number),
                 };
