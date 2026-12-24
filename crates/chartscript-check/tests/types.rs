@@ -793,7 +793,7 @@ mod tests {
             (
                 "let x = list(capacity: 2)\nlet y = x.at(0)",
                 "x",
-                "list of unknown",
+                "list of Number",
             ),
         ];
         for (code, name, expected) in cases {
@@ -1672,6 +1672,91 @@ mod tests {
              record(a: xs.at(0))",
             "record(a: xs.at(0))",
             "a record has at most 64 fields, counting those of the records inside it",
+        );
+    }
+
+    // LANGUAGE.md §5: what nothing in the script says the type of is a number, or a record of the fields read from it.
+    #[test]
+    fn a_type_that_nothing_says() {
+        let list = "let xs = list(capacity: 2)\n";
+        for (code, name, expected) in [
+            ("let x = xs.at(0)", "x", "Number"),
+            ("let x = xs.at(0).a", "x", "Number"),
+            (
+                "let x = xs.at(0)\nlet y = x.b + 1\nif x.a { }",
+                "x",
+                "record(a: Bool, b: Number)",
+            ),
+            (
+                "let x = xs.at(0)\nlet y = x.a.b.c",
+                "x",
+                "record(a: record(b: record(c: Number)))",
+            ),
+            (
+                "let x = value_when(close > open, xs.at(0))\nlet y = x.a",
+                "x",
+                "record(a: Number)",
+            ),
+            ("let x = na\nfor item in xs { x = item.a }", "x", "Number"),
+            (
+                "fn price(p) = p.price\nlet x = xs.at(0)\nlet y = price(x)",
+                "x",
+                "record(price: Number)",
+            ),
+            (
+                "fn item() {\n    let own = list(capacity: 2)\n    return own.at(0)\n}\nlet x = item()\nlet y = x.a",
+                "x",
+                "record(a: Number)",
+            ),
+            // A `push` anywhere says it.
+            (
+                "let x = xs.at(0)\nlet y = x.a\nxs.push(record(a: up, b: 1))",
+                "x",
+                "record(a: Color, b: Number)",
+            ),
+        ] {
+            assert_eq!(type_of(&format!("{list}{code}"), name), expected, "{code}");
+        }
+        let never_called = "fn first(p) = p.a";
+        assert_eq!(type_of_expression(never_called, "p"), "record(a: Number)");
+        assert_eq!(type_of_expression("fn same(p) = p", "p"), "Number");
+    }
+
+    // ADR 0014: such a record has at most 64 fields too, and can't hold itself. The first read of it says so.
+    #[test]
+    fn a_record_that_only_reads_describe_is_too_large() {
+        let message = "a record has at most 64 fields, counting those of the records inside it";
+        let reads = |record: &str, count: usize| -> String {
+            let line = |n: usize| format!("let {record}{n} = {record}.f{n}\n");
+            (0..count).map(line).collect::<Vec<String>>().concat()
+        };
+        let list = "let xs = list(capacity: 2)\nlet r = xs.at(0)\n";
+        checks(&format!("{list}{}", reads("r", 64)));
+        fails(&format!("{list}{}", reads("r", 65)), "f64", message);
+        let inside = format!("{list}let s = r.inner\n");
+        checks(&format!("{inside}{}", reads("s", 63)));
+        fails(&format!("{inside}{}", reads("s", 64)), "inner", message);
+        fails(
+            &format!("{list}let s = if close > open then r else r.a.b"),
+            "a",
+            message,
+        );
+        // No call can pass such a value.
+        fails(
+            "fn pick(p) = if close > open then p else p.inner",
+            "inner",
+            message,
+        );
+        // Each error of a script comes once, whatever else is wrong with its lists.
+        assert_eq!(
+            errors(&format!(
+                "{list}{}{}",
+                reads("r", 70),
+                "let s = r.f1.g\nlet t = r.f1.h"
+            ))
+            .len(),
+            1,
+            "one mistake"
         );
     }
 

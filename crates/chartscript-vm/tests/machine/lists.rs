@@ -80,6 +80,38 @@ let none = xs.size()";
     );
 }
 
+// LANGUAGE.md §5: nothing is ever put in the list, so nothing but the reads says what its items are. Each field has its
+// type's empty value.
+#[test]
+fn a_list_that_nothing_is_put_in() {
+    let code = "\
+let xs = list(capacity: 2)
+fn both(p) = (p.a ?? 1) + (p.b.c ?? 2)
+fn item() {
+    state own = list(capacity: 2)
+    return own.at(0)
+}
+let x = xs.at(0).price
+let kept = value_when(close > 1, xs.at(0)).price ?? 7
+let added = both(xs.at(0))
+let given = item().inner.price[1] ?? 9
+let branch = if xs.at(1).up then 1 else 2
+let passes = 0
+for y in xs { passes += y.price }";
+    check_bars(
+        code,
+        &[1.0, 2.0],
+        &[
+            ("x", "na na"),
+            ("kept", "7 7"),
+            ("added", "3 3"),
+            ("given", "9 9"),
+            ("branch", "2 2"),
+            ("passes", "0 0"),
+        ],
+    );
+}
+
 // BUILTINS.md §12: a computed place is rounded down. One that's `na`, below 0 or past the oldest item gives the
 // empty value in `at`, and does nothing in `set` and `remove`.
 #[test]

@@ -40,6 +40,10 @@ Option 2.
   it stopped the script for anything but numbers.
 - **A bare `na` initialiser,** as in `state c = na`, takes its type from what the name is later
   assigned or used as, and is a `number` when nothing says otherwise.
+- **Any other value whose type nothing says,** such as an item of a list that nothing is put in, is a
+  `number` too, or a record of the fields the script reads from it (added 2026-12-24, #24). So a script
+  that reads `xs.at(0).price` before it has a `push` gets `na`. A record that would need more than 64 fields, or
+  would hold itself, is an error, also in a function that's never called: no call can pass one.
 - **`==` and `!=`** work on two values of the same type, except lists and records. Two colours are
   equal when they're built the same way: the same role or hex value, the same opacity, and the same
   mix. A role and a hex value are never equal, because the theme decides what the role looks like. With `na` on either
