@@ -126,7 +126,7 @@ impl Storage {
 
     /// Makes a ring in each file for a `value_when` at `origin` that keeps `kept` values of `size`, and gives
     /// them. They count as an indicator's window, and not as history, so a run pays nothing to keep them.
-    pub(super) fn add_moments(
+    pub(super) fn add_value_when(
         &mut self,
         size: Size,
         kept: u32,

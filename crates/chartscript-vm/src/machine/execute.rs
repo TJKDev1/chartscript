@@ -351,8 +351,8 @@ impl Machine {
     /// and puts what it gives at `to`.
     fn value_when(&mut self, call: u32, size: (u8, u8), to: Registers<u32>, args: Registers<u32>) {
         let index = usize::try_from(call).unwrap_or(usize::MAX);
-        let kept = self.program.moments.get(index).copied();
-        let Some((moments, held)) = kept.zip(self.held.get_mut(index)) else {
+        let found_call = self.program.value_whens.get(index).copied();
+        let Some((kept, times_held)) = found_call.zip(self.times_held.get_mut(index)) else {
             return;
         };
         let holds = self.words.get(args.word.0) != 0;
@@ -362,28 +362,28 @@ impl Machine {
             column: 0,
             count: count.into(),
             // A ring counts these bars instead of all of them.
-            bar: *held,
-            back: Some(moments.back(holds)),
+            bar: *times_held,
+            back: Some(kept.back(holds)),
         };
         let of_nums = read(to.num.0, args.num.0, size.0);
         let of_words = read(to.word.0, args.word.0.saturating_add(1), size.1);
         let keeps = holds && self.pass == Pass::Close;
-        if let Some(ring) = moments.nums {
+        if let Some(ring) = kept.nums {
             let found = ring_at(&self.program.num_rings, ring);
             self.nums.read(found, of_nums);
             if keeps {
-                self.nums.keep(found, of_nums.now, *held);
+                self.nums.keep(found, of_nums.now, *times_held);
             }
         }
-        if let Some(ring) = moments.words {
+        if let Some(ring) = kept.words {
             let found = ring_at(&self.program.word_rings, ring);
             self.words.read(found, of_words);
             if keeps {
-                self.words.keep(found, of_words.now, *held);
+                self.words.keep(found, of_words.now, *times_held);
             }
         }
         if keeps {
-            *held = held.saturating_add(1);
+            *times_held = times_held.saturating_add(1);
         }
     }
 

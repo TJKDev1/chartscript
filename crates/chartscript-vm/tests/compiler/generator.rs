@@ -382,7 +382,7 @@ impl Writer {
         self.made = self.made.strict_add(1);
         let name = format!("v{}", self.made);
         if self.random.below(6) == 0 {
-            return self.moment(&name, functions);
+            return self.value_when(&name, functions);
         }
         let back = self.index();
         match self.random.below(5) {
@@ -423,7 +423,7 @@ impl Writer {
     }
 
     /// The name `name` with what `value_when` gives, which can be of any type.
-    fn moment(&mut self, name: &str, functions: usize) -> String {
+    fn value_when(&mut self, name: &str, functions: usize) -> String {
         let test = self.bool();
         let kind = self.random.below(5);
         let (names, src): (fn(&mut Names) -> &mut Vec<String>, String) = match kind {

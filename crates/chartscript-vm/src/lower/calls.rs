@@ -215,7 +215,9 @@ impl<'a> Lowerer<'a> {
             Start::Call(Callee::Record, call) => (Shape::Made(call.arguments), 1),
             Start::Call(Callee::Fade | Callee::Mix, _) => (Shape::Scalar(Size::WORD), 1),
             Start::Call(Callee::Kernel(kind, builtin), _) => (kernel_shape(*kind, builtin), 1),
-            Start::Call(Callee::ValueWhen(_), call) => (of_type(self.kept_type(call.arguments)), 1),
+            Start::Call(Callee::ValueWhen(_), call) => {
+                (of_type(self.value_when_type(call.arguments)), 1)
+            }
             Start::Call(
                 Callee::Maths(_)
                 | Callee::TrueRange

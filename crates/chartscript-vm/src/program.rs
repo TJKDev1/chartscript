@@ -13,10 +13,10 @@ use crate::effects::Signal;
 use crate::error::{Caller, write_position};
 use crate::instruction::Final;
 use crate::kernels::{Kernel, KernelCall};
-use crate::moments::Moments;
 use crate::outputs::Output;
 use crate::registers::Size;
 use crate::strategy::{AccountField, StrategyOptions};
+use crate::value_when::ValueWhenCall;
 
 /// A script compiled for one set of settings. It doesn't change once it's made.
 ///
@@ -65,7 +65,7 @@ pub struct Program {
     /// The kernels, one for each copy of a call.
     pub(crate) kernels: Vec<KernelCall>,
     /// What the calls of `value_when` keep, one for each copy.
-    pub(crate) moments: Vec<Moments>,
+    pub(crate) value_whens: Vec<ValueWhenCall>,
 }
 
 /// What fills a register before the first instruction of a run.
@@ -295,9 +295,9 @@ impl Program {
             size_of_val(self.outputs.as_slice()),
             size_of_val(self.signals.as_slice()),
             size_of_val(self.kernels.as_slice()),
-            size_of_val(self.moments.as_slice()),
+            size_of_val(self.value_whens.as_slice()),
             // How many bars each has had where its condition held.
-            self.moments.len().saturating_mul(size_of::<usize>()),
+            self.value_whens.len().saturating_mul(size_of::<usize>()),
             self.kernels
                 .len()
                 .saturating_mul(size_of::<Option<Kernel>>()),
@@ -346,12 +346,12 @@ impl Program {
                 }
                 writeln!(f)?;
             }
-            for (index, moments) in self.moments.iter().enumerate() {
-                write!(f, "m{index}: value_when {}", moments.occurrence)?;
-                if let Some(ring) = moments.nums {
+            for (index, call) in self.value_whens.iter().enumerate() {
+                write!(f, "m{index}: value_when {}", call.occurrence)?;
+                if let Some(ring) = call.nums {
                     write!(f, " hn{ring}")?;
                 }
-                if let Some(ring) = moments.words {
+                if let Some(ring) = call.words {
                     write!(f, " hw{ring}")?;
                 }
                 writeln!(f)?;

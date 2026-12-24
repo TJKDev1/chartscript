@@ -10,9 +10,8 @@ use chartscript_syntax::ast::{AstNode as _, CallSuffix};
 
 use super::calls::{Called, Callee, moved};
 use super::{Lowered, Lowerer, Stop};
-use crate::ir::{Address, KernelStep, Op};
+use crate::ir::{Address, KernelStep, Op, ValueWhenStep};
 use crate::kernels::{KernelKind, MOST_LENGTHS, size_of_value};
-use crate::moments::MomentsStep;
 use crate::prices;
 use crate::registers::{Registers, Size};
 
@@ -38,7 +37,7 @@ impl<'a> Lowerer<'a> {
         if let Callee::Kernel(kind, _) = callee {
             return Ok(kind.results());
         }
-        let ty = self.kept_type(call.arguments);
+        let ty = self.value_when_type(call.arguments);
         self.size_of(ty.ok_or(Stop::Bug(call.at))?, call.at)
     }
 
@@ -54,7 +53,7 @@ impl<'a> Lowerer<'a> {
         self.note_keeper(written.0.at)?;
         match callee {
             Callee::Kernel(kind, builtin) => self.run_kernel(*kind, builtin, written, to),
-            Callee::ValueWhen(builtin) => self.keep_moments(builtin, written, (to, size)),
+            Callee::ValueWhen(builtin) => self.run_value_when(builtin, written, (to, size)),
             Callee::Function(_)
             | Callee::Record
             | Callee::Maths(_)
@@ -110,7 +109,7 @@ impl<'a> Lowerer<'a> {
     }
 
     /// The type of the `src` among the `arguments` of a `value_when`, which is also that of the call.
-    pub(super) fn kept_type(&self, arguments: CallSuffix<'a>) -> Option<Type> {
+    pub(super) fn value_when_type(&self, arguments: CallSuffix<'a>) -> Option<Type> {
         let types = self.checked.types();
         let mut args = arguments.args();
         let src = args.find(|arg| {
@@ -122,7 +121,7 @@ impl<'a> Lowerer<'a> {
 
     /// Runs a call of `value_when`, as [`run_kernel`](Self::run_kernel) does a kernel's. It puts what it gives,
     /// which has this `size`, at `to`.
-    fn keep_moments(
+    fn run_value_when(
         &mut self,
         builtin: &'static Builtin,
         written: (&Called<'a>, &[Registers<Address>]),
@@ -139,8 +138,8 @@ impl<'a> Lowerer<'a> {
         let args = self.side_by_side(&values, size.plus(Size::WORD), *at);
         let count = u32::try_from(places.len()).unwrap_or(u32::MAX);
         let units = prices::call(count).saturating_add(prices::copying(size.values()));
-        let index = self.moments_steps.len();
-        self.moments_steps.push(MomentsStep {
+        let index = self.value_when_steps.len();
+        self.value_when_steps.push(ValueWhenStep {
             size,
             occurrence,
             args,

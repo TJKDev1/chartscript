@@ -678,12 +678,12 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
     }
 
     /// The call of `value_when` that the instruction runs, if it runs one, and the size of its `src`.
-    pub(crate) fn moments(self) -> Option<(u32, Size)> {
+    pub(crate) fn value_when(self) -> Option<(u32, Size)> {
         if let Self::ValueWhen {
             call, nums, words, ..
         } = self
         {
-            return Some((call, size_of_moment(nums, words)));
+            return Some((call, size_of_src(nums, words)));
         }
         None
     }
@@ -750,7 +750,7 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
                 args,
                 ..
             } => {
-                let size = size_of_moment(num_count, word_count);
+                let size = size_of_src(num_count, word_count);
                 [
                     nums(Read, args.num, size.nums),
                     words(Read, args.word, size.plus(Size::WORD).words),
@@ -1080,7 +1080,7 @@ impl fmt::Display for Final {
                 to,
                 args,
             } => {
-                let size = size_of_moment(nums, words);
+                let size = size_of_src(nums, words);
                 write!(f, "value_when m{call}")?;
                 write_values(f, to, size)?;
                 write_values(f, args, size.plus(Size::WORD))
@@ -1211,7 +1211,7 @@ impl Equality {
 }
 
 /// The size of the `src` of an [`Instruction::ValueWhen`].
-fn size_of_moment(nums: u8, words: u8) -> Size {
+fn size_of_src(nums: u8, words: u8) -> Size {
     Size {
         nums: nums.into(),
         words: words.into(),

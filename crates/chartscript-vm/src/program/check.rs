@@ -20,9 +20,9 @@ use crate::colors::{Color, ColorId};
 use crate::effects::Signal;
 use crate::instruction::{Access, File, Final};
 use crate::kernels::KernelCall;
-use crate::moments::Moments;
 use crate::registers::Size;
 use crate::strategy::AccountField;
+use crate::value_when::ValueWhenCall;
 use crate::{MAX_OPERATIONS, MAX_STORAGE};
 
 /// The bytes of program and registers an operation takes at most (ADR 0023, "Consequences").
@@ -39,7 +39,7 @@ impl Program {
             && self.outputs_fit()
             && self.signals_fit()
             && self.kernels_fit()
-            && self.moments_fit()
+            && self.value_whens_fit()
             && self.colors_exist()
             && self.calls_end()
             && self.costs_add_up()
@@ -115,23 +115,26 @@ impl Program {
     }
 
     /// Whether each call of `value_when` has rings that hold its values, and one instruction runs it.
-    fn moments_fit(&self) -> bool {
-        let mut run = self.instructions.iter().filter_map(|found| found.moments());
-        let all_fit = (0..).zip(&self.moments).all(|(call, moments)| {
+    fn value_whens_fit(&self) -> bool {
+        let mut run = self
+            .instructions
+            .iter()
+            .filter_map(|found| found.value_when());
+        let all_fit = (0..).zip(&self.value_whens).all(|(index, call)| {
             let fits = |rings: &[Ring], ring: Option<u32>, count: u32| {
-                let Some(index) = ring else {
+                let Some(named) = ring else {
                     return count == 0;
                 };
-                let found = usize::try_from(index).ok().and_then(|at| rings.get(at));
-                let kept = Moments::kept(moments.occurrence);
+                let found = usize::try_from(named).ok().and_then(|at| rings.get(at));
+                let kept = ValueWhenCall::kept(call.occurrence);
                 found.is_some_and(|known| {
                     (known.bars, known.count, known.state) == (kept, count, None) && count > 0
                 })
             };
             run.next().is_some_and(|(named, size)| {
-                named == call
-                    && fits(&self.num_rings, moments.nums, size.nums)
-                    && fits(&self.word_rings, moments.words, size.words)
+                named == index
+                    && fits(&self.num_rings, call.nums, size.nums)
+                    && fits(&self.word_rings, call.words, size.words)
             })
         });
         all_fit && run.next().is_none()
@@ -371,10 +374,10 @@ mod tests {
     use crate::effects::{ExitSide, Signal, SignalKind, Unit};
     use crate::instruction::{Final, UnaryOp};
     use crate::kernels::{KernelCall, KernelKind};
-    use crate::moments::Moments;
     use crate::outputs::{Output, OutputKind, Texts};
     use crate::program::{BarField, CallSite, Cost, Fill, Name, NameKind, Origin, Program, Ring};
     use crate::registers::{Num, Registers, Size, Word};
+    use crate::value_when::ValueWhenCall;
 
     fn origin(call: Option<u32>) -> Origin {
         Origin {
@@ -428,7 +431,7 @@ mod tests {
             keeping: 1,
             operations: units.iter().sum(),
             kernels: vec![],
-            moments: vec![],
+            value_whens: vec![],
         }
     }
 
@@ -709,21 +712,21 @@ mod tests {
             state,
         };
         let right = ring(3, 1, None);
-        let known = Moments {
+        let known = ValueWhenCall {
             occurrence: 2,
             nums: Some(0),
             words: Some(0),
         };
-        let none = Moments {
+        let none = ValueWhenCall {
             nums: None,
             ..known
         };
-        let far = Moments {
+        let far = ValueWhenCall {
             words: Some(1),
             ..known
         };
         let run = |call| value_when(call, at(3, 0), at(3, 3));
-        for (what, moments, of_nums, instructions, sound) in [
+        for (what, call, of_nums, instructions, sound) in [
             ("as it should be", known, right, vec![run(0)], true),
             ("no run", known, right, vec![], false),
             ("two runs", known, right, vec![run(0), run(0)], false),
@@ -737,7 +740,7 @@ mod tests {
             let mut paid = vec![charge(1, 0)];
             paid.extend(&instructions);
             let found = Program {
-                moments: vec![moments],
+                value_whens: vec![call],
                 num_rings: vec![of_nums],
                 word_rings: vec![right],
                 ..program(paid, &[1])

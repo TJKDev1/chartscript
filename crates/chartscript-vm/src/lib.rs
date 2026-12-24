@@ -56,13 +56,13 @@ mod kernels;
 mod lower;
 mod machine;
 mod missing;
-mod moments;
 mod outputs;
 mod prices;
 mod program;
 mod registers;
 mod settings;
 mod strategy;
+mod value_when;
 
 use chartscript_check::{Checked, ScriptError};
 use chartscript_syntax::Span;

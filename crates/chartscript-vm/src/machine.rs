@@ -138,7 +138,7 @@ pub struct Machine {
     /// `Program::is_sound` has started every one.
     kernels: Vec<Option<Kernel>>,
     /// How many closed bars there have been where the condition of each `value_when` held.
-    held: Vec<usize>,
+    times_held: Vec<usize>,
     /// Which alerts and orders have fired, and the values they last did with.
     firing: Firing,
     effects: Values,
@@ -227,7 +227,7 @@ impl Machine {
         let effects = Values::new(program.fires);
         let account = first_account(&program);
         let kernels = started(&program).collect();
-        let held = program.moments.iter().map(|_| 0).collect();
+        let times_held = program.value_whens.iter().map(|_| 0).collect();
         let values = Values::new(program.draws);
         let firing = Firing::new(program.signals.len());
         let mut machine = Self {
@@ -242,7 +242,7 @@ impl Machine {
             firing,
             effects,
             kernels,
-            held,
+            times_held,
             account,
             is_live: false,
             live_from: usize::MAX,
@@ -269,7 +269,7 @@ impl Machine {
         // The old windows go before the new ones come, so that both never take room at once.
         self.kernels.clear();
         self.kernels.extend(started(&self.program));
-        self.held.fill(0);
+        self.times_held.fill(0);
         self.account = first_account(&self.program);
         self.is_live = false;
         self.live_from = usize::MAX;

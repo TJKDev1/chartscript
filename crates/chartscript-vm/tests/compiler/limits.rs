@@ -176,7 +176,7 @@ fn indicators_count_towards_the_storage() {
 // (ADR 0014, "Memory").
 #[test]
 fn what_value_when_keeps_counts_towards_the_storage() {
-    let moments = |count: usize| {
+    let calls = |count: usize| {
         let lines: Vec<String> = (0..count)
             .map(|index| {
                 format!("let a{index} = value_when(close > 1, record(x: close, y: true), 10_000)")
@@ -184,9 +184,9 @@ fn what_value_when_keeps_counts_towards_the_storage() {
             .collect();
         lines.join("\n")
     };
-    compile_code(&moments(279));
+    compile_code(&calls(279));
     assert_eq!(
-        error_of(&moments(280)),
+        error_of(&calls(280)),
         "Line 3, column 10: this script needs 33 MiB for its state, history, lists and indicators, and a \
          script may use 32 MiB; this indicator is the largest part"
     );

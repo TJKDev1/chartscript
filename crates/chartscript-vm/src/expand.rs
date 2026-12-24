@@ -29,11 +29,11 @@ use crate::error::{CompileError, CompileErrorKind, LimitPassed};
 use crate::instruction::{File, Final, Instruction};
 use crate::ir::{Address, Body, Call, ColorStep, Named, Op, Script, Step, Target, UnrolledLoop};
 use crate::kernels::KernelCall;
-use crate::moments::Moments;
 use crate::outputs::Output;
 use crate::program::{CallSite, Name, NameKind, Origin, Program, callers};
 use crate::registers::{Num, Registers, Size, Word};
 use crate::settings::{InputValue, Settings};
+use crate::value_when::ValueWhenCall;
 use crate::{MAX_CALL_DEPTH, MAX_OPERATIONS, prices};
 use colors::Colors;
 use constants::Constants;
@@ -86,7 +86,7 @@ struct Expander<'a> {
     /// The kernels of the calls expanded so far.
     kernels: Vec<KernelCall>,
     /// What the calls of `value_when` expanded so far keep.
-    moments: Vec<Moments>,
+    value_whens: Vec<ValueWhenCall>,
 }
 
 /// A body being expanded.
@@ -171,7 +171,7 @@ impl<'a> Expander<'a> {
             outermost: None,
             operations: 0,
             kernels: Vec::new(),
-            moments: Vec::new(),
+            value_whens: Vec::new(),
         })
     }
 
@@ -569,7 +569,7 @@ impl<'a> Expander<'a> {
             keeping: layout.keeping,
             operations: self.operations,
             kernels: self.kernels,
-            moments: self.moments,
+            value_whens: self.value_whens,
         })
     }
 }
