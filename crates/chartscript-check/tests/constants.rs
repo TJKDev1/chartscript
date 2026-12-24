@@ -780,6 +780,13 @@ mod tests {
         ] {
             fails(&format!("let b = {call}"), changing, &message);
         }
+        // One that's assigned again has its own fix, so it doesn't get that for the bands too.
+        fails(
+            "let m = 2\nm = 3\nlet b = bbands(close, mult: m)",
+            "m",
+            "`bbands`'s `mult` must be a constant, and `m` is assigned on line 4, so it isn't one; give \
+             the new value its own `let`",
+        );
         // The way that works, and a `length` of the same call.
         checks("let upper = sma(close, 20) + volume * stdev(close, 20)");
         fails(
