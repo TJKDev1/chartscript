@@ -3,9 +3,9 @@
 //! after the names are resolved, so the types are checked too.
 //!
 //! These check the results at full size, and that each check ends. That the work grows in step with
-//! the script is what the growth tests check (`src/work.rs`). They run in `PLUGIN_STACK_SIZE` bytes of stack,
-//! the stack the plugin is linked with: the program's own on WASM (`scripts/check-no-std.sh
-//! --wasm-tests`), and a thread's elsewhere.
+//! the script is what the growth tests check (`src/work.rs`). They run in `PLUGIN_STACK_SIZE` bytes
+//! of stack, the stack the plugin is linked with: the program's own on WASM
+//! (`scripts/check-no-std.sh --wasm-tests`), and a thread's elsewhere.
 
 // Clippy's `tests_outside_test_module` wants tests in a `#[cfg(test)]` module, and inside it the
 // helpers may use `unwrap`, `panic!` and indexing, as clippy.toml allows in tests.
@@ -1403,8 +1403,8 @@ mod tests {
 
     /// Checks `line` after `before`, again and again up to `bytes`, with each `N` in it a number of
     /// its own, then `after`. It has to parse, and every pass to finish. The growth tests
-    /// (`src/work.rs`) count the work of the same scripts, so the slowest are only large enough here to pass the
-    /// checker's limits.
+    /// (`src/work.rs`) count the work of the same scripts, so the slowest are only large enough here
+    /// to pass the checker's limits.
     fn check_repeated(before: &str, line: &str, after: &str, bytes: usize) {
         let mut source = format!("chartscript 1\nindicator \"x\"\n{before}");
         for count in 0..bytes {

@@ -273,7 +273,6 @@ fn bracket(kind: SyntaxKind) -> Option<Bracket> {
 
 #[cfg(test)]
 mod tests {
-
     use crate::errors::{SyntaxError, SyntaxErrorKind};
     use crate::lexer::lex;
     use crate::span::Span;
