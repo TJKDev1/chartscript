@@ -771,7 +771,7 @@ mod tests {
             ),
             ("let x = position.side", "x", "Side"),
             ("let x = supertrend().side", "x", "Side"),
-            ("let x = value_when(close > open, 1h)", "x", "Timeframe"),
+            ("let x = value_when(close > open, up)", "x", "Color"),
             (
                 "let x = list(capacity: 2)\nlet y = x.at(0)",
                 "x",
@@ -1315,8 +1315,8 @@ mod tests {
         );
     }
 
-    // BUILTINS.md §9: `value_when`'s `src` is any type but a list, which a call can make it
-    // after the `value_when`.
+    // BUILTINS.md §9: `value_when`'s `src` has a type with a history, so it's no list. A call can
+    // make it one after the `value_when`.
     #[test]
     fn value_when_keeps_no_list() {
         checks("let r = value_when(close > open, record(price: close, bar: bar_index))");
@@ -1567,6 +1567,52 @@ mod tests {
                 "{option}: {value}"
             );
         }
+    }
+
+    // LANGUAGE.md §5: a text has at most 1,024 bytes. What's written out counts, with its escapes read, wherever
+    // the text is.
+    #[test]
+    fn a_text_has_at_most_1024_bytes_written_out() {
+        let row = "| A text, name, title or label with 1,025 bytes, not counting its `{…}` | this text has \
+                   1,025 bytes written out; text can be at most 1,024 bytes |";
+        assert!(LANGUAGE_MD.contains(row), "the table has the message");
+        let message = "this text has 1,025 bytes written out; text can be at most 1,024 bytes";
+        for (before, after) in [
+            ("let t = ", ""),
+            ("when close > open { alert(", ") }"),
+            ("fn f(x) = if x then ", " else \"\""),
+            ("plot(close, ", ")"),
+            ("input n = 1 ", ""),
+            ("input kind = \"a\" from [\"a\", ", "] \"Kind\""),
+            ("group ", " {\n    input n = 1 \"N\"\n}"),
+            ("indicator ", " on chart"),
+            ("strategy ", ", capital: 5"),
+            ("library ", " version 1.0"),
+            ("use ", " 1.x as lv"),
+        ] {
+            let fits = format!("\"{}\"", "a".repeat(1_024));
+            checks(&format!("{before}{fits}{after}"));
+            let long = format!("\"{}\"", "a".repeat(1_025));
+            fails(&format!("{before}{long}{after}"), &long, message);
+        }
+    }
+
+    // LANGUAGE.md §5: bytes and not characters, and an escape or `{{` counts as what it stands for. What a `{…}`
+    // prints isn't known, so it doesn't count.
+    #[test]
+    fn what_a_text_writes_out_is_counted_in_bytes() {
+        for (unit, times) in [("é", 512), ("\\n", 1_024), ("{{", 1_024), ("\\u{e9}", 512)] {
+            let filler = unit.repeat(times);
+            checks(&format!("let t = \"{filler}\""));
+            checks(&format!("let t = \"{filler}{{close}}\""));
+            let long = format!("\"{filler}a\"");
+            let message = "this text has 1,025 bytes written out; text can be at most 1,024 bytes";
+            fails(&format!("let t = {long}"), &long, message);
+        }
+        let half = "a".repeat(600);
+        let long = format!("\"{half}{{close}}{half}\"");
+        let message = "this text has 1,200 bytes written out; text can be at most 1,024 bytes";
+        fails(&format!("let t = {long}"), &long, message);
     }
 
     // LANGUAGE.md §2: a script's name is written out.

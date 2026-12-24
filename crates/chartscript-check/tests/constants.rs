@@ -216,7 +216,7 @@ mod tests {
     #[test]
     fn lengths_are_whole_numbers_in_range() {
         checks("let a = sma(close, 1)\nlet b = sma(close, 10_000)\nlet c = hma(close, 2)");
-        checks("let a = linreg(close, 10, 0)\nlet b = value_when(close > open, close, 0)");
+        checks("let a = linreg(close, 2, 0)\nlet b = value_when(close > open, close, 0)");
         fails(
             "let a = sma(close, 0)",
             "0",
@@ -272,7 +272,7 @@ mod tests {
         );
     }
 
-    // BUILTINS.md §2: `hma`, `linreg`'s `offset` and `capacity` have ranges of their own.
+    // BUILTINS.md §2: `hma`, `linreg` and `capacity` have ranges of their own.
     #[test]
     fn each_length_has_its_own_range() {
         fails(
@@ -281,9 +281,19 @@ mod tests {
             "`hma` needs `length` from 2 to 10,000; this one is 1",
         );
         fails(
+            "let a = linreg(close, 1)",
+            "1",
+            "`linreg` needs `length` from 2 to 10,000; this one is 1",
+        );
+        fails(
             "let a = linreg(close, 10, -1)",
             "-1",
             "`linreg` needs `offset` from 0 to 10,000; this one is -1",
+        );
+        fails(
+            "let a = value_when(close > 1, close, -1)",
+            "-1",
+            "`value_when` needs `occurrence` from 0 to 10,000; this one is -1",
         );
         fails(
             "state xs = list(capacity: 10_001)",

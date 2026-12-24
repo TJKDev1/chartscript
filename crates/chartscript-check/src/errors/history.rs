@@ -47,6 +47,23 @@ pub enum HistoryError {
         /// The index between the brackets.
         index: Span,
     },
+    /// A setting passed for a value that's kept from bar to bar, such as `value_when`'s `src`
+    /// (ADR 0005).
+    SettingAsSeries {
+        /// The built-in.
+        function: &'static str,
+        /// The value's type.
+        found: ValueType,
+    },
+    /// A record with a field that's a setting, passed for such a value (ADR 0005, ADR 0007).
+    RecordWithSettingAsSeries {
+        /// The built-in.
+        function: &'static str,
+        /// The field, with the fields around it for one inside another record.
+        field: ScriptText,
+        /// The field's type.
+        found: ValueType,
+    },
     /// History on a name declared inside an `if`, `when` or `for` block (GRAMMAR.md §5).
     HistoryOfBlockName {
         /// The block's keyword.
@@ -164,6 +181,22 @@ impl HistoryError {
                     None => write!(f, "remove `[{}]`", quoted(index.text(source))),
                 }
             }
+            Self::SettingAsSeries { function, found } => write!(
+                f,
+                "{} is a setting, which has no history; pass `{function}` a number, bool, text, \
+                 colour or side",
+                Articled(value_name(*found)),
+            ),
+            Self::RecordWithSettingAsSeries {
+                function,
+                field,
+                found,
+            } => write!(
+                f,
+                "this record's `{field}` is {}, a setting with no history; pass `{function}` a \
+                 record without it",
+                Articled(value_name(*found)),
+            ),
             Self::HistoryOfBlockName { keyword } => write!(
                 f,
                 "`{text}` is declared inside `{block}`, so it has no history; declare it above \

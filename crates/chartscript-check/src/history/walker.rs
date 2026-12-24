@@ -4,13 +4,13 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
 use chartscript_syntax::ast::{
-    AssignOp, AssignStmt, AstNode, BinaryExpr, BinaryOp, Expr, IndexSuffix, PostfixExpr, Suffix,
-    UnaryOp,
+    Arg, AssignOp, AssignStmt, AstNode, BinaryExpr, BinaryOp, Expr, IndexSuffix, PostfixExpr,
+    Suffix, UnaryOp,
 };
 use chartscript_syntax::{NodeId, Span, SyntaxKind, SyntaxNode, SyntaxTree};
 
 use super::{Depth, History, HistoryOf, HistoryRead};
-use crate::builtins::ValueType;
+use crate::builtins::{ParamType, ValueType};
 use crate::errors::{
     Brackets, CheckError, CheckErrorKind, HistoryError, KeptErrors, Keyword, Operator,
 };
@@ -147,9 +147,11 @@ struct Operand {
 /// Why the type of a value has no history.
 #[derive(Debug)]
 enum NoHistory<'a> {
-    /// The value has an error elsewhere, so this read gives none.
+    /// The value has an error elsewhere, so this one gives none.
     ErrorElsewhere,
-    Error(HistoryError),
+    List,
+    /// It's a setting, such as a timeframe.
+    Setting(ValueType),
     /// It's a record with a field that's a setting.
     RecordWithSetting(RecordSetting<'a>),
 }
@@ -204,6 +206,8 @@ impl<'a> Visitor<'a> for Walker<'a> {
             self.note_first_assignment(node);
         } else if kind == SyntaxKind::PostfixExpr {
             self.check_history_reads(node);
+        } else if kind == SyntaxKind::Arg {
+            self.check_series(node);
         } else if kind == SyntaxKind::BinaryExpr {
             self.check_na_comparisons(node);
         } else if kind == SyntaxKind::NameExpr {
@@ -418,7 +422,10 @@ impl<'a> Walker<'a> {
         };
         let read_span = Span::new(operand.base.start, suffix.syntax().span().end);
         let index_span = index.map_or(read_span, |found| found.syntax().span());
-        match self.no_history(ty, rest, operand.value, index_span) {
+        let read_type = self.type_after_fields(ty, rest);
+        match read_type.map_or(Some(NoHistory::ErrorElsewhere), |found| {
+            self.no_history(found)
+        }) {
             None => {
                 if let Some(error) = self.declaration_error(of) {
                     self.push_error(operand.name, error);
@@ -426,12 +433,8 @@ impl<'a> Walker<'a> {
                 }
             }
             Some(NoHistory::ErrorElsewhere) => {}
-            Some(NoHistory::Error(error)) => {
-                self.push_error(read_span, error);
-                return IndexRead::NoHistory;
-            }
-            Some(NoHistory::RecordWithSetting(setting)) => {
-                self.report_setting(&setting, read_span, index_span);
+            Some(why) => {
+                self.report_no_history(&why, read_span, operand.value, index_span);
                 return IndexRead::NoHistory;
             }
         }
@@ -464,34 +467,49 @@ impl<'a> Walker<'a> {
         IndexRead::Earlier
     }
 
-    /// Why a value of type `ty` has no history, if its type has none: a list, a setting such as a
-    /// timeframe, or a record with a field that's a setting. The fields `rest` reads after `[…]`
-    /// pick the value whose type counts. `value` is the value before `[`, and `index` the index
-    /// between the brackets.
-    fn no_history(
-        &mut self,
-        ty: Type,
-        rest: &[Suffix<'a>],
-        value: Span,
-        index: Span,
-    ) -> Option<NoHistory<'a>> {
-        let Some(read) = self.type_after_fields(ty, rest) else {
-            return Some(NoHistory::ErrorElsewhere);
+    /// Checks that the argument `node` has a history if it's for a parameter that reads the past, such as
+    /// `value_when`'s `src`. The types pass refuses a list there.
+    fn check_series(&mut self, node: SyntaxNode<'a>) {
+        let Some(passed) = self.types.parameter(node.id()) else {
+            return;
         };
-        match self.types.kind(read) {
-            TypeKind::Unknown | TypeKind::Nothing => Some(NoHistory::ErrorElsewhere),
-            TypeKind::Value(found) if !has_history(found) => {
-                Some(NoHistory::Error(HistoryError::HistoryOfSetting {
-                    found,
-                    index,
-                }))
+        if passed.param.ty != ParamType::Series {
+            return;
+        }
+        let Some(value) = Arg::cast(node).and_then(Arg::value) else {
+            return;
+        };
+        let Some(ty) = self.types.of_expression(value.syntax().id()) else {
+            return;
+        };
+        let function = passed.builtin.name;
+        let span = value.syntax().span();
+        match self.no_history(ty) {
+            None | Some(NoHistory::ErrorElsewhere | NoHistory::List) => {}
+            Some(NoHistory::Setting(found)) => {
+                self.push_error(span, HistoryError::SettingAsSeries { function, found });
             }
-            TypeKind::Value(_) => None,
-            TypeKind::List(_) => Some(NoHistory::Error(HistoryError::HistoryOfList {
-                list: value,
-                index,
-            })),
-            TypeKind::Record(_) => match self.record_history(read) {
+            Some(NoHistory::RecordWithSetting(setting)) => {
+                self.errors.push_with(span, |kept| {
+                    let error = HistoryError::RecordWithSettingAsSeries {
+                        function,
+                        field: kept.copy(&setting.path.join(".")),
+                        found: setting.found,
+                    };
+                    CheckError::new(span, CheckErrorKind::History(error))
+                });
+            }
+        }
+    }
+
+    /// Why a value of type `ty` has no history, if its type has none: a list, a setting such as a
+    /// timeframe, or a record with a field that's a setting.
+    fn no_history(&mut self, ty: Type) -> Option<NoHistory<'a>> {
+        match self.types.kind(ty) {
+            TypeKind::Unknown | TypeKind::Nothing => Some(NoHistory::ErrorElsewhere),
+            TypeKind::Value(found) => (!has_history(found)).then_some(NoHistory::Setting(found)),
+            TypeKind::List(_) => Some(NoHistory::List),
+            TypeKind::Record(_) => match self.record_history(ty) {
                 RecordHistory::Kept => None,
                 RecordHistory::Setting(setting) => Some(NoHistory::RecordWithSetting(setting)),
                 RecordHistory::TooLarge => Some(NoHistory::ErrorElsewhere),
@@ -499,19 +517,29 @@ impl<'a> Walker<'a> {
         }
     }
 
-    /// Reports history on a record whose field `setting` has none, read at `read` with the index at
-    /// `index`.
-    fn report_setting(&mut self, setting: &RecordSetting<'a>, read: Span, index: Span) {
-        self.errors.push_with(read, |kept| {
-            let written = |path: &[&str]| kept.copy(&path.join("."));
-            let error = HistoryError::HistoryOfRecordWithSetting {
-                field: written(&setting.path),
-                found: setting.found,
-                field_with_history: setting.path_with_history.as_deref().map(written),
-                index,
-            };
-            CheckError::new(read, CheckErrorKind::History(error))
-        });
+    /// Reports the read at `read` of the history of `value`, whose type has none, as `why` says. `index` is the
+    /// index between the brackets.
+    fn report_no_history(&mut self, why: &NoHistory<'a>, read: Span, value: Span, index: Span) {
+        match why {
+            NoHistory::ErrorElsewhere => {}
+            NoHistory::List => {
+                self.push_error(read, HistoryError::HistoryOfList { list: value, index });
+            }
+            NoHistory::Setting(setting) => {
+                let found = *setting;
+                self.push_error(read, HistoryError::HistoryOfSetting { found, index });
+            }
+            NoHistory::RecordWithSetting(setting) => self.errors.push_with(read, |kept| {
+                let written = |path: &[&str]| kept.copy(&path.join("."));
+                let error = HistoryError::HistoryOfRecordWithSetting {
+                    field: written(&setting.path),
+                    found: setting.found,
+                    field_with_history: setting.path_with_history.as_deref().map(written),
+                    index,
+                };
+                CheckError::new(read, CheckErrorKind::History(error))
+            }),
+        }
     }
 
     /// The type of the field the leading field suffixes of `rest` read from a value of type

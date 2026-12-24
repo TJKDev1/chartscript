@@ -2,16 +2,14 @@
 
 use alloc::vec::Vec;
 
-use chartscript_check::builtins::{Builtin, Constancy};
-use chartscript_syntax::Span;
-use chartscript_syntax::ast::AstNode as _;
+use chartscript_check::builtins::{Builtin, Constancy, ParamType};
 
-use super::calls::{Called, moved};
+use super::calls::{Called, count};
 use super::{Lowered, Lowerer, Stop};
 use crate::ir::{Address, KernelStep, Op};
-use crate::kernels::{KernelKind, MOST_LENGTHS};
+use crate::kernels::{KernelKind, MOST_LENGTHS, size_of_value};
 use crate::prices;
-use crate::registers::{Registers, Size};
+use crate::registers::Registers;
 
 impl<'a> Lowerer<'a> {
     /// The call `call` of `builtin`, which the kernel `kind` works out.
@@ -45,48 +43,31 @@ impl<'a> Lowerer<'a> {
         self.note_keeper(*at)?;
         let mut lengths = [None; MOST_LENGTHS];
         let mut free = lengths.iter_mut();
+        let mut multiple = None;
         let mut values = Vec::new();
         for param in builtin.signature.ok_or(bug)?.params {
-            let given = arguments.args().zip(places).find(|(arg, _)| {
-                let passed = self.checked.types().parameter(arg.syntax().id());
-                passed.is_some_and(|found| found.param.name == param.name)
-            });
-            let place = match given {
-                Some((_, place)) => *place,
-                None => self.default_of(param).ok_or(bug)?.1,
-            };
+            let place = self.argument_of(param, *arguments, places).ok_or(bug)?;
             if matches!(param.constancy, Constancy::Length { .. }) {
                 *free.next().ok_or(bug)? = Some(place.num);
+            } else if param.constancy == Constancy::Constant {
+                multiple = Some(place.num);
             } else {
-                values.push(place);
+                let ParamType::Value(ty) = param.ty else {
+                    return Err(bug);
+                };
+                values.push((place, size_of_value(ty)));
             }
         }
         let step = KernelStep {
             kind,
             lengths,
+            multiple,
             args: self.side_by_side(&values, kind.args(), *at),
             to,
         };
-        let count = u32::try_from(places.len()).unwrap_or(u32::MAX);
-        self.step(prices::call(count), *at, Op::Kernel(step));
+        let index = self.kernel_steps.len();
+        self.kernel_steps.push(step);
+        self.step(prices::call(count(places)), *at, Op::Kernel(index));
         Ok(())
-    }
-
-    /// The numbers at `values`, which take `size` together, side by side. One alone stays where it is.
-    fn side_by_side(
-        &mut self,
-        values: &[Registers<Address>],
-        size: Size,
-        at: Span,
-    ) -> Registers<Address> {
-        if let [alone] = values {
-            return *alone;
-        }
-        let place = self.fresh(size);
-        for (by, value) in (0..).zip(values) {
-            let own = Size { nums: by, words: 0 };
-            self.copy(moved(place, own), *value, Size::NUM, at);
-        }
-        place
     }
 }

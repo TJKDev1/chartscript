@@ -48,3 +48,19 @@ pub(crate) fn significand_and_scale(x: f64) -> (u64, u32) {
         (fraction.saturating_add(1 << FRACTION_BITS), field)
     }
 }
+
+/// `significand × 2^(scale - WHOLE_SCALE)`, for a significand below 2^53 and a scale that a finite number can have.
+pub(crate) fn assembled(significand: u64, scale: u32) -> f64 {
+    if significand == 0 {
+        return 0.0;
+    }
+    // Up to the 53 bits of a normal number, or as far as the least scale allows.
+    let spare = significand
+        .leading_zeros()
+        .saturating_sub(63 - FRACTION_BITS);
+    let below = scale.saturating_sub(1);
+    let up = spare.min(below);
+    // A leading 1 adds 1 to the field.
+    let field = u64::from(below.saturating_sub(up));
+    f64::from_bits((field << FRACTION_BITS).saturating_add(significand << up))
+}

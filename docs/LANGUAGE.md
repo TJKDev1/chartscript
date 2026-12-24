@@ -227,7 +227,7 @@ data goes gives the type's empty value: `na` for numbers and colours, `false` fo
 further back than the script keeps gives the empty value too. The script keeps 5,000 bars when the
 compiler can't bound the index ([ADR 0006](adr/0006-state-and-loops-in-functions.md)). A `state`'s
 history before the first bar is its initial value. Dashes, kinds, timeframes and the other types
-that only come from literals and inputs have no history
+that only come from literals and inputs have no history, so `value_when` doesn't keep them either
 ([ADR 0005](adr/0005-values-of-every-type.md)). A record has history field by field, so one with a
 field of those types is read a field at a time, as in `p[1].price`. The fields of a record that are read
 with history all keep as many bars as the furthest of those reads. A name declared inside an `if`,
@@ -287,6 +287,8 @@ The errors for history and `na`:
 | `pivots[1]`, for a list `pivots` | a list has no history, so `[…]` can't read it; read an item with `pivots.at(1)`, or keep a value in a `state` to read it on later bars |
 | `tf[1]`, for `input tf = 1h` | a timeframe is a setting, which has no history; remove `[1]` |
 | `p[1]`, for `let p = record(price: high, style: dashed)` | this record's `style` is a dash, a setting with no history; read the history of a field that has it, as in `p[1].price` |
+| `value_when(close > open, dashed)` | a dash is a setting, which has no history; pass `value_when` a number, bool, text, colour or side |
+| `value_when(close > open, p)`, for the same `p` | this record's `style` is a dash, a setting with no history; pass `value_when` a record without it |
 | `y[1]`, for a `let y` inside an `if` block | `y` is declared inside `if`, so it has no history; declare it above the `if` with `let`, and assign it in the block |
 | `y[1]`, for a `let y` after `if c { return 0 }` | `y` is declared after an `if` with a `return` in it, which ends the function on some bars, so `y` has no history; declare it above that `if` |
 | `i[1]`, for `for i in 0..3` | `i` is a loop variable, which has no history; use it as an index instead, as in `close[i]` |
@@ -335,8 +337,8 @@ peak = max(peak[1] ?? high, high)
   or a risk input has `from … to` and `step`, and only a number, a text or a risk input has choices.
   Each bound, step and choice has the default's type, and is written out too: a literal, a negative
   number, or text without a `{…}`. A name, brackets, arithmetic and `na` aren't. A part
-  that isn't written out gives that error alone, even with an undeclared name in it, because declaring the
-  name wouldn't help. An input whose default is a bar field has no range, step or choices.
+  that isn't written out gives that error, and one for a text that's too long (§5), but none for an
+  undeclared name in it, because declaring the name wouldn't help. An input whose default is a bar field has no range, step or choices.
 - An input can't contradict itself: `from` isn't above `to`, `step` is above 0, and the default is in
   the range, or one of the choices. The default needn't be a whole number of steps from `from`:
   `14 from 2 to 200 step 5` starts at 14. Nor does `step` limit the value. It's what the settings
@@ -551,6 +553,7 @@ The errors for types and calls:
 | `input enabled = true from 0 to 1 "On"` | a bool input has no range |
 | `"{hit:2}"`, for a bool `hit` | `:2` sets how many decimals a number prints with; this is a bool |
 | `"{up}"` | `{…}` in text prints a number, text, a bool or a timeframe; this is a colour |
+| A text, name, title or label with 1,025 bytes, not counting its `{…}` | this text has 1,025 bytes written out; text can be at most 1,024 bytes |
 | `let up = #00ff00` | `up` is a built-in colour (BUILTINS.md §3), so a colour can't have that name; pick another name |
 | `fn f(long: side)` | `long` is a built-in side (BUILTINS.md §3), so a side can't have that name; pick another name |
 | `xs = list(capacity: 5)`, for a list `xs` | `xs` is a list, so it can't be assigned after its declaration; change it with `push`, `set`, `remove` or `clear` |

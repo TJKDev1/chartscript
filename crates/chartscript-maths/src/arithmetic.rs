@@ -1,5 +1,9 @@
 //! The operators, and the built-ins that only compare or change a sign (ADR 0013, "Operations").
 
+use core::num::NonZero;
+
+use crate::binary::{assembled, significand_and_scale};
+
 /// `na`: the canonical NaN, `0x7FF8_0000_0000_0000`.
 ///
 /// Test for `na` with `x.is_nan()`: `x == NA` and `equal(x, NA)` are always `false`.
@@ -43,10 +47,28 @@ pub const fn divide(a: f64, b: f64) -> f64 {
 /// `a mod b`: the exact remainder, with the sign of `a`. It's `na` when `b` is 0.
 #[inline]
 #[must_use]
-pub const fn remainder(a: f64, b: f64) -> f64 {
-    // `%` on `f64` is exact on every target we build for, though `core` documents a formula that
-    // isn't. `remainder_is_exact` in the tests pins it (ADR 0022).
-    finite_or_na(a % b)
+pub fn remainder(a: f64, b: f64) -> f64 {
+    if a.abs() < b.abs() {
+        return a;
+    }
+    if !(a.is_finite() && b.is_finite()) {
+        return NA;
+    }
+    let (significand, a_scale) = significand_and_scale(a);
+    let (divisor, b_scale) = significand_and_scale(b);
+    let Some(mut rest) = significand.checked_rem(divisor) else {
+        return NA;
+    };
+    // `a` isn't smaller than `b`, so its scale isn't either. There can be over 2,000 places, and each round takes as
+    // many as `rest` can move up in 64 bits: at least 11, except in the last round. How long `%` on `f64` takes depends
+    // on the library a build links: C's `fmod` on `wasm32-wasip1` takes one place at a time (#157).
+    let mut places = a_scale.saturating_sub(b_scale);
+    // A step is never 0, so the loop always ends. The 63 is for a `rest` of 0, which has 64 leading zeros.
+    while let Some(step) = NonZero::new(rest.leading_zeros().min(63).min(places)) {
+        rest = (rest << step.get()).checked_rem(divisor).unwrap_or(0);
+        places = places.saturating_sub(step.get());
+    }
+    assembled(rest, b_scale).copysign(a)
 }
 
 /// `-x`.

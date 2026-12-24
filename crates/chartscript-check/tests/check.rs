@@ -188,6 +188,14 @@ mod tests {
         assert_eq!(missing.len(), 1, "without a syntax error: {missing:?}");
     }
 
+    // GRAMMAR.md §7, "No knock-on errors": a statement with a syntax error gives no error for a long text.
+    #[test]
+    fn a_long_text_in_a_broken_statement_gives_no_error() {
+        let long = "a".repeat(1_025);
+        only_a_syntax_error(&format!("let t = \"{long}\\q\""));
+        only_a_syntax_error(&format!("let t = \"{long}\" + 1_"));
+    }
+
     // GRAMMAR.md §7, "No knock-on errors", and ADR 0003: a skipped line may be the first one to
     // assign a `state`, so no read of the `state` is reported as coming before it.
     #[test]

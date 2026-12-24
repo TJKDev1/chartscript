@@ -4,8 +4,10 @@
 //!   filled register has a value of its file, and no instruction writes one;
 //! - each of the outputs' values is drawn, and each colour they can have is in the table;
 //! - each kernel takes its lengths, and one instruction runs it;
+//! - each `value_when` has rings that hold its values, and one instruction runs it;
 //! - each ring starts where the one before it ends, and the memory a machine allocates is within the
 //!   limits;
+//! - at most one instruction keeps values in each ring;
 //! - each charge is for something and is the sum of its operations' costs, and all of them add up to
 //!   the program's operations and what they cost extra;
 //! - everything an operation pays for stands after a charge in its own stretch, and every way back to
@@ -19,8 +21,10 @@ use super::{BarField, Cost, Fill, NameKind, Program, Ring};
 use crate::colors::{Color, ColorId};
 use crate::effects::Signal;
 use crate::instruction::{Access, File, Final};
+use crate::kernels::KernelCall;
 use crate::registers::Size;
 use crate::strategy::AccountField;
+use crate::value_when::ValueWhenCall;
 use crate::{MAX_OPERATIONS, MAX_STORAGE};
 
 /// The bytes of program and registers an operation takes at most (ADR 0023, "Consequences").
@@ -32,11 +36,14 @@ impl Program {
         self.fills_fit()
             && self.rings_fit(File::Num)
             && self.rings_fit(File::Word)
+            && self.rings_are_kept_once(File::Num)
+            && self.rings_are_kept_once(File::Word)
             && self.memory_fits()
             && self.names_exist()
             && self.outputs_fit()
             && self.signals_fit()
             && self.kernels_fit()
+            && self.value_whens_fit()
             && self.colors_exist()
             && self.calls_end()
             && self.costs_add_up()
@@ -102,12 +109,55 @@ impl Program {
         end == Some(self.fires)
     }
 
-    /// Whether each kernel takes its lengths, and one instruction runs it, which is of its kind. A kernel that
-    /// ran twice on a bar would count it as two.
+    /// Whether each kernel takes its lengths and its multiple, and one instruction runs it, which is of its kind.
+    /// A kernel that ran twice on a bar would count it as two.
     fn kernels_fit(&self) -> bool {
         let run = self.instructions.iter().filter_map(|found| found.kernel());
-        let own = (0..).zip(self.kernels.iter().map(|call| call.kind));
-        run.eq(own) && self.kernels.iter().all(|call| call.start().is_ok())
+        let listed = (0..).zip(self.kernels.iter().map(|call| call.kind));
+        let suits = |call: &KernelCall| call.has_its_multiple() && call.start().is_ok();
+        run.eq(listed) && self.kernels.iter().all(suits)
+    }
+
+    /// Whether each call of `value_when` has rings that hold its values, and one instruction runs it.
+    fn value_whens_fit(&self) -> bool {
+        let mut run = self
+            .instructions
+            .iter()
+            .filter_map(|found| found.value_when());
+        let all_fit = (0..).zip(&self.value_whens).all(|(index, call)| {
+            let fits = |rings: &[Ring], ring: Option<u32>, count: u32| {
+                let Some(named) = ring else {
+                    return count == 0;
+                };
+                let found = usize::try_from(named).ok().and_then(|at| rings.get(at));
+                let kept = ValueWhenCall::kept(call.occurrence);
+                found.is_some_and(|known| {
+                    (known.bars, known.count, known.state) == (kept, count, None) && count > 0
+                })
+            };
+            run.next().is_some_and(|(named, size)| {
+                named == index
+                    && fits(&self.num_rings, call.nums, size.nums)
+                    && fits(&self.word_rings, call.words, size.words)
+            })
+        });
+        all_fit && run.next().is_none()
+    }
+
+    /// Whether at most one instruction keeps values in each ring of `file`. A second one would overwrite those of
+    /// the first.
+    fn rings_are_kept_once(&self, file: File) -> bool {
+        let of_calls = self.value_whens.iter().filter_map(|call| match file {
+            File::Num => call.nums,
+            File::Word => call.words,
+        });
+        let kept = self
+            .instructions
+            .iter()
+            .filter_map(|found| found.kept_ring());
+        let of_history = kept.filter_map(|(of, ring)| (of == file).then_some(ring));
+        let mut seen = BTreeSet::new();
+        of_calls.chain(of_history).all(|ring| seen.insert(ring))
     }
 
     /// Whether each colour that an output can have is in the table, and those of a `mix` come before it.
@@ -346,7 +396,8 @@ mod tests {
     use crate::kernels::{KernelCall, KernelKind};
     use crate::outputs::{Output, OutputKind, Texts};
     use crate::program::{BarField, CallSite, Cost, Fill, Name, NameKind, Origin, Program, Ring};
-    use crate::registers::{Num, Size, Word};
+    use crate::registers::{Num, Registers, Size, Word};
+    use crate::value_when::ValueWhenCall;
 
     fn origin(call: Option<u32>) -> Origin {
         Origin {
@@ -400,6 +451,14 @@ mod tests {
             keeping: 1,
             operations: units.iter().sum(),
             kernels: vec![],
+            value_whens: vec![],
+        }
+    }
+
+    const fn at(num: u32, word: u32) -> Registers<u32> {
+        Registers {
+            num: Num(num),
+            word: Word(word),
         }
     }
 
@@ -565,12 +624,13 @@ mod tests {
         let call = |kind, length| KernelCall {
             kind,
             lengths: [length, 0, 0, 0],
+            multiple: None,
         };
         let run = |kind, kernel| Final::Kernel {
             kind,
             kernel,
-            to: (Num(1), Word(1)),
-            args: (Num(0), Word(0)),
+            to: at(1, 1),
+            args: at(0, 0),
         };
         let (sma, ema) = (KernelKind::Sma, KernelKind::Ema);
         let both = vec![call(sma, 3), call(ema, 3)];
@@ -604,6 +664,250 @@ mod tests {
         }
     }
 
+    // BUILTINS.md §8: the bands of three built-ins are a multiple away. Without it they would be `na`.
+    #[test]
+    fn only_a_kernel_with_bands_has_a_multiple() {
+        let (sma, bbands) = (KernelKind::Sma, KernelKind::Bbands);
+        for (kind, multiple, sound) in [
+            (bbands, Some(2.0), true),
+            (bbands, None, false),
+            (bbands, Some(f64::NAN), false),
+            (sma, None, true),
+            (sma, Some(2.0), false),
+        ] {
+            let call = KernelCall {
+                kind,
+                lengths: [3, 0, 0, 0],
+                multiple,
+            };
+            let run = Final::Kernel {
+                kind,
+                kernel: 0,
+                to: at(1, 1),
+                args: at(0, 0),
+            };
+            let found = Program {
+                kernels: vec![call],
+                operations: 1,
+                ..program(vec![charge(4, 0), run], &[1, 3])
+            };
+            assert_eq!(found.is_sound(), sound, "{call:?}");
+        }
+    }
+
+    /// A run of the `value_when` at the index `call`, for a number and a word.
+    const fn value_when(call: u32, args: Registers<u32>, to: Registers<u32>) -> Final {
+        Final::ValueWhen {
+            call,
+            nums: 1,
+            words: 1,
+            to,
+            args,
+        }
+    }
+
+    // `value_when` reads its condition, and right after it the words of its `src`.
+    #[test]
+    fn value_when_reads_and_writes_registers_that_exist() {
+        for (args, to, sound) in [
+            ((3, 2), (3, 3), true),
+            ((3, 3), (3, 3), false),
+            ((4, 2), (3, 3), false),
+            ((3, 2), (3, 4), false),
+            ((3, 2), (4, 3), false),
+        ] {
+            let run = value_when(0, at(args.0, args.1), at(to.0, to.1));
+            let found = program(vec![], &[]);
+            assert_eq!(found.has_all_of(run), sound, "{args:?} {to:?}");
+        }
+    }
+
+    /// A `value_when` with the ring `nums` for its number and `words` for its word, which keeps 3 of each.
+    const fn keeping_3(nums: Option<u32>, words: Option<u32>) -> ValueWhenCall {
+        ValueWhenCall {
+            occurrence: 2,
+            nums,
+            words,
+        }
+    }
+
+    /// A ring from the place `start` on, as [`keeping_3`] needs it.
+    const fn ring_of_3(start: u32) -> Ring {
+        Ring {
+            start,
+            bars: 3,
+            count: 1,
+            state: None,
+        }
+    }
+
+    // A `value_when` that ran twice on a bar would count it as two.
+    #[test]
+    fn one_instruction_runs_each_value_when() {
+        let run = |call| value_when(call, at(3, 0), at(3, 3));
+        for (what, runs, sound) in [
+            ("one run", vec![run(0)], true),
+            ("no run", vec![], false),
+            ("two runs", vec![run(0), run(0)], false),
+            ("a run of another call", vec![run(1)], false),
+        ] {
+            let mut instructions = vec![charge(1, 0)];
+            instructions.extend(runs);
+            let found = Program {
+                value_whens: vec![keeping_3(Some(0), Some(0))],
+                num_rings: vec![ring_of_3(0)],
+                word_rings: vec![ring_of_3(0)],
+                ..program(instructions, &[1])
+            };
+            assert_eq!(found.is_sound(), sound, "{what}");
+        }
+    }
+
+    // Its rings hold `occurrence + 1` of what it keeps.
+    #[test]
+    fn value_when_has_rings_that_fit() {
+        let right = ring_of_3(0);
+        let short = Ring { bars: 2, ..right };
+        let wide = Ring { count: 2, ..right };
+        let of_state = Ring {
+            state: Some(0),
+            ..right
+        };
+        let both = keeping_3(Some(0), Some(0));
+        let no_num_ring = keeping_3(None, Some(0));
+        let missing_word_ring = keeping_3(Some(0), Some(1));
+        for (what, call, of_nums, sound) in [
+            ("as it should be", both, right, true),
+            ("a ring too short", both, short, false),
+            ("a ring too wide", both, wide, false),
+            ("the ring of a `state`", both, of_state, false),
+            ("no ring for its number", no_num_ring, right, false),
+            (
+                "a word ring that doesn't exist",
+                missing_word_ring,
+                right,
+                false,
+            ),
+        ] {
+            let run = value_when(0, at(3, 0), at(3, 3));
+            let found = Program {
+                value_whens: vec![call],
+                num_rings: vec![of_nums],
+                word_rings: vec![right],
+                ..program(vec![charge(1, 0), run], &[1])
+            };
+            assert_eq!(found.is_sound(), sound, "{what}");
+        }
+    }
+
+    // A `src` with nothing in a file has no ring there, not one of nothing.
+    #[test]
+    fn value_when_has_no_ring_of_nothing() {
+        let of_nothing = Ring {
+            count: 0,
+            ..ring_of_3(0)
+        };
+        for (words, sound) in [(None, true), (Some(0), false)] {
+            let run = Final::ValueWhen {
+                call: 0,
+                args: at(3, 0),
+                to: at(3, 3),
+                nums: 1,
+                words: 0,
+            };
+            let found = Program {
+                value_whens: vec![keeping_3(Some(0), words)],
+                num_rings: vec![ring_of_3(0)],
+                word_rings: vec![of_nothing],
+                ..program(vec![charge(1, 0), run], &[1])
+            };
+            assert_eq!(found.is_sound(), sound, "{words:?}");
+        }
+    }
+
+    const fn keep_num(ring: u32) -> Final {
+        Final::KeepNums {
+            ring,
+            from: Num(0),
+            count: 1,
+        }
+    }
+
+    const fn keep_word(ring: u32) -> Final {
+        Final::KeepWords {
+            ring,
+            from: Word(0),
+            count: 1,
+        }
+    }
+
+    /// A read of the ring 2 of numbers, which keeps this bar's value too if `keep`.
+    const fn read_num(keep: bool) -> Final {
+        Final::NumHistory {
+            to: Num(3),
+            now: Num(0),
+            ring: 2,
+            value: 0,
+            count: 1,
+            back: Num(0),
+            keep,
+        }
+    }
+
+    /// The same for words.
+    const fn read_word(keep: bool) -> Final {
+        Final::WordHistory {
+            to: Word(3),
+            now: Word(0),
+            ring: 2,
+            value: 0,
+            count: 1,
+            back: Num(0),
+            keep,
+        }
+    }
+
+    // Two that kept the same ring would overwrite each other's values.
+    #[test]
+    fn one_instruction_keeps_each_ring() {
+        let first = keeping_3(Some(0), Some(0));
+        let runs = [0, 1].map(|call| value_when(call, at(3, 0), at(3, 3)));
+        let apart = keeping_3(Some(1), Some(1));
+        for (what, second, others, sound) in [
+            ("none shared", apart, vec![], true),
+            ("one num ring", keeping_3(Some(0), Some(1)), vec![], false),
+            ("one word ring", keeping_3(Some(1), Some(0)), vec![], false),
+            ("a num ring kept too", apart, vec![keep_num(1)], false),
+            ("a word ring kept too", apart, vec![keep_word(1)], false),
+            ("nums", apart, vec![keep_num(2), read_num(false)], true),
+            ("words", apart, vec![keep_word(2), read_word(false)], true),
+            (
+                "nums twice",
+                apart,
+                vec![keep_num(2), read_num(true)],
+                false,
+            ),
+            (
+                "words twice",
+                apart,
+                vec![keep_word(2), read_word(true)],
+                false,
+            ),
+        ] {
+            let mut instructions = vec![charge(1, 0)];
+            instructions.extend(runs);
+            instructions.extend(others);
+            let rings = vec![ring_of_3(0), ring_of_3(3), ring_of_3(6)];
+            let found = Program {
+                value_whens: vec![first, second],
+                num_rings: rings.clone(),
+                word_rings: rings,
+                ..program(instructions, &[1])
+            };
+            assert_eq!(found.is_sound(), sound, "{what}");
+        }
+    }
+
     // An order reads its values, and one that takes none from a file names a register there that means nothing.
     #[test]
     fn an_order_reads_registers_that_exist() {
@@ -631,11 +935,13 @@ mod tests {
         }
     }
 
-    // The same for a kernel: `sma` takes and gives a number, `crossover` takes two and gives a bool, and `atr`
-    // takes nothing.
+    // The same for a kernel. `sma` takes and gives a number, `crossover` takes two and gives a bool, and `atr`
+    // takes nothing. `macd` gives three numbers, `supertrend` one in each file, and `bars_since` takes a bool.
     #[test]
     fn a_kernel_reads_and_writes_registers_that_exist() {
         let (sma, crossover, atr) = (KernelKind::Sma, KernelKind::Crossover, KernelKind::Atr);
+        let (macd, supertrend) = (KernelKind::Macd, KernelKind::Supertrend);
+        let bars_since = KernelKind::BarsSince;
         for (kind, args, to, sound) in [
             (sma, (3, 9), (1, 9), true),
             (sma, (4, 9), (1, 9), false),
@@ -644,12 +950,19 @@ mod tests {
             (crossover, (3, 9), (9, 1), false),
             (crossover, (2, 9), (9, 4), false),
             (atr, (9, 9), (1, 9), true),
+            (macd, (3, 9), (1, 9), true),
+            (macd, (3, 9), (2, 9), false),
+            (supertrend, (9, 9), (3, 3), true),
+            (supertrend, (9, 9), (4, 3), false),
+            (supertrend, (9, 9), (3, 4), false),
+            (bars_since, (9, 3), (3, 9), true),
+            (bars_since, (9, 4), (3, 9), false),
         ] {
             let run = Final::Kernel {
                 kind,
                 kernel: 0,
-                to: (Num(to.0), Word(to.1)),
-                args: (Num(args.0), Word(args.1)),
+                to: at(to.0, to.1),
+                args: at(args.0, args.1),
             };
             let name = kind.name();
             assert!(run.uses().all(|used| used.count > 0), "{name}");

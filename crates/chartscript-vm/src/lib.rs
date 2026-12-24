@@ -62,6 +62,7 @@ mod program;
 mod registers;
 mod settings;
 mod strategy;
+mod value_when;
 
 use chartscript_check::{Checked, ScriptError};
 use chartscript_syntax::Span;

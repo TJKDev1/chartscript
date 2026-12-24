@@ -11,7 +11,7 @@ use chartscript_maths::{RangeEnd, Shortest};
 use crate::kernels::KernelKind;
 use crate::machine::Pass;
 use crate::program::BarField;
-use crate::registers::{Num, Size, Word};
+use crate::registers::{Num, Registers, Size, Word};
 
 /// An instruction of a [`Program`](crate::Program).
 pub(crate) type Final = Instruction<u32, u32>;
@@ -198,9 +198,23 @@ pub(crate) enum Instruction<P, T> {
     Kernel {
         kind: KernelKind,
         kernel: u32,
-        to: (Num<P>, Word<P>),
-        args: (Num<P>, Word<P>),
+        to: Registers<P>,
+        args: Registers<P>,
     },
+    /// Runs the `value_when` at the index `call` among the program's. Its condition is the first word at `args`,
+    /// and the `words` words of its `src` come right after it. The `nums` numbers of its `src` start at the first
+    /// number of `args`. What it gives goes to `to`. It keeps something only if the condition holds and this run
+    /// closes the bar.
+    ValueWhen {
+        call: u32,
+        nums: u8,
+        words: u8,
+        to: Registers<P>,
+        args: Registers<P>,
+    },
+    /// `tr()`, the true range of the bar (BUILTINS.md §8). It reads the node's inputs, as [`BarNum`](Self::BarNum)
+    /// does.
+    TrueRange { to: Num<P> },
     /// Goes on at `done` unless the block of a `when` runs, which `timing` decides from its condition,
     /// what that was on the last closed bar, and the pass. A run that closes the bar then writes the
     /// condition in the slot `slot`.
@@ -531,6 +545,26 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
                 place,
                 from: word(from),
             },
+            Self::TrueRange { to } => Instruction::TrueRange { to: num(to) },
+            Self::ValueWhen {
+                call,
+                nums,
+                words,
+                to,
+                args,
+            } => Instruction::ValueWhen {
+                call,
+                nums,
+                words,
+                to: Registers {
+                    num: num(to.num),
+                    word: word(to.word),
+                },
+                args: Registers {
+                    num: num(args.num),
+                    word: word(args.word),
+                },
+            },
             Self::Kernel {
                 kind,
                 kernel,
@@ -539,8 +573,14 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
             } => Instruction::Kernel {
                 kind,
                 kernel,
-                to: (num(to.0), word(to.1)),
-                args: (num(args.0), word(args.1)),
+                to: Registers {
+                    num: num(to.num),
+                    word: word(to.word),
+                },
+                args: Registers {
+                    num: num(args.num),
+                    word: word(args.word),
+                },
             },
             Self::When {
                 timing,
@@ -600,6 +640,8 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
             | Self::DrawNum { .. }
             | Self::DrawWord { .. }
             | Self::Kernel { .. }
+            | Self::TrueRange { .. }
+            | Self::ValueWhen { .. }
             | Self::Fire { .. } => None,
         }
     }
@@ -637,12 +679,36 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
         None
     }
 
+    /// The call of `value_when` that the instruction runs, if it runs one, and the size of its `src`.
+    pub(crate) fn value_when(self) -> Option<(u32, Size)> {
+        if let Self::ValueWhen {
+            call, nums, words, ..
+        } = self
+        {
+            return Some((call, size_of_src(nums, words)));
+        }
+        None
+    }
+
     /// The kernel the instruction runs, if it runs one, and its kind.
     pub(crate) const fn kernel(self) -> Option<(u32, KernelKind)> {
         if let Self::Kernel { kernel, kind, .. } = self {
             return Some((kernel, kind));
         }
         None
+    }
+
+    /// The ring that the instruction keeps this bar's values in, if it's one that keeps history.
+    pub(crate) fn kept_ring(self) -> Option<(File, u32)> {
+        let keeps = matches!(
+            self,
+            Self::KeepNums { .. }
+                | Self::KeepWords { .. }
+                | Self::NumHistory { keep: true, .. }
+                | Self::WordHistory { keep: true, .. }
+        );
+        let (file, ring, _, _) = self.ring().filter(|_| keeps)?;
+        Some((file, ring))
     }
 
     /// The ring the instruction names, if it names one, and the values of it: the first and how
@@ -686,10 +752,25 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
             Self::Kernel { kind, to, args, .. } => {
                 let (given, results) = (kind.args(), kind.results());
                 [
-                    nums(Read, args.0, given.nums),
-                    words(Read, args.1, given.words),
-                    nums(Write, to.0, results.nums),
-                    words(Write, to.1, results.words),
+                    nums(Read, args.num, given.nums),
+                    words(Read, args.word, given.words),
+                    nums(Write, to.num, results.nums),
+                    words(Write, to.word, results.words),
+                ]
+            }
+            Self::ValueWhen {
+                nums: num_count,
+                words: word_count,
+                to,
+                args,
+                ..
+            } => {
+                let size = size_of_src(num_count, word_count);
+                [
+                    nums(Read, args.num, size.nums),
+                    words(Read, args.word, size.plus(Size::WORD).words),
+                    nums(Write, to.num, size.nums),
+                    words(Write, to.word, size.words),
                 ]
             }
             Self::Fire {
@@ -732,7 +813,9 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
                 None,
                 None,
             ],
-            Self::SetNum { to, .. } => [nums(Write, to, 1), None, None, None],
+            Self::SetNum { to, .. } | Self::TrueRange { to } => {
+                [nums(Write, to, 1), None, None, None]
+            }
             Self::JumpIf { condition, .. } | Self::When { condition, .. } => {
                 [words(Read, condition, 1), None, None, None]
             }
@@ -857,6 +940,8 @@ impl<P, T> Instruction<P, T> {
             | Self::DrawWord { .. }
             | Self::When { .. }
             | Self::Kernel { .. }
+            | Self::TrueRange { .. }
+            | Self::ValueWhen { .. }
             | Self::Fire { .. } => true,
         }
     }
@@ -999,8 +1084,21 @@ impl fmt::Display for Final {
             } => {
                 // The kernel first, because every one has that.
                 write!(f, "{} k{kernel}", kind.name())?;
-                write_values(f, to.0, to.1, kind.results())?;
-                write_values(f, args.0, args.1, kind.args())
+                write_values(f, to, kind.results())?;
+                write_values(f, args, kind.args())
+            }
+            Self::TrueRange { to } => write!(f, "true_range {to}"),
+            Self::ValueWhen {
+                call,
+                nums,
+                words,
+                to,
+                args,
+            } => {
+                let size = size_of_src(nums, words);
+                write!(f, "value_when m{call}")?;
+                write_values(f, to, size)?;
+                write_values(f, args, size.plus(Size::WORD))
             }
             Self::When {
                 timing,
@@ -1015,7 +1113,14 @@ impl fmt::Display for Final {
                 size,
             } => {
                 write!(f, "fire e{signal}")?;
-                write_values(f, nums, words, size)
+                write_values(
+                    f,
+                    Registers {
+                        num: nums,
+                        word: words,
+                    },
+                    size,
+                )
             }
         }
     }
@@ -1062,17 +1167,12 @@ fn write_counted(
 }
 
 /// Writes the values that an effect or a kernel takes, or that a kernel gives.
-fn write_values(
-    f: &mut fmt::Formatter<'_>,
-    nums: Num<u32>,
-    words: Word<u32>,
-    size: Size,
-) -> fmt::Result {
+fn write_values(f: &mut fmt::Formatter<'_>, first: Registers<u32>, size: Size) -> fmt::Result {
     if size.nums > 0 {
-        write_counted(f, format_args!(", {nums}"), size.nums)?;
+        write_counted(f, format_args!(", {}", first.num), size.nums)?;
     }
     if size.words > 0 {
-        write_counted(f, format_args!(", {words}"), size.words)?;
+        write_counted(f, format_args!(", {}", first.word), size.words)?;
     }
     Ok(())
 }
@@ -1122,6 +1222,14 @@ impl Equality {
             Self::Equal => "equal",
             Self::NotEqual => "not_equal",
         }
+    }
+}
+
+/// The size of the `src` of an [`Instruction::ValueWhen`].
+fn size_of_src(nums: u8, words: u8) -> Size {
+    Size {
+        nums: nums.into(),
+        words: words.into(),
     }
 }
 

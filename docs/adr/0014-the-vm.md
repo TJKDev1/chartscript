@@ -140,7 +140,9 @@ have at most 64`.
 
 **Text** is immutable and shared, so copying it costs a reference count. A join or interpolation
 whose result would pass 1,024 bytes is a run-time error (Running out, below):
-`Line 7, column 12: this text would be 1,300 bytes long; text can be at most 1,024 bytes`.
+`Line 7, column 12: this text would be 1,300 bytes long; text can be at most 1,024 bytes`. The checker
+refuses a text with more than 1,024 bytes written out, its escapes read and its `{…}` left aside, so such
+a script never runs.
 
 ### Compiling
 
@@ -241,8 +243,10 @@ gives each name's furthest read, which sizes its ring. A literal index past `u32
 assigns may be read bare (ADR 0003), and the VM keeps it in a plain slot, with no ring unless a
 read of its history needs one.
 
-The few stateful built-ins that ChartScript keeps, `value_when` among them (ADR 0012), compile to
-`state` slots and rings, as a library function would.
+The few stateful built-ins that ChartScript keeps (ADR 0012) compile to `state` slots and rings, as a
+library function would, except `value_when`. It has a ring of `occurrence + 1` values in each file that
+its `src` has values in, and a count of the closed bars where its condition held, which gives the place
+in the ring.
 
 Nothing allocates after the node is built except text: each join or interpolation makes a new one. A
 machine that starts over makes its kernels again, and frees the old ones first.
@@ -252,7 +256,7 @@ bytes, so the limits below bound it.
 **Slots are numbered** in the order the copies of the functions are made, and within a copy in
 source order: each `state`, each stateful built-in call and each `when` takes the next free slots or
 kernel. A ring is numbered where its series is kept: at the end of its copy, at the read for a computed
-value, and at the end of the script for an input. Numbering only has to be stable within one compiled
+value, at the call for a `value_when`, and at the end of the script for an input. Numbering only has to be stable within one compiled
 script, because an edited script starts from the first bar again.
 
 **History reads.** On bar `t`, `x[n]` with `n` of 1 or more reads the ring at `(t - n) mod D`, a
@@ -433,9 +437,10 @@ The extras:
 - **Window built-ins,** and `rising`, `falling`, `pivot_high` and `pivot_low`, add the sum of their
   arguments that count bars: `length`, `left`, `right`, `k`, `d`, `conversion`, `base` and
   `span_b`. `sma(close, 50)` costs 51. That's a deliberate upper bound, frozen with the language
-  version. A kernel's docs state the most work a `peek` or `push` does (ADR 0012), and a test checks
-  that it's within this price, so a faster kernel changes no fuel count. On a `bars` clock the call
-  costs this on every pass, so `k` arrived `tf` bars cost `k × (1 + length)`.
+  version. A kernel's docs state the most work a `peek` or `push` does (ADR 0012). A test checks that
+  it reads at most two values for each unit of the call, the call's own included. The price stays the
+  same when a kernel gets faster. On a `bars` clock the call costs this on every pass, so `k` arrived
+  `tf` bars cost `k × (1 + length)`.
 - **`intrabar_delta` and `intrabar_high_time`** add the number of inner bars.
 - **Text:** a join or interpolation adds 1 for each 16 bytes it makes.
 - **Lists:** on a list of records, `push`, `at`, `set` and each pass of `for item in xs` add 1 for

@@ -16,6 +16,7 @@ use crate::kernels::{Kernel, KernelCall};
 use crate::outputs::Output;
 use crate::registers::Size;
 use crate::strategy::{AccountField, StrategyOptions};
+use crate::value_when::ValueWhenCall;
 
 /// A script compiled for one set of settings. It doesn't change once it's made.
 ///
@@ -63,6 +64,8 @@ pub struct Program {
     pub(crate) operations: u32,
     /// The kernels, one for each copy of a call.
     pub(crate) kernels: Vec<KernelCall>,
+    /// What the calls of `value_when` keep, one for each copy.
+    pub(crate) value_whens: Vec<ValueWhenCall>,
 }
 
 /// What fills a register before the first instruction of a run.
@@ -94,7 +97,8 @@ pub(crate) enum NameKind {
 
 /// Where values that are read and kept together have those of earlier bars. All the rings of a file
 /// share one array, one after another. In it, the ring's value `v` of the bar `t` is at
-/// `start + v * bars + t mod bars`.
+/// `start + v * bars + t mod bars`. The ring of a `value_when` counts only the closed bars where its condition
+/// held, so `t` and `bars` are in those.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Ring {
     /// Its first place in that array.
@@ -292,6 +296,9 @@ impl Program {
             size_of_val(self.outputs.as_slice()),
             size_of_val(self.signals.as_slice()),
             size_of_val(self.kernels.as_slice()),
+            size_of_val(self.value_whens.as_slice()),
+            // How many bars each has had where its condition held.
+            self.value_whens.len().saturating_mul(size_of::<usize>()),
             self.kernels
                 .len()
                 .saturating_mul(size_of::<Option<Kernel>>()),
@@ -308,9 +315,11 @@ impl Program {
     }
 
     /// The program as text, for tests and for reading: a line for each register that's filled
-    /// before a run, one for each ring with the bars it keeps, one for each kernel with its lengths, and then
-    /// one for each instruction, with its index. `n0` is a register of the `num` file, `sn0` a slot of `state` in
-    /// it and `hn0` a ring, and `w0`, `sw0` and `hw0` are those of the `word` file.
+    /// before a run, one for each ring with the bars it keeps, one for each kernel with its lengths and its `mult`
+    /// or `factor` (`k0: bbands 20 x2`), one for each `value_when` with its `occurrence` and its rings
+    /// (`m0: value_when 3 hn0 hw0`), and then one for each instruction, with its index. `n0` is a register of the
+    /// `num` file, `sn0` a slot of `state` in it and `hn0` a ring, and `w0`, `sw0` and `hw0` are those of the
+    /// `word` file.
     #[must_use]
     pub fn listing(&self) -> impl fmt::Display + '_ {
         fmt::from_fn(move |f| {
@@ -332,8 +341,21 @@ impl Program {
             write_rings(f, 'w', &self.word_rings)?;
             for (index, kernel) in self.kernels.iter().enumerate() {
                 write!(f, "k{index}: {}", kernel.kind.name())?;
-                for length in kernel.lengths.iter().filter(|length| **length > 0) {
+                for length in kernel.own_lengths() {
                     write!(f, " {length}")?;
+                }
+                if let Some(multiple) = kernel.multiple {
+                    write!(f, " x{}", Shortest::new(multiple))?;
+                }
+                writeln!(f)?;
+            }
+            for (index, call) in self.value_whens.iter().enumerate() {
+                write!(f, "m{index}: value_when {}", call.occurrence)?;
+                if let Some(ring) = call.nums {
+                    write!(f, " hn{ring}")?;
+                }
+                if let Some(ring) = call.words {
+                    write!(f, " hw{ring}")?;
                 }
                 writeln!(f)?;
             }

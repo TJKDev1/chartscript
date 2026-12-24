@@ -1,5 +1,5 @@
 //! What a machine holds of one kind of value: its registers, the slots of `state`, and the rings of
-//! what's read with history (ADR 0014, "Memory").
+//! what's read with history or kept by `value_when` (ADR 0014, "Memory").
 
 use alloc::vec::Vec;
 use core::iter;
@@ -40,7 +40,7 @@ pub(super) struct Read {
     /// The first of the ring's columns to read. A ring has one for each value it keeps of a bar.
     pub(super) column: u32,
     pub(super) count: u32,
-    /// The row of this bar.
+    /// The number of this bar, counted as the ring counts its bars ([`Ring`]).
     pub(super) bar: usize,
     /// How many bars back, or `None` for an index that no bar has.
     pub(super) back: Option<u32>,
@@ -143,6 +143,15 @@ impl<V: Stored> Memory<V> {
                 None => V::EMPTY,
             };
             self.set(read.to.saturating_add(by), found);
+        }
+    }
+
+    /// Reads as `read` says, and then keeps this bar's values if `keeps`. The read comes first, because the
+    /// keep takes the place of the oldest.
+    pub(super) fn read_and_keep(&mut self, ring: Ring, read: Read, keeps: bool) {
+        self.read(ring, read);
+        if keeps {
+            self.keep(ring, read.now, read.bar);
         }
     }
 

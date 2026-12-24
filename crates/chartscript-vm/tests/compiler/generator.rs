@@ -274,6 +274,68 @@ impl Writer {
         )
     }
 
+    /// An indicator that gives a bool: an event of BUILTINS.md §10, or whether `supertrend` is long.
+    fn bool_indicator(&mut self, a: &str, b: &str, length: &str) -> String {
+        match self.random.below(8) {
+            0 => format!("crossover({a}, {b})"),
+            1 => format!("crossunder({a}, {b})"),
+            2 => format!("cross({a}, {b})"),
+            3 => format!("rising({a}, {length})"),
+            4 => format!("falling({a}, {length})"),
+            5 => format!("pivot_high({a}, left: 2, right: {length})"),
+            6 => format!("pivot_low({a}, left: {length}, right: 1)"),
+            _ => String::from("(supertrend(factor: 0.2, atr_length: 1).side == long)"),
+        }
+    }
+
+    /// A call of a built-in of BUILTINS.md §4 and §6 to §9, or of a field of its record.
+    fn indicator_number(&mut self, a: &str, length: &str) -> String {
+        let averages = ["sma", "ema", "rma", "wma", "vwma", "rsi", "roc", "stdev"];
+        let windows = ["highest", "lowest", "sum", "change"];
+        match self.random.below(15) {
+            0..=2 => format!("{}({a}, {length})", self.random.pick(&averages)),
+            3 | 4 => format!("{}({a}, {length})", self.random.pick(&windows)),
+            5 => format!("hma({a}, {length} + 1)"),
+            6 => format!("linreg({a}, {length} + 1, offset: 2)"),
+            7 => format!("bars_since({})", self.bool_name()),
+            8 => format!(
+                "macd({a}, fast: 1, slow: {length}, signal: 2).{}",
+                self.random.pick(&["macd", "signal", "hist"])
+            ),
+            9 => format!(
+                "stoch(length: {length}, d: 2).{}",
+                self.random.pick(&["k", "d"])
+            ),
+            10 => format!(
+                "adx(length: {length}, smoothing: 2).{}",
+                self.random.pick(&["adx", "plus", "minus"])
+            ),
+            11 => format!(
+                "ichimoku(conversion: 1, base: {length}, span_b: 3).{}",
+                self.random.pick(&["base", "span_a", "span_b", "lagging"])
+            ),
+            12 => {
+                let band = self.random.pick(&["upper", "mid", "lower"]);
+                format!("bbands({a}, length: {length}, mult: n / 4).{band}")
+            }
+            13 => {
+                let band = self.random.pick(&["upper", "mid", "lower"]);
+                format!("keltner({a}, length: {length}, mult: 0.5, atr_length: 2).{band}")
+            }
+            _ => String::from(self.random.pick(&[
+                "supertrend(factor: 0.2, atr_length: 1).line",
+                "atr(3)",
+                "tr()",
+                "mfi(length: 2)",
+                "donchian(length: 3).mid",
+                "heikin_ashi().open",
+                "heikin_ashi().low",
+                "cci(length: 3)",
+                "cci(src: close, length: 2)",
+            ])),
+        }
+    }
+
     /// An indicator, which gives a number or a bool.
     fn indicator(&mut self) -> String {
         self.made = self.made.strict_add(1);
@@ -288,19 +350,14 @@ impl Writer {
         let length = self.random.pick(&["1", "2", "3", "n", "n * 2 - 1"]);
         let is_bool = self.random.below(3) == 0;
         let call = if is_bool {
-            let cross = self.random.pick(&["crossover", "crossunder"]);
+            let holds = self.bool_indicator(&a, &b, length);
             if self.random.below(3) == 0 {
-                format!("{cross}({a}, {b}) and {}", self.bool_name())
+                format!("{holds} and {}", self.bool_name())
             } else {
-                format!("{cross}({a}, {b})")
+                holds
             }
         } else {
-            match self.random.below(4) {
-                0 => format!("atr({length})"),
-                1 => format!("sma({a}, {length})"),
-                2 => format!("rsi({a}, {length})"),
-                _ => format!("ema({a}, {length})"),
-            }
+            self.indicator_number(&a, length)
         };
         let names = |of: &mut Names| {
             if is_bool {
@@ -324,6 +381,9 @@ impl Writer {
         }
         self.made = self.made.strict_add(1);
         let name = format!("v{}", self.made);
+        if self.random.below(6) == 0 {
+            return self.value_when(&name, functions);
+        }
         let back = self.index();
         match self.random.below(5) {
             2 => {
@@ -347,9 +407,7 @@ impl Writer {
             1 => {
                 let out = self.kept_record(&name, back, functions);
                 self.known.records.push(name.clone());
-                self.historic.numbers.push(format!("{name}.x"));
-                self.historic.bools.push(format!("{name}.y"));
-                self.historic.colors.push(format!("{name}.z"));
+                self.add_record_fields(&name);
                 self.historic.records.push(name);
                 out
             }
@@ -360,6 +418,36 @@ impl Writer {
                 out
             }
         }
+    }
+
+    /// Adds the fields of the record `name` to what has a history.
+    fn add_record_fields(&mut self, name: &str) {
+        self.historic.numbers.push(format!("{name}.x"));
+        self.historic.bools.push(format!("{name}.y"));
+        self.historic.colors.push(format!("{name}.z"));
+    }
+
+    /// The name `name` with what `value_when` gives, which can be of any type.
+    fn value_when(&mut self, name: &str, functions: usize) -> String {
+        let test = self.bool();
+        let (names, src): (fn(&mut Names) -> &mut Vec<String>, String) = match self.random.below(5)
+        {
+            0 => (|of| &mut of.numbers, self.number(functions)),
+            1 => (|of| &mut of.bools, self.bool()),
+            2 => (|of| &mut of.sides, self.side()),
+            3 => (|of| &mut of.colors, self.color()),
+            _ => {
+                let src = self.record(functions);
+                self.add_record_fields(name);
+                (|of| &mut of.records, src)
+            }
+        };
+        names(&mut self.known).push(name.to_owned());
+        names(&mut self.historic).push(name.to_owned());
+        let occurrence = self
+            .random
+            .pick(&["", ", occurrence: 1", ", occurrence: n - 1"]);
+        format!("let {name} = value_when({test}, {src}{occurrence})\n")
     }
 
     fn kept_number(&mut self, name: &str, back: &str, functions: usize) -> String {
