@@ -17,7 +17,7 @@ use crate::errors::{Assigned, ValueFrom};
 use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
 use crate::walk::{Visitor, walk};
 use crate::work::{Counted as _, count_steps};
-use crate::written::plain_name;
+use crate::written::{is_literal, plain_name};
 
 /// What counts as a constant in a place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -195,9 +195,12 @@ impl<'a> Folder<'a> {
         self.contradictions.get(&id).copied()
     }
 
-    /// The number `value` is, if it's a constant one. A part of an input is written out, so none is
-    /// `na` (LANGUAGE.md §6).
+    /// The number that `value`, a part of an input, is. `None` for one that isn't written out, such
+    /// as `na` or a name, which has the type checker's error (LANGUAGE.md §6).
     pub(super) fn number(&self, value: Expr<'a>) -> Option<f64> {
+        if !is_literal(value) {
+            return None;
+        }
         match self.fold(value, Rule::Constant) {
             Constness::Constant(FoldedValue {
                 value: Value::Number(number),
