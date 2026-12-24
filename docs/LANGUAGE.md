@@ -194,7 +194,9 @@ there, so `state side = flat` is fine.
 
 **How a type is inferred.** A `let` or a `state` takes the type of its first value and keeps it, so
 assigning a value of another type later is an error. A list's items take the type of what the
-script pushes or sets, wherever that is in the script. A bare `na` is a number unless something
+script pushes or sets, wherever that is in the script. But an operator such as `+` on items whose type
+nothing above it says makes them numbers, as it does with a parameter (below). So with a list of text, the
+first `push` goes above the `+` that joins its items. A bare `na` is a number unless something
 uses it as a colour ([ADR 0005](adr/0005-values-of-every-type.md)). A list can't hold lists, and a
 record's field can't hold one.
 
@@ -274,7 +276,9 @@ let last = pivots.at(0)                 // the newest item, or na when empty
 - Only a list declared with `let` or `state` can change, and no list can be assigned after its
   declaration. A list is a value: `let copy = pivots` copies it, capacity included.
 - A list can't be read with history: `pivots[1]` is an error. Keep a value in `state` instead.
-- A list may hold records, such as `record(price: high[5], bar: bar_index - 5)` for each pivot.
+- A list may hold records, such as `record(price: high[5], bar: bar_index - 5)` for each pivot. It can't hold a
+  dash, a timeframe or another type without history, nor a record with one, because past the end `at` gives an
+  empty value, which these types don't have.
 - There are no maps.
 
 The errors for history and `na`:
@@ -289,6 +293,10 @@ The errors for history and `na`:
 | `p[1]`, for `let p = record(price: high, style: dashed)` | this record's `style` is a dash, a setting with no history; read the history of a field that has it, as in `p[1].price` |
 | `value_when(close > open, dashed)` | a dash is a setting, which has no history; pass `value_when` a number, bool, text, colour or side |
 | `value_when(close > open, p)`, for the same `p` | this record's `style` is a dash, a setting with no history; pass `value_when` a record without it |
+| `xs.push(dashed)`, for a list `xs` | a dash is a setting, which has no history; pass `push` a number, bool, text, colour or side |
+| `xs.push(p)`, for the same `p` | this record's `style` is a dash, a setting with no history; pass `push` a record without it |
+| `list(capacity: 2)`, whose items are only used as `dash: xs.at(0)` | a list can't hold a dash, which is a setting without history |
+| `list(capacity: 2)`, whose items are only used as such a `p` | a list can't hold a record whose `style` is a dash, which is a setting without history |
 | `y[1]`, for a `let y` inside an `if` block | `y` is declared inside `if`, so it has no history; declare it above the `if` with `let`, and assign it in the block |
 | `y[1]`, for a `let y` after `if c { return 0 }` | `y` is declared after an `if` with a `return` in it, which ends the function on some bars, so `y` has no history; declare it above that `if` |
 | `i[1]`, for `for i in 0..3` | `i` is a loop variable, which has no history; use it as an index instead, as in `close[i]` |

@@ -7,6 +7,7 @@ use core::fmt;
 use chartscript_syntax::{LanguageVersion, Span};
 
 use super::constants::shown_count;
+use super::history::{write_record_with_setting, write_setting};
 use super::type_names::{Articled, Names, Plural, Shown, TypeName, value_name};
 use super::{line_of, quoted};
 use crate::builtins::{Builtin, BuiltinKind, Param, TYPE_KEYWORDS, ValueType, list_methods};
@@ -354,6 +355,34 @@ pub enum TypeError {
     ListInRecord,
     /// A list in a list.
     ListInList,
+    /// A setting, such as a dash, given to a list by `push` or `set` (ADR 0005).
+    SettingInList {
+        /// The method.
+        method: &'static str,
+        /// The value's type.
+        found: ValueType,
+    },
+    /// A record with a field that's a setting, given to a list by `push` or `set`.
+    RecordWithSettingInList {
+        /// The method.
+        method: &'static str,
+        /// The field, with the fields around it for one inside another record.
+        field: ScriptText,
+        /// The field's type.
+        found: ValueType,
+    },
+    /// A new list whose items turn out to be settings, though nothing gives it one.
+    ListOfSettings {
+        /// The type of the items.
+        found: ValueType,
+    },
+    /// A new list whose items turn out to be records with a field that's a setting.
+    ListOfRecordsWithSetting {
+        /// The field, with the fields around it for one inside another record.
+        field: ScriptText,
+        /// The field's type.
+        found: ValueType,
+    },
     /// A function that returns a value on some paths and reaches the end of its body on others
     /// (LANGUAGE.md §5).
     NotEveryPathReturns,
@@ -903,6 +932,22 @@ impl TypeError {
             ),
             Self::ListInRecord => f.write_str("a record's field can't hold a list"),
             Self::ListInList => f.write_str("a list can't hold lists"),
+            Self::SettingInList { method, found } => write_setting(f, method, *found),
+            Self::RecordWithSettingInList {
+                method,
+                field,
+                found,
+            } => write_record_with_setting(f, method, field, *found),
+            Self::ListOfSettings { found } => write!(
+                f,
+                "a list can't hold {}, which is a setting without history",
+                Articled(value_name(*found)),
+            ),
+            Self::ListOfRecordsWithSetting { field, found } => write!(
+                f,
+                "a list can't hold a record whose `{field}` is {}, which is a setting without history",
+                Articled(value_name(*found)),
+            ),
             Self::NotEveryPathReturns => write!(
                 f,
                 "`{text}` doesn't return a value on every path; end its body with a `return`"

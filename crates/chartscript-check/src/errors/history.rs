@@ -181,22 +181,12 @@ impl HistoryError {
                     None => write!(f, "remove `[{}]`", quoted(index.text(source))),
                 }
             }
-            Self::SettingAsSeries { function, found } => write!(
-                f,
-                "{} is a setting, which has no history; pass `{function}` a number, bool, text, \
-                 colour or side",
-                Articled(value_name(*found)),
-            ),
+            Self::SettingAsSeries { function, found } => write_setting(f, function, *found),
             Self::RecordWithSettingAsSeries {
                 function,
                 field,
                 found,
-            } => write!(
-                f,
-                "this record's `{field}` is {}, a setting with no history; pass `{function}` a \
-                 record without it",
-                Articled(value_name(*found)),
-            ),
+            } => write_record_with_setting(f, function, field, *found),
             Self::HistoryOfBlockName { keyword } => write!(
                 f,
                 "`{text}` is declared inside `{block}`, so it has no history; declare it above \
@@ -302,4 +292,31 @@ fn write_compared_with_na(
             operator.text()
         ),
     }
+}
+
+/// Writes that a value of type `found` is a setting, which `function` doesn't take because it has no history.
+pub(super) fn write_setting(
+    f: &mut fmt::Formatter<'_>,
+    function: &str,
+    found: ValueType,
+) -> fmt::Result {
+    write!(
+        f,
+        "{} is a setting, which has no history; pass `{function}` a number, bool, text, colour or side",
+        Articled(value_name(found)),
+    )
+}
+
+/// The same for a record whose field `field` is one, of type `found`.
+pub(super) fn write_record_with_setting(
+    f: &mut fmt::Formatter<'_>,
+    function: &str,
+    field: &ScriptText,
+    found: ValueType,
+) -> fmt::Result {
+    write!(
+        f,
+        "this record's `{field}` is {}, a setting with no history; pass `{function}` a record without it",
+        Articled(value_name(found)),
+    )
 }

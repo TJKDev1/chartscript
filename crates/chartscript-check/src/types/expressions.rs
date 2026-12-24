@@ -8,8 +8,8 @@ use chartscript_syntax::ast::{
 };
 use chartscript_syntax::{Span, SyntaxKind, SyntaxToken};
 
-use super::checker::{Checker, Expect, Place, Typed, constant_named, span_of};
-use super::table::{Slot, TypeTable};
+use super::checker::{Checker, Expect, Place, Rule, Typed, constant_named, span_of};
+use super::table::TypeTable;
 use super::{Field, Type};
 use crate::builtins::{Builtin, BuiltinKind, Returns, ValueType};
 use crate::errors::{Arity, Keyword, Operator, TypeError};
@@ -186,11 +186,9 @@ impl<'a> Checker<'a> {
                 let item = self.fixed_record(fields);
                 self.table.list(item)
             }
-            Returns::NewList => {
-                let item = self.table.var(false);
-                self.table.list(item)
+            Returns::SameAsArgument(_) | Returns::NewList | Returns::NewRecord | Returns::Item => {
+                TypeTable::unknown()
             }
-            Returns::SameAsArgument(_) | Returns::NewRecord | Returns::Item => TypeTable::unknown(),
         }
     }
 
@@ -248,28 +246,14 @@ impl<'a> Checker<'a> {
                     let found = table.describe(typed.ty, kept);
                     TypeError::DecimalsOnNonNumber { found }
                 });
-            } else if !self.prints(typed.ty) {
-                self.type_error_with(span_of(value), |table, kept| {
-                    let found = table.describe(typed.ty, kept);
-                    TypeError::NotPrintable { found }
-                });
+            } else {
+                self.breaks(Rule::Prints, typed.ty, span_of(value));
             }
         }
         Typed {
             ty: TypeTable::value(ValueType::Text),
             constant,
         }
-    }
-
-    /// Whether a value of type `ty` prints in text: a number, text, a bool or a timeframe.
-    fn prints(&self, ty: Type) -> bool {
-        if self.table.is_var(ty) || self.table.is_unknown(ty) {
-            return true;
-        }
-        matches!(
-            self.value_type(ty),
-            Some(ValueType::Number | ValueType::Text | ValueType::Bool | ValueType::Timeframe)
-        )
     }
 
     fn unary(&mut self, unary: UnaryExpr<'a>, expect: Expect) -> Typed {
@@ -498,19 +482,13 @@ impl<'a> Checker<'a> {
 
     /// Checks the two sides of `==` or `!=` have one type that it compares (LANGUAGE.md §7).
     fn check_equality_sides(&mut self, operator: BinaryOperator, left: Spanned, right: Spanned) {
-        for side in [left, right] {
-            if matches!(
-                self.table.slot(side.typed.ty),
-                Slot::Record(_) | Slot::List(_)
-            ) {
-                self.type_error_with(side.span, |table, kept| TypeError::NotComparable {
-                    operator: operator.named(),
-                    found: table.describe(side.typed.ty, kept),
-                });
-                return;
-            }
+        let rule = Rule::Compares(operator.named());
+        let is_broken = self.breaks_now(rule, left.typed.ty, left.span)
+            || self.breaks_now(rule, right.typed.ty, right.span);
+        // They're of one type now, so looking at the left side again is enough.
+        if !is_broken && self.unify_sides(operator, left, right) {
+            self.breaks(rule, left.typed.ty, left.span);
         }
-        self.unify_sides(operator, left, right);
     }
 
     /// Checks two sides have one type, with an error at the right side if not.

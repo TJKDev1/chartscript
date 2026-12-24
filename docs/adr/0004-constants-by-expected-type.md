@@ -34,7 +34,8 @@ Option 2. A name in BUILTINS.md §3 is found this way:
    declaration for a name of that type, and `return` in a function whose result has that type. For an
    `if` expression with no expected type from outside,
    branches the script doesn't declare are resolved first, and give the type for the rest.
-2. Otherwise, if the script declares the name, it's the script's.
+2. Otherwise, if the script declares the name, it's the script's. So it is where nothing above says yet what
+   the place takes: with `let up = close > open` and `state c = na`, the `up` in `c = up` is the script's.
 3. Otherwise it's the constant.
 
 A script may declare any of these names, except as a value of the constant's own type. Every

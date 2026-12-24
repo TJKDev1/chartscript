@@ -2,6 +2,7 @@
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::rc::Rc;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use chartscript_syntax::ast::{
@@ -11,13 +12,15 @@ use chartscript_syntax::ast::{
 };
 use chartscript_syntax::{LanguageVersion, NodeId, Span, SyntaxKind, SyntaxToken, SyntaxTree};
 
-use super::calls::Callee;
+use super::calls::{Callee, builtin_param_name, not_a_method_call};
 use super::expressions::{BinaryOperator, Spanned};
+use super::settings::{RecordHistory, has_history, record_history};
 use super::table::{Mismatch, Slot, TypeTable};
 use super::{BuiltinParam, Type, Types};
-use crate::builtins::{Builtin, BuiltinKind, TYPE_KEYWORDS, ValueType, builtin};
+use crate::builtins::{Builtin, BuiltinKind, Param, TYPE_KEYWORDS, ValueType, builtin};
 use crate::errors::{
-    CheckError, CheckErrorKind, InputPart, KeptErrors, Keyword, TypeError, WrittenAs,
+    CheckError, CheckErrorKind, InputPart, KeptErrors, Keyword, Operator, TypeError, TypeName,
+    WrittenAs,
 };
 use crate::kept::Kept;
 use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
@@ -70,34 +73,46 @@ struct Body {
     returned: bool,
 }
 
-/// A place that takes no list.
+/// A rule that only a value's type decides. A type that isn't known yet follows it, because an assignment or a call
+/// further down can still make it anything. So `finish` checks the rule again once every type is known.
 #[derive(Clone, Copy, Debug)]
-pub(super) enum NoListPlace {
-    /// A record's field.
-    Record,
-    /// An item of another list.
-    List,
-    /// The `parameter` of the built-in `function`, which keeps the value's history.
-    Series {
+pub(super) enum Rule {
+    /// A record's field holds no list.
+    NoListInRecord,
+    /// A list, whose items are of type `items`, holds no lists.
+    NoListInList { items: Type },
+    /// The item that `method` gives such a list is no setting, and no record with one (ADR 0005).
+    NoSettingAsItem { method: &'static str, items: Type },
+    /// The same for the items of a new list, whatever says what they are.
+    NoSettingInList,
+    /// The `parameter` of the built-in `function` keeps the value's history, which a list has none of.
+    NoListAsSeries {
         function: &'static str,
         parameter: &'static str,
     },
+    /// A list isn't assigned after its declaration.
+    NoListAssigned,
+    /// `{…}` in text prints it: a number, text, a bool or a timeframe.
+    Prints,
+    /// `==` and `!=` compare it: anything but a record or a list.
+    Compares(Operator),
+    /// The parameter `param` of `builtin` takes it: a value of any of `types`.
+    OneOf {
+        builtin: &'static Builtin,
+        param: &'static Param,
+        types: &'static [ValueType],
+    },
+    /// It's called, which no value can be. If it's a field that a list doesn't have, that's an error of its own.
+    Called,
 }
 
-impl NoListPlace {
-    fn error(self, kept: &Kept) -> TypeError {
-        match self {
-            Self::Record => TypeError::ListInRecord,
-            Self::List => TypeError::ListInList,
-            Self::Series {
-                function,
-                parameter,
-            } => TypeError::ListAsSeries {
-                function: kept.copy(function),
-                parameter: kept.copy(parameter),
-            },
-        }
-    }
+/// Whether a value follows a [`Rule`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Verdict {
+    Follows,
+    Breaks,
+    /// Its type isn't known yet, or that of one of its fields.
+    Open,
 }
 
 /// Where a call is: on its own line, where it may give no value, or where its value is used.
@@ -122,9 +137,12 @@ pub(super) struct Checker<'a> {
     /// Each record the script builds, and the call that builds it. A variable in one, bound
     /// later, can make it larger, so `finish` checks each again.
     pub(super) records: Vec<(Type, Span)>,
-    /// Values whose type wasn't known yet where a list can't go. A call can make one a list later,
-    /// so `finish` checks each again.
-    no_lists: Vec<(Type, Span, NoListPlace)>,
+    /// The rules to check again once every type is known, each with a value's type and place.
+    undecided: Vec<(Rule, Type, Span)>,
+    /// The type of the items of each `list(…)`, and the call.
+    pub(super) new_lists: Vec<(Type, Span)>,
+    /// The type of the items of each list that was given a wrong one, which has its error.
+    refused_items: Vec<Type>,
     /// The argument that fixed the type of each parameter with no written type, by the
     /// parameter's type.
     pub(super) fixed_by: BTreeMap<Type, Span>,
@@ -149,7 +167,9 @@ impl<'a> Checker<'a> {
             constants: Vec::new(),
             parameters: Vec::new(),
             records: Vec::new(),
-            no_lists: Vec::new(),
+            undecided: Vec::new(),
+            new_lists: Vec::new(),
+            refused_items: Vec::new(),
             fixed_by: BTreeMap::new(),
             errors: KeptErrors::default(),
             body: None,
@@ -396,8 +416,7 @@ impl<'a> Checker<'a> {
         };
         let target_span = target.syntax().span();
         self.expressions.push((target.syntax().id(), holds));
-        if self.is_list(holds) {
-            self.type_error(target_span, TypeError::ListAssigned);
+        if self.breaks_now(Rule::NoListAssigned, holds, target_span) {
             self.expr(value, Expect::default());
             return;
         }
@@ -427,6 +446,8 @@ impl<'a> Checker<'a> {
                 holds: table.describe(holds, kept),
                 found: table.describe(found.ty, kept),
             });
+        } else {
+            self.breaks(Rule::NoListAssigned, holds, target_span);
         }
     }
 
@@ -446,22 +467,218 @@ impl<'a> Checker<'a> {
             .map(|typed| typed.ty)
     }
 
-    /// Whether `ty` is a list.
-    pub(super) fn is_list(&self, ty: Type) -> bool {
-        matches!(self.table.slot(ty), Slot::List(_))
+    /// Reports the value of type `ty` at `span` if it breaks `rule`, and says whether it does. If its type isn't known
+    /// yet, `finish` looks at it again.
+    ///
+    /// Where another check of the same value can fail, use [`breaks_now`](Self::breaks_now) before it and this after
+    /// it, so that one mistake gives one error.
+    pub(super) fn breaks(&mut self, rule: Rule, ty: Type, span: Span) -> bool {
+        if self.verdict(rule, ty) == Verdict::Open {
+            self.undecided.push((rule, ty, span));
+        }
+        self.breaks_now(rule, ty, span)
     }
 
-    /// Reports the value at `span`, where `place` takes no list, if `ty` is one, now or once
-    /// `finish` knows every type.
-    pub(super) fn no_list(&mut self, ty: Type, span: Span, place: NoListPlace) -> bool {
-        if self.is_list(ty) {
-            self.type_error_with(span, |_, kept| place.error(kept));
-            return true;
+    /// The same, but a type that isn't known yet isn't looked at again.
+    pub(super) fn breaks_now(&mut self, rule: Rule, ty: Type, span: Span) -> bool {
+        let breaks = self.verdict(rule, ty) == Verdict::Breaks;
+        if breaks {
+            self.report_broken(rule, ty, span);
         }
-        if self.table.is_var(ty) {
-            self.no_lists.push((ty, span, place));
+        breaks
+    }
+
+    /// Whether a value of type `ty` follows `rule`. One of an unknown type does, because it has an error already.
+    fn verdict(&self, rule: Rule, ty: Type) -> Verdict {
+        let slot = self.table.slot(ty);
+        let follows = match (rule, slot) {
+            (_, Slot::Var { .. }) => return Verdict::Open,
+            (_, Slot::Unknown) => true,
+            (
+                Rule::NoListInRecord
+                | Rule::NoListInList { .. }
+                | Rule::NoListAsSeries { .. }
+                | Rule::NoListAssigned,
+                _,
+            ) => !matches!(slot, Slot::List(_)),
+            (Rule::NoSettingAsItem { .. } | Rule::NoSettingInList, Slot::Value(value)) => {
+                has_history(*value)
+            }
+            (Rule::NoSettingAsItem { .. } | Rule::NoSettingInList, Slot::Record(_)) => {
+                match record_history(&self.table, ty) {
+                    RecordHistory::Kept { is_open: true, .. } => return Verdict::Open,
+                    RecordHistory::Kept { .. } | RecordHistory::TooLarge => true,
+                    RecordHistory::Setting(_) => false,
+                }
+            }
+            // A list there breaks a rule of its own.
+            (Rule::NoSettingAsItem { .. } | Rule::NoSettingInList, _) => true,
+            (Rule::Prints, _) => matches!(
+                slot,
+                Slot::Value(
+                    ValueType::Number | ValueType::Text | ValueType::Bool | ValueType::Timeframe
+                )
+            ),
+            (Rule::Compares(_), _) => !matches!(slot, Slot::Record(_) | Slot::List(_)),
+            (Rule::OneOf { types, .. }, Slot::Value(value)) => types.contains(value),
+            (Rule::OneOf { .. } | Rule::Called, _) => false,
+        };
+        if follows {
+            Verdict::Follows
+        } else {
+            Verdict::Breaks
         }
-        false
+    }
+
+    fn report_broken(&mut self, rule: Rule, ty: Type, span: Span) {
+        self.type_error_with(span, |table, kept| match rule {
+            Rule::NoListInRecord => TypeError::ListInRecord,
+            Rule::NoListInList { .. } => TypeError::ListInList,
+            Rule::NoListAsSeries {
+                function,
+                parameter,
+            } => TypeError::ListAsSeries {
+                function: kept.copy(function),
+                parameter: kept.copy(parameter),
+            },
+            Rule::NoListAssigned => TypeError::ListAssigned,
+            Rule::NoSettingAsItem { method, .. } => match setting_in(table, ty) {
+                (None, found) => TypeError::SettingInList { method, found },
+                (Some(field), found) => TypeError::RecordWithSettingInList {
+                    method,
+                    field: kept.copy(&field),
+                    found,
+                },
+            },
+            Rule::NoSettingInList => match setting_in(table, ty) {
+                (None, found) => TypeError::ListOfSettings { found },
+                (Some(field), found) => TypeError::ListOfRecordsWithSetting {
+                    field: kept.copy(&field),
+                    found,
+                },
+            },
+            Rule::OneOf {
+                builtin,
+                param,
+                types,
+            } => TypeError::ArgumentType {
+                function: kept.copy(builtin.name),
+                parameter: builtin_param_name(param, kept),
+                expected: TypeName::OneOf(types),
+                found: table.describe(ty, kept),
+            },
+            Rule::Called => TypeError::NotCallable {
+                found: table.describe(ty, kept),
+            },
+            Rule::Prints => TypeError::NotPrintable {
+                found: table.describe(ty, kept),
+            },
+            Rule::Compares(operator) => TypeError::NotComparable {
+                operator,
+                found: table.describe(ty, kept),
+            },
+        });
+    }
+
+    /// Checks what [`breaks`](Self::breaks) couldn't decide, now that every type is known. Then the items of each new
+    /// list, which can turn out to be lists or settings without a `push` or a `set` that says so, as when an item that
+    /// was read is used as one.
+    fn check_undecided(&mut self) {
+        let refused = core::mem::take(&mut self.refused_items);
+        // Two lists that a script uses as one share the type of their items.
+        let mut checked: BTreeSet<Type> = refused
+            .into_iter()
+            .map(|items| self.table.find(items))
+            .counted()
+            .collect();
+        for (rule, ty, span) in core::mem::take(&mut self.undecided).into_iter().counted() {
+            if matches!(rule, Rule::Called) && self.verdict(rule, ty) == Verdict::Open {
+                // No type makes this right, so it needn't be known.
+                self.report_broken(rule, ty, span);
+            } else if self.breaks_now(rule, ty, span)
+                && let Rule::NoListInList { items } | Rule::NoSettingAsItem { items, .. } = rule
+            {
+                checked.insert(self.table.find(items));
+            }
+        }
+        for (items, span) in core::mem::take(&mut self.new_lists).into_iter().counted() {
+            // Its first list says it for all that share the type.
+            if checked.insert(self.table.find(items)) {
+                let _ = self.breaks_now(Rule::NoListInList { items }, items, span)
+                    || self.breaks_now(Rule::NoSettingInList, items, span)
+                    || self.reads_wrong_field(items, span);
+            }
+        }
+    }
+
+    /// Reports the new list at `span` if nothing says what its items are, of type `items`, but the script reads a field
+    /// of them that no item can have: a setting or a list.
+    fn reads_wrong_field(&mut self, items: Type, span: Span) -> bool {
+        if !self.table.is_var(items) {
+            return false;
+        }
+        let rule = match record_history(&self.table, items) {
+            RecordHistory::Setting(_) => Rule::NoSettingInList,
+            RecordHistory::Kept {
+                holds_list: true, ..
+            } => Rule::NoListInRecord,
+            RecordHistory::Kept { .. } | RecordHistory::TooLarge => return false,
+        };
+        self.report_broken(rule, items, span);
+        true
+    }
+
+    /// What a value of type `ty` gives that had to have a history. A setting has none, which is an error of its own, so
+    /// what comes of it isn't known.
+    pub(super) fn with_history(&self, ty: Type) -> Type {
+        match self.table.slot(ty) {
+            Slot::Value(value) if !has_history(*value) => TypeTable::unknown(),
+            Slot::Value(_)
+            | Slot::Record(_)
+            | Slot::List(_)
+            | Slot::Nothing
+            | Slot::Unknown
+            | Slot::Var { .. }
+            | Slot::Link(_) => ty,
+        }
+    }
+
+    /// Checks `typed`, an item that `method` gives a list whose items are of type `items`. A wrong one doesn't say what
+    /// the list holds.
+    pub(super) fn check_item(
+        &mut self,
+        typed: Typed,
+        items: Type,
+        span: Span,
+        method: &'static str,
+    ) {
+        let rules = [
+            Rule::NoListInList { items },
+            Rule::NoSettingAsItem { method, items },
+        ];
+        if rules
+            .iter()
+            .any(|rule| self.breaks_now(*rule, typed.ty, span))
+        {
+            self.refused_items.push(items);
+            return;
+        }
+        if let Err(mismatch) = self.table.unify(items, typed.ty) {
+            self.refused_items.push(items);
+            if !self.report_if_too_large(mismatch, span) {
+                self.type_error_with(span, |table, kept| TypeError::ListItemType {
+                    holds: table.describe(items, kept),
+                    found: table.describe(typed.ty, kept),
+                });
+            }
+            return;
+        }
+        for rule in rules {
+            if self.breaks(rule, typed.ty, span) {
+                self.refused_items.push(items);
+                return;
+            }
+        }
     }
 
     /// A call on its own line: it must give no value (LANGUAGE.md §7).
@@ -769,9 +986,9 @@ impl<'a> Checker<'a> {
         false
     }
 
-    /// The checks that need every type: constants' names, the size of records, lists where a
-    /// list can't go, and fields read before their record was known. Then the errors in source
-    /// order.
+    /// The checks that need every type: constants' names, the size of records, the rules that a value
+    /// whose type wasn't known yet may break, and fields read before their record was known. Then the
+    /// errors in source order.
     fn finish(mut self) -> Types {
         self.check_constant_names();
         for (record, span) in core::mem::take(&mut self.records).into_iter().counted() {
@@ -779,17 +996,17 @@ impl<'a> Checker<'a> {
                 self.type_error(span, TypeError::RecordTooLarge);
             }
         }
-        for (ty, span, place) in core::mem::take(&mut self.no_lists).into_iter().counted() {
-            if self.is_list(ty) {
-                self.type_error_with(span, |_, kept| place.error(kept));
-            }
-        }
+        self.check_undecided();
         for (span, field, ty) in self.table.missing_fields() {
             self.errors.push_with(span, |kept| {
-                let error = TypeError::NoField {
-                    field: kept.copy(field),
-                    found: self.table.describe(ty, kept),
-                    suggestion: None,
+                let error = if let Slot::List(_) = self.table.slot(ty) {
+                    not_a_method_call(field, self.version)
+                } else {
+                    TypeError::NoField {
+                        field: kept.copy(field),
+                        found: self.table.describe(ty, kept),
+                        suggestion: None,
+                    }
                 };
                 CheckError::new(span, CheckErrorKind::Type(error))
             });
@@ -849,6 +1066,18 @@ impl<'a> Checker<'a> {
                 self.type_error(declaration.name, error);
             }
         }
+    }
+}
+
+/// The setting that a value of type `ty` is, or the first field of a record that's one: its names and its type.
+fn setting_in(table: &TypeTable, ty: Type) -> (Option<String>, ValueType) {
+    if let Slot::Value(value) = table.slot(ty) {
+        return (None, *value);
+    }
+    match record_history(table, ty) {
+        RecordHistory::Setting(setting) => (Some(setting.path.join(".")), setting.found),
+        // Only a value that breaks the rule gets here.
+        RecordHistory::Kept { .. } | RecordHistory::TooLarge => (None, ValueType::Dash),
     }
 }
 

@@ -18,7 +18,7 @@ use alloc::vec::Vec;
 
 use chartscript_syntax::Span;
 
-use super::{Field, Type};
+use super::{Field, Type, TypeKind};
 use crate::builtins::{TYPE_KEYWORDS, ValueType};
 use crate::errors::TypeName;
 use crate::kept::Kept;
@@ -186,6 +186,39 @@ impl TypeTable {
         self.slots
             .get(self.find(ty).index())
             .unwrap_or(&Slot::Unknown)
+    }
+
+    /// What `ty` is, as [`Types::kind`](super::Types::kind) gives it. A type that isn't known yet is
+    /// [`TypeKind::Unknown`].
+    #[cfg_attr(test, track_caller)]
+    pub(super) fn kind(&self, ty: Type) -> TypeKind<'_> {
+        match self.slot(ty) {
+            Slot::Value(value) => TypeKind::Value(*value),
+            Slot::Record(fields) => TypeKind::Record(fields),
+            Slot::List(item) => TypeKind::List(*item),
+            Slot::Nothing => TypeKind::Nothing,
+            Slot::Unknown | Slot::Var { .. } | Slot::Link(_) => TypeKind::Unknown,
+        }
+    }
+
+    /// The fields of `ty` that are known, sorted by name, with their types: those of a record, or those read from a
+    /// value whose type isn't known yet.
+    pub(super) fn known_fields(&self, ty: Type) -> Vec<(&str, Type)> {
+        let mut found: Vec<(&str, Type)> = match self.slot(ty) {
+            Slot::Record(fields) => {
+                let own = fields.iter().map(|field| (&*field.name, field.ty));
+                own.counted().collect()
+            }
+            Slot::Var { fields, .. } => {
+                let read = fields.iter().map(|field| (&*field.name, field.result));
+                read.counted().collect()
+            }
+            Slot::Value(_) | Slot::List(_) | Slot::Nothing | Slot::Unknown | Slot::Link(_) => {
+                Vec::new()
+            }
+        };
+        found.sort_by_key(|(name, _)| *name);
+        found
     }
 
     /// The type `ty` stands for, following links.
