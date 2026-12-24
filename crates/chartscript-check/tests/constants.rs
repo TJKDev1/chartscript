@@ -504,6 +504,11 @@ mod tests {
             &missing("kind", "\"a\\n\""),
         );
         fails(
+            "input kind = \"\\u{41}\" from [\"\\u{42}\", \"u41\"] \"Kind\"",
+            "kind",
+            &missing("kind", "\"\\u{41}\""),
+        );
+        fails(
             "input n = 7_000 from [5, 10] \"N\"",
             "n",
             &missing("n", "7_000"),
