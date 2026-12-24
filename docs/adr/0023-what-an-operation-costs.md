@@ -94,10 +94,12 @@ state it keeps:
   variables that aren't lists, one for each `when`, and those of each series whose history the script
   reads. A series counts once however often it's read, and a record counts only the fields read with
   history. A `state` read with history counts as both. Bar fields and fields of `bars(…)` don't
-  count, because the engine keeps their history. A parameter read with history counts in each call,
-  even when it's passed a bar field, because each call keeps its own copy (LANGUAGE.md §9). A run
-  counts what's on the chart's clock, and a pass what's on its own. This price is the same on every run. The 250,000 operations keep it below
-  250,000 units, because an operation declares or reads fewer than 8 values for each unit it costs.
+  count, because the engine keeps their history, and neither do constants such as `long`, which are
+  the same on every bar. A parameter read with history counts in each call, even when it's passed a
+  bar field, because each call keeps its own copy (LANGUAGE.md §9). A run counts what's on the
+  chart's clock, and a pass what's on its own. This price is the same on every run. The 250,000
+  operations keep it below 250,000 units, because an operation declares or reads fewer than 8 values
+  for each unit it costs.
 - For each `state` list that the run or pass before it changed, 1 for every 8 values the list holds
   in its saved copy, rounded down. That pays for the one copy such a change causes: a tick's change
   is copied back, and a closed bar's is saved.
@@ -108,6 +110,8 @@ when a pass first changes that list, and the price of the changed list pays for 
 **The 250,000 operations** are counted in the same units on the expanded code, whether or not an
 operation runs. An unrolled loop counts 1 to start, and 1 and its body for each pass. Any other loop
 counts 1 to start and one pass, and over a list of records that pass includes the copy of one item.
+What comes after a `return` in the same block counts nothing, because it can never run and nothing is
+compiled for it.
 The extra for copying a record counts. These don't, because they aren't known before the first bar or
 don't make the program larger: a window's length, inner bars, the bytes of a text, the items of a
 list, drawings taken back and the price of keeping state.

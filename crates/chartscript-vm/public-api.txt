@@ -47,6 +47,9 @@ pub chartscript_vm::CompileErrorKind::Missing(chartscript_vm::Missing)
 pub chartscript_vm::CompileErrorKind::ScriptHasErrors
 pub chartscript_vm::CompileErrorKind::Setting(chartscript_vm::SettingError)
 pub chartscript_vm::CompileErrorKind::TooManyOperations(chartscript_vm::LimitPassed)
+pub chartscript_vm::CompileErrorKind::TooMuchStorage
+pub chartscript_vm::CompileErrorKind::TooMuchStorage::bytes: u64
+pub chartscript_vm::CompileErrorKind::TooMuchStorage::largest: chartscript_vm::StoragePart
 impl core::clone::Clone for chartscript_vm::CompileErrorKind
 pub fn chartscript_vm::CompileErrorKind::clone(&self) -> Self
 impl core::cmp::PartialEq for chartscript_vm::CompileErrorKind
@@ -138,10 +141,8 @@ impl core::panic::unwind_safe::RefUnwindSafe for chartscript_vm::LimitPassed
 impl core::panic::unwind_safe::UnwindSafe for chartscript_vm::LimitPassed
 #[non_exhaustive] pub enum chartscript_vm::Missing
 pub chartscript_vm::Missing::Builtin(&'static chartscript_check::builtins::Builtin)
-pub chartscript_vm::Missing::History
 pub chartscript_vm::Missing::Libraries
 pub chartscript_vm::Missing::Lists
-pub chartscript_vm::Missing::State
 pub chartscript_vm::Missing::Strategies
 pub chartscript_vm::Missing::Values(chartscript_check::builtins::ValueType)
 pub chartscript_vm::Missing::When
@@ -218,6 +219,29 @@ impl core::marker::Unpin for chartscript_vm::Side
 impl core::marker::UnsafeUnpin for chartscript_vm::Side
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_vm::Side
 impl core::panic::unwind_safe::UnwindSafe for chartscript_vm::Side
+#[non_exhaustive] pub enum chartscript_vm::StoragePart
+pub chartscript_vm::StoragePart::History
+pub chartscript_vm::StoragePart::State
+impl core::clone::Clone for chartscript_vm::StoragePart
+pub fn chartscript_vm::StoragePart::clone(&self) -> Self
+impl core::cmp::Eq for chartscript_vm::StoragePart
+impl core::cmp::PartialEq for chartscript_vm::StoragePart
+pub fn chartscript_vm::StoragePart::eq(&self, &Self) -> bool
+impl core::fmt::Debug for chartscript_vm::StoragePart
+pub fn chartscript_vm::StoragePart::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for chartscript_vm::StoragePart
+pub fn chartscript_vm::StoragePart::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for chartscript_vm::StoragePart
+impl core::marker::StructuralPartialEq for chartscript_vm::StoragePart
+impl core::marker::Forget for chartscript_vm::StoragePart
+impl core::marker::Freeze for chartscript_vm::StoragePart
+impl core::marker::Move for chartscript_vm::StoragePart
+impl core::marker::Send for chartscript_vm::StoragePart
+impl core::marker::Sync for chartscript_vm::StoragePart
+impl core::marker::Unpin for chartscript_vm::StoragePart
+impl core::marker::UnsafeUnpin for chartscript_vm::StoragePart
+impl core::panic::unwind_safe::RefUnwindSafe for chartscript_vm::StoragePart
+impl core::panic::unwind_safe::UnwindSafe for chartscript_vm::StoragePart
 #[non_exhaustive] pub struct chartscript_vm::Caller
 pub chartscript_vm::Caller::at: chartscript_syntax::span::Span
 pub chartscript_vm::Caller::function: chartscript_syntax::span::Span
@@ -268,6 +292,7 @@ pub fn chartscript_vm::Program::costs<'a>(&'a self, &'a str) -> impl core::fmt::
 pub fn chartscript_vm::Program::listing(&self) -> impl core::fmt::Display + '_
 pub const fn chartscript_vm::Program::operations(&self) -> u32
 pub fn chartscript_vm::Program::size_in_bytes(&self) -> usize
+pub const fn chartscript_vm::Program::units_for_keeping(&self) -> u32
 impl core::clone::Clone for chartscript_vm::Program
 pub fn chartscript_vm::Program::clone(&self) -> Self
 impl core::fmt::Debug for chartscript_vm::Program
@@ -303,6 +328,8 @@ impl core::marker::Unpin for chartscript_vm::Settings
 impl core::marker::UnsafeUnpin for chartscript_vm::Settings
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_vm::Settings
 impl core::panic::unwind_safe::UnwindSafe for chartscript_vm::Settings
+pub const chartscript_vm::FALLBACK_BARS: u32
 pub const chartscript_vm::MAX_CALL_DEPTH: usize
 pub const chartscript_vm::MAX_OPERATIONS: u32
+pub const chartscript_vm::MAX_STORAGE: u64
 pub fn chartscript_vm::compile(&chartscript_check::checked::Checked<'_>, &chartscript_vm::Settings) -> core::result::Result<chartscript_vm::Program, chartscript_vm::CompileError>

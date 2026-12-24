@@ -107,9 +107,19 @@ impl Writer {
         index
     }
 
-    /// Points every jump at its instruction. `None` if a label it uses was never placed.
-    pub(super) fn finish(mut self) -> Option<Self> {
+    /// Points every jump at its instruction, and every read of history at its ring, which `ring_of`
+    /// finds. `None` if a label or a ring it uses isn't there.
+    pub(super) fn finish(
+        mut self,
+        ring_of: impl Fn(File, u32, u8) -> Option<(u32, u8)>,
+    ) -> Option<Self> {
         for instruction in &mut self.instructions {
+            if let Instruction::NumHistory { ring, value, .. } = instruction {
+                (*ring, *value) = ring_of(File::Num, *ring, *value)?;
+            }
+            if let Instruction::WordHistory { ring, value, .. } = instruction {
+                (*ring, *value) = ring_of(File::Word, *ring, *value)?;
+            }
             if let Some(label) = instruction.target() {
                 let Label::At(target) = *self.labels.get(usize::try_from(label).ok()?)? else {
                     return None;

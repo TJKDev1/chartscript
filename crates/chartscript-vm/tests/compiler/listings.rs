@@ -5,7 +5,7 @@ use chartscript_vm::{BarField, InputValue, Side};
 use crate::scripts::{compile_code, compile_source, script};
 
 /// Checks the listing of `code`. What stands after a `#` in `expected` is a note for the reader.
-fn check_listing(code: &str, expected: &str) {
+pub(crate) fn check_listing(code: &str, expected: &str) {
     let listing = compile_code(code).listing().to_string();
     let lines: Vec<&str> = expected
         .lines()

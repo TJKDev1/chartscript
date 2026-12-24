@@ -31,4 +31,5 @@ below.
 - [0021: No stateful calls in an `else if` condition](0021-stateful-calls-in-else-if.md)
 - [0022: Fixed places in integer arithmetic](0022-fixed-places-in-integers.md)
 - [0023: What an operation costs](0023-what-an-operation-costs.md)
+- [0024: How far back an index reads](0024-how-far-back-an-index-reads.md)
 - [0026: No stateful calls after an early `return`](0026-stateful-calls-after-an-early-return.md)

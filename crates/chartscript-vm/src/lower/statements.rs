@@ -2,26 +2,32 @@
 
 use core::mem;
 
+use chartscript_check::DeclarationId;
 use chartscript_maths::RangeEnd;
 use chartscript_syntax::ast::{
-    AssignOp, AssignStmt, AstNode, Block, Expr, ForStmt, IfStmt, LetDecl, ReturnStmt, Stmt,
+    AssignOp, AssignStmt, AstNode, Block, Expr, ForStmt, IfStmt, LetDecl, ReturnStmt, StateDecl,
+    Stmt,
 };
 use chartscript_syntax::{Span, SyntaxKind};
 
 use super::expressions::Goal;
 use super::{Lowered, Lowerer, Stop, all_at};
-use crate::instruction::{BinaryOp, Instruction, RANGE_STATE_WORDS};
-use crate::ir::{Address, Op, Target, UnrolledLoop};
+use crate::instruction::{BinaryOp, Instruction, RANGE_COUNTER_WORDS};
+use crate::ir::{Address, Lasting, Op, State, Target, UnrolledLoop};
 use crate::missing::Missing;
 use crate::prices;
-use crate::registers::{Num, Size};
+use crate::registers::{Num, Registers, Size};
 
 impl<'a> Lowerer<'a> {
-    /// The statements of `block`. The registers of its names are free after it.
+    /// The statements of `block`, up to a `return`: nothing after one ever runs, so it isn't compiled
+    /// and counts nothing (ADR 0023). The registers of its names are free after it.
     pub(super) fn block(&mut self, block: Block<'a>) -> Lowered<()> {
         let mark = self.mark();
         for statement in block.statements() {
             self.statement(statement)?;
+            if matches!(statement, Stmt::Return(_)) {
+                break;
+            }
         }
         self.release(mark);
         Ok(())
@@ -41,7 +47,7 @@ impl<'a> Lowerer<'a> {
                 self.release(mark);
                 Ok(())
             }
-            Stmt::State(_) => self.missing(Missing::State, span),
+            Stmt::State(declaration) => self.state_declaration(declaration),
             Stmt::When(_) => self.missing(Missing::When, span),
             _ => Err(Stop::Bug(span)),
         }
@@ -62,7 +68,55 @@ impl<'a> Lowerer<'a> {
         self.value_into(Some(value), node.span(), goal)?;
         self.release(mark);
         self.body.names.insert(id, variable);
+        self.forget_if_assigned(id, variable, size, node.span());
+        if self.checked.history().depth_of(id).is_some() {
+            self.note_keeper(node.span())?;
+        }
         Ok(())
+    }
+
+    /// `state name = value`, whose value is worked out on every run, and used on the first bar.
+    fn state_declaration(&mut self, declaration: StateDecl<'a>) -> Lowered<()> {
+        let node = declaration.syntax();
+        let span = node.span();
+        let bug = Stop::Bug(span);
+        let checked = self.checked;
+        let id = checked.names().declared_by(node.id()).ok_or(bug)?;
+        let ty = checked.types().of_declaration(id).ok_or(bug)?;
+        let value = declaration.value().ok_or(bug)?;
+        let size = self.size_of(ty, value.syntax().span())?;
+        let variable = self.fresh(size);
+        let mark = self.mark();
+        let first = self.value(Some(value), span)?;
+        self.release(mark);
+        let slot = self.body.current.state;
+        self.body.current.state = slot.plus(size);
+        let state = State {
+            slot,
+            size,
+            variable,
+        };
+        let units = prices::giving(size.values());
+        self.step(units, span, Op::Lasting(Lasting::Start(state, first)));
+        self.body.names.insert(id, variable);
+        self.body.states.push(state);
+        self.body.slots.insert(id, slot);
+        self.note_keeper(span)?;
+        Ok(())
+    }
+
+    /// Forgets the numbers of a name that a statement assigns again, so nothing takes the value
+    /// it has here for the one it has later.
+    fn forget_if_assigned(
+        &mut self,
+        id: DeclarationId,
+        variable: Registers<Address>,
+        size: Size,
+        at: Span,
+    ) {
+        if self.assigned.contains(&id) {
+            self.step(0, at, Op::Forget(variable.num, size.nums));
+        }
     }
 
     fn assignment(&mut self, assignment: AssignStmt<'a>) -> Lowered<()> {
@@ -80,6 +134,7 @@ impl<'a> Lowerer<'a> {
             AssignOp::Assign => {
                 self.pay(prices::giving(size.values()), span);
                 self.copy(variable, value, size, span);
+                self.step(0, span, Op::Forget(variable.num, size.nums));
                 return Ok(());
             }
             AssignOp::Add => BinaryOp::Add,
@@ -95,6 +150,7 @@ impl<'a> Lowerer<'a> {
             b: value.num,
         };
         self.emit(prices::OPERATION, span, instruction);
+        self.step(0, span, Op::Forget(variable.num, 1));
         Ok(())
     }
 
@@ -174,13 +230,13 @@ impl<'a> Lowerer<'a> {
     }
 
     fn range_loop(&mut self, range: &LoopRange, block: Block<'a>, span: Span) -> Lowered<()> {
-        let state_size = Size {
+        let counter_size = Size {
             nums: 0,
-            words: RANGE_STATE_WORDS,
+            words: RANGE_COUNTER_WORDS,
         };
-        let state = self.fresh(state_size).word;
+        let counter = self.fresh(counter_size).word;
         let start = Instruction::RangeStart {
-            state,
+            counter,
             from: range.from,
             last: range.last,
             range_end: range.range_end,
@@ -189,7 +245,7 @@ impl<'a> Lowerer<'a> {
         let (next, done) = (self.new_label(), self.new_label());
         self.step(0, span, Op::LoopStart(next));
         let pass = Instruction::RangeNext {
-            state,
+            counter,
             variable: range.variable,
             from: range.from,
             done: Target::Label(done),
@@ -210,7 +266,13 @@ impl<'a> Lowerer<'a> {
         let start = self.body.current.steps.len();
         // Holds the place of the loop's step until its end is known.
         self.step(prices::OPERATION, span, Op::Pay);
+        let before = (self.body.returns, self.body.keepers);
         let written = self.block(block);
+        // A `return` in one pass would skip what the passes after it keep. The checker refuses such
+        // a loop (LANGUAGE.md §9), and this is the safeguard.
+        if self.body.returns > before.0 && self.body.keepers > before.1 {
+            return Err(Stop::Bug(span));
+        }
         let labels = mem::replace(&mut self.body.labels, outer_first_label);
         // The loop may make no pass, so what's missing in its body doesn't stop the code after it.
         if let Err(Stop::Bug(at)) = written {
@@ -235,6 +297,7 @@ impl<'a> Lowerer<'a> {
         let span = returned.syntax().span();
         let value = returned.value().ok_or(Stop::Bug(span))?;
         self.give_result(value, span)?;
+        self.body.returns = self.body.returns.saturating_add(1);
         self.emit(
             0,
             span,

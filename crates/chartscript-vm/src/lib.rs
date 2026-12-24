@@ -46,7 +46,7 @@ mod settings;
 use chartscript_check::{Checked, ScriptError};
 use chartscript_syntax::Span;
 
-pub use error::{Caller, CompileError, CompileErrorKind, LimitPassed, SettingError};
+pub use error::{Caller, CompileError, CompileErrorKind, LimitPassed, SettingError, StoragePart};
 pub use missing::Missing;
 pub use program::{BarField, Program};
 pub use settings::{InputType, InputValue, Settings, Side};
@@ -57,6 +57,13 @@ pub const MAX_OPERATIONS: u32 = 250_000;
 
 /// The most functions deep a call goes (ADR 0014).
 pub const MAX_CALL_DEPTH: usize = 32;
+
+/// The most bytes a script keeps from bar to bar: 32 MiB (ADR 0014, "Limits checked before the first
+/// bar").
+pub const MAX_STORAGE: u64 = 33_554_432;
+
+/// The bars a script keeps of a value when nothing bounds how far back it's read (ADR 0006).
+pub const FALLBACK_BARS: u32 = 5_000;
 
 /// Compiles `checked`, with the values `settings` gives its inputs.
 ///
