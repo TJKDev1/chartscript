@@ -357,6 +357,7 @@ impl<'a> Lowerer<'a> {
             | Constancy::Offset
             | Constancy::Constant
             | Constancy::Share
+            | Constancy::Opacity
             | Constancy::Place => true,
             Constancy::Varies | Constancy::LiteralOrInput | _ => false,
         };

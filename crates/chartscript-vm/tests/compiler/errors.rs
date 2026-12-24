@@ -222,7 +222,7 @@ fn a_setting_for_no_input_is_ignored() {
 }
 
 // BUILTINS.md §2 and §5: `mix`'s share is worked out from the settings too, and so is an offset, a
-// price that can't be `na`, and a list's place.
+// price that can't be `na`, and an opacity (§13).
 #[test]
 fn every_kind_of_constant_is_checked_with_the_settings() {
     for (code, value, expected) in [
@@ -240,6 +240,11 @@ fn every_kind_of_constant_is_checked_with_the_settings() {
             "input s = 4 \"S\"\nhline(1 / s, \"H\")",
             0.0,
             "Line 4, column 7: `hline`'s `price` can't be `na`; these settings make it na",
+        ),
+        (
+            "input s = 40% \"S\"\nfill(close, open, opacity: s * 2)",
+            0.6,
+            "Line 4, column 28: `fill` needs `opacity` from 0% to 100%; these settings make it 120%",
         ),
     ] {
         let set = [("s", InputValue::Number(value))];
