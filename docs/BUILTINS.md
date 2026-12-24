@@ -563,6 +563,7 @@ turns it into an ordinary drawing ([ADR 0009](adr/0009-lines-and-boxes.md)).
 
 **`enter`:**
 
+- `enter(flat, …)` is no order. It opens nothing and closes nothing.
 - `size:` is a fraction of equity (`25%`) or a quantity (`0.1`). A fraction stays a fraction when
   multiplied or divided by a number, so `25% / 2` is 12.5% of equity. Adding a fraction and a plain
   number is an error.
@@ -574,8 +575,7 @@ turns it into an ordinary drawing ([ADR 0009](adr/0009-lines-and-boxes.md)).
 - `limit:` makes it a limit order at that price. Without it, it's a market order.
 - `enter` on the side opposite the position closes the position first. `enter` on the same side is
   ignored unless the header allows more entries with `pyramiding: n`: the most a position can have, the
-  first one included, so `pyramiding: 2` lets a position grow once. It's 1 when it's left out.
-- `enter(flat, …)` is no order. It opens nothing and closes nothing.
+  first one included, so `pyramiding: 2` lets a position grow once.
 
 ## 15. Strategy values
 
