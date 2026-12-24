@@ -665,6 +665,14 @@ impl<'a> Checker<'a> {
                 let Some(signature) = &method.signature else {
                     return Values::unmatched(call);
                 };
+                if signature.returns == Returns::Nothing
+                    && let Some(Suffix::Field(field)) = before
+                    && let Some(name) = field.name()
+                {
+                    // Any suffix before the method's name makes the list another value.
+                    let named = if at == 1 { base } else { None };
+                    self.check_list_change(named, name);
+                }
                 let callee = Rc::new(Callee::builtin(method, signature));
                 let gives = Gives::Builtin(method, signature);
                 Values::arguments(callee, args(), item, Some(span), gives)

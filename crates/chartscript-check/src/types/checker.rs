@@ -1,6 +1,6 @@
 //! The walk that checks types: the script's items and statements, in source order.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::rc::Rc;
 use alloc::vec::Vec;
 
@@ -23,7 +23,7 @@ use crate::kept::Kept;
 use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
 use crate::walk::is_broken;
 use crate::work::{Counted as _, count_steps};
-use crate::written::is_literal;
+use crate::written::{is_literal, plain_name};
 
 /// A value's type, and whether it's a constant: a literal, an input with one as its default, or
 /// arithmetic on them (BUILTINS.md §2). A fraction times a constant stays a fraction
@@ -130,6 +130,8 @@ pub(super) struct Checker<'a> {
     pub(super) fixed_by: BTreeMap<Type, Span>,
     pub(super) errors: KeptErrors,
     body: Option<Body>,
+    /// The lists that the `for`s around the walk go over by name.
+    looped_over: BTreeSet<DeclarationId>,
     /// Whether the script starts `in pane`, where a `label` needs `at:`.
     pub(super) in_pane: bool,
 }
@@ -151,6 +153,7 @@ impl<'a> Checker<'a> {
             fixed_by: BTreeMap::new(),
             errors: KeptErrors::default(),
             body: None,
+            looped_over: BTreeSet::new(),
             in_pane: false,
         }
     }
@@ -269,7 +272,54 @@ impl<'a> Checker<'a> {
             self.list_items(statement.list())
         };
         self.declare(statement.syntax().id(), Typed::of(variable));
+        let list = statement
+            .list()
+            .and_then(|value| self.declared_by_name(value));
+        // If a `for` around this one goes over the same list, it's that one's to take out again.
+        let added = list.filter(|(id, _)| self.looped_over.insert(*id));
         self.block(statement.block());
+        if let Some((id, _)) = added {
+            self.looped_over.remove(&id);
+        }
+    }
+
+    /// Checks that `method`, called on `list`, may change it, for a method that changes a list (GRAMMAR.md §5,
+    /// ADR 0017).
+    pub(super) fn check_list_change(&mut self, list: Option<Expr<'a>>, method: SyntaxToken<'a>) {
+        let Some((id, name)) = list.and_then(|value| self.declared_by_name(value)) else {
+            self.type_error(method.span(), TypeError::ListNotDeclared);
+            return;
+        };
+        match self
+            .names
+            .declaration(id)
+            .map(|declaration| declaration.kind)
+        {
+            Some(DeclarationKind::Let | DeclarationKind::State) => {
+                if self.looped_over.contains(&id) {
+                    self.type_error(name, TypeError::ListChangedInItsLoop);
+                }
+            }
+            Some(DeclarationKind::Parameter) => {
+                self.type_error(name, TypeError::ListParameterChanged);
+            }
+            Some(
+                DeclarationKind::Input
+                | DeclarationKind::Function
+                | DeclarationKind::LoopVariable
+                | DeclarationKind::Library,
+            )
+            | None => self.type_error(method.span(), TypeError::ListNotDeclared),
+        }
+    }
+
+    /// The declaration that `value` names, in brackets or not, and the name.
+    fn declared_by_name(&self, value: Expr<'a>) -> Option<(DeclarationId, Span)> {
+        let name = plain_name(value)?.syntax();
+        match self.names.resolution(name.id())? {
+            Resolution::Declared(id) => Some((id, name.span())),
+            Resolution::Builtin(_) | Resolution::Unresolved => None,
+        }
     }
 
     /// Checks an end of the range `for` goes over is a number.
