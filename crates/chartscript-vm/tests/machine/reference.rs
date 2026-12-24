@@ -133,7 +133,7 @@ impl Value {
             Self::Bool(_) => Self::Bool(false),
             Self::Side(_) => Self::Side(Side::Flat),
             Self::Color(_) => Self::Color(None),
-            Self::Name(_) => panic!("the generator reads no history of {self:?}"),
+            Self::Name(_) => panic!("the checker refuses the history of {self:?}"),
             Self::Record(fields) => {
                 let empty = |(name, value): (&String, &Self)| (name.clone(), value.empty());
                 Self::Record(fields.iter().map(empty).collect())

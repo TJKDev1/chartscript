@@ -791,6 +791,13 @@ pub chartscript_check::HistoryError::NaComparedWithNa
 pub chartscript_check::HistoryError::NaComparedWithNa::operator: chartscript_check::Operator
 pub chartscript_check::HistoryError::NaIndex
 pub chartscript_check::HistoryError::NegativeIndex
+pub chartscript_check::HistoryError::RecordWithSettingAsSeries
+pub chartscript_check::HistoryError::RecordWithSettingAsSeries::field: chartscript_check::ScriptText
+pub chartscript_check::HistoryError::RecordWithSettingAsSeries::found: chartscript_check::builtins::ValueType
+pub chartscript_check::HistoryError::RecordWithSettingAsSeries::function: &'static str
+pub chartscript_check::HistoryError::SettingAsSeries
+pub chartscript_check::HistoryError::SettingAsSeries::found: chartscript_check::builtins::ValueType
+pub chartscript_check::HistoryError::SettingAsSeries::function: &'static str
 pub chartscript_check::HistoryError::StateReadBeforeAssignment
 pub chartscript_check::HistoryError::StateReadBeforeAssignment::assigned: chartscript_syntax::span::Span
 impl core::clone::Clone for chartscript_check::HistoryError

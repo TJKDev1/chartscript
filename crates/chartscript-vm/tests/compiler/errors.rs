@@ -33,6 +33,19 @@ fn settings_that_give_a_wrong_constant_are_refused() {
     assert!(most.is_ok(), "at the most");
 }
 
+// BUILTINS.md §2: `occurrence` is a whole number from 0 to 10,000.
+#[test]
+fn settings_that_give_a_wrong_occurrence_are_refused() {
+    let code = "input n = 1 \"N\"\nlet a = value_when(close > 1, close, n * 2)";
+    let most = compile_source(&script(code), &[("n", InputValue::Number(5_000.0))]);
+    assert!(most.is_ok(), "at the most");
+    assert_eq!(
+        error_with(code, &[("n", InputValue::Number(5_001.0))]),
+        "Line 4, column 38: `value_when` needs `occurrence` from 0 to 10,000; these settings make it \
+         10,002"
+    );
+}
+
 // ADR 0014, "Compiling": a value from a function's parameter is worked out in each copy.
 #[test]
 fn an_argument_that_gives_a_wrong_constant_is_refused() {

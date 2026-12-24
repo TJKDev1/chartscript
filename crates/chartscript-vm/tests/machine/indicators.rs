@@ -407,7 +407,20 @@ let next = value_when(close[1] > 4, close)";
     );
 }
 
-// BUILTINS.md §9: `src` can be of any type, and gives that type's empty value until there are enough.
+// BUILTINS.md §9: an `na` is kept like any other value, so it stays until the condition holds again.
+#[test]
+fn value_when_keeps_na() {
+    let code = "\
+let last = value_when(close > 4, if close > 6 then na else close)
+let before = value_when(close > 4, if close > 6 then na else close, occurrence: 1)";
+    assert_eq!(
+        on_bars(code, &[5.0, 7.0, 3.0, 6.0, 2.0]),
+        ["5 na na 6 6", "na 5 5 na na"]
+    );
+}
+
+// BUILTINS.md §9: `src` can be of any type with a history, and gives that type's empty value until there are
+// enough.
 #[test]
 fn value_when_keeps_a_value_of_any_type() {
     let code = "\

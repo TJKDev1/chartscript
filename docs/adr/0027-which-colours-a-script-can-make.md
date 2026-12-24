@@ -85,7 +85,7 @@ matter in which order a compiler works them out:
 - A name has the colours of everything that's assigned to it, its declaration included, wherever the
   read is. A `state`'s initial value is its declaration's. Each copy of a function has names of its own,
   and so has each copy of an unrolled loop's body, for the names declared in it.
-- `x[n]` has the same colours as `x`, for any `n`.
+- `x[n]` has the same colours as `x`, for any `n`, and `value_when(cond, src)` the same as `src`.
 
 Two colours are one when they're built the same way ([ADR 0005](0005-values-of-every-type.md)). That
 decides the count, and what `==` gives:
