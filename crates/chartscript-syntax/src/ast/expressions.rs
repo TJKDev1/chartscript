@@ -9,7 +9,6 @@ use super::{
 use crate::lexer::number_value;
 use crate::token::SyntaxKind;
 use crate::tree::{Element, SyntaxNode, SyntaxToken};
-use crate::work::count_steps;
 
 views! {
     /// A chain of operators of one precedence, such as `a + b - c` or `a and b`, or a comparison
@@ -410,13 +409,12 @@ impl<'a> Text<'a> {
 
 impl TextPart<'_> {
     /// The characters a chunk holds, with its escapes, `{{` and `}}` read (GRAMMAR.md §2, "Text"), or `None` for
-    /// a `{…}`. Check the tree for errors first, as for [`Text::value`].
+    /// a `{…}`.
     #[must_use]
     pub fn value(self) -> Option<String> {
         let Self::Chunk(chunk) = self else {
             return None;
         };
-        count_steps(chunk.text().len());
         let mut value = String::new();
         let mut rest = chunk.text().chars();
         while let Some(character) = rest.next() {

@@ -7,7 +7,7 @@ use chartscript_syntax::{SyntaxNode, SyntaxTree};
 use super::checker::Checker;
 use crate::errors::TypeError;
 use crate::walk::{Visitor, is_skipped, walk};
-use crate::work::Counted as _;
+use crate::work::{Counted as _, count_steps};
 
 /// The most bytes a text has (LANGUAGE.md §5; ADR 0014, "Text").
 const MAX_TEXT_BYTES: u32 = 1_024;
@@ -49,6 +49,7 @@ impl<'a> Visitor<'a> for Lengths<'_, 'a> {
 
 /// How many bytes of `text` are written out, with its escapes read. What its `{…}` print comes on top.
 fn written_bytes(text: Text<'_>) -> u32 {
+    count_steps(text.syntax().text().len());
     let chunks = text.parts().counted().filter_map(TextPart::value);
     let bytes = chunks.fold(0_usize, |total, chunk| total.saturating_add(chunk.len()));
     u32::try_from(bytes).unwrap_or(u32::MAX)

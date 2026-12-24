@@ -1573,8 +1573,8 @@ mod tests {
     // the text is.
     #[test]
     fn a_text_has_at_most_1024_bytes_written_out() {
-        let row = "| A text, a name, title or label too, with 1,025 bytes besides what its `{…}` print | this \
-                   text has 1,025 bytes written out; text can be at most 1,024 bytes |";
+        let row = "| A text, name, title or label with 1,025 bytes, not counting its `{…}` | this text has \
+                   1,025 bytes written out; text can be at most 1,024 bytes |";
         assert!(LANGUAGE_MD.contains(row), "the table has the message");
         let message = "this text has 1,025 bytes written out; text can be at most 1,024 bytes";
         for (before, after) in [
@@ -1588,6 +1588,7 @@ mod tests {
             ("indicator ", " on chart"),
             ("strategy ", ", capital: 5"),
             ("library ", " version 1.0"),
+            ("use ", " 1.x as lv"),
         ] {
             let fits = format!("\"{}\"", "a".repeat(1_024));
             checks(&format!("{before}{fits}{after}"));
