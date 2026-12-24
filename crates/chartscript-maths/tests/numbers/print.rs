@@ -1,7 +1,9 @@
+use core::iter;
+
 use chartscript_maths::{Fixed, MAX_PLACES, NA, Shortest, read_literal};
 
 use crate::exact::Exact;
-use crate::samples::{FOREIGN, Random, edges};
+use crate::samples::{FOREIGN, Random, TWO_53, edges};
 
 fn shortest(x: f64) -> String {
     Shortest::new(x).to_string()
@@ -157,6 +159,34 @@ fn fixed_places_examples() {
     let largest = fixed(f64::MAX, MAX_PLACES);
     assert_eq!(largest.len(), 309 + 1 + 20, "every digit of the largest");
     assert!(largest.starts_with("17976931348623157081"), "{largest}");
+}
+
+// ADR 0022: from 2^53 up a number is whole, and `core` prints every digit of it too.
+#[test]
+fn fixed_places_print_every_digit_of_a_huge_number() {
+    let check = |x: f64| {
+        for places in [0, 1, MAX_PLACES] {
+            let decimals = usize::from(places);
+            assert_eq!(fixed(x, places), format!("{x:.decimals$}"), "{x:e}");
+        }
+    };
+    let powers = iter::successors(Some(TWO_53), |power| {
+        Some(power * 2.0).filter(|next| next.is_finite())
+    });
+    for power in powers {
+        // Up to all of its digits, and with the most to carry.
+        for x in [power, power.next_up(), (power * 1.999).next_down()] {
+            check(x);
+            check(-x);
+        }
+    }
+    for power in 16..=308 {
+        let ten: f64 = format!("1e{power}").parse().unwrap();
+        for x in [ten.next_down(), ten, ten.next_up()] {
+            check(x);
+        }
+    }
+    check(f64::MAX);
 }
 
 // ADR 0013: at most 20 places.

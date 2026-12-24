@@ -5,6 +5,7 @@ use core::fmt::{self, Write as _};
 use crate::arithmetic::equal;
 use crate::buffer::Buffer;
 use crate::round::{MAX_PLACES, scaled_to_places};
+use crate::whole::Whole;
 
 /// `{x}`: the shortest decimal that reads back as the same number, in the format of ECMAScript's
 /// `Number::toString`. Plain digits from 10^-6 up to 10^21, and an exponent such as `1e-7` or
@@ -112,8 +113,13 @@ impl fmt::Display for Fixed {
         }
         let places = usize::from(self.places);
         let Some(scaled) = scaled_to_places(self.x, self.places) else {
-            // Whole already, and `core` prints every digit of a whole number.
-            return write!(f, "{:.places$}", self.x);
+            // Whole already, so there's nothing to round.
+            let sign = if self.x < 0.0 { "-" } else { "" };
+            write!(f, "{sign}{}", Whole::of(self.x).ok_or(fmt::Error)?)?;
+            return match places {
+                0 => Ok(()),
+                _ => write!(f, ".{:0<places$}", ""),
+            };
         };
         if self.x.is_sign_negative() && scaled > 0 {
             f.write_str("-")?;
