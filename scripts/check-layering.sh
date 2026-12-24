@@ -15,7 +15,7 @@ set -euo pipefail
 # crate -> space-separated workspace and engine crates it may depend on.
 declare -A allowed=(
   # The crate embedders use. The other crates and their lists are in ADR 0011.
-  [chartscript]=""
+  [chartscript]="chartscript-syntax chartscript-check chartscript-vm"
   # The number rules, shared by the lexer, the checker and the VM; nothing from this repository (ADR 0013).
   [chartscript-maths]=""
   # Tokens, the lexer, the parser and the syntax tree: the bottom layer (ADR 0011). It reads numbers

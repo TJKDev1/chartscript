@@ -1,0 +1,19 @@
+plot "VWAP": accent
+  bar 0: 11 accent
+  bar 1: 12.5 accent
+  bar 2, tick 1: 12.444444444444445 accent
+  bar 2, tick 2: 13.666666666666666 accent
+  bar 2, tick 3: 12.25 accent
+  bar 2: 12.75 accent
+  bar 3, tick 1: 12.88888888888889 accent
+  bar 3, tick 2: 12.272727272727273 accent
+plot "Bars": accent
+  bar 0: 1 accent
+  bar 1: 2 accent
+  bar 2, tick 1 to bar 2: 3 accent
+  bar 3, tick 1 to bar 3, tick 2: 4 accent
+marker "Closed": accent
+  bar 0 to bar 1: accent Circle Above
+  bar 2, tick 1 to bar 2, tick 3: -
+  bar 2: accent Circle Above
+  bar 3, tick 1 to bar 3, tick 2: -

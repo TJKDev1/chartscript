@@ -1,0 +1,74 @@
+plot "Average": up, down
+  bar 0: na down width 2
+  bar 1: na up width 2
+  bar 2: 103.5 down width 2
+  bar 3: 102.16666666666667 down width 2
+  bar 4: 100.5 up width 2
+  bar 5: 102.25 up width 2
+  bar 6: 104.58333333333333 down width 2
+  bar 7: 107.66666666666667 up width 2
+plot "Volume" moved 1: muted at 0.5
+  bar 0: 1200 muted at 0.5 Histogram
+  bar 1: 1500 muted at 0.5 Histogram
+  bar 2: 1900 muted at 0.5 Histogram
+  bar 3: 2100 muted at 0.5 Histogram
+  bar 4: 1400 muted at 0.5 Histogram
+  bar 5: 2600 muted at 0.5 Histogram
+  bar 6: 1100 muted at 0.5 Histogram
+  bar 7: 1700 muted at 0.5 Histogram
+hline "Level" at 105: muted
+  bar 0 to bar 7: muted Dashed
+marker "Breakout": accent
+  bar 0: -
+  bar 1: accent ArrowUp Below "B"
+  bar 2 to bar 4: -
+  bar 5: accent ArrowUp Below "B"
+  bar 6: -
+  bar 7: accent ArrowUp Below "B"
+marker "Heavy": #7c5cff
+  bar 0 to bar 2: -
+  bar 3: #7c5cff Circle at 104
+  bar 4: -
+  bar 5: #7c5cff Circle at 109
+  bar 6 to bar 7: -
+fill: mix(up, down, 0.5)
+  bar 0: 104 to 99 mix(up, down, 0.5), opacity 0.1
+  bar 1: 106 to 102 mix(up, down, 0.5), opacity 0.1
+  bar 2: 107 to 101 mix(up, down, 0.5), opacity 0.1
+  bar 3: 103 to 98.5 mix(up, down, 0.5), opacity 0.1
+  bar 4: 101 to 97 mix(up, down, 0.5), opacity 0.1
+  bar 5: 108 to 100 mix(up, down, 0.5), opacity 0.1
+  bar 6: 109 to 106 mix(up, down, 0.5), opacity 0.1
+  bar 7: 110 to 105.5 mix(up, down, 0.5), opacity 0.1
+paint_candles: up, down
+  bar 0: down
+  bar 1: up
+  bar 2 to bar 3: down
+  bar 4 to bar 5: up
+  bar 6: down
+  bar 7: up
+paint_background: up
+  bar 0: na, opacity 0.25
+  bar 1: up, opacity 0.25
+  bar 2 to bar 3: na, opacity 0.25
+  bar 4 to bar 5: up, opacity 0.25
+  bar 6: na, opacity 0.25
+  bar 7: up, opacity 0.25
+show
+  bar 0: "Close" "Now" 103 na
+  bar 1: "Close" "Now" 105.5 na
+  bar 2: "Close" "Now" 102 na
+  bar 3: "Close" "Now" 99 na
+  bar 4: "Close" "Now" 100.5 na
+  bar 5: "Close" "Now" 107.25 na
+  bar 6: "Close" "Now" 106 na
+  bar 7: "Close" "Now" 109.75 na
+show: up, down
+  bar 0: "Higher" "Now" false down
+  bar 1: "Higher" "Now" true up
+  bar 2 to bar 3: "Higher" "Now" false down
+  bar 4 to bar 5: "Higher" "Now" true up
+  bar 6: "Higher" "Now" false down
+  bar 7: "Higher" "Now" true up
+show
+  bar 0 to bar 7: "Unit" "Now" "USD" na
