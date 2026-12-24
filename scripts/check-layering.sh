@@ -23,7 +23,7 @@ declare -A allowed=(
   # Names, types and the rules after parsing; never the VM (ADR 0011).
   [chartscript-check]="chartscript-syntax"
   # The compiler from a checked script to bytecode, and the VM (ADR 0011, ADR 0014).
-  [chartscript-vm]="chartscript-syntax chartscript-check chartscript-maths"
+  [chartscript-vm]="chartscript-syntax chartscript-check chartscript-maths achart-indicator-maths"
 )
 
 # crate -> space-separated patterns that no crate in its resolved dependency tree may match.

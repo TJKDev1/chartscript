@@ -7,6 +7,9 @@ updates:
     commit-message:
       prefix: build
       include: scope
+    # Its values are part of the language, so a person moves the pin (docs/CONTRIBUTING.md).
+    ignore:
+      - dependency-name: achart-indicator-maths
   - package-ecosystem: github-actions
     directory: /
     schedule:
