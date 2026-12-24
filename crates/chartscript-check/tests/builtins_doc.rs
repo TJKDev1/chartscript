@@ -682,6 +682,12 @@ mod tests {
             Constancy::Place => Some(String::from(
                 "Any number; a constant one is a whole number, 0 or more (§12)",
             )),
+            Constancy::Opacity => Some(String::from(
+                "Any fraction; a constant one is from 0% to 100% (§13)",
+            )),
+            Constancy::Title => Some(String::from(
+                "A text written out, without a `{…}`, that no other output has (§13)",
+            )),
             _ => panic!("a new constancy"),
         }
     }

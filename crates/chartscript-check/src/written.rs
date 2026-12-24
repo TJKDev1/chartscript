@@ -4,10 +4,9 @@
 //! Each is a loop, so brackets nested to the limit need no deep native stack.
 
 use alloc::string::String;
-use core::str::Chars;
 
 use chartscript_syntax::SyntaxKind;
-use chartscript_syntax::ast::{Expr, NameExpr, PostfixExpr, Suffix, Text, TextPart, UnaryOp};
+use chartscript_syntax::ast::{AstNode as _, Expr, NameExpr, PostfixExpr, Suffix, UnaryOp};
 
 use crate::work::count_steps;
 
@@ -80,46 +79,25 @@ pub(crate) fn pine_nz_callee(postfix: PostfixExpr<'_>) -> Option<NameExpr<'_>> {
     (called && name.name()?.text() == "nz").then_some(name)
 }
 
-/// The characters `text` holds, with its escapes, `{{` and `}}` read (GRAMMAR.md §2, "Text"), or
-/// `None` if it has a `{…}` whose value the script works out.
-pub(crate) fn text_value(text: Text<'_>) -> Option<String> {
-    let mut value = String::new();
-    for part in text.parts() {
-        let TextPart::Chunk(chunk) = part else {
-            return None;
-        };
-        count_steps(chunk.text().len());
-        let mut rest = chunk.text().chars();
-        while let Some(character) = rest.next() {
-            match character {
-                '\\' => value.push(escaped(&mut rest)?),
-                // The lexer takes a brace in a text only when it's doubled.
-                '{' | '}' => {
-                    value.push(character);
-                    rest.next();
-                }
-                _ => value.push(character),
+/// The characters of the text `value` is, in brackets or not, or `None` if it's anything else or has
+/// a `{…}` in it.
+pub(crate) fn literal_text(value: Expr<'_>) -> Option<String> {
+    let mut expr = value;
+    loop {
+        match expr {
+            Expr::Paren(paren) => expr = paren.expr()?,
+            Expr::Text(text) => {
+                count_steps(text.syntax().text().len());
+                return text.value();
             }
+            Expr::Binary(_)
+            | Expr::Unary(_)
+            | Expr::IsNa(_)
+            | Expr::If(_)
+            | Expr::Postfix(_)
+            | Expr::Name(_)
+            | Expr::Literal(_)
+            | _ => return None,
         }
-    }
-    Some(value)
-}
-
-/// The character the escape at `rest` stands for, after its `\`.
-fn escaped(rest: &mut Chars<'_>) -> Option<char> {
-    match rest.next()? {
-        'n' => Some('\n'),
-        't' => Some('\t'),
-        'u' => {
-            let digits: String = rest
-                .by_ref()
-                .take_while(|digit| *digit != '}')
-                .skip(1)
-                .collect();
-            u32::from_str_radix(&digits, 16)
-                .ok()
-                .and_then(char::from_u32)
-        }
-        itself => Some(itself),
     }
 }

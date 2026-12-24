@@ -1113,8 +1113,10 @@ mod tests {
     #[test]
     fn one_input_passed_as_many_shares() {
         let mut code = String::from("input s = 150% \"S\"\n");
+        let mut count = 0_usize;
         while code.len() < HALF_A_MEBIBYTE {
-            code.push_str("plot(1, \"P\", color: mix(down, up, s))\n");
+            writeln!(code, "plot(1, \"P{count}\", color: mix(down, up, s))").unwrap();
+            count += 1;
         }
         let (errors, _) = check_in_plugin_stack(code);
         assert_eq!(

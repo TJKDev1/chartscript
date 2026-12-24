@@ -1,7 +1,6 @@
 //! The ways an input can contradict itself (LANGUAGE.md §6): a default the settings window couldn't
 //! show, a range nothing fits in, or a step that goes nowhere.
 
-use alloc::string::String;
 use core::cmp::Ordering;
 
 use chartscript_syntax::ast::{
@@ -9,7 +8,7 @@ use chartscript_syntax::ast::{
 };
 
 use crate::work::Counted as _;
-use crate::written::text_value;
+use crate::written::literal_text;
 
 /// How an input contradicts itself. The numbers are in the input's own unit: 0.25 for `25%`, and 3
 /// for `3R`.
@@ -74,17 +73,11 @@ fn is_a_choice<'a>(
             number(choice).is_none_or(|other| other.partial_cmp(&value) == Some(Ordering::Equal))
         });
     }
-    let text = |value: Expr<'a>| -> Option<String> {
-        let Expr::Text(written) = value else {
-            return None;
-        };
-        text_value(written)
-    };
-    let Some(value) = text(default) else {
+    let Some(value) = literal_text(default) else {
         return true;
     };
     choices
         .values()
         .counted()
-        .any(|choice| text(choice).is_none_or(|other| other == value))
+        .any(|choice| literal_text(choice).is_none_or(|other| other == value))
 }

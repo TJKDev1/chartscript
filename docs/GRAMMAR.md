@@ -297,7 +297,7 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
   the bar before ([ADR 0002](adr/0002-when-fires-on-the-change.md)).
 - Outputs (`plot`, `hline`, `fill`, `marker`, `paint_candles`, `paint_background`, `show`) are only
   allowed at the top level of a script, outside every block. The titles of `plot`, `hline` and
-  `marker` are literal text, and no two match.
+  `marker` are literal text without a `{…}`, and no two match (LANGUAGE.md §8).
 - A function can't call outputs or effects. Its caller does that with what it returns.
 - Libraries that use each other can't form a cycle.
 
@@ -338,7 +338,9 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
 - On the first bar, `x[n]` on a `state` is its initial value, for any `n`.
 - Lengths, `capacity`, `occurrence`, `offset:`, `hline`'s price, `fade`'s opacity and `mix`'s
   share are constants ([BUILTINS.md](BUILTINS.md) §2). Each length is a whole number in its range,
-  from 1 to 10,000 for most, an offset is a whole number, and a share goes from 0% to 100%. An input
+  from 1 to 10,000 for most, an offset is a whole number, and a share and an opacity go from 0% to
+  100%. The opacity of `fill`, `paint_background` and `box` needn't be a constant, but a constant one
+  has the same range. An input
   passed as one can't have a default or a `from … to` outside that range (BUILTINS.md §2 lists them
   and their ranges).
 - The first argument of `bars`, `new_bar`, `intrabars`, `intrabar_delta` and `intrabar_high_time`,

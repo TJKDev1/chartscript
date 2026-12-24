@@ -78,8 +78,10 @@ the same constants (LANGUAGE.md §9).
 | `occurrence` and `linreg`'s `offset` | A whole number from 0 to 10,000 |
 | `hma`'s `length` | A whole number from 2 to 10,000 |
 | `offset` of `plot`, `marker` and `label` | A whole number |
-| `hline`'s `price` and `fade`'s `opacity` | A constant, not `na` |
-| `mix`'s `share` | A constant from 0% to 100% |
+| `hline`'s `price` | A constant, not `na` |
+| `mix`'s `share` and `fade`'s `opacity` | A constant from 0% to 100% |
+| `opacity` of `fill`, `paint_background` and `box` | Any fraction; a constant one is from 0% to 100% (§13) |
+| `title` | A text written out, without a `{…}`, that no other output has (§13) |
 | `tf` and `symbol` | A literal or an input, nothing worked out from it (§11) |
 | `i` of `at`, `set` and `remove` | Any number; a constant one is a whole number, 0 or more (§12) |
 
@@ -135,8 +137,8 @@ of the function, and the error names the calls that led there, the innermost fir
 Line 3, column 22 (in f, called on line 4): `ema` needs `length` from 1 to 10,000; this one is 12,000
 ```
 
-`mix`'s `share` goes from 0% to 100%. An input passed as a share must stay in that range too: its
-default, its `from` and its `to` are checked, and the error is at the input:
+`mix`'s `share` goes from 0% to 100%, and so does an `opacity`. An input passed as one must stay in
+that range too: its default, its `from` and its `to` are checked, and the error is at the input:
 
 ```
 Line 3, column 23: `mix` needs `share` from 0% to 100%; this one is 150%
@@ -234,7 +236,7 @@ slightly below it. A `digits` that isn't a whole number from 0 to 20 gives `na`.
 
 | Signature | Returns |
 |---|---|
-| `fade(color, opacity)` | Colour: `color` at that opacity, a constant fraction: `fade(up, 40%)`. A theme role stays a role, so a restyled theme carries through |
+| `fade(color, opacity)` | Colour: `color` at that opacity, a constant fraction from 0% to 100%: `fade(up, 40%)`. A theme role stays a role, so a restyled theme carries through |
 | `mix(a, b, share)` | Colour: `share` of the way from colour `a` to `b`, mixed in OKLCH: `mix(down, up, 50%)`. `share` is a constant fraction from 0% to 100%, so each mix is one settings entry |
 
 ## 6. Averages
@@ -474,8 +476,9 @@ fixed entry in the settings window. Each gives no value.
 | `paint_background(color, opacity: 8%)` | This script's background layer |
 | `show(row, column, value, color: na)` | One cell of the readout table |
 
-- The `title` of a `plot`, `hline` or `marker` is literal text and names its entry in the settings
-  window. No two match.
+- The `title` of a `plot`, `hline` or `marker` is literal text without a `{…}` and names its entry in
+  the settings window. No two match, whichever of the three they're on. The `row` and `column` of
+  `show` may vary.
 - `fill`, `paint_candles` and `paint_background` get entries named after the script, numbered when
   there are several.
 - A `plot` draws a gap where `value` or `color` is `na`. A fraction plots as its plain value: `25%`
@@ -486,6 +489,9 @@ fixed entry in the settings window. Each gives no value.
   pane, as `place:` says. A number in `at:` puts it at that value instead. `text:` is a few
   characters shown beside the shape. Markers fire nothing; alerts go in `when`.
 - `fill` takes any two number series. Its colour can change from bar to bar, and `na` leaves a gap.
+- The `opacity:` of `fill` and `paint_background`, and of `box` (§14), may change from bar to bar. A
+  constant one is from 0% to 100%, and a computed one is kept between them when the script runs. One
+  that is `na` draws nothing.
 - A `paint_candles` colour of `na` lets the layer below show through.
 - `show` takes text for `row` and `column`, and a number, text or bool for `value`.
 
