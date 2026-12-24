@@ -546,10 +546,7 @@ impl<'a> Reference<'a> {
                 TextPart::Interpolation(interpolation) => {
                     values = values.strict_add(1);
                     let value = self.eval(interpolation.expr().unwrap(), frame);
-                    let places = interpolation
-                        .decimals()
-                        .map(|written| written.text().trim_start_matches(':').parse().unwrap());
-                    made.push_str(&printed(&value, places));
+                    made.push_str(&printed(&value, interpolation.places()));
                 }
                 _ => panic!("a part of a text"),
             }

@@ -6,7 +6,7 @@ use core::str::Chars;
 use super::{
     AstNode, child, children, op_of, own_tokens, sides, token, token_of, view_enum, views,
 };
-use crate::lexer::number_value;
+use crate::lexer::{digits_value, number_value};
 use crate::token::SyntaxKind;
 use crate::tree::{Element, SyntaxNode, SyntaxToken};
 use crate::work::count_steps;
@@ -410,7 +410,7 @@ impl<'a> Text<'a> {
 
 impl TextPart<'_> {
     /// The characters a chunk holds, with its escapes, `{{` and `}}` read (GRAMMAR.md §2, "Text"), or `None` for
-    /// a `{…}`.
+    /// a `{…}`. Check the tree for errors first, as for [`Text::value`].
     #[must_use]
     pub fn value(self) -> Option<String> {
         let Self::Chunk(chunk) = self else {
@@ -465,12 +465,18 @@ impl<'a> Interpolation<'a> {
     pub fn decimals(self) -> Option<SyntaxToken<'a>> {
         token(self.0, SyntaxKind::InterpolationFormat)
     }
+
+    /// How many decimals [`decimals`](Self::decimals) asks for: 10 for `:1_0`. The lexer refuses more than 20.
+    #[must_use]
+    pub fn places(self) -> Option<u8> {
+        let written = self.decimals()?.text().strip_prefix(':')?;
+        u8::try_from(digits_value(written)).ok()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use alloc::format;
-    use alloc::string::String;
     use alloc::vec::Vec;
 
     use super::{
@@ -820,10 +826,36 @@ mod tests {
         );
         let text_view: Text<'_> = value_as(&built);
         let values: Vec<_> = text_view.parts().map(TextPart::value).collect();
-        let expected = ["a\n{b} ", "é"].map(|chunk| Some(String::from(chunk)));
-        let [before, after] = expected;
-        assert_eq!(values, [before, None, after]);
+        let held: Vec<_> = values.iter().map(Option::as_deref).collect();
+        assert_eq!(held, [Some("a\n{b} "), None, Some("é")]);
         assert_eq!(text_view.value(), None);
+    }
+
+    // GRAMMAR.md §2, "Text": the decimals are digits, which can have `_` between them and zeros before them.
+    #[test]
+    fn the_places_of_an_interpolation() {
+        for (format, places) in [
+            ("", None),
+            (":0", Some(0)),
+            (":2", Some(2)),
+            (":0_2", Some(2)),
+            (":1_0", Some(10)),
+            (":20", Some(20)),
+        ] {
+            let code = format!("\"{{r{format}}}\"");
+            let shape = format!("(Text \" (Interpolation {{ (NameExpr r) {format} }}) \")")
+                .replace("  ", " ");
+            let built = let_tree(&code, &shape);
+            let text_view: Text<'_> = value_as(&built);
+            let found: Vec<_> = text_view
+                .parts()
+                .map(|part| match part {
+                    TextPart::Interpolation(interpolation) => interpolation.places(),
+                    TextPart::Chunk(_) => panic!("{code} has no characters"),
+                })
+                .collect();
+            assert_eq!(found, [places], "{code}");
+        }
     }
 
     // GRAMMAR.md §2, "Text": chunks and interpolations, with their decimals.

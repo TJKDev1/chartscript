@@ -139,18 +139,23 @@ impl Lexer<'_> {
             self.push_error(length, SyntaxErrorKind::MisplacedUnderscore);
             return;
         }
-        let decimals = digits
-            .chars()
-            .filter_map(|digit| digit.to_digit(10))
-            .fold(0_u32, |value, digit| {
-                value.saturating_mul(10).saturating_add(digit)
-            });
-        if decimals > MAX_DECIMALS {
+        if digits_value(digits) > MAX_DECIMALS {
             self.push_error(length, SyntaxErrorKind::TooManyDecimals);
         } else {
             self.push(SyntaxKind::InterpolationFormat, length);
         }
     }
+}
+
+/// The number that `digits` writes, which can have `_` between them. One too large is `u32::MAX`.
+pub(crate) fn digits_value(digits: &str) -> u32 {
+    count_steps(digits.len());
+    digits
+        .chars()
+        .filter_map(|digit| digit.to_digit(10))
+        .fold(0, |value, digit| {
+            value.saturating_mul(10).saturating_add(digit)
+        })
 }
 
 /// Where an interpolation's format starts: the `:` of a `:` and digits that end it, outside any

@@ -793,6 +793,7 @@ pub struct chartscript_syntax::ast::Interpolation<'a>(_)
 impl<'a> chartscript_syntax::ast::Interpolation<'a>
 pub fn chartscript_syntax::ast::Interpolation<'a>::decimals(self) -> core::option::Option<chartscript_syntax::SyntaxToken<'a>>
 pub fn chartscript_syntax::ast::Interpolation<'a>::expr(self) -> core::option::Option<chartscript_syntax::ast::Expr<'a>>
+pub fn chartscript_syntax::ast::Interpolation<'a>::places(self) -> core::option::Option<u8>
 impl<'a> chartscript_syntax::ast::AstNode<'a> for chartscript_syntax::ast::Interpolation<'a>
 pub fn chartscript_syntax::ast::Interpolation<'a>::cast(chartscript_syntax::SyntaxNode<'a>) -> core::option::Option<Self>
 pub fn chartscript_syntax::ast::Interpolation<'a>::syntax(self) -> chartscript_syntax::SyntaxNode<'a>

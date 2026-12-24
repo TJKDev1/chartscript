@@ -43,6 +43,7 @@ fn a_value_in_braces_prints() {
             "\"7\" {x}\n1",
         ),
         ("{open}{close}{open}", "23.52"),
+        ("{close:0_2} {close:1_0}", "3.50 3.5000000000"),
     ] {
         let mut machine = machine_of(&script(&format!("when true {{ alert(\"{text}\") }}")));
         run(&mut machine, 3.5, Pass::Close).unwrap();

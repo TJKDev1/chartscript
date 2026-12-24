@@ -57,14 +57,11 @@ impl<'a> Lowerer<'a> {
     fn piece(&mut self, interpolation: Interpolation<'a>) -> Lowered<Piece> {
         let bug = Stop::Bug(interpolation.syntax().span());
         let value = interpolation.expr().ok_or(bug)?;
-        if let Some(decimals) = interpolation.decimals() {
-            let digits = decimals.text().strip_prefix(':').ok_or(bug)?;
-            let places = digits.parse().map_err(|_error| bug)?;
-            return if places <= MAX_PLACES {
-                Ok(Piece::Decimals(places))
-            } else {
-                Err(bug)
-            };
+        if interpolation.decimals().is_some() {
+            let places = interpolation
+                .places()
+                .filter(|places| *places <= MAX_PLACES);
+            return places.map(Piece::Decimals).ok_or(bug);
         }
         match self.type_of(value) {
             // A bare `na` too.

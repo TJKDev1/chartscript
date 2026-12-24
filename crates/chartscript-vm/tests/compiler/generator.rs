@@ -193,7 +193,12 @@ impl Writer {
     fn message(&mut self, name: &str) -> String {
         match self.random.below(4) {
             0 => format!("{name} at {{{}}}", self.number(0)),
-            1 => format!("{{{}:2}}{{{}}} {name}", self.number(0), self.bool()),
+            1 => format!(
+                "{{{}:0_2}}{{{}}}{{{}:1_0}} {name}",
+                self.number(0),
+                self.bool(),
+                self.number(0)
+            ),
             2 => format!("{{{}:20}}", self.number_name()),
             _ => name.to_owned(),
         }
