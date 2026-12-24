@@ -3,15 +3,13 @@
 use alloc::vec::Vec;
 
 use chartscript_check::builtins::{Builtin, Constancy, ParamType};
-use chartscript_syntax::Span;
-use chartscript_syntax::ast::AstNode as _;
 
-use super::calls::{Called, moved};
+use super::calls::{Called, count};
 use super::{Lowered, Lowerer, Stop};
 use crate::ir::{Address, KernelStep, Op};
 use crate::kernels::{KernelKind, MOST_LENGTHS, size_of_value};
 use crate::prices;
-use crate::registers::{Registers, Size};
+use crate::registers::Registers;
 
 impl<'a> Lowerer<'a> {
     /// The call `call` of `builtin`, which the kernel `kind` works out.
@@ -48,14 +46,7 @@ impl<'a> Lowerer<'a> {
         let mut multiple = None;
         let mut values = Vec::new();
         for param in builtin.signature.ok_or(bug)?.params {
-            let given = arguments.args().zip(places).find(|(arg, _)| {
-                let passed = self.checked.types().parameter(arg.syntax().id());
-                passed.is_some_and(|found| found.param.name == param.name)
-            });
-            let place = match given {
-                Some((_, place)) => *place,
-                None => self.default_of(param).ok_or(bug)?.1,
-            };
+            let place = self.argument_of(param, *arguments, places).ok_or(bug)?;
             if matches!(param.constancy, Constancy::Length { .. }) {
                 *free.next().ok_or(bug)? = Some(place.num);
             } else if param.constancy == Constancy::Constant {
@@ -74,29 +65,9 @@ impl<'a> Lowerer<'a> {
             args: self.side_by_side(&values, kind.args(), *at),
             to,
         };
-        let count = u32::try_from(places.len()).unwrap_or(u32::MAX);
         let index = self.kernel_steps.len();
         self.kernel_steps.push(step);
-        self.step(prices::call(count), *at, Op::Kernel(index));
+        self.step(prices::call(count(places)), *at, Op::Kernel(index));
         Ok(())
-    }
-
-    /// The `values`, each of this size, side by side in each file. One alone stays where it is.
-    fn side_by_side(
-        &mut self,
-        values: &[(Registers<Address>, Size)],
-        size: Size,
-        at: Span,
-    ) -> Registers<Address> {
-        if let [(alone, _)] = values {
-            return *alone;
-        }
-        let place = self.fresh(size);
-        let mut next = Size::default();
-        for (value, value_size) in values {
-            self.copy(moved(place, next), *value, *value_size, at);
-            next = next.plus(*value_size);
-        }
-        place
     }
 }

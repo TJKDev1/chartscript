@@ -379,8 +379,9 @@ mod tests {
     use crate::prices;
     use crate::registers::Size;
 
-    /// The stateful built-ins of BUILTINS.md §4 and §6 to §10 that no kernel works out yet.
-    const MISSING: &[&str] = &["value_when", "vwap"];
+    /// The stateful built-ins of BUILTINS.md §4 and §6 to §10 that no kernel works out: `vwap` is missing, and
+    /// `value_when` is the VM's own.
+    const WITHOUT_KERNEL: &[&str] = &["value_when", "vwap"];
 
     fn builtin_of(kind: KernelKind) -> &'static Builtin {
         let found = BUILTINS.iter().find(|builtin| builtin.name == kind.name());
@@ -412,7 +413,7 @@ mod tests {
     }
 
     #[test]
-    fn every_stateful_built_in_has_a_kernel_or_is_missing() {
+    fn every_other_stateful_built_in_has_a_kernel() {
         let stateful = BUILTINS.iter().filter(|builtin| {
             builtin.role == Role::Stateful && builtin.doc.file == DocFile::Builtins
         });
@@ -421,7 +422,7 @@ mod tests {
             .filter(|name| KernelKind::named(name).is_none())
             .collect();
         without.sort_unstable();
-        assert_eq!(without, MISSING);
+        assert_eq!(without, WITHOUT_KERNEL);
     }
 
     // ADR 0012, "Lengths": the checker's table of ranges is the engine's.

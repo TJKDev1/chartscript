@@ -6,7 +6,7 @@
 
 use alloc::vec::Vec;
 
-use chartscript_check::builtins::{Builtin, Constancy, Returns, ValueType};
+use chartscript_check::builtins::{Builtin, Constancy, Param, Returns, ValueType};
 use chartscript_check::{BuiltinParam, DeclarationId, Folded, Resolution, Type, TypeKind};
 use chartscript_syntax::ast::{Arg, AstNode, CallSuffix, Expr, FieldSuffix, PostfixExpr, Suffix};
 use chartscript_syntax::{Span, SyntaxToken};
@@ -46,6 +46,8 @@ enum Callee {
     Mix,
     /// `tr()`
     TrueRange,
+    /// `value_when(cond, src, occurrence)`
+    ValueWhen(&'static Builtin),
     /// One that draws, such as `plot`.
     Output(&'static Builtin),
     /// One that a kernel works out, such as `ema`.
@@ -113,17 +115,18 @@ impl<'a> Lowerer<'a> {
         let found = match &start {
             Start::Value(base) => self.value(Some(*base), base.syntax().span()),
             Start::Account(field) => Ok(self.account_value(*field)),
-            Start::Call(Callee::Function(id), call) => self.function_call(*id, call, for_call),
-            Start::Call(Callee::Record, call) => self.record(call, for_call),
-            Start::Call(Callee::Maths(function), call) => {
-                self.maths_call(*function, call, for_call)
-            }
-            Start::Call(Callee::Fade | Callee::Mix, call) => self.color_call(call, for_call),
-            Start::Call(Callee::Kernel(kind, builtin), call) => {
-                self.kernel_call(*kind, builtin, call, for_call)
-            }
-            Start::Call(Callee::TrueRange, call) => Ok(self.true_range(call.at, for_call)),
-            Start::Call(callee, call) => self.statement_call(callee, call),
+            Start::Call(callee, call) => match callee {
+                Callee::Function(id) => self.function_call(*id, call, for_call),
+                Callee::Record => self.record(call, for_call),
+                Callee::Maths(function) => self.maths_call(*function, call, for_call),
+                Callee::Fade | Callee::Mix => self.color_call(call, for_call),
+                Callee::Kernel(kind, builtin) => self.kernel_call(*kind, builtin, call, for_call),
+                Callee::ValueWhen(builtin) => self.value_when_call(builtin, call, for_call),
+                Callee::TrueRange => Ok(self.true_range(call.at, for_call)),
+                Callee::Output(_) | Callee::Effect(_) | Callee::Missing(_) => {
+                    self.statement_call(callee, call)
+                }
+            },
         };
         let value = found?;
         if others == 0 {
@@ -156,6 +159,7 @@ impl<'a> Lowerer<'a> {
             | Callee::Maths(_)
             | Callee::Kernel(..)
             | Callee::TrueRange
+            | Callee::ValueWhen(_)
             | Callee::Fade
             | Callee::Mix => return Err(Stop::Bug(call.at)),
         }
@@ -212,6 +216,9 @@ impl<'a> Lowerer<'a> {
             Start::Call(Callee::Record, call) => (Shape::Made(call.arguments), 1),
             Start::Call(Callee::Fade | Callee::Mix, _) => (Shape::Scalar(Size::WORD), 1),
             Start::Call(Callee::Kernel(kind, builtin), _) => (kernel_shape(*kind, builtin), 1),
+            Start::Call(Callee::ValueWhen(_), call) => {
+                (of_type(self.value_when_type(call.arguments)), 1)
+            }
             Start::Call(
                 Callee::Maths(_)
                 | Callee::TrueRange
@@ -424,6 +431,46 @@ impl<'a> Lowerer<'a> {
             args.push(value);
         }
         Ok(args)
+    }
+
+    /// Where the value of `param` is: that of its argument among `arguments`, whose values are at `places`, or its
+    /// default.
+    pub(super) fn argument_of(
+        &mut self,
+        param: &Param,
+        arguments: CallSuffix<'a>,
+        places: &[Registers<Address>],
+    ) -> Option<Registers<Address>> {
+        let mut args = arguments.args().zip(places);
+        match args.find(|(arg, _)| self.is_passed_to(*arg, param.name)) {
+            Some((_, place)) => Some(*place),
+            None => self.default_of(param).map(|(_, place)| place),
+        }
+    }
+
+    /// Whether the argument `arg` of a built-in is for its parameter `name`.
+    pub(super) fn is_passed_to(&self, arg: Arg<'a>, name: &str) -> bool {
+        let passed = self.checked.types().parameter(arg.syntax().id());
+        passed.is_some_and(|found| found.param.name == name)
+    }
+
+    /// The `values`, each of this size, side by side in each file. One alone stays where it is.
+    pub(super) fn side_by_side(
+        &mut self,
+        values: &[(Registers<Address>, Size)],
+        size: Size,
+        at: Span,
+    ) -> Registers<Address> {
+        if let [(alone, _)] = values {
+            return *alone;
+        }
+        let place = self.fresh(size);
+        let mut next = Size::default();
+        for (value, value_size) in values {
+            self.copy(moved(place, next), *value, *value_size, at);
+            next = next.plus(*value_size);
+        }
+        place
     }
 
     /// Has the argument `arg`, whose value is `value`, checked in each copy of the code if it's a
@@ -641,7 +688,7 @@ fn field_goal(
 }
 
 /// How many arguments a call has.
-fn count(args: &[Registers<Address>]) -> u32 {
+pub(super) fn count(args: &[Registers<Address>]) -> u32 {
     u32::try_from(args.len()).unwrap_or(u32::MAX)
 }
 
@@ -660,6 +707,7 @@ fn callee_of(builtin: &'static Builtin) -> Callee {
         "fade" => Callee::Fade,
         "mix" => Callee::Mix,
         "tr" => Callee::TrueRange,
+        "value_when" => Callee::ValueWhen(builtin),
         name if is_output(name) => Callee::Output(builtin),
         name if is_effect(name) => Callee::Effect(builtin),
         name => {

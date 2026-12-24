@@ -40,7 +40,7 @@ take what the row says instead of what the name takes elsewhere:
 | `size` `stop` `plot(value)` | `number` or `fraction` |
 | `take` `trail` | `number`, `fraction` or `risk` |
 | `show(value)` | `number`, `text` or `bool` |
-| `value_when(src)` | any type but a list |
+| `value_when(src)` | any type that has a history |
 | `exit(side)` | `long`, `short` or `all`, written as itself |
 | `item` | the type of the list's items |
 
@@ -351,7 +351,7 @@ volume so far in the period is 0, it's `na`.
 | `change(src, length: 1)` | Window | Number: `src − src[length]` |
 | `linreg(src, length, offset: 0)` | Window | Number: the least-squares line through the last `length` values, read `offset` bars back from this one |
 | `bars_since(cond)` | Running | Number: the bars since `cond` was last `true`, 0 on a bar where it's true. `na` until it has been true once |
-| `value_when(cond, src, occurrence: 0)` | Running | `src`'s type: its value on the most recent bar where `cond` was `true`, this bar included. `occurrence: 1` gives the one before. The type's empty value until there are enough. `src` can be a record, to keep several values from the same bar |
+| `value_when(cond, src, occurrence: 0)` | — | `src`'s type: its value on the most recent bar where `cond` was `true`, this bar included. `occurrence: 1` gives the one before. The type's empty value until there are enough. An `na` `src` is kept like any other value. `src` can be a record, to keep several values from the same bar |
 
 ## 10. Events
 

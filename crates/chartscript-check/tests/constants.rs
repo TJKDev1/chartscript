@@ -291,6 +291,11 @@ mod tests {
             "`linreg` needs `offset` from 0 to 10,000; this one is -1",
         );
         fails(
+            "let a = value_when(close > 1, close, -1)",
+            "-1",
+            "`value_when` needs `occurrence` from 0 to 10,000; this one is -1",
+        );
+        fails(
             "state xs = list(capacity: 10_001)",
             "10_001",
             "`list` needs `capacity` from 1 to 10,000; this one is 10,001",

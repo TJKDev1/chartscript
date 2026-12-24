@@ -467,8 +467,8 @@ pub enum ParamType {
     Value(ValueType),
     /// A value of any of these types, such as `size:`, a fraction or a number.
     OneOf(&'static [ValueType]),
-    /// A value of any type but a list, which has no history (LANGUAGE.md §5). It may decide what
-    /// the call gives: `value_when`'s `src`.
+    /// A value of any type that has a history, which a list and a setting such as a timeframe don't
+    /// (LANGUAGE.md §5). It may decide what the call gives: `value_when`'s `src`.
     Series,
     /// One of these constants, written as itself: `exit`'s `side`, which is `long`, `short` or
     /// `all`.

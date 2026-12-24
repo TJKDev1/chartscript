@@ -45,6 +45,8 @@ pub(crate) struct Script {
     /// The calls of built-ins that a kernel works out. They're kept apart to keep an [`Op`] small, because the
     /// walk through nested calls passes them along and has little stack.
     pub(crate) kernel_steps: Vec<KernelStep>,
+    /// The calls of `value_when`, kept apart for the same reason.
+    pub(crate) value_when_steps: Vec<ValueWhenStep>,
     /// How many values of each file they draw.
     pub(crate) draws: Size,
     /// The alerts and orders, in source order. Each is only in the script's own code, outside every loop that's
@@ -243,6 +245,9 @@ pub(crate) enum Op {
     /// Runs the kernel of the call at this index in [`Script::kernel_steps`]. Each copy of the call has a kernel
     /// of its own.
     Kernel(usize),
+    /// Runs a call of `value_when`, the one at this index in [`Script::value_when_steps`]. Each copy of the call
+    /// keeps its own values.
+    ValueWhen(usize),
     /// Notes which colours a value can have.
     Colors(ColorStep),
     /// An output, whose values the instructions before it have drawn.
@@ -262,6 +267,18 @@ pub(crate) struct KernelStep {
     /// Its `mult` or `factor`, a constant too.
     pub(crate) multiple: Option<Num<Address>>,
     /// Where its other arguments are, side by side.
+    pub(crate) args: Registers<Address>,
+    pub(crate) to: Registers<Address>,
+}
+
+/// A call of `value_when`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ValueWhenStep {
+    /// The size of its `src`, and of what it gives.
+    pub(crate) size: Size,
+    /// Its `occurrence:`, a constant in each copy.
+    pub(crate) occurrence: Num<Address>,
+    /// Where its arguments are: the numbers of its `src`, and its `cond` followed by the words of its `src`.
     pub(crate) args: Registers<Address>,
     pub(crate) to: Registers<Address>,
 }

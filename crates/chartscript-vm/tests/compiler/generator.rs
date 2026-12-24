@@ -381,6 +381,9 @@ impl Writer {
         }
         self.made = self.made.strict_add(1);
         let name = format!("v{}", self.made);
+        if self.random.below(6) == 0 {
+            return self.value_when(&name, functions);
+        }
         let back = self.index();
         match self.random.below(5) {
             2 => {
@@ -404,9 +407,7 @@ impl Writer {
             1 => {
                 let out = self.kept_record(&name, back, functions);
                 self.known.records.push(name.clone());
-                self.historic.numbers.push(format!("{name}.x"));
-                self.historic.bools.push(format!("{name}.y"));
-                self.historic.colors.push(format!("{name}.z"));
+                self.add_record_fields(&name);
                 self.historic.records.push(name);
                 out
             }
@@ -417,6 +418,36 @@ impl Writer {
                 out
             }
         }
+    }
+
+    /// Adds the fields of the record `name` to what has a history.
+    fn add_record_fields(&mut self, name: &str) {
+        self.historic.numbers.push(format!("{name}.x"));
+        self.historic.bools.push(format!("{name}.y"));
+        self.historic.colors.push(format!("{name}.z"));
+    }
+
+    /// The name `name` with what `value_when` gives, which can be of any type.
+    fn value_when(&mut self, name: &str, functions: usize) -> String {
+        let test = self.bool();
+        let (names, src): (fn(&mut Names) -> &mut Vec<String>, String) = match self.random.below(5)
+        {
+            0 => (|of| &mut of.numbers, self.number(functions)),
+            1 => (|of| &mut of.bools, self.bool()),
+            2 => (|of| &mut of.sides, self.side()),
+            3 => (|of| &mut of.colors, self.color()),
+            _ => {
+                let src = self.record(functions);
+                self.add_record_fields(name);
+                (|of| &mut of.records, src)
+            }
+        };
+        names(&mut self.known).push(name.to_owned());
+        names(&mut self.historic).push(name.to_owned());
+        let occurrence = self
+            .random
+            .pick(&["", ", occurrence: 1", ", occurrence: n - 1"]);
+        format!("let {name} = value_when({test}, {src}{occurrence})\n")
     }
 
     fn kept_number(&mut self, name: &str, back: &str, functions: usize) -> String {

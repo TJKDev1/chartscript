@@ -27,8 +27,8 @@ pub(super) struct Storage {
     slots: Size,
     histories: Vec<KeptHistory>,
     states: Vec<(Size, Origin)>,
-    /// The bytes of each kernel's windows.
-    kernels: Vec<(u64, Origin)>,
+    /// The bytes each indicator keeps: a kernel's windows, or the rings of a `value_when`.
+    windows: Vec<(u64, Origin)>,
     nums: Rings,
     words: Rings,
 }
@@ -119,9 +119,26 @@ impl Storage {
         self.states.push((size, origin));
     }
 
-    /// Notes a kernel whose windows take `bytes`, at `origin`.
-    pub(super) fn note_kernel(&mut self, bytes: u64, origin: Origin) {
-        self.kernels.push((bytes, origin));
+    /// Notes an indicator that keeps `bytes` in its windows, at `origin`.
+    pub(super) fn note_window(&mut self, bytes: u64, origin: Origin) {
+        self.windows.push((bytes, origin));
+    }
+
+    /// Makes a ring for a `value_when` at `origin` that keeps `kept` values of `size`, in each file that `size`
+    /// has values in, and gives them. They count as an indicator's window, and not as history, so a run pays
+    /// nothing to keep them.
+    pub(super) fn add_value_when(
+        &mut self,
+        size: Size,
+        kept: u32,
+        origin: Origin,
+    ) -> (Option<u32>, Option<u32>) {
+        let bytes = size.bytes().saturating_mul(u64::from(kept));
+        self.note_window(bytes, origin);
+        (
+            (size.nums > 0).then(|| self.nums.push(kept, size.nums, None)),
+            (size.words > 0).then(|| self.words.push(kept, size.words, None)),
+        )
     }
 
     /// Notes that `size` registers from `offset` on of `history` are read `bars` back, at `origin`.
@@ -210,11 +227,12 @@ impl Storage {
                 .saturating_mul(u64::from(kept.ring_bars()));
             Some((ring, StoragePart::History, kept.deepest?))
         });
-        let windows = self.kernels.iter();
-        let kernels = windows.map(|(bytes, origin)| (*bytes, StoragePart::Indicator, *origin));
+        let of_indicator =
+            |(bytes, origin): &(u64, Origin)| (*bytes, StoragePart::Indicator, *origin);
+        let windows = self.windows.iter().map(of_indicator);
         let mut total = 0_u64;
         let mut largest: Option<(u64, StoragePart, Origin)> = None;
-        for part in states.chain(rings).chain(kernels) {
+        for part in states.chain(rings).chain(windows) {
             total = total.saturating_add(part.0);
             if largest.is_none_or(|(most, _, _)| part.0 > most) {
                 largest = Some(part);
@@ -237,6 +255,20 @@ impl Storage {
 }
 
 impl Rings {
+    /// Adds a ring after the others, and gives its index.
+    fn push(&mut self, bars: u32, count: u32, state: Option<u32>) -> u32 {
+        // Far past the limit on storage before either could pass a `u32`.
+        let index = u32::try_from(self.rings.len()).unwrap_or(u32::MAX);
+        self.rings.push(Ring {
+            start: self.places,
+            bars,
+            count,
+            state,
+        });
+        self.places = self.places.saturating_add(bars.saturating_mul(count));
+        index
+    }
+
     /// Adds a ring of `bars` for each run of `registers`, of a `state` whose first slot is `slot` if
     /// it's one.
     fn add(&mut self, registers: &mut ReadRegisters, bars: u32, slot: Option<u32>) -> Vec<Run> {
@@ -244,14 +276,8 @@ impl Rings {
         registers.first_ring = Some(first_ring);
         let runs: Vec<Run> = registers.runs(first_ring).collect();
         for run in &runs {
-            self.rings.push(Ring {
-                start: self.places,
-                bars,
-                count: run.count,
-                state: slot.map(|first| first.saturating_add(run.first)),
-            });
-            // Far past the limit on storage before it could pass a `u32`.
-            self.places = self.places.saturating_add(bars.saturating_mul(run.count));
+            let state = slot.map(|first| first.saturating_add(run.first));
+            self.push(bars, run.count, state);
         }
         runs
     }

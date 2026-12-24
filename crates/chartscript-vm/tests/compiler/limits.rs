@@ -131,6 +131,10 @@ fn the_deepest_nesting_fits_the_plugin_stack() {
         ("calls", around("abs(", "close", ")")),
         ("calls of a function", around("f(", "close", ")")),
         ("indicators", around("ema(", "close", ", 3)")),
+        (
+            "values of `value_when`",
+            around("value_when(true, ", "close", ")"),
+        ),
         ("fields of records", around("record(a: ", "close", ").a")),
         ("bools", around("not (true and ", "true", ")")),
         ("choices", around("if true then 1 else (", "close", ")")),
@@ -168,6 +172,27 @@ fn indicators_count_towards_the_storage() {
     assert_eq!(
         error_of(&averages(419)),
         "Line 5, column 10: this script needs 33 MiB for its state, history, lists and indicators, and a \
+         script may use 32 MiB; this indicator is the largest part"
+    );
+}
+
+// The same for `value_when`, which keeps `occurrence + 1` values, of 8 bytes for a number and 4 for anything else
+// (ADR 0014, "Limits checked before the first bar"). Each call here keeps 10,001 × 12 bytes, so 279 fit in
+// 32 MiB.
+#[test]
+fn what_value_when_keeps_counts_towards_the_storage() {
+    let calls = |count: usize| {
+        let lines: Vec<String> = (0..count)
+            .map(|index| {
+                format!("let a{index} = value_when(close > 1, record(x: close, y: true), 10_000)")
+            })
+            .collect();
+        lines.join("\n")
+    };
+    compile_code(&calls(279));
+    assert_eq!(
+        error_of(&calls(280)),
+        "Line 3, column 10: this script needs 33 MiB for its state, history, lists and indicators, and a \
          script may use 32 MiB; this indicator is the largest part"
     );
 }
@@ -308,6 +333,8 @@ fn indicators_take_at_most_192_bytes_an_operation() {
         "keltner(a)",
         "stoch()",
         "ichimoku()",
+        "value_when(b, a)",
+        "value_when(b, r)",
     ] {
         check_bytes("", &format!("let x# = {call}"));
     }

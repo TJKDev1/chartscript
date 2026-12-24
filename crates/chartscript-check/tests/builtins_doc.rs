@@ -474,7 +474,7 @@ mod tests {
         match ty {
             ParamType::Value(value) => keyword(value),
             ParamType::OneOf(types) => one_of(types.iter().map(|one| keyword(*one)).collect()),
-            ParamType::Series => String::from("any type but a list"),
+            ParamType::Series => String::from("any type that has a history"),
             ParamType::Constant(names) => {
                 let words = names.iter().map(|name| format!("`{name}`")).collect();
                 format!("{}, written as itself", one_of(words))

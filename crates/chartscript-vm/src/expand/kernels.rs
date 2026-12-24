@@ -30,7 +30,7 @@ impl<'a> Expander<'a> {
             multiple,
         };
         self.pay_extra(call.extra_units(), origin);
-        self.storage.note_kernel(call.window_bytes(), origin);
+        self.storage.note_window(call.window_bytes(), origin);
         let run = Instruction::Kernel {
             kind: step.kind,
             kernel: u32::try_from(self.kernels.len()).ok()?,
