@@ -80,7 +80,7 @@ pub(crate) fn lower_unrolling(
         input_histories: Vec::new(),
         input_history_at: BTreeMap::new(),
         outputs: Vec::new(),
-        kernels: Vec::new(),
+        kernel_steps: Vec::new(),
         draws: Size::default(),
         signals: Vec::new(),
         fires: Size::default(),
@@ -97,7 +97,7 @@ pub(crate) fn lower_unrolling(
         names: lowerer.names,
         input_histories: lowerer.input_histories,
         outputs: lowerer.outputs,
-        kernels: lowerer.kernels,
+        kernel_steps: lowerer.kernel_steps,
         draws: lowerer.draws,
         signals: lowerer.signals,
         fires: lowerer.fires,
@@ -138,7 +138,7 @@ struct Lowerer<'a> {
     input_history_at: BTreeMap<DeclarationId, usize>,
     outputs: Vec<Output>,
     /// The calls that a kernel works out.
-    kernels: Vec<KernelStep>,
+    kernel_steps: Vec<KernelStep>,
     /// How many values of each file the outputs so far draw.
     draws: Size,
     /// The alerts and orders so far, and how many values of each file they fire with.

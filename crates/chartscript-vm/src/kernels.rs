@@ -2,27 +2,28 @@
 //! gives, and a call's own copy of one.
 //!
 //! To add one:
-//! 1. Give [`KernelKind`] and [`Kernel`] a variant, and add the kind to [`KernelKind::ALL`]. A test fails if it's
-//!    missing there.
+//! 1. Add its name to `kernels!`.
 //! 2. Fill in the matches the compiler names, and its line in `COSTS`. The kernel's docs in the engine say what
 //!    its windows hold.
-//! 3. Test its values in `tests/machine/indicators.rs`, and add it to `Writer::indicator_number` or
-//!    `Writer::event`, and to `Reference::indicator`, which compare it with the engine on random scripts.
+//! 3. Test its values in `tests/machine/indicators.rs`. Then add it to the random scripts that compare the VM
+//!    with the engine: `Writer::indicator_number` or `Writer::bool_indicator`, `described` and
+//!    `Reference::indicator`, and `paid_lengths` in `tests/compiler/properties.rs`.
 //!
 //! `vwap` needs more: the VM has no calendar yet to say where an `anchor` period starts.
 
+mod values;
+
 use achart_indicator_maths::{
-    Adx, AdxOutput, Atr, BandsOutput, Bar, BarsSince, Bbands, Cci, Change, Cross, CrossInput,
-    Crossover, Crossunder, Donchian, Ema, Falling, HeikinAshi, HeikinAshiOutput, Highest, Hma,
-    Ichimoku, IchimokuOutput, Indicator, Keltner, KeltnerInput, LengthError, Linreg, Lowest, Macd,
-    MacdOutput, Mfi, PivotHigh, PivotLow, Rising, Rma, Roc, Rsi, Side as TrendSide, Sma, Stdev,
-    Stoch, StochOutput, Sum, Supertrend, SupertrendOutput, Vwma, VwmaInput, Wma,
+    Adx, Atr, BarsSince, Bbands, Cci, Change, Cross, Crossover, Crossunder, Donchian, Ema, Falling,
+    HeikinAshi, Highest, Hma, Ichimoku, Indicator, Keltner, LengthError, Linreg, Lowest, Macd, Mfi,
+    PivotHigh, PivotLow, Rising, Rma, Roc, Rsi, Sma, Stdev, Stoch, Sum, Supertrend, Vwma, Wma,
 };
+use chartscript_check::builtins::ValueType;
 use chartscript_maths::NA;
 
+pub(crate) use self::values::{Given, Results, unless_na};
 use crate::machine::Pass;
 use crate::registers::Size;
-use crate::settings::Side;
 
 /// The most lengths a kernel has.
 pub(crate) const MOST_LENGTHS: usize = 4;
@@ -30,9 +31,38 @@ pub(crate) const MOST_LENGTHS: usize = 4;
 /// The lengths of a kernel, in the order of the built-in's parameters, with 0 after its last one.
 pub(crate) type Lengths = [u32; MOST_LENGTHS];
 
-/// A built-in that a kernel works out.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum KernelKind {
+/// Declares the kinds of kernel, in the order of BUILTINS.md. Each is named after its type in the engine.
+macro_rules! kernels {
+    ($($name:ident),* $(,)?) => {
+        /// A built-in that a kernel works out.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub(crate) enum KernelKind {
+            $($name),*
+        }
+
+        /// A kernel and what it keeps from bar to bar.
+        #[derive(Clone, Debug)]
+        pub(crate) enum Kernel {
+            $($name($name)),*
+        }
+
+        impl KernelKind {
+            /// Every kind, in the order of BUILTINS.md.
+            pub(crate) const ALL: &'static [Self] = &[$(Self::$name),*];
+        }
+
+        impl Kernel {
+            /// Works out a bar. A run that closes it leaves it in the kernel, and any other changes nothing.
+            pub(crate) fn run(&mut self, given: Given, pass: Pass) -> Results {
+                match self {
+                    $(Self::$name(kernel) => step(kernel, given, pass)),*
+                }
+            }
+        }
+    };
+}
+
+kernels! {
     HeikinAshi,
     Sma,
     Ema,
@@ -76,11 +106,16 @@ struct Row {
     args: Size,
     /// What it gives: a value, or the fields of a record.
     results: Size,
-    /// How many lengths it has.
-    lengths: usize,
-    /// How many of those, from the first on, a call pays for (BUILTINS.md §2, "Fuel"). `ichimoku`'s `shift` and
-    /// `linreg`'s `offset` come last and cost nothing.
-    paid_lengths: usize,
+    lengths: LengthCount,
+    /// Whether it has a `mult` or a `factor`.
+    has_multiple: bool,
+}
+
+/// How many lengths a built-in has, and how many of those, from the first on, a call pays for (BUILTINS.md §2,
+/// "Fuel"). `ichimoku`'s `shift` and `linreg`'s `offset` come last and cost nothing.
+struct LengthCount {
+    all: usize,
+    paid: usize,
 }
 
 /// The kernel of one call, in one copy of the code.
@@ -92,80 +127,27 @@ pub(crate) struct KernelCall {
     pub(crate) multiple: Option<f64>,
 }
 
-/// A kernel and what it keeps from bar to bar.
-#[derive(Clone, Debug)]
-pub(crate) enum Kernel {
-    HeikinAshi(HeikinAshi),
-    Sma(Sma),
-    Ema(Ema),
-    Rma(Rma),
-    Wma(Wma),
-    Vwma(Vwma),
-    Hma(Hma),
-    Rsi(Rsi),
-    Stoch(Stoch),
-    Macd(Macd),
-    Cci(Cci),
-    Mfi(Mfi),
-    Roc(Roc),
-    Atr(Atr),
-    Stdev(Stdev),
-    Bbands(Bbands),
-    Keltner(Keltner),
-    Donchian(Donchian),
-    Adx(Adx),
-    Supertrend(Supertrend),
-    Ichimoku(Ichimoku),
-    Highest(Highest),
-    Lowest(Lowest),
-    Sum(Sum),
-    Change(Change),
-    Linreg(Linreg),
-    BarsSince(BarsSince),
-    Crossover(Crossover),
-    Crossunder(Crossunder),
-    Cross(Cross),
-    Rising(Rising),
-    Falling(Falling),
-    PivotHigh(PivotHigh),
-    PivotLow(PivotLow),
-}
-
-/// What a kernel gets on a bar: its arguments, and the bar itself. What's past those of [`KernelKind::args`] is
-/// `na` and 0.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Given {
-    pub(crate) nums: [f64; 2],
-    pub(crate) word: u32,
-    pub(crate) bar: Bar,
-}
-
-/// What a kernel gives on a bar. What's past those of [`KernelKind::results`] means nothing.
-///
-/// A record's fields go in the order of their names, not of BUILTINS.md: `macd` gives `hist`, `macd`,
-/// `signal`.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Results {
-    pub(crate) nums: [f64; 5],
-    pub(crate) word: u32,
-}
-
-const fn row(
-    name: &'static str,
-    (nums, words): (u32, u32),
-    results: Size,
-    (lengths, paid_lengths): (usize, usize),
-) -> Row {
+const fn row(name: &'static str, args: Size, results: Size, lengths: LengthCount) -> Row {
     Row {
         name,
-        args: Size { nums, words },
+        args,
         results,
         lengths,
-        paid_lengths,
+        has_multiple: false,
     }
 }
 
+/// The same built-in, with bands that a constant puts further away or closer.
+const fn with_multiple(row: Row) -> Row {
+    Row {
+        has_multiple: true,
+        ..row
+    }
+}
+
+const NO_ARGS: Size = Size { nums: 0, words: 0 };
 const NUM: Size = Size::NUM;
+const TWO_NUMS: Size = Size { nums: 2, words: 0 };
 const BOOL: Size = Size::WORD;
 /// `supertrend`'s `line` and `side`.
 const LINE_AND_SIDE: Size = Size { nums: 1, words: 1 };
@@ -175,89 +157,73 @@ const fn record(nums: u32) -> Size {
     Size { nums, words: 0 }
 }
 
-impl KernelKind {
-    /// Every kind, in the order of BUILTINS.md.
-    pub(crate) const ALL: [Self; 34] = [
-        Self::HeikinAshi,
-        Self::Sma,
-        Self::Ema,
-        Self::Rma,
-        Self::Wma,
-        Self::Vwma,
-        Self::Hma,
-        Self::Rsi,
-        Self::Stoch,
-        Self::Macd,
-        Self::Cci,
-        Self::Mfi,
-        Self::Roc,
-        Self::Atr,
-        Self::Stdev,
-        Self::Bbands,
-        Self::Keltner,
-        Self::Donchian,
-        Self::Adx,
-        Self::Supertrend,
-        Self::Ichimoku,
-        Self::Highest,
-        Self::Lowest,
-        Self::Sum,
-        Self::Change,
-        Self::Linreg,
-        Self::BarsSince,
-        Self::Crossover,
-        Self::Crossunder,
-        Self::Cross,
-        Self::Rising,
-        Self::Falling,
-        Self::PivotHigh,
-        Self::PivotLow,
-    ];
+const NO_LENGTHS: LengthCount = LengthCount { all: 0, paid: 0 };
 
-    /// Its name, its arguments in numbers and words, what it gives, and its lengths with how many of them are
-    /// paid for.
+/// This many lengths, all of them paid for.
+const fn paid(count: usize) -> LengthCount {
+    LengthCount {
+        all: count,
+        paid: count,
+    }
+}
+
+/// This many lengths that cost nothing.
+const fn free(count: usize) -> LengthCount {
+    LengthCount {
+        all: count,
+        paid: 0,
+    }
+}
+
+impl KernelKind {
+    /// Its name, the arguments that change from bar to bar, what it gives, and its lengths.
     const fn row(self) -> Row {
         match self {
-            Self::HeikinAshi => row("heikin_ashi", (0, 0), record(4), (0, 0)),
-            Self::Sma => row("sma", (1, 0), NUM, (1, 1)),
-            Self::Ema => row("ema", (1, 0), NUM, (1, 0)),
-            Self::Rma => row("rma", (1, 0), NUM, (1, 0)),
-            Self::Wma => row("wma", (1, 0), NUM, (1, 1)),
-            Self::Vwma => row("vwma", (1, 0), NUM, (1, 1)),
-            Self::Hma => row("hma", (1, 0), NUM, (1, 1)),
-            Self::Rsi => row("rsi", (1, 0), NUM, (1, 0)),
-            Self::Stoch => row("stoch", (0, 0), record(2), (3, 3)),
-            Self::Macd => row("macd", (1, 0), record(3), (3, 0)),
-            Self::Cci => row("cci", (1, 0), NUM, (1, 1)),
-            Self::Mfi => row("mfi", (0, 0), NUM, (1, 1)),
-            Self::Roc => row("roc", (1, 0), NUM, (1, 1)),
-            Self::Atr => row("atr", (0, 0), NUM, (1, 0)),
-            Self::Stdev => row("stdev", (1, 0), NUM, (1, 1)),
-            Self::Bbands => row("bbands", (1, 0), record(3), (1, 1)),
-            Self::Keltner => row("keltner", (1, 0), record(3), (2, 0)),
-            Self::Donchian => row("donchian", (0, 0), record(3), (1, 1)),
-            Self::Adx => row("adx", (0, 0), record(3), (2, 0)),
-            Self::Supertrend => row("supertrend", (0, 0), LINE_AND_SIDE, (1, 0)),
-            Self::Ichimoku => row("ichimoku", (0, 0), record(5), (4, 3)),
-            Self::Highest => row("highest", (1, 0), NUM, (1, 1)),
-            Self::Lowest => row("lowest", (1, 0), NUM, (1, 1)),
-            Self::Sum => row("sum", (1, 0), NUM, (1, 1)),
-            Self::Change => row("change", (1, 0), NUM, (1, 1)),
-            Self::Linreg => row("linreg", (1, 0), NUM, (2, 1)),
-            Self::BarsSince => row("bars_since", (0, 1), NUM, (0, 0)),
-            Self::Crossover => row("crossover", (2, 0), BOOL, (0, 0)),
-            Self::Crossunder => row("crossunder", (2, 0), BOOL, (0, 0)),
-            Self::Cross => row("cross", (2, 0), BOOL, (0, 0)),
-            Self::Rising => row("rising", (1, 0), BOOL, (1, 1)),
-            Self::Falling => row("falling", (1, 0), BOOL, (1, 1)),
-            Self::PivotHigh => row("pivot_high", (1, 0), BOOL, (2, 2)),
-            Self::PivotLow => row("pivot_low", (1, 0), BOOL, (2, 2)),
+            Self::HeikinAshi => row("heikin_ashi", NO_ARGS, record(4), NO_LENGTHS),
+            Self::Sma => row("sma", NUM, NUM, paid(1)),
+            Self::Ema => row("ema", NUM, NUM, free(1)),
+            Self::Rma => row("rma", NUM, NUM, free(1)),
+            Self::Wma => row("wma", NUM, NUM, paid(1)),
+            Self::Vwma => row("vwma", NUM, NUM, paid(1)),
+            Self::Hma => row("hma", NUM, NUM, paid(1)),
+            Self::Rsi => row("rsi", NUM, NUM, free(1)),
+            Self::Stoch => row("stoch", NO_ARGS, record(2), paid(3)),
+            Self::Macd => row("macd", NUM, record(3), free(3)),
+            Self::Cci => row("cci", NUM, NUM, paid(1)),
+            Self::Mfi => row("mfi", NO_ARGS, NUM, paid(1)),
+            Self::Roc => row("roc", NUM, NUM, paid(1)),
+            Self::Atr => row("atr", NO_ARGS, NUM, free(1)),
+            Self::Stdev => row("stdev", NUM, NUM, paid(1)),
+            Self::Bbands => with_multiple(row("bbands", NUM, record(3), paid(1))),
+            Self::Keltner => with_multiple(row("keltner", NUM, record(3), free(2))),
+            Self::Donchian => row("donchian", NO_ARGS, record(3), paid(1)),
+            Self::Adx => row("adx", NO_ARGS, record(3), free(2)),
+            Self::Supertrend => with_multiple(row("supertrend", NO_ARGS, LINE_AND_SIDE, free(1))),
+            Self::Ichimoku => row(
+                "ichimoku",
+                NO_ARGS,
+                record(5),
+                LengthCount { all: 4, paid: 3 },
+            ),
+            Self::Highest => row("highest", NUM, NUM, paid(1)),
+            Self::Lowest => row("lowest", NUM, NUM, paid(1)),
+            Self::Sum => row("sum", NUM, NUM, paid(1)),
+            Self::Change => row("change", NUM, NUM, paid(1)),
+            Self::Linreg => row("linreg", NUM, NUM, LengthCount { all: 2, paid: 1 }),
+            Self::BarsSince => row("bars_since", BOOL, NUM, NO_LENGTHS),
+            Self::Crossover => row("crossover", TWO_NUMS, BOOL, NO_LENGTHS),
+            Self::Crossunder => row("crossunder", TWO_NUMS, BOOL, NO_LENGTHS),
+            Self::Cross => row("cross", TWO_NUMS, BOOL, NO_LENGTHS),
+            Self::Rising => row("rising", NUM, BOOL, paid(1)),
+            Self::Falling => row("falling", NUM, BOOL, paid(1)),
+            Self::PivotHigh => row("pivot_high", NUM, BOOL, paid(2)),
+            Self::PivotLow => row("pivot_low", NUM, BOOL, paid(2)),
         }
     }
 
     /// The one a script calls `name`.
     pub(crate) fn named(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.name() == name)
+        Self::ALL.iter().copied().find(|kind| kind.name() == name)
     }
 
     pub(crate) const fn name(self) -> &'static str {
@@ -276,12 +242,20 @@ impl KernelKind {
 impl KernelCall {
     /// Its lengths, without the 0s after the last one.
     pub(crate) fn own_lengths(self) -> impl Iterator<Item = u32> {
-        self.lengths.into_iter().take(self.kind.row().lengths)
+        self.lengths.into_iter().take(self.kind.row().lengths.all)
+    }
+
+    /// Whether it has a multiple exactly if its kind takes one, and that's a number.
+    pub(crate) fn has_its_multiple(self) -> bool {
+        match self.multiple {
+            Some(multiple) => self.kind.row().has_multiple && !multiple.is_nan(),
+            None => !self.kind.row().has_multiple,
+        }
     }
 
     /// What a call costs on top of the call itself. It doesn't count towards the 250,000 operations.
     pub(crate) fn extra_units(self) -> u32 {
-        let paid = self.lengths.into_iter().take(self.kind.row().paid_lengths);
+        let paid = self.lengths.into_iter().take(self.kind.row().lengths.paid);
         paid.fold(0, u32::saturating_add)
     }
 
@@ -289,8 +263,7 @@ impl KernelCall {
     /// the first bar"). A kernel without a window holds a few numbers, whatever its lengths.
     pub(crate) fn window_bytes(self) -> u64 {
         const BYTES_PER_VALUE: u64 = 8;
-        let both = u64::saturating_add;
-        let twice = |count: u64| count.saturating_mul(2);
+        let sum = |parts: &[u64]| parts.iter().copied().fold(0, u64::saturating_add);
         let [length, second, third, _] = self.lengths.map(u64::from);
         let values = match self.kind {
             KernelKind::Sma
@@ -302,17 +275,15 @@ impl KernelCall {
             | KernelKind::Lowest
             | KernelKind::Sum
             | KernelKind::Linreg => length,
-            KernelKind::Vwma | KernelKind::Mfi | KernelKind::Donchian => twice(length),
-            KernelKind::Hma => both(
-                length,
-                both(length.checked_div(2).unwrap_or(0), length.isqrt()),
-            ),
-            KernelKind::Stoch => both(twice(length), both(second, third)),
+            KernelKind::Vwma | KernelKind::Mfi | KernelKind::Donchian => sum(&[length, length]),
+            // A `wma` over half the length, one over all of it, and one over its square root.
+            KernelKind::Hma => sum(&[length.checked_div(2).unwrap_or(0), length, length.isqrt()]),
+            KernelKind::Stoch => sum(&[length, length, second, third]),
             KernelKind::Roc | KernelKind::Change | KernelKind::Rising | KernelKind::Falling => {
-                length.saturating_add(1)
+                sum(&[length, 1])
             }
-            KernelKind::Ichimoku => twice(both(length, both(second, third))),
-            KernelKind::PivotHigh | KernelKind::PivotLow => both(length, second).saturating_add(1),
+            KernelKind::Ichimoku => sum(&[length, second, third]).saturating_mul(2),
+            KernelKind::PivotHigh | KernelKind::PivotLow => sum(&[length, second, 1]),
             KernelKind::HeikinAshi
             | KernelKind::Ema
             | KernelKind::Rma
@@ -373,159 +344,26 @@ impl KernelCall {
     }
 }
 
-impl Kernel {
-    /// Works out a bar. A run that closes it leaves it in the kernel, and any other changes nothing.
-    pub(crate) fn run(&mut self, given: &Given, pass: Pass) -> Results {
-        let [a, b] = given.nums.map(unless_na);
-        let pair = CrossInput { a, b };
-        let holds = given.word != 0;
-        let bar = given.bar;
-        let weighted = VwmaInput {
-            src: a,
-            volume: bar.volume,
-        };
-        match self {
-            Self::HeikinAshi(kernel) => step(kernel, bar, pass),
-            Self::Sma(kernel) => step(kernel, a, pass),
-            Self::Ema(kernel) => step(kernel, a, pass),
-            Self::Rma(kernel) => step(kernel, a, pass),
-            Self::Wma(kernel) => step(kernel, a, pass),
-            Self::Vwma(kernel) => step(kernel, weighted, pass),
-            Self::Hma(kernel) => step(kernel, a, pass),
-            Self::Rsi(kernel) => step(kernel, a, pass),
-            Self::Stoch(kernel) => step(kernel, bar, pass),
-            Self::Macd(kernel) => step(kernel, a, pass),
-            Self::Cci(kernel) => step(kernel, a, pass),
-            Self::Mfi(kernel) => step(kernel, bar, pass),
-            Self::Roc(kernel) => step(kernel, a, pass),
-            Self::Atr(kernel) => step(kernel, bar, pass),
-            Self::Stdev(kernel) => step(kernel, a, pass),
-            Self::Bbands(kernel) => step(kernel, a, pass),
-            Self::Keltner(kernel) => step(kernel, KeltnerInput { src: a, bar }, pass),
-            Self::Donchian(kernel) => step(kernel, bar, pass),
-            Self::Adx(kernel) => step(kernel, bar, pass),
-            Self::Supertrend(kernel) => step(kernel, bar, pass),
-            Self::Ichimoku(kernel) => step(kernel, bar, pass),
-            Self::Highest(kernel) => step(kernel, a, pass),
-            Self::Lowest(kernel) => step(kernel, a, pass),
-            Self::Sum(kernel) => step(kernel, a, pass),
-            Self::Change(kernel) => step(kernel, a, pass),
-            Self::Linreg(kernel) => step(kernel, a, pass),
-            Self::BarsSince(kernel) => step(kernel, holds, pass),
-            Self::Crossover(kernel) => step(kernel, pair, pass),
-            Self::Crossunder(kernel) => step(kernel, pair, pass),
-            Self::Cross(kernel) => step(kernel, pair, pass),
-            Self::Rising(kernel) => step(kernel, a, pass),
-            Self::Falling(kernel) => step(kernel, a, pass),
-            Self::PivotHigh(kernel) => step(kernel, a, pass),
-            Self::PivotLow(kernel) => step(kernel, a, pass),
-        }
+/// The size of a number, a bool or a side, which is all that a kernel takes or gives.
+pub(crate) fn size_of_value(ty: ValueType) -> Size {
+    if ty == ValueType::Number {
+        Size::NUM
+    } else {
+        Size::WORD
     }
 }
 
 /// `peek` on a tick, and `push` when the bar closes.
-fn step<K: Indicator>(kernel: &mut K, input: K::Input, pass: Pass) -> Results
+fn step<K: Indicator>(kernel: &mut K, given: Given, pass: Pass) -> Results
 where
+    K::Input: From<Given>,
     Results: From<K::Output>,
 {
+    let input = given.into();
     Results::from(match pass {
         Pass::Tick => kernel.peek(input),
         Pass::Close => kernel.push(input),
     })
-}
-
-impl From<Option<f64>> for Results {
-    fn from(number: Option<f64>) -> Self {
-        numbers([number])
-    }
-}
-
-impl From<bool> for Results {
-    fn from(holds: bool) -> Self {
-        Self {
-            word: u32::from(holds),
-            ..numbers([])
-        }
-    }
-}
-
-impl From<StochOutput> for Results {
-    fn from(StochOutput { d, k }: StochOutput) -> Self {
-        numbers([d, k])
-    }
-}
-
-impl From<MacdOutput> for Results {
-    fn from(MacdOutput { hist, macd, signal }: MacdOutput) -> Self {
-        numbers([hist, macd, signal])
-    }
-}
-
-impl From<BandsOutput> for Results {
-    fn from(BandsOutput { lower, mid, upper }: BandsOutput) -> Self {
-        numbers([lower, mid, upper])
-    }
-}
-
-impl From<AdxOutput> for Results {
-    fn from(AdxOutput { adx, minus, plus }: AdxOutput) -> Self {
-        numbers([adx, minus, plus])
-    }
-}
-
-impl From<SupertrendOutput> for Results {
-    fn from(SupertrendOutput { line, side }: SupertrendOutput) -> Self {
-        let own = match side {
-            TrendSide::Flat => Side::Flat,
-            TrendSide::Long => Side::Long,
-            TrendSide::Short => Side::Short,
-        };
-        Self {
-            word: own.word(),
-            ..numbers([line])
-        }
-    }
-}
-
-impl From<IchimokuOutput> for Results {
-    fn from(
-        IchimokuOutput {
-            base,
-            conversion,
-            lagging,
-            span_a,
-            span_b,
-        }: IchimokuOutput,
-    ) -> Self {
-        numbers([base, conversion, lagging, span_a, span_b])
-    }
-}
-
-impl From<HeikinAshiOutput> for Results {
-    fn from(
-        HeikinAshiOutput {
-            close,
-            high,
-            low,
-            open,
-        }: HeikinAshiOutput,
-    ) -> Self {
-        numbers([close, high, low, open])
-    }
-}
-
-/// A script's number as a kernel takes it: `None` is `na`.
-pub(crate) fn unless_na(number: f64) -> Option<f64> {
-    Some(number).filter(|known| !known.is_nan())
-}
-
-/// These numbers, and no word. A record's are in the order of its fields' names.
-fn numbers<const N: usize>(found: [Option<f64>; N]) -> Results {
-    let mut nums = [NA; 5];
-    for (place, number) in nums.iter_mut().zip(found) {
-        *place = number.unwrap_or(NA);
-    }
-    Results { nums, word: 0 }
 }
 
 #[cfg(test)]
@@ -534,10 +372,10 @@ mod tests {
 
     use achart_indicator_maths::MAX_LENGTH;
     use chartscript_check::builtins::{
-        self, BUILTINS, Builtin, Constancy, DocFile, ParamType, Returns, Role, ValueType,
+        self, BUILTINS, Builtin, Constancy, DocFile, Param, ParamType, Returns, Role,
     };
 
-    use super::{KernelCall, KernelKind, MOST_LENGTHS};
+    use super::{KernelCall, KernelKind, MOST_LENGTHS, size_of_value};
     use crate::prices;
     use crate::registers::Size;
 
@@ -590,10 +428,10 @@ mod tests {
     #[test]
     fn the_checker_and_the_engine_take_the_same_lengths() {
         assert_eq!(builtins::MAX_LENGTH, MAX_LENGTH);
-        for kind in KernelKind::ALL {
+        for kind in KernelKind::ALL.iter().copied() {
             let name = kind.name();
             let least = least_lengths(kind);
-            assert_eq!(least.len(), kind.row().lengths, "`{name}`");
+            assert_eq!(least.len(), kind.row().lengths.all, "`{name}`");
             call(kind, &least).start().unwrap();
             for place in 0..least.len() {
                 // Only the chart uses `shift`, so the engine doesn't check it.
@@ -611,25 +449,21 @@ mod tests {
                 };
                 let mut short = least.clone();
                 short[place] = below;
+                // The engine takes one value as well, and then never gives anything.
+                if kind == KernelKind::Linreg && place == 0 {
+                    call(kind, &short).start().unwrap();
+                    continue;
+                }
                 let too_short = call(kind, &short).start().unwrap_err();
                 assert_eq!(too_short.min, least[place], "`{name}`");
             }
         }
     }
 
-    /// The registers that a value of type `ty` takes.
-    fn size_of_type(ty: ValueType) -> Size {
-        if ty == ValueType::Number {
-            Size::NUM
-        } else {
-            Size::WORD
-        }
-    }
-
-    // BUILTINS.md §2 and §6 to §10: what each takes and gives, and that it keeps something.
+    // BUILTINS.md §2, §4 and §6 to §10: what each takes and gives, and that it keeps something.
     #[test]
-    fn a_kernel_suits_its_built_in() {
-        for kind in KernelKind::ALL {
+    fn each_row_matches_the_checkers_signature() {
+        for kind in KernelKind::ALL.iter().copied() {
             let name = kind.name();
             let builtin = builtin_of(kind);
             let signature = builtin.signature.unwrap();
@@ -642,13 +476,13 @@ mod tests {
                 let ParamType::Value(ty) = param.ty else {
                     panic!("`{name}` takes something else");
                 };
-                size.plus(size_of_type(ty))
+                size.plus(size_of_value(ty))
             });
             assert_eq!(kind.args(), args, "`{name}`");
             let results = match signature.returns {
-                Returns::Value(ty) => size_of_type(ty),
+                Returns::Value(ty) => size_of_value(ty),
                 Returns::Record(fields) => fields.iter().fold(Size::default(), |size, (_, ty)| {
-                    size.plus(size_of_type(*ty))
+                    size.plus(size_of_value(*ty))
                 }),
                 Returns::Nothing
                 | Returns::ListOfRecords(_)
@@ -659,6 +493,9 @@ mod tests {
                 | _ => panic!("`{name}` gives something else"),
             };
             assert_eq!(kind.results(), results, "`{name}`");
+            let of_constants = |param: &&Param| param.constancy == Constancy::Constant;
+            let multiples = signature.params.iter().filter(of_constants).count();
+            assert_eq!(multiples, usize::from(kind.row().has_multiple), "`{name}`");
         }
     }
 
@@ -666,6 +503,7 @@ mod tests {
     /// engine's docs say of its windows: how many values they hold, and how many a `peek` or a `push` reads. Read
     /// those docs again when the pin of the engine's crate moves.
     const COSTS: [(KernelKind, &[u32], u32, u64, u32); 34] = [
+        // The kind, its lengths, the extra units, the values held, and the values read.
         (KernelKind::HeikinAshi, &[], 0, 0, 0),
         (KernelKind::Sma, &[50], 50, 50, 50),
         (KernelKind::Ema, &[50], 0, 0, 0),

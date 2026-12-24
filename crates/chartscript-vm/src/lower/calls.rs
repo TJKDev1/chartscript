@@ -19,7 +19,7 @@ use super::outputs::is_output;
 use super::{Lowered, Lowerer, Stop, all_at};
 use crate::instruction::{BinaryOp, Instruction, UnaryOp};
 use crate::ir::{Address, Call, Op};
-use crate::kernels::KernelKind;
+use crate::kernels::{KernelKind, size_of_value};
 use crate::missing::Missing;
 use crate::prices;
 use crate::registers::{Num, Registers, Size, Word};
@@ -72,7 +72,7 @@ enum Shape<'a> {
     /// A record that `record(…)` just made, which the checker keeps no type for on its own.
     Made(CallSuffix<'a>),
     /// A record that a built-in gives, with these fields in the order of BUILTINS.md.
-    Given(&'static [(&'static str, ValueType)]),
+    BuiltinRecord(&'static [(&'static str, ValueType)]),
     /// One value without fields, of this size.
     Scalar(Size),
 }
@@ -211,7 +211,7 @@ impl<'a> Lowerer<'a> {
             Start::Call(Callee::Function(id), _) => (of_type(types.of_declaration(*id)), 1),
             Start::Call(Callee::Record, call) => (Shape::Made(call.arguments), 1),
             Start::Call(Callee::Fade | Callee::Mix, _) => (Shape::Scalar(Size::WORD), 1),
-            Start::Call(Callee::Kernel(kind, builtin), _) => (given_by(*kind, builtin), 1),
+            Start::Call(Callee::Kernel(kind, builtin), _) => (kernel_shape(*kind, builtin), 1),
             Start::Call(
                 Callee::Maths(_)
                 | Callee::TrueRange
@@ -242,25 +242,25 @@ impl<'a> Lowerer<'a> {
         while let Some(suffix) = suffixes.next() {
             match suffix {
                 Suffix::Field(field) => {
-                    let (by, own) = self.field(shape, field)?;
+                    let (by, field_shape) = self.field(shape, field)?;
                     place = moved(place, by);
                     offset = offset.plus(by);
-                    shape = own;
+                    shape = field_shape;
                 }
                 Suffix::Index(index) => {
                     let at = Span::new(postfix.syntax().span().start, index.syntax().span().end);
                     // `p[1].price` is `p.price[1]`, so only that field is read.
                     while let Some(Suffix::Field(field)) = suffixes.peek().copied() {
                         suffixes.next();
-                        let (by, own) = self.field(shape, field)?;
+                        let (by, field_shape) = self.field(shape, field)?;
                         place = moved(place, by);
                         offset = offset.plus(by);
-                        shape = own;
+                        shape = field_shape;
                     }
                     let size = match shape {
                         Shape::Type(ty) => self.size_of(ty, at)?,
                         Shape::Made(call) => self.size_made(call)?,
-                        Shape::Given(fields) => size_before(fields, None),
+                        Shape::BuiltinRecord(fields) => size_before(fields, None),
                         Shape::Scalar(size) => size,
                     };
                     let read = Read {
@@ -294,9 +294,9 @@ impl<'a> Lowerer<'a> {
         let layout = match shape {
             Shape::Type(ty) => self.record_layout(ty, span)?,
             Shape::Made(call) => self.made_layout(call)?,
-            Shape::Given(fields) => {
-                let own = fields.iter().find(|(known, _)| *known == name);
-                let (_, ty) = own.ok_or(Stop::Bug(span))?;
+            Shape::BuiltinRecord(fields) => {
+                let declared = fields.iter().find(|(known, _)| *known == name);
+                let (_, ty) = declared.ok_or(Stop::Bug(span))?;
                 return Ok((
                     size_before(fields, Some(name)),
                     Shape::Scalar(size_of_value(*ty)),
@@ -589,10 +589,20 @@ impl<'a> Lowerer<'a> {
 }
 
 /// What a call of `builtin`, which the kernel `kind` works out, gives.
-fn given_by<'a>(kind: KernelKind, builtin: &'static Builtin) -> Shape<'a> {
+fn kernel_shape<'a>(kind: KernelKind, builtin: &'static Builtin) -> Shape<'a> {
     match builtin.signature.map(|signature| signature.returns) {
-        Some(Returns::Record(fields)) => Shape::Given(fields),
-        _ => Shape::Scalar(kind.results()),
+        Some(Returns::Record(fields)) => Shape::BuiltinRecord(fields),
+        None
+        | Some(
+            Returns::Value(_)
+            | Returns::Nothing
+            | Returns::ListOfRecords(_)
+            | Returns::SameAsArgument(_)
+            | Returns::NewList
+            | Returns::NewRecord
+            | Returns::Item
+            | _,
+        ) => Shape::Scalar(kind.results()),
     }
 }
 
@@ -601,19 +611,10 @@ fn given_by<'a>(kind: KernelKind, builtin: &'static Builtin) -> Shape<'a> {
 fn size_before(fields: &[(&str, ValueType)], end: Option<&str>) -> Size {
     let before = fields
         .iter()
-        .filter(|(name, _)| end.is_none_or(|own| *name < own));
+        .filter(|(name, _)| end.is_none_or(|end_name| *name < end_name));
     before.fold(Size::default(), |size, (_, ty)| {
         size.plus(size_of_value(*ty))
     })
-}
-
-/// The size of a number or a side, which is all that a built-in's record has.
-fn size_of_value(ty: ValueType) -> Size {
-    if ty == ValueType::Number {
-        Size::NUM
-    } else {
-        Size::WORD
-    }
 }
 
 /// The size of a record with the fields `layout`.

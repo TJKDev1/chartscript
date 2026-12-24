@@ -2,14 +2,14 @@
 
 use alloc::vec::Vec;
 
-use chartscript_check::builtins::{Builtin, Constancy, ParamType, ValueType};
+use chartscript_check::builtins::{Builtin, Constancy, ParamType};
 use chartscript_syntax::Span;
 use chartscript_syntax::ast::AstNode as _;
 
 use super::calls::{Called, moved};
 use super::{Lowered, Lowerer, Stop};
 use crate::ir::{Address, KernelStep, Op};
-use crate::kernels::{KernelKind, MOST_LENGTHS};
+use crate::kernels::{KernelKind, MOST_LENGTHS, size_of_value};
 use crate::prices;
 use crate::registers::{Registers, Size};
 
@@ -61,8 +61,10 @@ impl<'a> Lowerer<'a> {
             } else if param.constancy == Constancy::Constant {
                 multiple = Some(place.num);
             } else {
-                let is_bool = param.ty == ParamType::Value(ValueType::Bool);
-                values.push((place, if is_bool { Size::WORD } else { Size::NUM }));
+                let ParamType::Value(ty) = param.ty else {
+                    return Err(bug);
+                };
+                values.push((place, size_of_value(ty)));
             }
         }
         let step = KernelStep {
@@ -73,8 +75,8 @@ impl<'a> Lowerer<'a> {
             to,
         };
         let count = u32::try_from(places.len()).unwrap_or(u32::MAX);
-        let index = self.kernels.len();
-        self.kernels.push(step);
+        let index = self.kernel_steps.len();
+        self.kernel_steps.push(step);
         self.step(prices::call(count), *at, Op::Kernel(index));
         Ok(())
     }
@@ -91,9 +93,9 @@ impl<'a> Lowerer<'a> {
         }
         let place = self.fresh(size);
         let mut next = Size::default();
-        for (value, own) in values {
-            self.copy(moved(place, next), *value, *own, at);
-            next = next.plus(*own);
+        for (value, value_size) in values {
+            self.copy(moved(place, next), *value, *value_size, at);
+            next = next.plus(*value_size);
         }
         place
     }

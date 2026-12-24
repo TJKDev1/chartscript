@@ -9,10 +9,10 @@ use crate::kernels::{KernelCall, MOST_LENGTHS};
 use crate::program::Origin;
 
 impl<'a> Expander<'a> {
-    /// Expands the call `index` of the script's `kernels`, whose lengths have been checked. `None` if one of
+    /// Expands the call `index` of the script's `kernel_steps`, whose lengths have been checked. `None` if one of
     /// them, or its `multiple`, isn't a constant, which is a bug.
     pub(super) fn kernel(&mut self, frame: &Frame<'a>, index: usize, origin: Origin) -> Option<()> {
-        let step = self.script.kernels.get(index)?;
+        let step = self.script.kernel_steps.get(index)?;
         let mut lengths = [0; MOST_LENGTHS];
         for (length, register) in lengths.iter_mut().zip(step.lengths) {
             if let Some(found) = register {
@@ -31,13 +31,11 @@ impl<'a> Expander<'a> {
         };
         self.pay_extra(call.extra_units(), origin);
         self.storage.note_kernel(call.window_bytes(), origin);
-        let to = self.registers_of(frame, step.to);
-        let args = self.registers_of(frame, step.args);
         let run = Instruction::Kernel {
             kind: step.kind,
             kernel: u32::try_from(self.kernels.len()).ok()?,
-            to: (to.num, to.word),
-            args: (args.num, args.word),
+            to: self.registers_of(frame, step.to),
+            args: self.registers_of(frame, step.args),
         };
         self.kernels.push(call);
         self.write(run, origin);

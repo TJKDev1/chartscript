@@ -19,6 +19,7 @@ use super::{BarField, Cost, Fill, NameKind, Program, Ring};
 use crate::colors::{Color, ColorId};
 use crate::effects::Signal;
 use crate::instruction::{Access, File, Final};
+use crate::kernels::KernelCall;
 use crate::registers::Size;
 use crate::strategy::AccountField;
 use crate::{MAX_OPERATIONS, MAX_STORAGE};
@@ -102,12 +103,13 @@ impl Program {
         end == Some(self.fires)
     }
 
-    /// Whether each kernel takes its lengths, and one instruction runs it, which is of its kind. A kernel that
+    /// Whether each kernel takes its lengths and its multiple, and one instruction runs it, which is of its kind. A kernel that
     /// ran twice on a bar would count it as two.
     fn kernels_fit(&self) -> bool {
         let run = self.instructions.iter().filter_map(|found| found.kernel());
-        let own = (0..).zip(self.kernels.iter().map(|call| call.kind));
-        run.eq(own) && self.kernels.iter().all(|call| call.start().is_ok())
+        let listed = (0..).zip(self.kernels.iter().map(|call| call.kind));
+        let suits = |call: &KernelCall| call.has_its_multiple() && call.start().is_ok();
+        run.eq(listed) && self.kernels.iter().all(suits)
     }
 
     /// Whether each colour that an output can have is in the table, and those of a `mix` come before it.
@@ -346,7 +348,7 @@ mod tests {
     use crate::kernels::{KernelCall, KernelKind};
     use crate::outputs::{Output, OutputKind, Texts};
     use crate::program::{BarField, CallSite, Cost, Fill, Name, NameKind, Origin, Program, Ring};
-    use crate::registers::{Num, Size, Word};
+    use crate::registers::{Num, Registers, Size, Word};
 
     fn origin(call: Option<u32>) -> Origin {
         Origin {
@@ -400,6 +402,13 @@ mod tests {
             keeping: 1,
             operations: units.iter().sum(),
             kernels: vec![],
+        }
+    }
+
+    const fn at(num: u32, word: u32) -> Registers<u32> {
+        Registers {
+            num: Num(num),
+            word: Word(word),
         }
     }
 
@@ -570,8 +579,8 @@ mod tests {
         let run = |kind, kernel| Final::Kernel {
             kind,
             kernel,
-            to: (Num(1), Word(1)),
-            args: (Num(0), Word(0)),
+            to: at(1, 1),
+            args: at(0, 0),
         };
         let (sma, ema) = (KernelKind::Sma, KernelKind::Ema);
         let both = vec![call(sma, 3), call(ema, 3)];
@@ -605,6 +614,37 @@ mod tests {
         }
     }
 
+    // BUILTINS.md §8: the bands of three built-ins are a multiple away. Without it they would be `na`.
+    #[test]
+    fn only_a_kernel_with_bands_has_a_multiple() {
+        let (sma, bbands) = (KernelKind::Sma, KernelKind::Bbands);
+        for (kind, multiple, sound) in [
+            (bbands, Some(2.0), true),
+            (bbands, None, false),
+            (bbands, Some(f64::NAN), false),
+            (sma, None, true),
+            (sma, Some(2.0), false),
+        ] {
+            let call = KernelCall {
+                kind,
+                lengths: [3, 0, 0, 0],
+                multiple,
+            };
+            let run = Final::Kernel {
+                kind,
+                kernel: 0,
+                to: at(1, 1),
+                args: at(0, 0),
+            };
+            let found = Program {
+                kernels: vec![call],
+                operations: 1,
+                ..program(vec![charge(4, 0), run], &[1, 3])
+            };
+            assert_eq!(found.is_sound(), sound, "{call:?}");
+        }
+    }
+
     // An order reads its values, and one that takes none from a file names a register there that means nothing.
     #[test]
     fn an_order_reads_registers_that_exist() {
@@ -632,11 +672,13 @@ mod tests {
         }
     }
 
-    // The same for a kernel: `sma` takes and gives a number, `crossover` takes two and gives a bool, and `atr`
-    // takes nothing.
+    // The same for a kernel. `sma` takes and gives a number, `crossover` takes two and gives a bool, and `atr`
+    // takes nothing. `macd` gives three numbers, `supertrend` one in each file, and `bars_since` takes a bool.
     #[test]
     fn a_kernel_reads_and_writes_registers_that_exist() {
         let (sma, crossover, atr) = (KernelKind::Sma, KernelKind::Crossover, KernelKind::Atr);
+        let (macd, supertrend) = (KernelKind::Macd, KernelKind::Supertrend);
+        let bars_since = KernelKind::BarsSince;
         for (kind, args, to, sound) in [
             (sma, (3, 9), (1, 9), true),
             (sma, (4, 9), (1, 9), false),
@@ -645,12 +687,19 @@ mod tests {
             (crossover, (3, 9), (9, 1), false),
             (crossover, (2, 9), (9, 4), false),
             (atr, (9, 9), (1, 9), true),
+            (macd, (3, 9), (1, 9), true),
+            (macd, (3, 9), (2, 9), false),
+            (supertrend, (9, 9), (3, 3), true),
+            (supertrend, (9, 9), (4, 3), false),
+            (supertrend, (9, 9), (3, 4), false),
+            (bars_since, (9, 3), (3, 9), true),
+            (bars_since, (9, 4), (3, 9), false),
         ] {
             let run = Final::Kernel {
                 kind,
                 kernel: 0,
-                to: (Num(to.0), Word(to.1)),
-                args: (Num(args.0), Word(args.1)),
+                to: at(to.0, to.1),
+                args: at(args.0, args.1),
             };
             let name = kind.name();
             assert!(run.uses().all(|used| used.count > 0), "{name}");

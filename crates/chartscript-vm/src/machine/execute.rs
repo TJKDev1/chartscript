@@ -10,9 +10,9 @@ use super::memory::Read;
 use super::{Machine, Pass, RunError, UNITS_PER_RUN};
 use crate::bars::Bars;
 use crate::instruction::{BinaryOp, Comparison, Equality, Final, Instruction, UnaryOp};
-use crate::kernels::Given;
+use crate::kernels::{Given, KernelKind};
 use crate::program::Ring;
-use crate::registers::{Size, Word};
+use crate::registers::{Registers, Size, Word};
 
 /// What a run does after an instruction.
 enum Next {
@@ -251,37 +251,11 @@ impl Machine {
                 kernel,
                 to,
                 args,
-            } => {
-                let mut given = Given {
-                    nums: [chartscript_maths::NA; 2],
-                    word: 0,
-                    bar: bars.whole(self.closed),
-                };
-                for (at, number) in
-                    (args.0.0..args.0.0.saturating_add(kind.args().nums)).zip(&mut given.nums)
-                {
-                    *number = self.nums.get(at);
-                }
-                if kind.args().words > 0 {
-                    given.word = self.words.get(args.1.0);
-                }
-                let index = usize::try_from(kernel).unwrap_or(usize::MAX);
-                let found = self.kernels.get_mut(index).and_then(Option::as_mut);
-                if let Some(results) = found.map(|own| own.run(&given, self.pass)) {
-                    let size = kind.results();
-                    for (at, number) in (to.0.0..to.0.0.saturating_add(size.nums)).zip(results.nums)
-                    {
-                        self.nums.set(at, number);
-                    }
-                    if size.words > 0 {
-                        self.words.set(to.1.0, results.word);
-                    }
-                }
-            }
+            } => self.run_kernel((kind, kernel), to, args, bars),
             Instruction::TrueRange { to } => {
                 let bar = bars.whole(self.closed);
-                let before = self.row_back(Some(1)).and_then(|row| bars.whole(row).close);
-                let range = true_range(bar.high, bar.low, before);
+                let previous_close = self.row_back(Some(1)).and_then(|row| bars.whole(row).close);
+                let range = true_range(bar.high, bar.low, previous_close);
                 self.nums.set(to.0, range.unwrap_or(chartscript_maths::NA));
             }
             Instruction::When {
@@ -327,6 +301,43 @@ impl Machine {
             }
         }
         Next::Onward
+    }
+
+    /// Runs the kernel at the index `kernel`, which is of this kind, on the arguments at `args`. What it gives
+    /// goes to `to`.
+    fn run_kernel(
+        &mut self,
+        (kind, kernel): (KernelKind, u32),
+        to: Registers<u32>,
+        args: Registers<u32>,
+        bars: &Bars<'_>,
+    ) {
+        let mut given = Given {
+            nums: [chartscript_maths::NA; 2],
+            word: 0,
+            bar: bars.whole(self.closed),
+        };
+        let first = args.num.0;
+        let places = first..first.saturating_add(kind.args().nums);
+        for (number, place) in given.nums.iter_mut().zip(places) {
+            *number = self.nums.get(place);
+        }
+        if kind.args().words > 0 {
+            given.word = self.words.get(args.word.0);
+        }
+        let index = usize::try_from(kernel).unwrap_or(usize::MAX);
+        let found = self.kernels.get_mut(index).and_then(Option::as_mut);
+        let Some(results) = found.map(|running| running.run(given, self.pass)) else {
+            return;
+        };
+        let size = kind.results();
+        let goals = to.num.0..to.num.0.saturating_add(size.nums);
+        for (number, goal) in results.nums.into_iter().zip(goals) {
+            self.nums.set(goal, number);
+        }
+        if size.words > 0 {
+            self.words.set(to.word.0, results.word);
+        }
     }
 
     /// Puts the colour `made` in `to`. One that the table lacks draws nothing, and is counted.
