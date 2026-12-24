@@ -205,13 +205,13 @@ impl TypeTable {
     /// value whose type isn't known yet.
     pub(super) fn known_fields(&self, ty: Type) -> Vec<(&str, Type)> {
         let mut found: Vec<(&str, Type)> = match self.slot(ty) {
-            Slot::Record(fields) => fields
-                .iter()
-                .map(|field| (&*field.name, field.ty))
-                .collect(),
+            Slot::Record(fields) => {
+                let own = fields.iter().map(|field| (&*field.name, field.ty));
+                own.counted().collect()
+            }
             Slot::Var { fields, .. } => {
                 let read = fields.iter().map(|field| (&*field.name, field.result));
-                read.collect()
+                read.counted().collect()
             }
             Slot::Value(_) | Slot::List(_) | Slot::Nothing | Slot::Unknown | Slot::Link(_) => {
                 Vec::new()

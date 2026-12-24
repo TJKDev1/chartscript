@@ -86,6 +86,32 @@ fn fields_of_what_is_not_known_yet() {
     ]);
 }
 
+// An open type keeps at most as many read fields as a record has, so looking at them again is little work.
+#[test]
+fn a_list_that_many_share() {
+    check_all([(
+        "many lists that share an item with many fields",
+        Vec::from([
+            once("let c = close > 1\nlet l = list(capacity: 1)\n"),
+            up("let xN = l.at(0).aN\n"),
+            up("let yN = if c then l else list(capacity: 1)\n"),
+        ]),
+    )]);
+}
+
+#[test]
+fn a_record_that_is_pushed_many_times() {
+    check_all([(
+        "a record with a field of many fields, pushed many times",
+        Vec::from([
+            once("fn f(p) {\nlet l = list(capacity: 1)\nlet r = record(a: p)\n"),
+            up("let xN = p.aN\n"),
+            up("l.push(r)\n"),
+            once(END),
+        ]),
+    )]);
+}
+
 #[test]
 fn large_records() {
     let deep = |inside: &str| format!("{}{inside}{}", "record(a: ".repeat(60), ")".repeat(60));

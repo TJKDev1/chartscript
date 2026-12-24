@@ -586,7 +586,7 @@ impl<'a> Checker<'a> {
     fn check_undecided(&mut self) {
         let refused = core::mem::take(&mut self.refused_items);
         // Two lists that a script uses as one share the type of their items.
-        let mut reported: BTreeSet<Type> = refused
+        let mut checked: BTreeSet<Type> = refused
             .into_iter()
             .map(|items| self.table.find(items))
             .counted()
@@ -598,17 +598,15 @@ impl<'a> Checker<'a> {
             } else if self.breaks_now(rule, ty, span)
                 && let Rule::NoListInList { items } | Rule::NoSettingAsItem { items, .. } = rule
             {
-                reported.insert(self.table.find(items));
+                checked.insert(self.table.find(items));
             }
         }
         for (items, span) in core::mem::take(&mut self.new_lists).into_iter().counted() {
-            let shared = self.table.find(items);
-            if !reported.contains(&shared)
-                && (self.breaks_now(Rule::NoListInList { items }, items, span)
+            // Its first list says it for all that share the type.
+            if checked.insert(self.table.find(items)) {
+                let _ = self.breaks_now(Rule::NoListInList { items }, items, span)
                     || self.breaks_now(Rule::NoSettingInList, items, span)
-                    || self.reads_wrong_field(items, span))
-            {
-                reported.insert(shared);
+                    || self.reads_wrong_field(items, span);
             }
         }
     }
