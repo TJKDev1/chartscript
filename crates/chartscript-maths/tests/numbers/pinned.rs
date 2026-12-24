@@ -1,7 +1,7 @@
 use chartscript_maths::{
-    Fixed, RangeEnd, Shortest, abs, add, ceil, clamp, divide, equal, finite_or_na, floor, less,
-    less_or_equal, max, min, multiply, negate, range_passes, range_value, read_literal, remainder,
-    round, sqrt, subtract, whole_index,
+    Fixed, RangeEnd, Shortest, abs, add, ceil, clamp, divide, equal, exp, finite_or_na, floor,
+    less, less_or_equal, log, max, min, multiply, negate, range_passes, range_value, read_literal,
+    remainder, round, sqrt, subtract, whole_index,
 };
 
 use crate::samples::{FOREIGN, Random, edges};
@@ -38,6 +38,8 @@ fn add_results(digest: &mut Digest, a: f64, b: f64, places: u8) {
         floor(a),
         ceil(a),
         sqrt(a),
+        exp(a),
+        log(a),
         round(a, f64::from(places)),
         range_value(a, u32::from(places)),
     ] {
@@ -80,5 +82,5 @@ fn every_result_has_the_same_bits_everywhere() {
         let places = u8::try_from(random.below(21)).unwrap();
         add_results(&mut digest, random.number(), random.number(), places);
     }
-    assert_eq!(digest.0, 0x7AB1_0D1B_851C_EA52, "the hash of every result");
+    assert_eq!(digest.0, 0xB287_038F_B7C1_D69B, "the hash of every result");
 }

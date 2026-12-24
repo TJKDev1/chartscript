@@ -8,6 +8,10 @@ mod arithmetic;
 #[cfg(test)]
 mod exact;
 #[cfg(test)]
+mod exp;
+#[cfg(test)]
+mod log;
+#[cfg(test)]
 mod pinned;
 #[cfg(test)]
 mod print;

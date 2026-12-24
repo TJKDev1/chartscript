@@ -4,7 +4,8 @@ description = "ChartScript's number rules: arithmetic, rounding, printing and re
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+# The ports in src/core_math are under the MIT licence only (LICENSE-CORE-MATH).
+license = "(MIT OR Apache-2.0) AND MIT"
 repository.workspace = true
 readme.workspace = true
 keywords.workspace = true

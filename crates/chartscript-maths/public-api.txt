@@ -90,10 +90,12 @@ pub fn chartscript_maths::ceil(f64) -> f64
 pub const fn chartscript_maths::clamp(f64, f64, f64) -> f64
 pub const fn chartscript_maths::divide(f64, f64) -> f64
 pub const fn chartscript_maths::equal(f64, f64) -> bool
+pub fn chartscript_maths::exp(f64) -> f64
 pub const fn chartscript_maths::finite_or_na(f64) -> f64
 pub fn chartscript_maths::floor(f64) -> f64
 pub const fn chartscript_maths::less(f64, f64) -> bool
 pub const fn chartscript_maths::less_or_equal(f64, f64) -> bool
+pub fn chartscript_maths::log(f64) -> f64
 pub const fn chartscript_maths::max(f64, f64) -> f64
 pub const fn chartscript_maths::min(f64, f64) -> f64
 pub const fn chartscript_maths::multiply(f64, f64) -> f64
