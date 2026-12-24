@@ -840,7 +840,7 @@ mod tests {
         for (code, name) in [
             ("let p = equity[1]", "equity"),
             ("plot(position.size[1], \"P\")", "position"),
-            ("plot(1, \"E {equity}\")", "equity"),
+            ("show(\"E {equity}\", \"\", 1)", "equity"),
             ("fn f(x) {\nenter(long, size: 25%)\nreturn x\n}", "enter"),
             ("fn f(x) = x + equity", "equity"),
             ("let x = 1\nx = equity", "equity"),

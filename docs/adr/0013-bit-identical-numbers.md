@@ -1,7 +1,8 @@
 # 0013: How numbers stay bit-identical
 
 - Status: accepted, amended by [ADR 0022](0022-fixed-places-in-integers.md) (how `{x}`, `{x:n}` and
-  `round` work out their digits)
+  `round` work out their digits) and [ADR 0025](0025-one-reader-for-numbers.md)
+  (`chartscript-syntax` may depend on `chartscript-maths` too)
 - Date: 2026-12-14
 - Issue: #4
 

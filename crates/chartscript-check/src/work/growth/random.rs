@@ -140,10 +140,11 @@ const DECLARATIONS: [&str; 9] = [
 ];
 
 /// What's declared once, and only at the top level.
-const TOP_LEVEL: [&str; 9] = [
+const TOP_LEVEL: [&str; 10] = [
     "input $x = 14.Z from 2 to 200.Z step 1 \"t\"\n",
     "input $x = 50.Z% \"t\"\n",
     "input $x = \"a\" from [\"a\", \"b\"] \"t\"\n",
+    "input $x = 5 from 10 to 20.Z \"t\"\n",
     "input $x = close \"t\"\n",
     "fn $x(a, b) = a\n",
     "fn $x(a, b) = a.b.a == b\n",

@@ -150,13 +150,12 @@ impl Colors {
         if let Instruction::CoalesceColors { a, b, .. } = instruction {
             return self.either(self.in_register(a.0), self.in_register(b.0));
         }
-        // The compiler has checked that both are constants.
+        // The compiler has checked that both are constants from 0 to 1.
         let constant = |register| constants.value(register).unwrap_or(f64::NAN);
         if let Instruction::Fade { x, opacity, .. } = instruction {
             let made = Made::Fade {
                 x: self.in_register(x.0),
-                // As the table does, so that every opacity past an end is one opacity.
-                opacity: constant(opacity.0).clamp(0.0, 1.0),
+                opacity: constant(opacity.0),
             };
             return self.make(made, origin);
         }

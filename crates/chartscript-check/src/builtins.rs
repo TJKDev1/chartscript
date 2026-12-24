@@ -405,10 +405,17 @@ pub enum Constancy {
     },
     /// A constant whole number of bars, either way: `offset:`.
     Offset,
-    /// A constant that isn't `na`: `hline`'s price and `fade`'s opacity.
+    /// A constant that isn't `na`: `hline`'s price, and how far `bbands`, `keltner` and `supertrend` put
+    /// their bands.
     Constant,
-    /// A constant share from 0% to 100%, which isn't `na`: `mix`'s share.
+    /// A constant share from 0% to 100%, which isn't `na`: `mix`'s share and `fade`'s opacity.
     Share,
+    /// How opaque a fill, a background or a box is: any fraction, and a constant one goes from 0%
+    /// to 100% (BUILTINS.md §13).
+    Opacity,
+    /// The name of an output's entry in the settings window: a text written out, without a `{…}`,
+    /// that no other output of the script has (BUILTINS.md §13).
+    Title,
     /// A literal or an input, with nothing worked out from it, because the chart loads it before
     /// the first bar: `tf` and `symbol:` (BUILTINS.md §11).
     LiteralOrInput,
@@ -424,10 +431,15 @@ impl Constancy {
             Self::Length { from } => (Some(from), Some(MAX_LENGTH)),
             Self::Offset => (None, None),
             Self::Place => (Some(0), None),
-            Self::Share => return Some(Range::Share),
-            Self::Varies | Self::Constant | Self::LiteralOrInput => return None,
+            Self::Share | Self::Opacity => return Some(Range::Share),
+            Self::Varies | Self::Constant | Self::LiteralOrInput | Self::Title => return None,
         };
         Some(Range::Whole(InputLimits { from, to }))
+    }
+
+    /// Whether the value may change from bar to bar, though a constant one has a range.
+    pub(crate) const fn may_vary(self) -> bool {
+        matches!(self, Self::Place | Self::Opacity)
     }
 }
 
@@ -654,7 +666,7 @@ const LENGTH: Param = arg("length", NUMBER).length();
 const X: Param = arg("x", NUMBER);
 const TF: Param = arg("tf", TIMEFRAME).taking(Constancy::LiteralOrInput);
 const INDEX: Param = arg("i", NUMBER).taking(Constancy::Place);
-const TITLE: Param = arg("title", TEXT);
+const TITLE: Param = arg("title", TEXT).taking(Constancy::Title);
 const OFFSET: Param = optional("offset", NUMBER, "0").taking(Constancy::Offset);
 const KEY: Param = optional("key", TEXT, "\"\"");
 /// `symbol:` in `bars` and `new_bar` (BUILTINS.md §11).
@@ -784,7 +796,7 @@ pub const BUILTINS: &[Builtin] = &[
         5,
         &[
             arg("color", COLOR),
-            arg("opacity", FRACTION).taking(Constancy::Constant),
+            arg("opacity", FRACTION).taking(Constancy::Share),
         ],
         GIVES_COLOR,
     ),
@@ -868,7 +880,7 @@ pub const BUILTINS: &[Builtin] = &[
         &[
             SRC,
             optional("length", NUMBER, "20").length(),
-            optional("mult", NUMBER, "2"),
+            optional("mult", NUMBER, "2").taking(Constancy::Constant),
         ],
         CHANNEL,
     )
@@ -879,7 +891,7 @@ pub const BUILTINS: &[Builtin] = &[
         &[
             SRC,
             optional("length", NUMBER, "20").length(),
-            optional("mult", NUMBER, "2"),
+            optional("mult", NUMBER, "2").taking(Constancy::Constant),
             optional("atr_length", NUMBER, "10").length(),
         ],
         CHANNEL,
@@ -906,7 +918,7 @@ pub const BUILTINS: &[Builtin] = &[
         "supertrend",
         8,
         &[
-            optional("factor", NUMBER, "3"),
+            optional("factor", NUMBER, "3").taking(Constancy::Constant),
             optional("atr_length", NUMBER, "10").length(),
         ],
         Returns::Record(&[("line", Number), ("side", Side)]),
@@ -1087,7 +1099,7 @@ pub const BUILTINS: &[Builtin] = &[
             arg("a", NUMBER),
             arg("b", NUMBER),
             optional("color", COLOR, "accent"),
-            optional("opacity", FRACTION, "10%"),
+            optional("opacity", FRACTION, "10%").taking(Constancy::Opacity),
         ],
         GIVES_NOTHING,
     )
@@ -1096,7 +1108,10 @@ pub const BUILTINS: &[Builtin] = &[
     function(
         "paint_background",
         13,
-        &[arg("color", COLOR), optional("opacity", FRACTION, "8%")],
+        &[
+            arg("color", COLOR),
+            optional("opacity", FRACTION, "8%").taking(Constancy::Opacity),
+        ],
         GIVES_NOTHING,
     )
     .output(Gap::NaColor),
@@ -1151,7 +1166,7 @@ pub const BUILTINS: &[Builtin] = &[
             arg("to_bar", NUMBER),
             arg("bottom", NUMBER),
             optional("color", COLOR, "accent"),
-            optional("opacity", FRACTION, "15%"),
+            optional("opacity", FRACTION, "15%").taking(Constancy::Opacity),
             KEY,
         ],
         GIVES_NOTHING,

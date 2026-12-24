@@ -19,7 +19,7 @@ use crate::errors::{
 use crate::history::{History, HistoryOf};
 use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
 use crate::returns::EarlyReturns;
-use crate::walk::{Visitor, is_skipped, walk};
+use crate::walk::{Visitor, is_skipped, is_written_out, walk};
 use crate::work::{Counted as _, count_steps};
 
 pub(super) struct Walker<'a> {
@@ -151,7 +151,7 @@ impl<'a> Walker<'a> {
 impl<'a> Visitor<'a> for Walker<'a> {
     fn enter(&mut self, node: SyntaxNode<'a>, _parent: SyntaxNode<'a>) -> bool {
         let kind = node.kind();
-        if is_skipped(self.tree, node) {
+        if is_skipped(self.tree, node) || is_written_out(kind) {
             return false;
         }
         if let Some(place) = self.pending.remove(&node.id()) {

@@ -222,7 +222,7 @@ fn a_header_has_its_options() {
     expected.slippage = Some(0.001);
     expected.pyramiding = Some(3.0);
     assert_eq!(
-        options_of(", pyramiding: 3, slippage: 0.1%, fees: (0.05%), capital: 10_000"),
+        options_of(", pyramiding: 3, slippage: 0.1%, fees: 0.05%, capital: 10_000"),
         Some(expected)
     );
     let indicator = program_with("chartscript 1\nindicator \"t\"\n", &Settings::new());
