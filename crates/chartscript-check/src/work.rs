@@ -11,6 +11,9 @@
 //! - A copy of text or of a list, a sort, or reading a number: `count_steps` with its length.
 //! - A lookup in a map or a sorted list: `count_steps(1)`.
 //!
+//! Add a script that reaches the loop to `chartscript-syntax/src/work/growth/checker_cases.rs`, which
+//! both crates run.
+//!
 //! The steps are counted for each place in the code. A function that many places share, such as
 //! [`walk`](crate::walk::walk), has `#[cfg_attr(test, track_caller)]`, so its steps count for the
 //! place that calls it.
@@ -53,7 +56,7 @@ impl<I: Iterator> Counted for I {}
 
 /// The tree of `source`, and the steps that checking it takes, for the growth test.
 #[cfg(test)]
-fn measured(source: &str) -> (chartscript_syntax::SyntaxTree, steps::Steps) {
+fn tree_and_steps(source: &str) -> (chartscript_syntax::SyntaxTree, steps::Steps) {
     let tree = chartscript_syntax::parse(source).unwrap();
     steps::take_steps();
     let _checked = crate::check(&tree);

@@ -2,14 +2,15 @@
 //! input"): those that once took far longer than their size, and scripts made at random from what nests
 //! and what repeats.
 //!
-//! Both this crate and `chartscript-check` run them, each on its own work: the module around this one has
-//! the `measured` that does the work and counts it.
+//! `chartscript-check` includes this file too (`#[path]` in its `work.rs`). Each crate's `work` module has
+//! a `tree_and_steps`, which does that crate's work on a script and counts it.
 //!
 //! It counts steps instead of taking the time, so the result is the same on every machine.
 
-// With their paths, because the checker includes this file from another folder.
-#[path = "growth/known.rs"]
-mod known;
+// A file included with `#[path]` looks for its modules beside it, not in `growth/`, so these say where they
+// are.
+#[path = "growth/checker_cases.rs"]
+mod checker_cases;
 #[path = "growth/random.rs"]
 pub(super) mod random;
 
@@ -31,8 +32,9 @@ pub(super) fn check_growth(name: &str, pieces: &[Piece]) {
         let planned = script(pieces, *size).matches(BROKEN).count();
         assert_eq!(
             run.errors, planned,
-            "{name}: syntax errors, the first {:?}, in {pieces:#?}",
-            run.first_error
+            "{name}: the script has {} syntax errors, but {planned} were planned. The first is {:?}, in \
+             {pieces:#?}",
+            run.errors, run.first_error
         );
     }
     check_steps(name, pieces, &runs);
@@ -51,6 +53,12 @@ pub(super) fn check_steps(name: &str, pieces: &[Piece], runs: &[Run; 3]) {
     assert!(
         total > rounds,
         "{name}: only {total} steps for {rounds} rounds, so a loop isn't counted"
+    );
+    let more = third.steps.values().sum::<u64>().saturating_sub(total);
+    let more_rounds = u64::try_from(SIZES[2].strict_sub(SIZES[0])).unwrap();
+    assert!(
+        more > more_rounds,
+        "{name}: only {more} more steps for {more_rounds} more rounds, so what repeats does no work"
     );
     let mut grew: Vec<(u64, String)> = Vec::new();
     for ((line, file), most) in &third.steps {
@@ -93,7 +101,7 @@ pub(super) struct Run {
 /// Does the work on the script of `pieces` at `size`.
 pub(super) fn measured(pieces: &[Piece], size: usize) -> Run {
     let source = script(pieces, size);
-    let (tree, steps) = super::measured(&source);
+    let (tree, steps) = super::tree_and_steps(&source);
     let first_error = tree.errors().first();
     Run {
         bytes: u64::try_from(source.len()).unwrap(),
@@ -103,7 +111,7 @@ pub(super) fn measured(pieces: &[Piece], size: usize) -> Run {
     }
 }
 
-/// A statement with a syntax error, which the passes skip.
+/// The end of a statement with a syntax error, which the checker's passes skip.
 pub(super) const BROKEN: &str = "= 1_\n";
 
 /// The script of `pieces` at `size`.

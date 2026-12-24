@@ -1,5 +1,5 @@
-//! What the growth test's random scripts hold for the checker, and two costs of its own that have to be
-//! exact.
+//! Tests of the checker's work alone: the growth test's random scripts give every pass something to do,
+//! and large types don't make a line cost more than a fixed amount.
 
 use alloc::format;
 use alloc::vec::Vec;
@@ -55,7 +55,14 @@ fn random_scripts_reach_every_pass() {
 fn steps_for_each(before: &str, line: &str) -> u64 {
     let pieces = [once(before), up(line)];
     let [_, fewer, more] = SIZES;
-    let total = |size| -> u64 { measured(&pieces, size).steps.values().sum() };
+    let total = |size| -> u64 {
+        let run = measured(&pieces, size);
+        assert_eq!(
+            run.errors, 0,
+            "the checker skips a line with a syntax error"
+        );
+        run.steps.values().sum()
+    };
     let lines = u64::try_from(more.strict_sub(fewer)).unwrap();
     total(more).strict_sub(total(fewer)).strict_div(lines)
 }
@@ -88,5 +95,8 @@ fn comparing_large_types_stops_at_a_limit() {
     });
     let before = [first, second].concat();
     let steps = steps_for_each(&before, "let eN = if true then r3 else s3\n");
-    assert!(steps < 5_000, "{steps} steps for each line");
+    assert!(
+        (1_000..5_000).contains(&steps),
+        "{steps} steps for each line"
+    );
 }

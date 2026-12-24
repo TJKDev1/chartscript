@@ -140,6 +140,7 @@ impl Progress {
     /// # Errors
     ///
     /// [`Stuck`] if there have been [`LIMIT`](Self::LIMIT) looks since the last token.
+    #[cfg_attr(test, track_caller)]
     pub(crate) fn look(&mut self) -> Result<(), Stuck> {
         count_steps(1);
         if self.looks >= Self::LIMIT {

@@ -194,6 +194,7 @@ impl<'a> Parser<'a> {
     ///
     /// [`Stuck`], once the parser has looked [`Progress::LIMIT`] times without taking a token, or
     /// has stopped for another reason.
+    #[cfg_attr(test, track_caller)]
     pub(crate) fn nth_token(&mut self, n: usize) -> Result<Option<Token>, Stuck> {
         self.look()?;
         Ok(self.token_at(self.next.saturating_add(n)))
@@ -204,6 +205,7 @@ impl<'a> Parser<'a> {
     /// # Errors
     ///
     /// [`Stuck`], as for [`nth_token`](Self::nth_token).
+    #[cfg_attr(test, track_caller)]
     pub(crate) fn nth(&mut self, n: usize) -> Result<Option<SyntaxKind>, Stuck> {
         Ok(self.nth_token(n)?.map(|token| token.kind))
     }
@@ -213,6 +215,7 @@ impl<'a> Parser<'a> {
     /// # Errors
     ///
     /// [`Stuck`], as for [`nth_token`](Self::nth_token).
+    #[cfg_attr(test, track_caller)]
     pub(crate) fn at(&mut self, kind: SyntaxKind) -> Result<bool, Stuck> {
         Ok(self.nth(0)? == Some(kind))
     }
@@ -223,6 +226,7 @@ impl<'a> Parser<'a> {
     /// # Errors
     ///
     /// [`Stuck`], as for [`nth_token`](Self::nth_token).
+    #[cfg_attr(test, track_caller)]
     pub(crate) fn at_word(&mut self, word: &str) -> Result<bool, Stuck> {
         let token = self.nth_token(0)?;
         Ok(token.is_some_and(|found| found.kind == SyntaxKind::Ident && self.text(found) == word))
@@ -233,6 +237,7 @@ impl<'a> Parser<'a> {
     /// # Errors
     ///
     /// [`Stuck`], as for [`nth_token`](Self::nth_token).
+    #[cfg_attr(test, track_caller)]
     pub(crate) fn at_value(&mut self) -> Result<bool, Stuck> {
         Ok(self.nth(0)?.is_some_and(starts_value))
     }
@@ -242,6 +247,7 @@ impl<'a> Parser<'a> {
     /// # Errors
     ///
     /// [`Stuck`], as for [`nth_token`](Self::nth_token).
+    #[cfg_attr(test, track_caller)]
     pub(crate) fn eat(&mut self, kind: SyntaxKind) -> Result<bool, Stuck> {
         let found = self.at(kind)?;
         if found {
@@ -256,6 +262,7 @@ impl<'a> Parser<'a> {
     /// # Errors
     ///
     /// [`Stuck`], as for [`nth_token`](Self::nth_token).
+    #[cfg_attr(test, track_caller)]
     pub(crate) fn expect(&mut self, kind: SyntaxKind) -> Result<bool, Stuck> {
         if self.eat(kind)? {
             return Ok(true);
@@ -332,6 +339,7 @@ impl<'a> Parser<'a> {
     /// # Errors
     ///
     /// [`Stuck`], as for [`nth_token`](Self::nth_token).
+    #[cfg_attr(test, track_caller)]
     pub(crate) fn name(&mut self, follow: &[SyntaxKind]) -> Result<(), Stuck> {
         match self.nth(0)? {
             Some(SyntaxKind::Ident) => self.bump(),
@@ -366,6 +374,7 @@ impl<'a> Parser<'a> {
     /// # Errors
     ///
     /// [`Stuck`], as for [`nth_token`](Self::nth_token).
+    #[cfg_attr(test, track_caller)]
     pub(crate) fn next_span(&mut self) -> Result<Span, Stuck> {
         let next = self.nth_token(0)?;
         Ok(span_or_end(next.as_ref(), self.source))
@@ -391,6 +400,7 @@ impl<'a> Parser<'a> {
     ///
     /// The builder checks the node limit too. Checking here as well keeps a buggy parser from
     /// writing events without bound.
+    #[cfg_attr(test, track_caller)]
     pub(crate) fn start(&mut self) -> Result<Marker, Stuck> {
         self.look()?;
         // This node, the root and the `Error` node the builder may add.
@@ -465,6 +475,7 @@ impl<'a> Parser<'a> {
     /// # Errors
     ///
     /// [`Stuck`], as for [`nth_token`](Self::nth_token).
+    #[cfg_attr(test, track_caller)]
     pub(crate) fn begin_region(&mut self) -> Result<Peak, Stuck> {
         let at = self.next_span()?;
         Ok(self.depth.begin(at))
@@ -503,6 +514,7 @@ impl<'a> Parser<'a> {
         )
     }
 
+    #[cfg_attr(test, track_caller)]
     fn look(&mut self) -> Result<(), Stuck> {
         if self.stuck_at.is_some() {
             return Err(Stuck);
@@ -652,6 +664,7 @@ impl CompletedMarker {
     ///
     /// [`Stuck`], as for [`Parser::start`], and if the node this one was completed in isn't the
     /// innermost open one, a bug in the rules, which stops the parser.
+    #[cfg_attr(test, track_caller)]
     pub(crate) fn precede(self, p: &mut Parser<'_>) -> Result<Marker, Stuck> {
         if p.open.last().copied() != self.parent {
             p.stop();

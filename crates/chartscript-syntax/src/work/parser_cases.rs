@@ -1,19 +1,27 @@
-//! Scripts that are hard for the lexer, the parser or the tree's builder, most of them with a syntax error
-//! on each line or at each step of a long one. The checker skips them, so only this crate runs them.
+//! Scripts that make the lexer, the parser and the tree's builder do the most work: broken syntax that
+//! repeats, and long runs of comments. They give the checker little to do, so only this crate runs them.
 
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::growth::random::Random;
-use super::growth::{Piece, SIZES, chain, check_growth, check_steps, measured, once, up};
+use super::growth::{Piece, SIZES, chain, check_growth, check_steps, measured, once, script, up};
+use crate::{SyntaxError, SyntaxErrorKind, SyntaxKind, SyntaxNode, parse};
 
-/// Checks the growth of the work on the script of `pieces`, which has syntax errors of any kind.
+/// Checks the growth of the work on the script of `pieces`, which has syntax errors, but none that says
+/// the parser gave up: after that it does almost no work.
 fn check_growth_of_wrong(name: &str, pieces: &[Piece]) {
     let runs = SIZES.map(|size| measured(pieces, size));
     assert!(
         runs[0].errors > 0,
         "{name}: no syntax error, in {pieces:#?}"
+    );
+    let tree = parse(&script(pieces, SIZES[2])).unwrap();
+    let internal = |error: &SyntaxError| error.kind == SyntaxErrorKind::Internal;
+    assert!(
+        !tree.errors().iter().any(internal),
+        "{name}: the parser gave up, in {pieces:#?}"
     );
     check_steps(name, pieces, &runs);
 }
@@ -36,10 +44,6 @@ fn blocks_without_braces() {
             "an `if` without braces on each line",
             Vec::from([up("if a\n  if b\n    c = 1\n")]),
         ),
-        ("an `if` deeper on each line", {
-            let lines = (0..300).map(|depth| format!("{}if a\n", " ".repeat(depth)));
-            Vec::from([Piece::Once(lines.collect()), up("  d = 1\n")])
-        }),
         (
             "a `{` on the next line each time",
             Vec::from([up("if a\n{\nb = 1\n}\n")]),
@@ -47,6 +51,36 @@ fn blocks_without_braces() {
     ] {
         check_growth_of_wrong(name, &pieces);
     }
+}
+
+/// The most `if`s without braces that open a block inside each other: each takes two of the 256 levels a
+/// script may nest, one for the `if` and one for its block.
+const DEEPEST: usize = 128;
+
+/// `count` lines of `if a`, each indented one space more than the one before.
+fn staircase(count: usize) -> String {
+    let lines = (0..count).map(|depth| format!("{}if a\n", " ".repeat(depth)));
+    lines.collect()
+}
+
+#[test]
+fn lines_in_the_deepest_block_without_braces() {
+    let line = format!("{}d = 1\n", " ".repeat(DEEPEST));
+    let pieces = [Piece::Once(staircase(DEEPEST)), up(&line)];
+    check_growth_of_wrong("lines in the deepest block", &pieces);
+    // The lines are in that block, and one `if` more opens none.
+    for count in [DEEPEST, DEEPEST.strict_add(1)] {
+        let inside = format!("{}d = 1\n", " ".repeat(count));
+        let source = script(&[Piece::Once(staircase(count)), once(&inside)], 1);
+        let tree = parse(&source).unwrap();
+        assert_eq!(blocks_deep(tree.root()), DEEPEST, "{count} `if`s");
+    }
+}
+
+/// How many blocks deep the deepest block under `node` is.
+fn blocks_deep(node: SyntaxNode<'_>) -> usize {
+    let inside = node.children().map(blocks_deep).max().unwrap_or(0);
+    inside.strict_add(usize::from(node.kind() == SyntaxKind::Block))
 }
 
 #[test]
@@ -60,11 +94,13 @@ fn brackets_that_do_not_match() {
         ("brackets that cross", "(]"),
         ("open brackets with a value between", "a(b, "),
     ]);
+    for (open, close) in [("[", ")"), ("(", "}"), ("{", "]"), ("([", "}")] {
+        check_growth_of_wrong(
+            &format!("many `{open}`, then many `{close}`"),
+            &[chain("let y = ", &[open, close], "\n")],
+        );
+    }
     for (name, pieces) in [
-        (
-            "open brackets, then closing ones that match none",
-            Vec::from([chain("let y = ", &["(", "]"], "\n")]),
-        ),
         (
             "an open bracket on each line",
             Vec::from([up("let y = (\n")]),
@@ -87,17 +123,21 @@ fn text_that_is_not_closed() {
     ] {
         check_growth_of_wrong(name, &[chain("let y = \"", &[link], "\n")]);
     }
+    check_growth_of_wrong("an open text on each line", &[up("let y = \"{a\n")]);
+}
+
+#[test]
+fn characters_the_lexer_rejects() {
     check_wrong_lines([
         ("single quotes", "'"),
         ("quotes", "\" "),
         ("symbols that aren't in the language", "@"),
         ("colours that are too short", "#1 "),
     ]);
-    check_growth_of_wrong("an open text on each line", &[up("let y = \"{a\n")]);
 }
 
 #[test]
-fn what_no_statement_holds() {
+fn tokens_in_the_wrong_place() {
     check_wrong_lines([
         ("values side by side", "a "),
         ("a word from another language", "&& "),
@@ -204,7 +244,7 @@ const WORDS: [&str; 44] = [
 #[test]
 fn random_words() {
     for seed in 1..41_u64 {
-        let mut random = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let mut random = Random::new(seed);
         let mut words = |most: usize| -> String {
             let count = random.below(most).strict_add(1);
             let chosen: Vec<&str> = (0..count).map(|_| random.pick(&WORDS)).collect();

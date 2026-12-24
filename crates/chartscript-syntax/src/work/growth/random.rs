@@ -25,9 +25,14 @@ fn check_random(seeds: core::ops::Range<u64>) {
 }
 
 /// A small xorshift generator, so every run checks the same scripts.
-pub(crate) struct Random(pub(crate) u64);
+pub(crate) struct Random(u64);
 
 impl Random {
+    /// A generator for `seed`, spread over all 64 bits so that small seeds differ from the start.
+    pub(crate) const fn new(seed: u64) -> Self {
+        Self(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15))
+    }
+
     fn next(&mut self) -> u64 {
         self.0 ^= self.0.wrapping_shl(13);
         self.0 ^= self.0.wrapping_shr(7);
@@ -166,7 +171,7 @@ impl Maker {
     /// The pieces of the script of `seed`: some at the top level and some in a function.
     pub(crate) fn script(seed: u64) -> Vec<Piece> {
         let mut maker = Self {
-            random: Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15)),
+            random: Random::new(seed),
             pieces: Vec::new(),
             values: Vec::new(),
             functions: Vec::new(),

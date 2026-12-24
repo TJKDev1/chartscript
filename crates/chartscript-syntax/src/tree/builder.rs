@@ -483,16 +483,20 @@ impl<'a> Builder<'a> {
     /// The index of the next token at or after `next` that isn't trivia.
     fn next_significant(&self) -> Option<usize> {
         let rest = self.tokens.get(self.next..)?;
-        let offset = rest.iter().position(|token| !token.kind.is_trivia())?;
-        count_steps(offset);
+        let found = rest.iter().position(|token| !token.kind.is_trivia());
+        count_steps(found.unwrap_or(rest.len()));
+        let offset = found?;
         Some(self.next.saturating_add(offset))
     }
 
     /// The index of the last token that isn't trivia.
     fn last_significant(&self) -> Option<usize> {
-        self.tokens
+        let last = self
+            .tokens
             .iter()
-            .rposition(|token| !token.kind.is_trivia())
+            .rposition(|token| !token.kind.is_trivia());
+        count_steps(self.tokens.len().saturating_sub(last.unwrap_or(0)));
+        last
     }
 }
 

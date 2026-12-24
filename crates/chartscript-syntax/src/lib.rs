@@ -37,7 +37,7 @@
 #![no_std]
 
 extern crate alloc;
-// The growth test counts its work on each thread (`work`).
+// For `std::thread_local!`, which holds the tests' count of steps (`work/steps.rs`).
 #[cfg(test)]
 extern crate std;
 
