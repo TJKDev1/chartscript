@@ -291,6 +291,10 @@ pub(crate) enum UnaryOp {
     Floor,
     Ceil,
     Sqrt,
+    /// `log(x)`, the natural logarithm.
+    Log,
+    /// `exp(x)`
+    Exp,
 }
 
 /// An operator or a built-in on two numbers.
@@ -305,6 +309,8 @@ pub(crate) enum BinaryOp {
     Max,
     /// `round(a, b)`
     Round,
+    /// `pow(a, b)`
+    Power,
     /// `a ?? b`
     Coalesce,
 }
@@ -1240,6 +1246,8 @@ impl UnaryOp {
             Self::Floor => "floor",
             Self::Ceil => "ceil",
             Self::Sqrt => "sqrt",
+            Self::Log => "log",
+            Self::Exp => "exp",
         }
     }
 }
@@ -1255,6 +1263,7 @@ impl BinaryOp {
             Self::Min => "min",
             Self::Max => "max",
             Self::Round => "round",
+            Self::Power => "pow",
             Self::Coalesce => "coalesce",
         }
     }
