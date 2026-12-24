@@ -2,7 +2,8 @@
 
 - Status: accepted, amended by [ADR 0022](0022-fixed-places-in-integers.md) (how `{x}`, `{x:n}` and
   `round` work out their digits) and [ADR 0025](0025-one-reader-for-numbers.md)
-  (`chartscript-syntax` may depend on `chartscript-maths` too)
+  (`chartscript-syntax` may depend on `chartscript-maths` too), and on 2026-12-24 with "Fused
+  multiply-add" and "How sure the rounding is" below (#91)
 - Date: 2026-12-14
 - Issue: #4
 
@@ -150,8 +151,24 @@ the same bits either way.
 
 **`exp`, `log` and `pow`** are ports of CORE-MATH's binary64 functions to safe Rust. They use only
 correctly rounded operations, so they give the same bits with and without hardware fused
-multiply-add. Their tests run CORE-MATH's hard-to-round inputs on native and WASM targets (#91). If
-`libm` later ships correctly rounded versions, switching to them changes no output.
+multiply-add. Their tests run the hardest of CORE-MATH's hard-to-round inputs on native and WASM
+targets (#91). If `libm` later ships correctly rounded versions, switching to them changes no output.
+
+**Fused multiply-add** (added on 2026-12-24, #91). The ports use this repository's own `fma`, which works
+in integers and is correctly rounded. `libm`'s isn't: version 0.2.16 rounds some results the wrong way
+(#154). And with its feature `arch`, which any crate in the build can turn on, x86-64 and AArch64 use the
+processor's instead, so two builds could give different bits.
+
+**How sure the rounding is** (added on 2026-12-24, #91). A calculation with more digits settles every
+input except one whose exact result lies extremely near the middle between two numbers, so what counts is
+how near one can come.
+
+`exp` and `log` take one number, so the hard inputs can be searched for, and CORE-MATH's authors did
+that. They list 1.1 million for `exp` and 135,000 for `log`. Its file for `log` says that it should have
+every input with 47 or more equal bits after the last place, and its file for `exp` doesn't say how
+complete it is. We checked each of them against the exact result, and all are right.
+
+Such an input would still give the same bits on every machine, because each step does.
 
 **`sqrt`, `floor`, `ceil`, `trunc` and `round`.** `core` on Rust 1.97 has none of them for `no_std`
 targets. They come from `libm` 0.2.16, which the engine already uses and which builds for
