@@ -70,6 +70,9 @@ The rest of a script whose version line is wrong or missing is still read, so it
 reported too. It's read with the rules of the version the line's fix writes, so fixing the line
 doesn't change them, or with the newest rules if the app doesn't support that version.
 
+A script written for a newer version than the app supports gets that one error and no other, and no
+warnings. What else looks wrong in it may be right in the newer version.
+
 A released version never changes, and every change to the language comes in a new one. These docs
 describe the newest version. At each release that ships a new version, the docs are tagged
 `language-N`, and the table links the tag. Each version and what it changed:
@@ -83,7 +86,7 @@ describe the newest version. At each release that ships a new version, the docs 
 | Header | Is | Options |
 |---|---|---|
 | `indicator "name"` | Draws and alerts | `on chart` (over price) or `in pane` (a pane below) |
-| `strategy "name"` | Places orders: in backtests and on paper, and live after an opt-in | `on chart` or `in pane`, then `capital:`, `fees:`, `slippage:` |
+| `strategy "name"` | Places orders: in backtests and on paper, and live after an opt-in | `on chart` or `in pane`, then `capital:`, `fees:`, `slippage:`, `pyramiding:` |
 | `library "name" version 1.0` | Functions for other scripts | none |
 
 A library has no inputs, outputs or effects. It only defines functions with `export fn`.
@@ -99,10 +102,10 @@ time on its final values, and only then do those `state` values carry over to th
 
 **Effects** are what a script does outside itself: `alert`, `label`, `segment`, `box`, `enter`, `exit`
 and `cancel`. Only `when` blocks may contain them (§8). An alert or order statement fires at most
-once per bar. A drawing statement draws each time it runs. Alerts and orders only fire for bars
+once per bar. A drawing statement draws each time it runs. Alerts and orders are only sent for bars
 that arrive after the script was added. Running over history on load, or again after the data
-behind a bar was revised, draws plots, markers, labels, segments and boxes but fires no alerts or
-orders.
+behind a bar was revised, draws plots, markers, labels, segments and boxes but sends no alerts or
+orders. A backtest fills the orders of history itself.
 
 **No look-ahead.** These rules keep a backtest to what live trading would have known:
 
@@ -950,7 +953,7 @@ when crossunder(f, s) {
   accept a multiple of the stop, `3R`, or a risk input such as
   `input reward = 3R from 1R to 10R step 0.5R "Target"` ([ADR 0020](adr/0020-risk-inputs.md)).
 - `enter` against the open position closes it first. Adding to a position needs `pyramiding: n` in
-  the header.
+  the header, the most entries a position can have.
 - `exit(long)`, `exit(short)`, `exit(all)`, and `exit(long, size: 50%)` for part. `cancel()` removes
   waiting orders.
 - `position` has `side`, `size`, `entry` and `pnl`.

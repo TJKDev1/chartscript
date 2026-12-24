@@ -4,7 +4,7 @@
 #![no_main]
 
 use chartscript_check::check;
-use chartscript_syntax::parse;
+use chartscript_syntax::{Span, parse};
 use chartscript_vm::{
     Account, Bars, CompileErrorKind, Drawn, Machine, Pass, RunError, Settings, Side, UNITS_PER_RUN,
     Value, compile,
@@ -122,6 +122,7 @@ fn run_on(source: &str, mut live: Machine, mut reloaded: Machine, prices: &[Vec<
         if let Err(error) = live.run(&still_open, Pass::Tick) {
             check_error(source, &error, bar);
         }
+        let on_tick: Vec<Span> = live.fired().map(|fired| fired.span).collect();
         units = units.saturating_add(live.units_spent());
         let result = live.run(&bars, Pass::Close);
         units = units.saturating_add(live.units_spent());
@@ -133,6 +134,12 @@ fn run_on(source: &str, mut live: Machine, mut reloaded: Machine, prices: &[Vec<
             return;
         }
         check_same(&live, &reloaded, source);
+        // What a reload fires, the live machine fired on the tick or now.
+        let on_close: Vec<Span> = live.fired().map(|fired| fired.span).collect();
+        for fired in reloaded.fired() {
+            let is_known = on_tick.contains(&fired.span) || on_close.contains(&fired.span);
+            assert!(is_known, "the live machine never fired {fired:?}");
+        }
         if units > MOST_UNITS {
             return;
         }
@@ -153,7 +160,8 @@ fn check_same(live: &Machine, reloaded: &Machine, source: &str) {
         machine.drawn().map(|draws| format!("{draws:?}")).collect()
     };
     assert_eq!(drawn(live), drawn(reloaded), "it draws the same");
-    // The other may have more: a tick can fire one first. `Debug` for `na`, which equals nothing.
+    // The reloaded machine may fire more here, because the live one fired some on the tick. They're compared as
+    // text, because `na` equals nothing.
     let fired = |machine: &Machine| -> Vec<String> {
         machine
             .fired()

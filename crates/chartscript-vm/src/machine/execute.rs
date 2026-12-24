@@ -282,14 +282,16 @@ impl Machine {
                 }
             }
             Instruction::Fire {
-                statement,
+                signal,
                 nums,
                 words,
                 size,
             } => {
-                if self.firing.fire(statement, self.closed) {
-                    let index = usize::try_from(statement).unwrap_or(usize::MAX);
-                    let found = self.program.statements.get(index);
+                let index = usize::try_from(signal).unwrap_or(usize::MAX);
+                let found = self.program.signals.get(index);
+                let word = self.words.get(words.0);
+                let fires = found.is_some_and(|known| known.kind.fires_with(word));
+                if fires && self.firing.fire(signal, self.closed) {
                     let first = found.map_or(Size::default(), |fired| fired.first);
                     for by in 0..size.nums {
                         let value = self.nums.get(nums.0.saturating_add(by));

@@ -29,49 +29,54 @@ fn messages(machine: &Machine) -> String {
     fired.collect::<Vec<_>>().join(" ")
 }
 
-/// Three bars: each has the closes of its ticks, and its last one.
+/// Four bars that open at 2: the closes of each one's ticks, and its final close.
 const BARS: [(&[f64], f64); 4] = [
-    (&[3.0, 1.0, 4.0], 1.0),
-    (&[3.0, 1.0, 4.0], 3.0),
-    (&[4.0, 1.0], 5.0),
-    (&[1.0, 3.0, 4.0], 3.0),
+    (&[3.0, 1.0, 4.0], 1.0), // close > open: yes no yes | no
+    (&[3.0, 1.0, 4.0], 3.0), //               yes no yes | yes
+    (&[4.0, 1.0], 5.0),      //               yes no     | yes
+    (&[1.0, 3.0, 4.0], 3.0), //               no yes yes | yes
 ];
 
-/// What `code` fires on each run over [`BARS`]: a `.` for a run that fires nothing, and a `|` before the
-/// run that closes a bar.
-fn timeline(code: &str) -> String {
+/// What `code` fires on each bar of [`BARS`]: its ticks, a `|`, and the run that closes it, with a `.` for a run
+/// that fires nothing.
+fn on_bars(code: &str) -> Vec<String> {
     let source = script(code);
     let mut machine = machine_of(&source);
-    let mut runs = Vec::new();
-    let mut note = |after: &Machine, before: &str| {
-        let fired = messages(after);
-        let shown = if fired.is_empty() { "." } else { &fired };
-        runs.push(format!("{before}{shown}"));
-    };
-    for (ticks, last) in BARS {
-        for close in ticks {
-            run(&mut machine, *close, Pass::Tick).unwrap();
-            note(&machine, "");
+    let mut fired_on = |close: f64, pass: Pass| {
+        run(&mut machine, close, pass).unwrap();
+        let fired = messages(&machine);
+        if fired.is_empty() {
+            String::from(".")
+        } else {
+            fired
         }
-        run(&mut machine, last, Pass::Close).unwrap();
-        note(&machine, "|");
+    };
+    let mut bars = Vec::new();
+    for (ticks, last) in BARS {
+        let mut line: String = ticks
+            .iter()
+            .map(|close| fired_on(*close, Pass::Tick))
+            .collect();
+        line.push('|');
+        line.push_str(&fired_on(last, Pass::Close));
+        bars.push(line);
     }
-    runs.join(" ")
+    bars
 }
 
-// LANGUAGE.md §8, the table of forms. The close is above the open on the last pass of the second bar and
-// both after it, so the condition turns true only on that one.
+// LANGUAGE.md §8, the table of forms. This shows the first alert of each bar;
+// `a_block_runs_again_on_each_tick` has the runs of the block.
 #[test]
-fn each_form_runs_when_the_table_says() {
+fn each_form_fires_when_the_table_says() {
     for (form, expected) in [
-        ("", ". . . |. . . . |a . . |. . . . |."),
-        ("on close", ". . . |. . . . |a . . |. . . . |."),
-        ("on tick", "a . . |. a . . |. . . |. . . . |."),
-        ("on every bar", ". . . |. . . . |a . . |a . . . |a"),
-        ("on every tick", "a . . |. a . . |. a . |. . a . |."),
+        ("", ["...|.", "...|a", "..|.", "...|."]),
+        ("on close", ["...|.", "...|a", "..|.", "...|."]),
+        ("on tick", ["a..|.", "a..|.", "..|.", "...|."]),
+        ("on every bar", ["...|.", "...|a", "..|a", "...|a"]),
+        ("on every tick", ["a..|.", "a..|.", "a.|.", ".a.|."]),
     ] {
         let code = format!("when close > open {form} {{ alert(\"a\") }}");
-        assert_eq!(timeline(&code), expected, "`{form}`");
+        assert_eq!(on_bars(&code), expected, "`{form}`");
     }
 }
 
@@ -80,7 +85,7 @@ fn each_form_runs_when_the_table_says() {
 #[test]
 fn a_condition_is_false_before_the_first_bar() {
     let code = "when true { alert(\"a\") }\nwhen close is na { alert(\"b\") }";
-    assert_eq!(timeline(code), ". . . |a . . . |. . . |. . . . |.");
+    assert_eq!(on_bars(code), ["...|a", "...|.", "..|.", "...|."]);
 }
 
 // ADR 0014: an `on tick` block runs on every tick where the condition holds and didn't on the last closed
@@ -88,9 +93,9 @@ fn a_condition_is_false_before_the_first_bar() {
 #[test]
 fn a_block_runs_again_on_each_tick() {
     let code = "\
-let runs = 0
+let seen = 0
 when close > open on tick {
-    runs = close
+    seen = close
     alert(\"a\")
 }";
     let source = script(code);
@@ -143,9 +148,14 @@ when close > 0 on every bar {
     alert(\"a\")
 }";
     assert_eq!(
-        timeline(code),
-        ". . . |a b a . . . |a b a . . |a b a . . . |a b a"
+        on_bars(code),
+        ["...|a b a", "...|a b a", "..|a b a", "...|a b a"]
     );
+}
+
+/// Whether what the last run of `machine` fired is live, or `None` if it fired nothing.
+fn liveness(machine: &Machine) -> Option<bool> {
+    machine.fired().next().map(|fired| fired.is_live)
 }
 
 // LANGUAGE.md §3: only the bars that arrived after the script was added are live. Until a host says which
@@ -155,7 +165,7 @@ fn only_bars_that_arrive_live_send_alerts() {
     let mut machine = machine_of(&script("when true on every tick { alert(\"a\") }"));
     let close = |running: &mut Machine| {
         run(running, 1.0, Pass::Close).unwrap();
-        running.fired().next().map(|fired| fired.is_live)
+        liveness(running)
     };
     assert_eq!(close(&mut machine), Some(false), "history");
     machine.set_live_from(2);
@@ -169,6 +179,56 @@ fn only_bars_that_arrive_live_send_alerts() {
     machine.restart();
     assert_eq!(machine.fired().count(), 0, "as new");
     assert_eq!(close(&mut machine), Some(false), "after a bar was revised");
+}
+
+// ADR 0014: a run is live or not from its start, and a bar that has had a run before a host says it's live never
+// becomes live.
+#[test]
+fn a_bar_that_has_had_a_run_never_becomes_live() {
+    let source =
+        script("when true on every tick { alert(\"a\") }\nwhen true on every bar { alert(\"b\") }");
+    let mut machine = machine_of(&source);
+    run(&mut machine, 1.0, Pass::Close).unwrap();
+    run(&mut machine, 1.0, Pass::Tick).unwrap();
+    assert_eq!(liveness(&machine), Some(false));
+    // `closed_bars` is the open bar, which was loaded.
+    machine.set_live_from(machine.closed_bars());
+    assert_eq!(liveness(&machine), Some(false), "a run that has been");
+    run(&mut machine, 1.0, Pass::Close).unwrap();
+    assert_eq!(liveness(&machine), Some(false), "the same bar closes");
+    run(&mut machine, 1.0, Pass::Tick).unwrap();
+    assert_eq!(liveness(&machine), Some(true), "the next bar");
+    // Saying it again, or with an older row, changes nothing for the live bars.
+    for row in [2, 0] {
+        machine.set_live_from(row);
+        assert_eq!(liveness(&machine), Some(true));
+    }
+    run(&mut machine, 1.0, Pass::Close).unwrap();
+    assert_eq!(liveness(&machine), Some(true));
+    machine.set_live_from(4);
+    run(&mut machine, 1.0, Pass::Close).unwrap();
+    assert_eq!(liveness(&machine), Some(false), "a later row");
+    run(&mut machine, 1.0, Pass::Close).unwrap();
+    assert_eq!(liveness(&machine), Some(true));
+}
+
+// The docs of `set_live_from`: after a restart, the number of rows loaded again, the open one included.
+#[test]
+fn a_restart_fires_nothing_live_twice() {
+    let mut machine = machine_of(&script("when true on every tick { alert(\"a\") }"));
+    machine.set_live_from(0);
+    run(&mut machine, 1.0, Pass::Close).unwrap();
+    run(&mut machine, 1.0, Pass::Tick).unwrap();
+    assert_eq!(liveness(&machine), Some(true), "the bar 1");
+    machine.restart();
+    run(&mut machine, 1.0, Pass::Close).unwrap();
+    machine.set_live_from(2);
+    for pass in [Pass::Tick, Pass::Close] {
+        run(&mut machine, 1.0, pass).unwrap();
+        assert_ne!(liveness(&machine), Some(true), "the bar 1 again");
+    }
+    run(&mut machine, 1.0, Pass::Tick).unwrap();
+    assert_eq!(liveness(&machine), Some(true), "the bar 2");
 }
 
 // ADR 0014, "Running out": a run that fails fires nothing, and leaves the alert for the next run on the

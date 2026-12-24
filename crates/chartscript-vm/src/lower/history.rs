@@ -154,42 +154,31 @@ impl<'a> Lowerer<'a> {
     fn position_read(&mut self, read: &Read, to: Registers<Address>, back: Num<Address>, at: Span) {
         let Read { offset, size, .. } = *read;
         let nums = (0..).zip(AccountField::POSITION_NUMS);
-        let fields = nums
-            .map(|(place, field)| {
-                (
-                    Size {
-                        nums: place,
-                        words: 0,
-                    },
-                    Size::NUM,
-                    field,
-                )
-            })
-            .chain([(Size::default(), Size::WORD, AccountField::Side)]);
         // The whole read is one operation, which pays for all of its copies.
         let mut units = prices::giving(size.values());
-        for (place, one, field) in fields {
-            let of_nums = one == Size::NUM;
-            let (first, count, own) = if of_nums {
-                (offset.nums, size.nums, place.nums)
+        for (place, field) in nums.chain([(0, AccountField::Side)]) {
+            let is_word = field == AccountField::Side;
+            let (first, count) = if is_word {
+                (offset.words, size.words)
             } else {
-                (offset.words, size.words, place.words)
+                (offset.nums, size.nums)
             };
-            let Some(by) = own.checked_sub(first).filter(|by| *by < count) else {
+            let own = u32::checked_sub(place, first);
+            let Some(by) = own.filter(|by| *by < count) else {
                 continue;
             };
-            let into = if of_nums {
+            let into = if is_word {
+                to
+            } else {
                 Registers {
                     num: Num(to.num.0.after(by)),
                     ..to
                 }
-            } else {
-                to
             };
             let step = Op::Lasting(Lasting::Read(HistoryRead {
                 of: self.account_read(field),
                 offset: Size::default(),
-                size: one,
+                size: field.size(),
                 back,
                 to: into,
             }));

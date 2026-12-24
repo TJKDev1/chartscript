@@ -41,7 +41,7 @@ use chartscript_syntax::ast::{
 };
 use chartscript_syntax::{NodeId, Span};
 
-use crate::effects::Statement;
+use crate::effects::Signal;
 use crate::error::{CompileError, CompileErrorKind};
 use crate::instruction::Instruction;
 use crate::ir::{Address, Body, History, Lasting, Named, Op, Script, State, Step, Target};
@@ -79,7 +79,7 @@ pub(crate) fn lower_unrolling(
         input_history_at: BTreeMap::new(),
         outputs: Vec::new(),
         draws: Size::default(),
-        statements: Vec::new(),
+        signals: Vec::new(),
         fires: Size::default(),
         strategy: None,
         account_history_at: BTreeMap::new(),
@@ -95,7 +95,7 @@ pub(crate) fn lower_unrolling(
         input_histories: lowerer.input_histories,
         outputs: lowerer.outputs,
         draws: lowerer.draws,
-        statements: lowerer.statements,
+        signals: lowerer.signals,
         fires: lowerer.fires,
         strategy: lowerer.strategy,
     })
@@ -136,7 +136,7 @@ struct Lowerer<'a> {
     /// How many values of each file the outputs so far draw.
     draws: Size,
     /// The alerts and orders so far, and how many values of each file they fire with.
-    statements: Vec<Statement>,
+    signals: Vec<Signal>,
     fires: Size,
     /// The options of the header, for a strategy.
     strategy: Option<StrategyOptions>,

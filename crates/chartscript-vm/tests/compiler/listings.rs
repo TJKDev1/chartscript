@@ -706,3 +706,33 @@ w2 = 1
     let program = compile_source(source, &[]).unwrap();
     assert_eq!(program.listing().to_string(), expected);
 }
+
+// ADR 0014, "Memory": each call has a kernel, in the order of the code, with its lengths. The window of an `sma`
+// costs its length on top, which the operations leave out (BUILTINS.md §2).
+#[test]
+fn an_indicator_runs_its_kernel() {
+    let code = "\
+fn smooth(x, n) = sma(ema(x, n), n * 10)
+let a = smooth(close, 2)
+let b = crossover(a, atr(14))";
+    let expected = "\
+n0 = close
+n1 = 2
+n2 = 10
+k0: ema 2
+k1: sma 20
+k2: atr 14
+k3: crossover
+0: charge 38                 # 18 and the window's 20
+1: ema k0, n4, n0
+2: multiply n5, n1, n2
+3: sma k1, n3, n4
+4: atr k2, n4
+5: copy n5, n3
+6: copy n6, n4
+7: crossover k3, w0, n5, 2   # two numbers from `n5` on
+";
+    check_listing(code, expected);
+    // `smooth` 3, `*` 1, `ema` 3, `sma` 3 and its `= …` 1, `atr` 2, `crossover` 3 and two `let`s.
+    assert_eq!(compile_code(code).operations(), 18);
+}

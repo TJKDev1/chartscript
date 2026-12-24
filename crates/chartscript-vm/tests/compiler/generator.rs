@@ -117,6 +117,9 @@ impl Writer {
             "input n = 5 from 1 to 9 \"N\"\ninput flag = true \"F\"\ninput src = close \"S\"\n\
              input tint = accent \"T\"\n",
         );
+        if self.is_strategy {
+            out.push_str("input reward = 3R from 1R to 9R \"R\"\n");
+        }
         out.push_str(&self.functions());
         for function in 0..2 {
             out.push_str(&self.stateful_function(function));
@@ -138,7 +141,12 @@ impl Writer {
                 let numbers = ["equity", "position.size", "position.pnl"];
                 names.numbers.extend(numbers.map(String::from));
                 names.sides.push(String::from("position.side"));
+                names.sides.push(String::from("whole.side"));
+                names.numbers.push(String::from("whole.size"));
             }
+        }
+        if self.is_strategy {
+            out.push_str("let whole = position[1]\n");
         }
         for _ in 0..7 {
             let statement = match self.random.below(7) {
@@ -184,7 +192,13 @@ impl Writer {
     /// An order, with some of what it can leave out.
     fn order(&mut self) -> String {
         let (toward, amount, other) = (self.side(), self.number(0), self.number_name());
-        let call = match self.random.below(6) {
+        let call = match self.random.below(10) {
+            6 => format!(
+                "enter({toward}, size: 1, stop_price: {other}, take: reward, limit: {amount})"
+            ),
+            7 => format!("enter({toward}, size: ({amount}), stop: 2%, take: {other})"),
+            8 => String::from("exit(short, 50%)"),
+            9 => format!("exit(long, size: {other})"),
             0 => format!("enter({toward}, size: {amount})"),
             1 => format!("enter({toward}, stop: {other}, take: 2R, size: 25%)"),
             2 => format!(

@@ -210,10 +210,10 @@ pub(crate) enum Instruction<P, T> {
         slot: u32,
         done: T,
     },
-    /// Fires the alert or the order at `statement` among the program's, unless it has fired on this bar. It
+    /// Fires the alert or the order at `signal` among the program's, unless it has fired on this bar. It
     /// takes `size` values, side by side from `nums` and `words` on.
     Fire {
-        statement: u32,
+        signal: u32,
         nums: Num<P>,
         words: Word<P>,
         size: Size,
@@ -237,15 +237,13 @@ impl Timing {
     /// Whether the block runs on a pass where the condition is `holds`, and was `held` on the last closed
     /// bar (ADR 0014, "`when`, alerts and orders").
     pub(crate) fn runs(self, pass: Pass, holds: bool, held: bool) -> bool {
-        let is_new = match self {
-            Self::Close | Self::Tick => !held,
-            Self::EveryBar | Self::EveryTick => true,
+        let (is_every, is_on_tick) = match self {
+            Self::Close => (false, false),
+            Self::Tick => (false, true),
+            Self::EveryBar => (true, false),
+            Self::EveryTick => (true, true),
         };
-        let is_time = match self {
-            Self::Close | Self::EveryBar => pass == Pass::Close,
-            Self::Tick | Self::EveryTick => true,
-        };
-        holds && is_new && is_time
+        holds && (is_every || !held) && (is_on_tick || pass == Pass::Close)
     }
 
     const fn name(self) -> &'static str {
@@ -556,12 +554,12 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
                 done: target_at(done),
             },
             Self::Fire {
-                statement,
+                signal,
                 nums,
                 words,
                 size,
             } => Instruction::Fire {
-                statement,
+                signal,
                 nums: num(nums),
                 words: word(words),
                 size,
@@ -631,13 +629,10 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
         None
     }
 
-    /// The statement the instruction fires, if it fires one, and how many values it gives it.
+    /// The signal the instruction fires, if it fires one, and how many values it gives it.
     pub(crate) const fn fired(self) -> Option<(u32, Size)> {
-        if let Self::Fire {
-            statement, size, ..
-        } = self
-        {
-            return Some((statement, size));
+        if let Self::Fire { signal, size, .. } = self {
+            return Some((signal, size));
         }
         None
     }
@@ -1000,10 +995,10 @@ impl fmt::Display for Final {
                 to,
                 args,
             } => {
-                f.write_str(kind.name())?;
+                // The kernel first, because every one has that.
+                write!(f, "{} k{kernel}", kind.name())?;
                 write_values(f, to.0, to.1, kind.results())?;
-                write_values(f, args.0, args.1, kind.args())?;
-                write!(f, ", k{kernel}")
+                write_values(f, args.0, args.1, kind.args())
             }
             Self::When {
                 timing,
@@ -1012,12 +1007,12 @@ impl fmt::Display for Final {
                 done,
             } => write!(f, "when_{} {condition}, sw{slot}, {done}", timing.name()),
             Self::Fire {
-                statement,
+                signal,
                 nums,
                 words,
                 size,
             } => {
-                write!(f, "fire e{statement}")?;
+                write!(f, "fire e{signal}")?;
                 write_values(f, nums, words, size)
             }
         }

@@ -124,3 +124,10 @@ exhaustive_enums = "deny"
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# For the mutation tests (.cargo/mutants.toml), which run the tests again for every mutant. The
+# checker's tests on large scripts run about 8 times faster than in a debug build and still
+# check integer overflow.
+[profile.mutants]
+inherits = "dev"
+opt-level = 1

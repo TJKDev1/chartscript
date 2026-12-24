@@ -1,5 +1,8 @@
-//! What a script does outside itself, in a `when` (LANGUAGE.md §8, BUILTINS.md §14): its statements,
-//! which are fixed when it's compiled, and what a run fires.
+//! Alerts and orders (BUILTINS.md §14): the calls in a `when` that fire at most once per bar, which are fixed
+//! when the script is compiled, and what a run fires.
+//!
+//! `label`, `segment` and `box` are effects too (LANGUAGE.md §3), but they draw each time they run and roll back
+//! (ADR 0018), so they don't belong here.
 
 use alloc::string::String;
 
@@ -9,19 +12,19 @@ use crate::outputs::{Values, from};
 use crate::registers::Size;
 use crate::settings::Side;
 
-/// A statement of the script that fires at most once on each bar.
+/// A call of `alert`, `enter`, `exit` or `cancel`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Statement {
+pub(crate) struct Signal {
     /// The call.
     pub(crate) span: Span,
-    pub(crate) kind: StatementKind,
-    /// Where the values it fires with start among those of all statements in each file.
+    pub(crate) kind: SignalKind,
+    /// Where the values it fires with start among those of all signals in each file.
     pub(crate) first: Size,
 }
 
 /// Which it is, and what doesn't change from bar to bar.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum StatementKind {
+pub(crate) enum SignalKind {
     /// Its message is a literal until a run can make text (#25).
     Alert { message: String },
     /// `enter(…)`, with the units of its amounts.
@@ -55,15 +58,15 @@ pub(crate) enum Unit {
 pub struct Fired<'a> {
     /// The call that fired it. Each fires at most once on a bar, however many ticks it has.
     pub span: Span,
-    /// Whether the bar arrived live ([`Machine::set_live_from`](crate::Machine::set_live_from)). An
-    /// alert is sent, and an order placed with a broker, only if it did. The orders of other bars are for a
-    /// backtest (LANGUAGE.md §3).
+    /// Whether the bar arrived after history was loaded
+    /// ([`Machine::set_live_from`](crate::Machine::set_live_from)). Never send an alert or an order without
+    /// it. It doesn't say that the user turned on live trading (LANGUAGE.md §11): a host checks that itself.
     pub is_live: bool,
     /// What it is.
     pub effect: Effect<'a>,
 }
 
-/// What a script does outside itself.
+/// An alert or an order.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum Effect<'a> {
@@ -72,38 +75,49 @@ pub enum Effect<'a> {
         /// The message.
         message: &'a str,
     },
-    /// `enter(…)`, which opens a position or adds to one.
+    /// `enter(…)`. The host first closes a position on the other side, and ignores the order if there's
+    /// already one on this side, unless
+    /// [`StrategyOptions::pyramiding`](crate::StrategyOptions::pyramiding) allows another (BUILTINS.md §14).
     Enter(Entry),
-    /// `exit(…)`, which closes all or part of a position.
+    /// `exit(…)`, which closes all or part of a position, and never opens one. With [`ExitSide::All`], `size`
+    /// applies to each side.
     Exit {
         /// Which position.
         side: ExitSide,
-        /// How much of it: a quantity, or a fraction of the position. `na` is NaN.
+        /// How much of it: a quantity, or a fraction of the position. It's as the script worked it out, so it
+        /// can be 0 or negative. NaN if it's `na`: such an order has no size, so don't place it.
         size: Amount,
     },
     /// `cancel()`, which removes the strategy's waiting orders.
     Cancel,
 }
 
-/// The order of an `enter` (BUILTINS.md §14). What the script leaves out, or gives as `na`, is `None`.
+/// The order of an `enter` (BUILTINS.md §14).
+///
+/// An optional argument that's left out or `na` is `None`. The numbers are as the script worked them out, so a
+/// size, distance or price can be 0 or negative. Check them before placing the order.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Entry {
-    /// The side to be on. `flat` is none, so such an order opens nothing.
+    /// The side to be on: long or short. An `enter(flat, …)` is no order, so it never fires.
     pub side: Side,
-    /// A quantity, or a fraction of equity. `na` is NaN.
+    /// A quantity, or a fraction of equity. NaN if it's `na`: such an order has no size, so don't place it.
     pub size: Amount,
-    /// How far from the fill price the stop is.
+    /// The distance from the fill price to the stop. `None` if the script gives none, or if it's `na` on this
+    /// bar, as `atr(14) * 2` is on the first bars: the order then has no stop, unless `stop_price` is given.
+    /// At most one of the two is `Some`.
     pub stop: Option<Amount>,
-    /// How far from the fill price to take profit.
+    /// The distance from the fill price at which to take profit. `None` if the script gives none, or if it's
+    /// `na` on this bar. At most one of this and `take_price` is `Some`.
     pub take: Option<Amount>,
-    /// The price of the stop.
+    /// The price of the stop. `None` if the script gives none, or if it's `na` on this bar.
     pub stop_price: Option<f64>,
-    /// The price to take profit at.
+    /// The price to take profit at. `None` if the script gives none, or if it's `na` on this bar.
     pub take_price: Option<f64>,
     /// How far a stop trails the price.
     pub trail: Option<Amount>,
-    /// The price of a limit order. A market order has none.
+    /// The price of a limit order. `None` is a market order, also when the script gave a limit that is `na` on
+    /// this bar.
     pub limit: Option<f64>,
 }
 
@@ -116,7 +130,9 @@ pub enum Amount {
     /// A fraction, 0.25 for `25%`: of equity or of the position for a size, and of the fill price for the
     /// others.
     Fraction(f64),
-    /// A multiple of the distance to the stop, 3 for `3R` ([ADR 0020]).
+    /// A multiple of the distance from the fill price to the stop, 3 for `3R`, whether the stop is a distance or
+    /// a price ([ADR 0020]). If the stop was `na`, both `stop` and `stop_price` are `None` and this has no
+    /// value: don't treat it as 0.
     ///
     /// [ADR 0020]: https://github.com/TJKDev1/chartscript/blob/main/docs/adr/0020-risk-inputs.md
     Risk(f64),
@@ -165,15 +181,15 @@ fn known(number: f64) -> Option<f64> {
     Some(number).filter(|found| !found.is_nan())
 }
 
-impl Statement {
+impl Signal {
     /// What it does when it fires with its part of `values`, which are in the order of the built-in's
     /// parameters.
     pub(crate) fn effect(&self, values: &Values) -> Effect<'_> {
         let mut nums = from(&values.nums, self.first.nums).iter().copied();
         let mut num = || nums.next().unwrap_or(chartscript_maths::NA);
         match &self.kind {
-            StatementKind::Alert { message } => Effect::Alert { message },
-            StatementKind::Enter(units) => {
+            SignalKind::Alert { message } => Effect::Alert { message },
+            SignalKind::Enter(units) => {
                 let side = from(&values.words, self.first.words).first();
                 Effect::Enter(Entry {
                     side: Side::of_word(side.copied().unwrap_or_default()),
@@ -186,11 +202,11 @@ impl Statement {
                     limit: known(num()),
                 })
             }
-            StatementKind::Exit { side, size } => Effect::Exit {
+            SignalKind::Exit { side, size } => Effect::Exit {
                 side: *side,
                 size: size.of(num()),
             },
-            StatementKind::Cancel => Effect::Cancel,
+            SignalKind::Cancel => Effect::Cancel,
         }
     }
 
@@ -200,11 +216,20 @@ impl Statement {
     }
 }
 
-impl StatementKind {
+impl SignalKind {
+    /// Whether it fires with `word`, its first word: an `enter` with `flat` is no order (BUILTINS.md §14).
+    pub(crate) fn fires_with(&self, word: u32) -> bool {
+        match self {
+            Self::Enter(_) => Side::of_word(word) != Side::Flat,
+            Self::Alert { .. } | Self::Exit { .. } | Self::Cancel => true,
+        }
+    }
+
     /// How many values it fires with.
     pub(crate) const fn size(&self) -> Size {
         let (nums, words) = match self {
             Self::Alert { .. } | Self::Cancel => (0, 0),
+            // `size`, `stop`, `take`, `stop_price`, `take_price`, `trail` and `limit`, and the side.
             Self::Enter(_) => (7, 1),
             Self::Exit { .. } => (1, 0),
         };

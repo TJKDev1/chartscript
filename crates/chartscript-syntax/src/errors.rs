@@ -379,6 +379,16 @@ pub struct Fix {
     pub replacement: String,
 }
 
+impl SyntaxErrorKind {
+    /// Whether the script is written for a newer language version than this compiler's. Then it's
+    /// the only error worth reporting: the script may be right, in ways this compiler doesn't know
+    /// (LANGUAGE.md §2).
+    #[must_use]
+    pub const fn is_too_new(&self) -> bool {
+        matches!(self, Self::Version(VersionErrorKind::TooNew { .. }))
+    }
+}
+
 impl From<crate::version_line::VersionError> for SyntaxError {
     fn from(error: crate::version_line::VersionError) -> Self {
         Self {

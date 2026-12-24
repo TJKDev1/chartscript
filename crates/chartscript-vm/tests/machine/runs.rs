@@ -804,6 +804,7 @@ fn the_seeds_of_the_fuzz_target_run() {
     for source in [
         include_str!("../../../../fuzz/seeds/vm/functions.cs"),
         include_str!("../../../../fuzz/seeds/vm/history.cs"),
+        include_str!("../../../../fuzz/seeds/vm/indicators.cs"),
         include_str!("../../../../fuzz/seeds/vm/loops.cs"),
         include_str!("../../../../fuzz/seeds/vm/orders.cs"),
         include_str!("../../../../fuzz/seeds/vm/outputs.cs"),

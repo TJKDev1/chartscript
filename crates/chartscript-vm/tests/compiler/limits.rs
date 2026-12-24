@@ -151,6 +151,27 @@ fn the_deepest_nesting_fits_the_plugin_stack() {
     }
 }
 
+// ADR 0014, "Limits checked before the first bar": a kernel counts the values of its windows, at 8 bytes each,
+// so 419 of the longest fit in 32 MiB. The error is at the first of the largest.
+#[test]
+fn indicators_count_towards_the_storage() {
+    let averages = |count: usize| {
+        let lines: Vec<String> = (0..count)
+            .map(|index| format!("let a{index} = sma(close, 10_000)"))
+            .collect();
+        format!(
+            "let e = ema(close, 10_000)\nlet s = sma(close, 9_999)\n{}",
+            lines.join("\n")
+        )
+    };
+    compile_code(&averages(418));
+    assert_eq!(
+        error_of(&averages(419)),
+        "Line 5, column 10: this script needs 33 MiB for its state, history, lists and indicators, and a \
+         script may use 32 MiB; this indicator is the largest part"
+    );
+}
+
 /// Checks that the statement `line`, over and over in the script's own code, takes at most 192 bytes an
 /// operation, as an output can't be in a function.
 fn check_own_bytes(line: &str) {
@@ -266,6 +287,15 @@ fn colours_take_at_most_192_bytes_an_operation() {
     check_bytes("", "let x# = if b then up else down");
     check_bytes("", "let x# = fade(up, 40%)");
     check_bytes("", "let x# = mix(up, down, 40%)");
+}
+
+#[test]
+fn indicators_take_at_most_192_bytes_an_operation() {
+    check_bytes("", "let x# = ema(a, 3)");
+    check_bytes("", "let x# = sma(a, 1)");
+    check_bytes("", "let x# = rsi(a, 3)");
+    check_bytes("", "let x# = atr(3)");
+    check_bytes("", "let x# = crossover(a, 3)");
 }
 
 #[test]

@@ -2,7 +2,6 @@
 
 use alloc::collections::BTreeSet;
 
-use chartscript_check::BuiltinParam;
 use chartscript_check::builtins::{Builtin, Param, ParamType, Passing, ValueType};
 use chartscript_maths::{NA, read_literal};
 use chartscript_syntax::Span;
@@ -11,7 +10,7 @@ use chartscript_syntax::ast::{self, AstNode, CallSuffix, WhenStmt, WhenTiming};
 use super::calls::moved;
 use super::expressions::Goal;
 use super::{Lowered, Lowerer, Stop};
-use crate::effects::{EnterUnits, ExitSide, Statement, StatementKind, Unit};
+use crate::effects::{EnterUnits, ExitSide, Signal, SignalKind, Unit};
 use crate::instruction::{Instruction, Timing};
 use crate::ir::{Address, Lasting, Op, When};
 use crate::prices;
@@ -53,21 +52,21 @@ impl<'a> Lowerer<'a> {
         arguments: CallSuffix<'a>,
         at: Span,
     ) -> Lowered<()> {
-        let kind = self.statement_kind(builtin.name, arguments, at)?;
+        let kind = self.signal_kind(builtin.name, arguments, at)?;
         let size = kind.size();
         let mark = self.mark();
         let values = self.fresh(size);
-        self.amounts(arguments, values, at)?;
+        self.amounts(builtin, arguments, values, at)?;
         let args = u32::try_from(arguments.args().count()).unwrap_or(u32::MAX);
         let fire = Instruction::Fire {
-            statement: u32::try_from(self.statements.len()).unwrap_or(u32::MAX),
+            signal: u32::try_from(self.signals.len()).unwrap_or(u32::MAX),
             nums: values.num,
             words: values.word,
             size,
         };
         self.emit(prices::call(args), at, fire);
         self.release(mark);
-        self.statements.push(Statement {
+        self.signals.push(Signal {
             span: at,
             kind,
             first: self.fires,
@@ -77,25 +76,25 @@ impl<'a> Lowerer<'a> {
     }
 
     /// What the effect `name` is, with what `arguments` say of it before the first bar.
-    fn statement_kind(
+    fn signal_kind(
         &mut self,
         name: &str,
         arguments: CallSuffix<'a>,
         at: Span,
-    ) -> Lowered<StatementKind> {
+    ) -> Lowered<SignalKind> {
         let bug = Stop::Bug(at);
         let first = arguments.args().next().and_then(ast::Arg::value);
         Ok(match name {
-            "alert" => StatementKind::Alert {
+            "alert" => SignalKind::Alert {
                 message: self.literal_text(first.ok_or(bug)?)?,
             },
-            "enter" => StatementKind::Enter(EnterUnits {
+            "enter" => SignalKind::Enter(EnterUnits {
                 size: self.unit_of("size", arguments).ok_or(bug)?,
                 stop: self.unit_of("stop", arguments).unwrap_or(Unit::Number),
                 take: self.unit_of("take", arguments).unwrap_or(Unit::Number),
                 trail: self.unit_of("trail", arguments).unwrap_or(Unit::Number),
             }),
-            "exit" => StatementKind::Exit {
+            "exit" => SignalKind::Exit {
                 side: first
                     .and_then(|side| self.written_name(side))
                     .and_then(ExitSide::named)
@@ -103,7 +102,7 @@ impl<'a> Lowerer<'a> {
                 // Its default is `100%`.
                 size: self.unit_of("size", arguments).unwrap_or(Unit::Fraction),
             },
-            "cancel" => StatementKind::Cancel,
+            "cancel" => SignalKind::Cancel,
             _ => return Err(bug),
         })
     }
@@ -128,17 +127,17 @@ impl<'a> Lowerer<'a> {
     /// amount that's left out is `na`, and for the size of an `exit` all of the position.
     fn amounts(
         &mut self,
+        builtin: &'static Builtin,
         arguments: CallSuffix<'a>,
         values: Registers<Address>,
         at: Span,
     ) -> Lowered<()> {
         let bug = Stop::Bug(at);
+        let params = builtin.signature.ok_or(bug)?.params;
         let mut given = BTreeSet::new();
-        let mut params: &[Param] = &[];
         for arg in arguments.args() {
             let found = self.checked.types().parameter(arg.syntax().id());
-            let BuiltinParam { builtin, param, .. } = found.ok_or(bug)?;
-            params = builtin.signature.ok_or(bug)?.params;
+            let param = found.ok_or(bug)?.param;
             given.insert(param.name);
             let Some((place, size)) = place_of(param, params) else {
                 continue;

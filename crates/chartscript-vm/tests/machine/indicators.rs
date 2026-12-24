@@ -202,3 +202,28 @@ fn a_cross_of_averages_sends_an_alert() {
     // The fast one is 7.38, 7.79, 10.6 and the slow one 8.18, 8.11, 9.66 on bars 3, 4 and 5.
     assert_eq!(fired, [5]);
 }
+
+// BUILTINS.md §2, "Fuel": a call costs 1 and 1 for each argument, and a window its length on top.
+#[test]
+fn a_window_costs_its_length() {
+    let units = |code: &str| {
+        let mut machine = Machine::new(program_with(&script(code), &Settings::new()));
+        let bars = Bars {
+            close: &[1.0],
+            ..Bars::default()
+        };
+        machine.run(&bars, Pass::Close).unwrap();
+        machine.units_spent()
+    };
+    // The `let` costs 1, and every run 1 for what the script keeps.
+    for (call, expected) in [
+        ("sma(close, 50)", 53),
+        ("ema(close, 50)", 3),
+        ("rsi(close, 50)", 3),
+        ("atr(50)", 2),
+        ("crossover(close, 3)", 3),
+        ("crossunder(close, 3)", 3),
+    ] {
+        assert_eq!(units(&format!("let a = {call}")), expected + 2, "{call}");
+    }
+}

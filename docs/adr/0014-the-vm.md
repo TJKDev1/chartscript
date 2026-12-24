@@ -227,8 +227,8 @@ Memory is laid out when the node is built. It has four areas:
   the `state` lists. It holds what the last closed bar left. A run reads a `state`'s slots into
   registers where the `state` is declared and works on it there. Only a run that closes the bar
   writes the slots, so a tick has nothing to put back.
-- **Kernels,** one for each stateful built-in call. A kernel keeps its own window of `Option<f64>`
-  values, 16 bytes each, and states the most memory it holds (ADR 0012). A tick calls `peek` and the
+- **Kernels,** one for each stateful built-in call. A kernel keeps its own window of
+  values, 8 bytes each, and its docs say how many (ADR 0012). A tick calls `peek` and the
   final pass calls `push`, so a tick never changes a kernel and kernels need no copy.
 - **History rings,** one for each series whose history the script reads. A series read at most `D`
   bars back gets a ring of `D` values, and the 5,000-bar fallback of ADR 0006 gives 5,000.
@@ -286,7 +286,7 @@ that's read with history gets a ring on that clock (Clocks, below).
    `bar mod D`, and then each of its `state`s into its slots. On the first bar it fills a `state`'s
    ring with the initial value before that. It can't wait for the end of the run, because later code
    uses the body's registers again.
-3. On `close` only: save the changed lists, and clear the fired flags of alerts and orders.
+3. On `close` only: save the changed lists.
 
 A run's outputs, its effects, its drawings and the fired flags it sets take effect only when it
 finishes.
@@ -376,19 +376,20 @@ in the rest of the block: its `state` changes roll back anyway, and its drawings
 tick, as `on every tick`'s do (ADR 0018). Telling the first such tick apart would need a flag per
 `when` outside the rollback for no gain. LANGUAGE.md §8 states the new reading.
 
-Each `alert`, `enter`, `exit` and `cancel` statement has a fired flag that lives outside the carried
-state: a tick's rollback leaves it alone, and it's cleared when a bar closes. A statement whose flag
-is set does nothing. One that fires sets the flag and adds a record to the run's effects: the
-statement, the kind, its evaluated arguments, and whether the run is live. The host decides from
-that whether an alert or order is sent (LANGUAGE.md §3). So a run records at most one effect per
+For each `alert`, `enter`, `exit` and `cancel` statement the VM keeps the bar it last fired on, outside the
+carried state, so a tick's rollback leaves it alone. A statement that has fired on this bar does nothing,
+and neither does `enter` with `flat`, which is no order. One that fires adds a record to the run's
+effects: the statement, the kind, its evaluated arguments, and whether the run is live. The host decides
+from that whether an alert or order is sent (LANGUAGE.md §3). So a run records at most one effect per
 statement.
 
-A run is live if its bar arrived after the script was added. The host says from which row on that is, and
-until it does, no run is live. So a mistake in a host sends too little, and never an alert or an order for
-history. A machine that starts over, because a bar was revised, starts without live bars again.
+A run is live if its bar arrived after the script was added. The host says from which row on that is. A host
+that never says it sends nothing, and a bar that has had a run before that never becomes live. After a
+restart, because a bar was revised, every bar loaded again is history, also one that was live before.
 
 A strategy reads its account, `position` and `equity`, as the host gave it before the run. Before the first
-order it has no position, and its equity is the header's `capital:`. The script keeps the history it reads
+order it has no position, and its equity is the header's `capital:`, or `na` if the header leaves that
+out and the host hasn't given its default. The script keeps the history it reads
 of them in rings, as for any value, because the engine doesn't keep it.
 
 ### Drawings
@@ -486,7 +487,8 @@ across the limit. A number counts 8 bytes, a `word` 4 and a text 1,024, and the 
 - each `state` and each `when`'s condition, twice, for the slot and the value a run works on;
 - each ring, its length times its value's size;
 - each list, its capacity times its item's size, twice for a `state` list;
-- each kernel, the most memory its docs state;
+- each kernel, the values that its docs say its windows hold, at 8 bytes each. One without a window, such
+  as `ema`, holds a few numbers and counts nothing, because the operations bound how many there are;
 - each clock's block, and its carried state and kernels once more for the second copy;
 - each clock's rings, once more for the log of the entries a tick overwrites (#95).
 

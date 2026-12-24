@@ -18,6 +18,7 @@ use crate::kept::{KeptFirst, Reported};
 use crate::names::{Names, Resolution};
 use crate::types::Types;
 use crate::walk::{Visitor, is_skipped, walk};
+use crate::work::Counted as _;
 
 /// The most warnings a script reports, apart from its errors; the rest are counted
 /// (GRAMMAR.md §7, "How many errors").
@@ -185,5 +186,6 @@ impl<'a> Walker<'a> {
 fn holds_call(postfix: PostfixExpr<'_>) -> bool {
     postfix
         .suffixes()
+        .counted()
         .any(|suffix| matches!(suffix, Suffix::Call(_)))
 }

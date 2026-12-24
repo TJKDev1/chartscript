@@ -124,9 +124,9 @@ pub trait Indicator {
   `achart-indicator-maths`.
 
 **Lengths.** ChartScript needs every length to run from 1 to a cap, `MAX_LENGTH`, of 10,000. A
-kernel holds its window as `Option<f64>` values of 16 bytes each, so the cap keeps one window at 160
+kernel holds its window as values of 8 bytes each, so the cap keeps one window at 80
 kB, and it is the same as a list's largest capacity. Some kernels hold more than one window:
-`pivot_high` keeps `left + right + 1` values, up to 20,001 (320 kB), and `stoch` keeps one for its
+`pivot_high` keeps `left + right + 1` values, up to 20,001 (160 kB), and `stoch` keeps one for its
 range and one each for `k` and `d`. `Hma`'s length starts at 2, because it takes a `Wma` over half
 of it. BUILTINS.md §2 states the same ranges for scripts, with the errors.
 
