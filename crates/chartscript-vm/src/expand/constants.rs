@@ -21,7 +21,6 @@ use chartscript_syntax::Span;
 use crate::error::CompileErrorKind;
 use crate::instruction::{Access, BinaryOp, File, Final, Instruction, UnaryOp};
 use crate::ir::Global;
-use crate::program::Fill;
 use crate::settings::InputValue;
 
 /// What's known of a number before the first bar: the least and the most it can be, and what it's
@@ -308,26 +307,4 @@ fn variable_of(first: Known, last: Known, end: RangeEnd) -> Option<Known> {
         is_whole: first.is_whole,
         made_from: MadeFrom::LoopVariable,
     })
-}
-
-/// What fills each register of `globals`, with the inputs at `inputs`, whose values `value_of`
-/// reads. `None` if an input has another type, which is a bug.
-pub(super) fn fills<V: Copy>(
-    globals: &[Global<V>],
-    inputs: &[Option<InputValue>],
-    value_of: impl Fn(InputValue) -> Option<V>,
-) -> Option<Vec<Fill<V>>> {
-    globals
-        .iter()
-        .map(|global| match global {
-            Global::Constant(value) => Some(Fill::Constant(*value)),
-            Global::Bar(field) => Some(Fill::Bar(*field)),
-            Global::Input(index) => match inputs.get(*index).copied().flatten()? {
-                InputValue::Column(field) => Some(Fill::Bar(field)),
-                value @ (InputValue::Number(_) | InputValue::Bool(_) | InputValue::Side(_)) => {
-                    value_of(value).map(Fill::Constant)
-                }
-            },
-        })
-        .collect()
 }

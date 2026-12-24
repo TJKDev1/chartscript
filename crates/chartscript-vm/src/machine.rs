@@ -1,0 +1,383 @@
+//! The VM: a program's memory, and a run of it on a bar (ADR 0014, "A run").
+//!
+//! [`Machine::run`] goes through the program once, for the bar after the last one that closed. A run's
+//! `state` lives in registers, which it fills from what the last closed bar left. A [`Pass::Close`]
+//! leaves the new values for the next bar, and adds this bar's to each ring. A [`Pass::Tick`] writes
+//! none of that, so the next run starts from the same place without copying anything back. The first
+//! bar's runs also put each `state`'s initial value in its slots, and each run writes them again.
+//!
+//! `Program::is_sound` proves that every register, slot and ring a program names exists, that every
+//! pass of a loop pays, and so that a run ends. The machine still reads and writes through `get`,
+//! with the empty value for what isn't there, so a mistake in the check can't make it panic.
+
+mod execute;
+mod memory;
+
+use alloc::vec::Vec;
+
+use chartscript_syntax::{LineIndex, Span};
+use core::fmt;
+
+use crate::bars::Bars;
+use crate::error::{Caller, write_position};
+use crate::program::{BarField, Fill, NameKind, Program, callers};
+use crate::settings::Side;
+use memory::Memory;
+
+/// The units each run of a bar gets (LANGUAGE.md §8).
+pub const UNITS_PER_RUN: u32 = 1_000_000;
+
+/// Runs a [`Program`] bar by bar, and keeps what the script carries from one bar to the next.
+///
+/// Every [`run`](Self::run) takes the chart's bars from the first one on:
+///
+/// - **Load history:** run once with [`Pass::Close`] for each closed bar. It needs no tick first.
+/// - **Tick:** put the open bar's latest prices in its row, and run with [`Pass::Tick`].
+/// - **Close the open bar:** put its final prices in its row, and run with [`Pass::Close`]. The
+///   next run is for the bar after it.
+/// - **Revise a closed bar, or add older bars:** a machine can't go back, so
+///   [`restart`](Self::restart) it and load history again.
+/// - **Change an input:** compile again, and load history on a new machine.
+///
+/// ```
+/// use chartscript_check::check;
+/// use chartscript_syntax::parse;
+/// use chartscript_vm::{Bars, Machine, Pass, RunError, Settings, Value, compile};
+///
+/// let source = "chartscript 1\nindicator \"x\"\nstate total = 0\ntotal = total[1] + close\n";
+/// let tree = parse(source).expect("the script is under 1 MiB");
+/// let program = compile(&check(&tree), &Settings::new()).expect("the script compiles");
+/// let mut machine = Machine::new(program);
+///
+/// let run = |machine: &mut Machine, close: &[f64], pass| {
+///     machine.run(&Bars { close, ..Bars::default() }, pass)
+/// };
+/// // What the host shows: `total`, after the last run that finished.
+/// let mut shown = Value::Number(0.0);
+/// let total = |machine: &Machine| machine.values(source).next().expect("it has one name").1;
+///
+/// // Two bars have closed, and the third is open.
+/// let mut close = [2.0, 5.0, 4.0];
+/// for _ in 0..2 {
+///     match run(&mut machine, &close, Pass::Close) {
+///         Ok(()) => shown = total(&machine),
+///         // The script has stopped for good: the user sees why, and it isn't run again.
+///         Err(error) => panic!("{}", error.located(source)),
+///     }
+/// }
+/// assert_eq!(shown, Value::Number(7.0));
+///
+/// for price in [4.5, 3.0] {
+///     close[2] = price;
+///     match run(&mut machine, &close, Pass::Tick) {
+///         Ok(()) => shown = total(&machine),
+///         // The chart keeps showing the tick before this one, and the next tick can run.
+///         Err(error) => println!("{}", error.located(source)),
+///     }
+/// }
+/// assert_eq!(shown, Value::Number(10.0), "each tick starts from the last closed bar");
+///
+/// close[2] = 3.5;
+/// run(&mut machine, &close, Pass::Close)?;
+/// assert_eq!(total(&machine), Value::Number(10.5));
+///
+/// // The exchange corrects the first bar.
+/// close[0] = 1.0;
+/// machine.restart();
+/// for _ in &close {
+///     run(&mut machine, &close, Pass::Close)?;
+/// }
+/// assert_eq!(total(&machine), Value::Number(9.5));
+/// # Ok::<(), RunError>(())
+/// ```
+#[derive(Clone, Debug)]
+pub struct Machine {
+    program: Program,
+    nums: Memory<f64>,
+    words: Memory<u32>,
+    /// The registers that hold a value of the bar, at most one for each field, and which it is.
+    bar_values: Vec<(u32, BarField)>,
+    /// How many bars have closed, which is the row of the bar a run is for.
+    closed: usize,
+    /// The pass of the run in progress, or of the most recent one.
+    pass: Pass,
+    /// The units the most recent run used.
+    spent: u32,
+    /// The error of a closing run, which stops the script for good, because it may have written only
+    /// some of the slots and rings.
+    stopped: Option<RunError>,
+}
+
+/// Whether a run is for a bar that's still open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Pass {
+    /// The bar is open, and the run is one of any number on it.
+    Tick,
+    /// The bar has closed, and this is the last run on it.
+    Close,
+}
+
+/// Why a run stopped, and where.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RunError {
+    /// The source of the operation it stopped at. Empty for [`RunErrorKind::NoBar`], which isn't
+    /// about the script.
+    pub span: Span,
+    /// The calls that led there, the innermost first, if it's in a function.
+    pub calls: Vec<Caller>,
+    /// The bar the run was for, from 0.
+    pub bar: usize,
+    /// What's wrong.
+    pub kind: RunErrorKind,
+}
+
+/// What's wrong, for a [`RunError`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum RunErrorKind {
+    /// The run used up its [`UNITS_PER_RUN`].
+    OutOfFuel,
+    /// The bars given have no row for the bar the run is for, so nothing ran.
+    NoBar,
+}
+
+/// What a name holds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum Value {
+    /// A number, a fraction or a multiple of the stop. `na` is NaN.
+    Number(f64),
+    /// A bool.
+    Bool(bool),
+    /// A side.
+    Side(Side),
+}
+
+impl Machine {
+    /// A machine for `program`, before the first bar.
+    #[must_use]
+    pub fn new(program: Program) -> Self {
+        let registers = program.registers;
+        let nums = Memory::new(registers.nums, program.slots.nums, &program.num_rings);
+        let words = Memory::new(registers.words, program.slots.words, &program.word_rings);
+        let bar_values = bar_values(&program.nums)
+            .chain(bar_values(&program.words))
+            .collect();
+        let mut machine = Self {
+            program,
+            nums,
+            words,
+            bar_values,
+            closed: 0,
+            pass: Pass::Tick,
+            spent: 0,
+            stopped: None,
+        };
+        machine.set_constants();
+        machine
+    }
+
+    /// Goes back to before the first bar, as if the machine were new. It also starts a script again
+    /// that an error had stopped. It allocates nothing.
+    pub fn restart(&mut self) {
+        self.nums.clear();
+        self.words.clear();
+        self.set_constants();
+        self.closed = 0;
+        self.pass = Pass::Tick;
+        self.spent = 0;
+        self.stopped = None;
+    }
+
+    /// Puts the constants in their registers, which nothing writes after this.
+    fn set_constants(&mut self) {
+        for (register, fill) in (0_u32..).zip(&self.program.nums) {
+            if let Fill::Constant(value) = fill {
+                self.nums.set(register, *value);
+            }
+        }
+        for (register, fill) in (0_u32..).zip(&self.program.words) {
+            if let Fill::Constant(value) = fill {
+                self.words.set(register, *value);
+            }
+        }
+    }
+
+    /// How many bars have closed. The next run is for the bar at this row, counted from 0.
+    #[must_use]
+    pub const fn closed_bars(&self) -> usize {
+        self.closed
+    }
+
+    /// The units the most recent run used, including those for what the script keeps from bar to bar.
+    /// A run that's refused, because the script has stopped or its bar isn't there, doesn't change it.
+    /// A host counts them to load history in steps (ADR 0014, "Loading history").
+    #[must_use]
+    pub const fn units_spent(&self) -> u32 {
+        self.spent
+    }
+
+    /// Runs the script once on the bar after the last one that closed: row
+    /// [`closed_bars`](Self::closed_bars) of `bars`.
+    ///
+    /// `bars` holds every bar from the first to this one, and the closed ones must not have changed
+    /// since they were run. Later rows are ignored, so a host can pass all of history at once.
+    ///
+    /// # Errors
+    ///
+    /// A [`RunError`] if the script runs out of fuel. After a failed [`Pass::Tick`] the bar can run
+    /// again, and the next run starts as if the tick hadn't happened. A failed [`Pass::Close`] stops
+    /// the script for good: every later run gives the same error and does nothing. After either,
+    /// [`values`](Self::values) mixes what the run gave before it stopped with what the run before it
+    /// left, so keep showing the values of the last run that finished.
+    ///
+    /// Also if no column of `bars` has a row for this bar. Such a run changes nothing, whichever pass
+    /// it is.
+    pub fn run(&mut self, bars: &Bars<'_>, pass: Pass) -> Result<(), RunError> {
+        if let Some(error) = &self.stopped {
+            return Err(error.clone());
+        }
+        if self.closed >= bars.rows() {
+            return Err(RunError {
+                span: Span::new(0, 0),
+                calls: Vec::new(),
+                bar: self.closed,
+                kind: RunErrorKind::NoBar,
+            });
+        }
+        self.pass = pass;
+        self.fill_from(bars);
+        let result = self.execute(bars);
+        if pass == Pass::Close {
+            if let Err(error) = &result {
+                self.stopped = Some(error.clone());
+            } else {
+                self.closed = self.closed.saturating_add(1);
+            }
+        }
+        result
+    }
+
+    /// Puts the bar's values in the registers the program reads them from. That's at most 11, however
+    /// large the script is, because nothing pays for it.
+    fn fill_from(&mut self, bars: &Bars<'_>) {
+        for (register, field) in &self.bar_values {
+            if *field == BarField::IsClosed {
+                let is_closed = u32::from(self.pass == Pass::Close);
+                self.words.set(*register, is_closed);
+            } else {
+                self.nums.set(*register, bars.num(*field, self.closed));
+            }
+        }
+    }
+
+    /// The error of a run that has `left` units and reached a charge for more. It points at the
+    /// operation where a run in source order would stop: the first, counting from `first_cost` in the
+    /// program's costs, that `left` doesn't cover.
+    fn out_of_fuel(&self, first_cost: u32, left: u32) -> RunError {
+        let from = usize::try_from(first_cost).unwrap_or(usize::MAX);
+        let mut needed = 0_u32;
+        let stopped_at = self.program.costs.iter().skip(from).find(|cost| {
+            needed = needed.saturating_add(cost.units);
+            needed > left
+        });
+        let origin = stopped_at.map(|cost| cost.origin);
+        RunError {
+            span: origin.map_or(Span::new(0, 0), |found| found.span),
+            calls: callers(&self.program.calls, origin.and_then(|found| found.call)).collect(),
+            bar: self.closed,
+            kind: RunErrorKind::OutOfFuel,
+        }
+    }
+
+    /// Each number, bool and side the script declares outside its blocks and functions, with its
+    /// name, as the most recent run left it. `source` is the script that was compiled. For tests and
+    /// debuggers: what a script draws comes from its outputs.
+    pub fn values<'a>(&'a self, source: &'a str) -> impl Iterator<Item = (&'a str, Value)> + 'a {
+        self.program.names.iter().map(move |name| {
+            let value = match name.kind {
+                NameKind::Number => Value::Number(self.nums.get(name.register)),
+                NameKind::Bool => Value::Bool(self.words.get(name.register) != 0),
+                NameKind::Side => Value::Side(Side::of_word(self.words.get(name.register))),
+            };
+            (name.at.text(source), value)
+        })
+    }
+}
+
+/// The registers that `fills`, the filled ones of a file, take from the bar, and the field of each.
+fn bar_values<V>(fills: &[Fill<V>]) -> impl Iterator<Item = (u32, BarField)> + '_ {
+    let filled = (0_u32..).zip(fills);
+    filled.filter_map(|(register, fill)| match fill {
+        Fill::Bar(field) => Some((register, *field)),
+        Fill::Constant(_) => None,
+    })
+}
+
+impl RunError {
+    /// The error as a user sees it, with its place in `source`, the script compiled, before the
+    /// message: `Line 12, column 5: the script ran out of fuel on bar 4210; …`. One about the bars
+    /// has no place.
+    #[must_use]
+    pub fn located<'a>(&'a self, source: &'a str) -> impl fmt::Display + 'a {
+        fmt::from_fn(move |f| match self.kind {
+            RunErrorKind::OutOfFuel => {
+                let lines = LineIndex::new(source);
+                write_position(f, (source, &lines), self.span, self.calls.iter().copied())?;
+                write!(
+                    f,
+                    ": the script ran out of fuel on bar {}; each run of a bar gets 1,000,000 \
+                         units",
+                    self.bar
+                )
+            }
+            RunErrorKind::NoBar => write!(
+                f,
+                "the script can't run on bar {}, because the bars given end before it",
+                self.bar
+            ),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::format;
+    use alloc::string::{String, ToString as _};
+    use alloc::vec::Vec;
+    use core::fmt::Write as _;
+
+    use chartscript_check::check;
+    use chartscript_syntax::parse;
+
+    use super::Machine;
+    use crate::{Settings, compile};
+
+    // ADR 0023: the time of a run is at most a fixed multiple of its units. So what a run does before
+    // its first charge doesn't grow with the script, here with 5,000 constants it never reads and 100
+    // inputs that are values of the bar.
+    #[test]
+    fn a_run_fills_only_the_values_of_the_bar() {
+        let mut source = String::from("chartscript 1\nindicator \"t\"\n");
+        for index in 0..100 {
+            let field = ["close", "hl2"][index % 2];
+            writeln!(source, "input i{index} = {field} \"I{index}\"").unwrap();
+        }
+        let inputs: Vec<String> = (0..100).map(|index| format!("i{index}")).collect();
+        let constants: Vec<String> = (0..5_000).map(|number| number.to_string()).collect();
+        write!(
+            source,
+            "let x = {}\nif close < 0 {{ x = min({}) }}\nlet done = is_closed\n",
+            inputs.join(" + "),
+            constants.join(", ")
+        )
+        .unwrap();
+        let tree = parse(&source).unwrap();
+        let program = compile(&check(&tree), &Settings::new()).unwrap();
+        assert!(program.nums.len() > 5_000, "each constant has a register");
+        let machine = Machine::new(program);
+        assert_eq!(machine.bar_values.len(), 3, "`close`, `hl2`, `is_closed`");
+    }
+}

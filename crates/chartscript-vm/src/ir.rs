@@ -14,7 +14,7 @@ use chartscript_syntax::Span;
 
 use crate::instruction::Instruction;
 use crate::missing::Missing;
-use crate::program::BarField;
+use crate::program::{BarField, NameKind};
 use crate::registers::{Num, Registers, Size};
 
 /// A script, ready to expand.
@@ -28,8 +28,19 @@ pub(crate) struct Script {
     pub(crate) nums: Vec<Global<f64>>,
     /// What fills each global register of the `word` file.
     pub(crate) words: Vec<Global<u32>>,
+    /// The numbers, bools and sides of the script's own names, outside its blocks.
+    pub(crate) names: Vec<Named>,
     /// The inputs whose history something reads, in the script's own code or in a function.
     pub(crate) input_histories: Vec<History>,
+}
+
+/// A name of the script's own code that holds one value.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Named {
+    /// The name in its declaration.
+    pub(crate) at: Span,
+    pub(crate) kind: NameKind,
+    pub(crate) value: Registers<Address>,
 }
 
 /// The code of the script itself or of one function.

@@ -39,12 +39,29 @@ version = "0.0.0"
 dependencies = [
  "chartscript-check",
  "chartscript-syntax",
+ "chartscript-vm",
  "libfuzzer-sys",
+]
+
+[[package]]
+name = "chartscript-maths"
+version = "0.0.0"
+dependencies = [
+ "libm",
 ]
 
 [[package]]
 name = "chartscript-syntax"
 version = "0.0.0"
+
+[[package]]
+name = "chartscript-vm"
+version = "0.0.0"
+dependencies = [
+ "chartscript-check",
+ "chartscript-maths",
+ "chartscript-syntax",
+]
 
 [[package]]
 name = "find-msvc-tools"
@@ -88,6 +105,12 @@ dependencies = [
  "arbitrary",
  "cc",
 ]
+
+[[package]]
+name = "libm"
+version = "0.2.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
 name = "r-efi"

@@ -14,6 +14,14 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4.13"
 chartscript-syntax = { path = "../crates/chartscript-syntax" }
 chartscript-check = { path = "../crates/chartscript-check" }
+chartscript-vm = { path = "../crates/chartscript-vm" }
+
+[[bin]]
+name = "vm"
+path = "fuzz_targets/vm.rs"
+test = false
+doc = false
+bench = false
 
 [[bin]]
 name = "parse"

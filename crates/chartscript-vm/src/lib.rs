@@ -7,13 +7,15 @@
 //! the script costs and writes the [`Program`]. So the work after the first stage is at most a fixed
 //! multiple of the operations counted (ADR 0023), and those stop at [`MAX_OPERATIONS`].
 //!
-//! The VM isn't here yet (#20), and neither is all of the language: what the compiler can't
-//! translate gives [`CompileErrorKind::Missing`].
+//! A [`Machine`] runs the program, once for each bar and for each tick of the open one.
+//!
+//! Not all of the language is here yet: what the compiler can't translate gives
+//! [`CompileErrorKind::Missing`].
 //!
 //! ```
 //! use chartscript_check::check;
 //! use chartscript_syntax::parse;
-//! use chartscript_vm::{Settings, compile};
+//! use chartscript_vm::{Bars, Machine, Pass, Settings, Value, compile};
 //!
 //! let source = "chartscript 1\nindicator \"x\"\ninput n = 3 \"N\"\nlet x = close * n + 1\n";
 //! let tree = parse(source).expect("the script is under 1 MiB");
@@ -25,6 +27,14 @@
 //!     "n0 = close\nn1 = 3\nn2 = 1\n\
 //!      0: charge 3\n1: multiply n4, n0, n1\n2: add n3, n4, n2\n"
 //! );
+//!
+//! let mut machine = Machine::new(program);
+//! let bars = Bars { close: &[2.0, 5.0], ..Bars::default() };
+//! for expected in [7.0, 16.0] {
+//!     machine.run(&bars, Pass::Close).expect("it has fuel to spare");
+//!     let (_, x) = machine.values(source).next().expect("it has one name");
+//!     assert_eq!(x, Value::Number(expected));
+//! }
 //! ```
 //!
 //! [ADR 0014]: https://github.com/TJKDev1/chartscript/blob/main/docs/adr/0014-the-vm.md
@@ -32,11 +42,13 @@
 
 extern crate alloc;
 
+mod bars;
 mod error;
 mod expand;
 mod instruction;
 mod ir;
 mod lower;
+mod machine;
 mod missing;
 mod prices;
 mod program;
@@ -46,7 +58,9 @@ mod settings;
 use chartscript_check::{Checked, ScriptError};
 use chartscript_syntax::Span;
 
+pub use bars::Bars;
 pub use error::{Caller, CompileError, CompileErrorKind, LimitPassed, SettingError, StoragePart};
+pub use machine::{Machine, Pass, RunError, RunErrorKind, UNITS_PER_RUN, Value};
 pub use missing::Missing;
 pub use program::{BarField, Program};
 pub use settings::{InputType, InputValue, Settings, Side};

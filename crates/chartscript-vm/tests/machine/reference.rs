@@ -1,0 +1,797 @@
+//! A script worked out straight from its syntax tree, one bar after another, to compare the VM with.
+//!
+//! It's written from LANGUAGE.md, and has its own code for everything but two things that are tested
+//! elsewhere: the parser, and `round`, which `chartscript-maths` tests against exact decimals. It
+//! keeps every value of every bar, looks names up by their text, and counts units as it goes
+//! (LANGUAGE.md §8). It covers what the generator writes, and panics on anything else.
+
+#![expect(
+    clippy::wildcard_enum_match_arm,
+    clippy::too_many_lines,
+    reason = "it covers what the generator writes, one arm for each construct, and panics on the rest"
+)]
+
+extern crate alloc;
+
+use alloc::collections::{BTreeMap, BTreeSet};
+use core::cmp::Ordering;
+
+use chartscript_maths::round;
+use chartscript_syntax::ast::{
+    AssignOp, AstNode, BinaryExpr, BinaryOp, Block, Expr, FnBody, FnDecl, ForStmt, IfStmt, Item,
+    PostfixExpr, Script, Stmt, Suffix, UnaryOp,
+};
+use chartscript_syntax::{Span, SyntaxKind, SyntaxTree};
+use chartscript_vm::{Bars, Pass, Side, UNITS_PER_RUN};
+
+/// A value. `na` is NaN.
+#[derive(Clone, Debug)]
+pub(crate) enum Value {
+    Num(f64),
+    Bool(bool),
+    Side(Side),
+    Record(BTreeMap<String, Value>),
+}
+
+impl Value {
+    fn num(&self) -> f64 {
+        match self {
+            Self::Num(number) => *number,
+            _ => panic!("{self:?} isn't a number"),
+        }
+    }
+
+    fn bool(&self) -> bool {
+        match self {
+            Self::Bool(value) => *value,
+            _ => panic!("{self:?} isn't a bool"),
+        }
+    }
+
+    /// How many values it holds, for the price of a copy.
+    fn size(&self) -> u32 {
+        match self {
+            Self::Num(_) | Self::Bool(_) | Self::Side(_) => 1,
+            Self::Record(fields) => fields.values().map(Self::size).sum(),
+        }
+    }
+
+    /// The value of its type before the data (ADR 0005).
+    fn empty(&self) -> Self {
+        match self {
+            Self::Num(_) => Self::Num(f64::NAN),
+            Self::Bool(_) => Self::Bool(false),
+            Self::Side(_) => Self::Side(Side::Flat),
+            Self::Record(fields) => {
+                let empty = |(name, value): (&String, &Self)| (name.clone(), value.empty());
+                Self::Record(fields.iter().map(empty).collect())
+            }
+        }
+    }
+
+    fn field(&self, name: &str) -> &Self {
+        match self {
+            Self::Record(fields) => &fields[name],
+            _ => panic!("{self:?} has no field `{name}`"),
+        }
+    }
+
+    /// Adds `path` to `paths` for a value, and the path of each field of a record.
+    fn add_paths(&self, path: &str, paths: &mut BTreeSet<Path>) {
+        if let Self::Record(fields) = self {
+            for (name, value) in fields {
+                value.add_paths(&format!("{path}.{name}"), paths);
+            }
+        } else {
+            paths.insert(path.to_owned());
+        }
+    }
+}
+
+/// Where something is: the calls and the passes of loops that lead there, and then what it is.
+/// `#9.2>41/n` is the name `n` in the call at node 41, in pass 2 of the loop at node 9, and `@57.0` is
+/// the computed read at suffix 0 of node 57.
+type Path = String;
+
+pub(crate) struct Reference<'a> {
+    tree: &'a SyntaxTree,
+    bars: Bars<'a>,
+    pass: Pass,
+    row: usize,
+    /// The value of each name and computed read on every closed bar. Whatever is read with history is
+    /// worked out on every bar (LANGUAGE.md §9), so its value at `n` is that of bar `n`.
+    kept: BTreeMap<Path, Vec<Value>>,
+    /// The same on this bar.
+    now: BTreeMap<Path, Value>,
+    /// The first value of each `state`.
+    initial: BTreeMap<Path, Value>,
+    /// What each run pays first, for what the script keeps.
+    keeping: u32,
+    units: u32,
+    /// The calls that led to what's worked out now, the outermost first.
+    calls: Vec<Caller>,
+    stopped: Option<Stop>,
+    /// The paths of the values the script keeps, while [`Reference::price_of_keeping`] looks for them.
+    looking: Option<BTreeSet<Path>>,
+}
+
+/// A function, and the call of it.
+pub(crate) type Caller = (String, Span);
+
+/// The operation a run had no fuel left for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Stop {
+    pub(crate) at: Span,
+    /// The calls that led there, the innermost first.
+    pub(crate) calls: Vec<Caller>,
+}
+
+/// What a run gives.
+#[derive(Debug)]
+pub(crate) struct Outcome {
+    /// The values of all the script's names.
+    pub(crate) names: BTreeMap<String, Value>,
+    pub(crate) units: u32,
+    pub(crate) stopped: Option<Stop>,
+}
+
+/// The names of the script's own code or of one call. Blocks share it, because the generator never
+/// uses a name twice.
+struct Frame {
+    path: Path,
+    /// The path with the pass of each loop around the code that runs now.
+    pass_path: Path,
+    names: BTreeMap<String, Value>,
+    states: Vec<String>,
+}
+
+impl Frame {
+    fn new(path: Path, names: BTreeMap<String, Value>) -> Self {
+        Self {
+            pass_path: path.clone(),
+            path,
+            names,
+            states: Vec::new(),
+        }
+    }
+}
+
+/// A read of history.
+struct Read<'n> {
+    /// The name it reads, if it isn't of a computed value.
+    name: Option<&'n str>,
+    /// The fields between the name and the index.
+    fields: &'n [String],
+    back: f64,
+    /// Which of the script's reads it is.
+    node: String,
+}
+
+impl Read<'_> {
+    fn field_of(&self, value: &Value) -> Value {
+        let fields = self.fields.iter();
+        fields.fold(value.clone(), |found, field| found.field(field).clone())
+    }
+}
+
+/// Whether a statement went on to the next.
+enum Flow {
+    Next,
+    Return(Value),
+}
+
+impl<'a> Reference<'a> {
+    pub(crate) fn new(tree: &'a SyntaxTree, bars: Bars<'a>) -> Self {
+        let mut made = Self {
+            tree,
+            bars,
+            pass: Pass::Close,
+            row: 0,
+            kept: BTreeMap::new(),
+            now: BTreeMap::new(),
+            initial: BTreeMap::new(),
+            keeping: 0,
+            units: 0,
+            calls: Vec::new(),
+            stopped: None,
+            looking: None,
+        };
+        made.keeping = made.price_of_keeping();
+        made
+    }
+
+    /// What the script keeps costs 1, and 1 for every 8 values of its `state`s and of what it reads
+    /// with history, in each call and each pass that keeps its own (LANGUAGE.md §8, ADR 0023).
+    ///
+    /// To find them, this runs the script once in a way of its own. It goes into every branch, and
+    /// into every loop once, or once for each pass if the passes keep something each. Nothing costs
+    /// anything then.
+    fn price_of_keeping(&mut self) -> u32 {
+        self.looking = Some(BTreeSet::new());
+        self.script();
+        let found = self.looking.take().unwrap();
+        self.now.clear();
+        self.initial.clear();
+        u32::try_from(found.len())
+            .unwrap()
+            .strict_div(8)
+            .strict_add(1)
+    }
+
+    /// Runs the bar at the row after the last one closed, with `bars`.
+    pub(crate) fn run(&mut self, bars: Bars<'a>, pass: Pass) -> Outcome {
+        self.bars = bars;
+        self.pass = pass;
+        self.units = self.keeping;
+        self.stopped = None;
+        self.now.clear();
+        let names = self.script();
+        if pass == Pass::Close {
+            for (path, value) in core::mem::take(&mut self.now) {
+                self.kept.entry(path).or_default().push(value);
+            }
+            self.row = self.row.strict_add(1);
+        }
+        Outcome {
+            names,
+            units: self.units,
+            stopped: self.stopped.take(),
+        }
+    }
+
+    /// Runs the script's own code, and gives the values of its names.
+    fn script(&mut self) -> BTreeMap<String, Value> {
+        let script = Script::cast(self.tree.root()).unwrap();
+        let mut frame = Frame::new(Path::new(), self.inputs());
+        for item in script.items() {
+            if let Item::Stmt(statement) = item {
+                self.statement(statement, &mut frame);
+            }
+        }
+        self.keep_names(&frame);
+        frame.names
+    }
+
+    /// The inputs, which functions read too.
+    fn inputs(&mut self) -> BTreeMap<String, Value> {
+        let script = Script::cast(self.tree.root()).unwrap();
+        let mut outside = Frame::new(Path::new(), BTreeMap::new());
+        for item in script.items() {
+            if let Item::Input(input) = item {
+                let value = self.eval(input.default().unwrap().value().unwrap(), &mut outside);
+                let name = input.name().unwrap().text().to_owned();
+                outside.names.insert(name, value);
+            }
+        }
+        outside.names
+    }
+
+    /// Whether `name` is an input that's a value of the bar, for a default such as `close`, or one
+    /// that's a constant.
+    fn input_is_column(&self, name: &str) -> Option<bool> {
+        let script = Script::cast(self.tree.root()).unwrap();
+        script.items().find_map(|item| match item {
+            Item::Input(input) if input.name().unwrap().text() == name => {
+                let default = input.default().unwrap().value().unwrap();
+                Some(matches!(default, Expr::Name(_)))
+            }
+            _ => None,
+        })
+    }
+
+    /// Notes what the names of `frame` hold at its end, as this bar's values.
+    fn keep_names(&mut self, frame: &Frame) {
+        for (name, value) in &frame.names {
+            self.now
+                .insert(format!("{}/{name}", frame.path), value.clone());
+        }
+    }
+
+    fn block(&mut self, block: Block<'a>, frame: &mut Frame) -> Flow {
+        for statement in block.statements() {
+            let flow = self.statement(statement, frame);
+            // While it looks for what's kept, a `return` in a block doesn't end the code after it.
+            let ends = self.looking.is_none() || matches!(statement, Stmt::Return(_));
+            if ends && matches!(flow, Flow::Return(_)) {
+                return flow;
+            }
+        }
+        Flow::Next
+    }
+
+    /// Pays `units` for the operation at `at`, if there's enough left. The run stops at the first one
+    /// there isn't enough for. What this works out after that counts for nothing.
+    fn pay(&mut self, units: u32, at: Span) {
+        if self.looking.is_some() || self.stopped.is_some() {
+            return;
+        }
+        self.units = self.units.strict_add(units);
+        if self.units > UNITS_PER_RUN {
+            self.units = UNITS_PER_RUN;
+            self.stopped = Some(Stop {
+                at,
+                calls: self.calls.iter().rev().cloned().collect(),
+            });
+        }
+    }
+
+    /// Pays for an operation at `at` that gives `value`: 1, and 1 for every 8 values it copies.
+    fn pay_for(&mut self, value: &Value, at: Span) {
+        self.pay(value.size().strict_div(8).strict_add(1), at);
+    }
+
+    fn statement(&mut self, statement: Stmt<'a>, frame: &mut Frame) -> Flow {
+        let at = statement.syntax().span();
+        match statement {
+            Stmt::Let(declaration) => {
+                let value = self.eval(declaration.value().unwrap(), frame);
+                self.pay_for(&value, at);
+                let name = declaration.name().unwrap().text().to_owned();
+                frame.names.insert(name, value);
+            }
+            Stmt::State(declaration) => {
+                let first = self.eval(declaration.value().unwrap(), frame);
+                self.pay_for(&first, at);
+                let name = declaration.name().unwrap().text().to_owned();
+                let path = format!("{}/{name}", frame.path);
+                if let Some(paths) = &mut self.looking {
+                    first.add_paths(&format!("state {path}"), paths);
+                }
+                let last = self
+                    .kept
+                    .get(&path)
+                    .and_then(|values| values.last())
+                    .cloned();
+                let value = last.unwrap_or_else(|| {
+                    self.initial.insert(path, first.clone());
+                    first
+                });
+                frame.states.push(name.clone());
+                frame.names.insert(name, value);
+            }
+            Stmt::Assign(assignment) => {
+                let value = self.eval(assignment.value().unwrap(), frame);
+                self.pay_for(&value, at);
+                let Some(Expr::Name(target)) = assignment.target() else {
+                    panic!("a name is assigned");
+                };
+                let name = target.name().unwrap().text();
+                let place = frame.names.get_mut(name).unwrap();
+                let op = match assignment.op().unwrap() {
+                    AssignOp::Assign => {
+                        *place = value;
+                        return Flow::Next;
+                    }
+                    AssignOp::Add => BinaryOp::Add,
+                    AssignOp::Subtract => BinaryOp::Subtract,
+                    AssignOp::Multiply => BinaryOp::Multiply,
+                    AssignOp::Divide => BinaryOp::Divide,
+                    _ => panic!("an operator"),
+                };
+                *place = Value::Num(arithmetic(op, place.num(), value.num()));
+            }
+            Stmt::If(choice) => return self.if_statement(choice, frame),
+            Stmt::For(repeated) => return self.for_statement(repeated, frame),
+            Stmt::Return(returned) => {
+                let value = self.eval(returned.value().unwrap(), frame);
+                self.pay_for(&value, at);
+                return Flow::Return(value);
+            }
+            _ => panic!(
+                "the generator doesn't write {:?}",
+                statement.syntax().text()
+            ),
+        }
+        Flow::Next
+    }
+
+    fn if_statement(&mut self, choice: IfStmt<'a>, frame: &mut Frame) -> Flow {
+        for branch in choice.branches() {
+            let holds = self.eval(branch.condition().unwrap(), frame).bool();
+            self.pay(1, branch.syntax().span());
+            if self.looking.is_some() {
+                self.block(branch.block().unwrap(), frame);
+            } else if holds {
+                return self.block(branch.block().unwrap(), frame);
+            }
+        }
+        choice.else_branch().map_or(Flow::Next, |otherwise| {
+            self.block(otherwise.block().unwrap(), frame)
+        })
+    }
+
+    fn for_statement(&mut self, repeated: ForStmt<'a>, frame: &mut Frame) -> Flow {
+        let at = repeated.syntax().span();
+        let from = self.eval(repeated.range_start().unwrap(), frame).num();
+        let to = self.eval(repeated.range_end().unwrap(), frame).num();
+        self.pay(1, at);
+        let is_included = repeated.range_operator().unwrap().kind() == SyntaxKind::DotDotEquals;
+        let outer = frame.pass_path.clone();
+        let paths = format!("{outer}#{}.", repeated.syntax().id().get());
+        if self.looking.is_some() {
+            frame.pass_path = format!("{paths}0");
+            self.loop_pass(repeated, from, frame);
+            frame.pass_path.clone_from(&outer);
+            let kept = self.looking.as_mut().unwrap();
+            let before = kept.len();
+            kept.retain(|path| !path.contains(&paths));
+            if kept.len() == before {
+                // The passes share what they keep, so one copy of the body does for all.
+                return Flow::Next;
+            }
+        }
+        for pass in 0_u32.. {
+            if !is_in_range(from, pass, to, is_included) || self.stopped.is_some() {
+                break;
+            }
+            self.pay(1, at);
+            frame.pass_path = format!("{paths}{pass}");
+            let flow = self.loop_pass(repeated, finite(from + f64::from(pass)), frame);
+            frame.pass_path.clone_from(&outer);
+            if self.looking.is_none() && matches!(flow, Flow::Return(_)) {
+                return flow;
+            }
+        }
+        Flow::Next
+    }
+
+    /// Runs the body of `repeated` once, with its variable at `value`.
+    fn loop_pass(&mut self, repeated: ForStmt<'a>, value: f64, frame: &mut Frame) -> Flow {
+        let name = repeated.variable().unwrap().text().to_owned();
+        frame.names.insert(name, Value::Num(value));
+        self.block(repeated.block().unwrap(), frame)
+    }
+
+    fn eval(&mut self, expr: Expr<'a>, frame: &mut Frame) -> Value {
+        let at = expr.syntax().span();
+        match expr {
+            Expr::Paren(inner) => self.eval(inner.expr().unwrap(), frame),
+            Expr::Literal(literal) => match literal.token().unwrap().text() {
+                "true" => Value::Bool(true),
+                "false" => Value::Bool(false),
+                "na" => Value::Num(f64::NAN),
+                _ => Value::Num(literal.number().unwrap()),
+            },
+            Expr::Name(name) => self.name(name.name().unwrap().text(), frame),
+            Expr::Unary(unary) => {
+                let value = self.eval(unary.operand().unwrap(), frame);
+                self.pay(1, at);
+                if unary.op() == Some(UnaryOp::Not) {
+                    Value::Bool(!value.bool())
+                } else {
+                    Value::Num(-value.num())
+                }
+            }
+            Expr::IsNa(test) => {
+                let value = self.eval(test.operand().unwrap(), frame).num();
+                self.pay(1, at);
+                Value::Bool(value.is_nan() != test.is_negated())
+            }
+            Expr::Binary(chain) => self.chain(chain, frame),
+            Expr::If(choice) => {
+                // The generator chooses between single values, so each condition costs 1.
+                for branch in choice.branches() {
+                    let holds = self.eval(branch.condition().unwrap(), frame).bool();
+                    self.pay(1, branch.syntax().span());
+                    if self.looking.is_some() {
+                        self.eval(branch.value().unwrap(), frame);
+                    } else if holds {
+                        return self.eval(branch.value().unwrap(), frame);
+                    }
+                }
+                let otherwise = choice.else_branch().unwrap();
+                self.eval(otherwise.value().unwrap(), frame)
+            }
+            Expr::Postfix(postfix) => self.postfix(postfix, frame),
+            _ => panic!("the generator doesn't write {:?}", expr.syntax().text()),
+        }
+    }
+
+    /// Operators of one level, from the left (LANGUAGE.md §7).
+    fn chain(&mut self, chain: BinaryExpr<'a>, frame: &mut Frame) -> Value {
+        let mut left = self.eval(chain.first().unwrap(), frame);
+        for step in chain.steps() {
+            let right = step.operand.unwrap();
+            let at = step.operator.span();
+            let op = step.op().unwrap();
+            if matches!(op, BinaryOp::And | BinaryOp::Or) {
+                self.pay(1, at);
+                let is_decided = left.bool() == (op == BinaryOp::Or);
+                if !is_decided || self.looking.is_some() {
+                    left = self.eval(right, frame);
+                }
+            } else {
+                let value = self.eval(right, frame);
+                self.pay(1, at);
+                left = operator(op, &left, &value);
+            }
+        }
+        left
+    }
+
+    fn name(&self, name: &str, frame: &Frame) -> Value {
+        if let Some(value) = frame.names.get(name) {
+            return value.clone();
+        }
+        self.builtin(name, self.row)
+    }
+
+    /// The built-in value or constant `name`, on the bar at `row`.
+    fn builtin(&self, name: &str, row: usize) -> Value {
+        let price = |column: &[f64]| {
+            let value = column.get(row).copied().unwrap_or(f64::NAN);
+            finite(value)
+        };
+        let bars = &self.bars;
+        Value::Num(match name {
+            // Every bar before this one has closed.
+            "is_closed" => return Value::Bool(row < self.row || self.pass == Pass::Close),
+            "long" => return Value::Side(Side::Long),
+            "short" => return Value::Side(Side::Short),
+            "flat" => return Value::Side(Side::Flat),
+            "close" => price(bars.close),
+            "low" => price(bars.low),
+            "hl2" => finite(price(bars.high) + price(bars.low)) / 2.0,
+            "bar_index" => f64::from(u32::try_from(row).unwrap()),
+            _ => panic!("the generator doesn't read `{name}`"),
+        })
+    }
+
+    fn postfix(&mut self, postfix: PostfixExpr<'a>, frame: &mut Frame) -> Value {
+        let base = postfix.base().unwrap();
+        let mut suffixes = postfix.suffixes().peekable();
+        // The name the next index reads: `x[1][2]` reads the history of `x`, and then of `x[1]`.
+        let mut named = match base {
+            Expr::Name(name) => Some(name.name().unwrap().text()),
+            _ => None,
+        };
+        let mut value = if let (Some(name), Some(Suffix::Call(_))) = (named, suffixes.peek()) {
+            suffixes.next();
+            named = None;
+            self.call(name, postfix, frame)
+        } else {
+            self.eval(base, frame)
+        };
+        // The fields read since the base or the last index. The next index reads their history.
+        let mut fields: Vec<String> = Vec::new();
+        let mut place = 0_usize;
+        while let Some(suffix) = suffixes.next() {
+            match suffix {
+                Suffix::Field(field) => {
+                    let name = field.name().unwrap().text();
+                    value = value.field(name).clone();
+                    fields.push(name.to_owned());
+                }
+                Suffix::Index(index) => {
+                    // `p[1].price` is `p.price[1]`, and copies only that field (ADR 0023).
+                    while let Some(Suffix::Field(field)) = suffixes.peek() {
+                        let name = field.name().unwrap().text();
+                        value = value.field(name).clone();
+                        fields.push(name.to_owned());
+                        suffixes.next();
+                    }
+                    let read = Read {
+                        name: named.take(),
+                        fields: &fields,
+                        back: self.eval(index.index().unwrap(), frame).num(),
+                        node: format!("{}.{place}", postfix.syntax().id().get()),
+                    };
+                    value = self.history(&read, &value, frame);
+                    fields.clear();
+                    self.pay_for(&value, up_to(postfix, index));
+                }
+                _ => panic!("the generator doesn't write {:?}", postfix.syntax().text()),
+            }
+            place = place.strict_add(1);
+        }
+        value
+    }
+
+    /// The value `read` reads, where `now` is what it reads on this bar.
+    fn history(&mut self, read: &Read<'_>, now: &Value, frame: &Frame) -> Value {
+        let path = match read.name {
+            // The whole script shares its inputs.
+            Some(found) if self.input_is_column(found).is_some() => format!("/{found}"),
+            Some(found) => format!("{}/{found}", frame.path),
+            None => format!("{}@{}", frame.pass_path, read.node),
+        };
+        if read.name.is_none() {
+            self.now.insert(path.clone(), now.clone());
+        }
+        self.look_at(read, &path, now, frame);
+        // The whole number that `back` is, found by trying each. `na`, a negative number and a bar
+        // before the first match none.
+        let row = u32::try_from(self.row).unwrap();
+        let back = read.back.floor();
+        let Some(bars_back) = (0..=row).find(|bars| same_number(f64::from(*bars), back)) else {
+            // A `state` has its initial value before the first bar, as far back as 5,000 bars, which
+            // is what a computed index keeps.
+            let is_state = read
+                .name
+                .is_some_and(|found| frame.states.iter().any(|state| state == found));
+            return if is_state && back > 0.0 && back <= 5_000.0 {
+                read.field_of(&self.initial[&path])
+            } else {
+                now.empty()
+            };
+        };
+        if bars_back == 0 {
+            return now.clone();
+        }
+        let then = usize::try_from(row.strict_sub(bars_back)).unwrap();
+        match read.name {
+            // A name is the script's or a parameter's before it's a built-in's.
+            Some(found) if !frame.names.contains_key(found) => self.builtin(found, then),
+            _ => read.field_of(&self.kept[&path][then]),
+        }
+    }
+
+    /// Notes the values that `read` keeps at `path`, while this looks for them. `now` is one of them.
+    fn look_at(&mut self, read: &Read<'_>, path: &str, now: &Value, frame: &Frame) {
+        // Values of the bar and constants aren't kept.
+        let is_free = read.name.is_some_and(|name| {
+            !frame.names.contains_key(name) || self.input_is_column(name) == Some(true)
+        });
+        if let Some(paths) = self.looking.as_mut().filter(|_| !is_free) {
+            let fields = read.fields.iter();
+            let whole = fields.fold(path.to_owned(), |of, field| format!("{of}.{field}"));
+            now.add_paths(&whole, paths);
+        }
+    }
+
+    fn call(&mut self, name: &str, postfix: PostfixExpr<'a>, frame: &mut Frame) -> Value {
+        let Some(Suffix::Call(call)) = postfix.suffixes().next() else {
+            panic!("a call");
+        };
+        let mut args = Vec::new();
+        for arg in call.args() {
+            let field = arg.name().map(|found| found.text().to_owned());
+            args.push((field, self.eval(arg.value().unwrap(), frame)));
+        }
+        let written = u32::try_from(args.len()).unwrap();
+        let at = up_to(postfix, call);
+        let copied: u32 = args
+            .iter()
+            .filter(|(_, value)| name == "record" && matches!(value, Value::Record(_)))
+            .map(|(_, value)| value.size())
+            .sum();
+        self.pay(written.strict_add(1).strict_add(copied.strict_div(8)), at);
+        let nums = |given: &[(Option<String>, Value)]| -> Vec<f64> {
+            given.iter().map(|(_, value)| value.num()).collect()
+        };
+        match name {
+            "record" => {
+                let fields = args
+                    .into_iter()
+                    .map(|(field, value)| (field.unwrap(), value));
+                Value::Record(fields.collect())
+            }
+            "min" | "max" => Value::Num(least_or_most(name, &nums(&args))),
+            "round" => {
+                let given = nums(&args);
+                Value::Num(round(given[0], given[1]))
+            }
+            "abs" => Value::Num(nums(&args)[0].abs()),
+            "sqrt" => Value::Num(finite(nums(&args)[0].sqrt())),
+            "floor" => Value::Num(nums(&args)[0].floor()),
+            "ceil" => Value::Num(nums(&args)[0].ceil()),
+            _ => {
+                let values = args.into_iter().map(|(_, value)| value).collect();
+                let path = format!("{}>{}", frame.pass_path, call.syntax().id().get());
+                self.calls.push((name.to_owned(), at));
+                let value = self.function(name, values, path);
+                self.calls.pop();
+                value
+            }
+        }
+    }
+
+    /// Runs the function `name`, called at `path`.
+    fn function(&mut self, name: &str, args: Vec<Value>, path: Path) -> Value {
+        let script = Script::cast(self.tree.root()).unwrap();
+        let mut names = self.inputs();
+        let is_it = |function: &FnDecl<'a>| function.name().unwrap().text() == name;
+        let function = script
+            .items()
+            .find_map(|item| match item {
+                Item::Fn(function) => Some(function).filter(is_it),
+                _ => None,
+            })
+            .unwrap();
+        for (param, value) in function.params().zip(args) {
+            names.insert(param.name().unwrap().text().to_owned(), value);
+        }
+        let mut frame = Frame::new(path, names);
+        let Some(FnBody::Block(body)) = function.body() else {
+            panic!("the generator writes blocks");
+        };
+        let Flow::Return(value) = self.block(body, &mut frame) else {
+            panic!("a function returns a value");
+        };
+        self.keep_names(&frame);
+        value
+    }
+}
+
+/// Whether the pass `pass` of a loop from `from` to `to` runs: whether `from + pass` comes before the
+/// end, in exact arithmetic (ADR 0014, "Instructions").
+fn is_in_range(from: f64, pass: u32, to: f64, is_included: bool) -> bool {
+    let step = f64::from(pass);
+    let sum = from + step;
+    match sum.partial_cmp(&to) {
+        None | Some(Ordering::Greater) => false,
+        Some(Ordering::Less) => true,
+        // The exact sum may be on either side of the number it's rounded to. `error` is how far above
+        // it is, which is always a number itself (Knuth, "The Art of Computer Programming", 4.2.2).
+        Some(Ordering::Equal) => {
+            let part = sum - from;
+            let error = (from - (sum - part)) + (step - part);
+            error < 0.0 || (is_included && error <= 0.0)
+        }
+    }
+}
+
+/// The part of `postfix` from its start to the end of `suffix`.
+fn up_to<'a>(postfix: PostfixExpr<'a>, suffix: impl AstNode<'a>) -> Span {
+    Span::new(postfix.syntax().span().start, suffix.syntax().span().end)
+}
+
+/// `value`, or `na` if it isn't finite.
+fn finite(value: f64) -> f64 {
+    if value.is_finite() { value } else { f64::NAN }
+}
+
+/// Whether they're one number, as 0 and -0 are. `na` equals nothing.
+fn same_number(a: f64, b: f64) -> bool {
+    a.partial_cmp(&b) == Some(Ordering::Equal)
+}
+
+fn arithmetic(op: BinaryOp, a: f64, b: f64) -> f64 {
+    finite(match op {
+        BinaryOp::Add => a + b,
+        BinaryOp::Subtract => a - b,
+        BinaryOp::Multiply => a * b,
+        BinaryOp::Divide => a / b,
+        BinaryOp::Mod => a % b,
+        _ => panic!("arithmetic"),
+    })
+}
+
+fn operator(op: BinaryOp, a: &Value, b: &Value) -> Value {
+    let same = match (a, b) {
+        (Value::Bool(left), Value::Bool(right)) => Some(left == right),
+        (Value::Side(left), Value::Side(right)) => Some(left == right),
+        _ => None,
+    };
+    if let Some(are_same) = same {
+        return Value::Bool(are_same == (op == BinaryOp::Equal));
+    }
+    let (left, right) = (a.num(), b.num());
+    match op {
+        BinaryOp::Less => Value::Bool(left < right),
+        BinaryOp::LessOrEqual => Value::Bool(left <= right),
+        BinaryOp::Greater => Value::Bool(left > right),
+        BinaryOp::GreaterOrEqual => Value::Bool(left >= right),
+        BinaryOp::Equal => Value::Bool(same_number(left, right)),
+        BinaryOp::NotEqual => Value::Bool(!(same_number(left, right))),
+        BinaryOp::Coalesce => Value::Num(if left.is_nan() { right } else { left }),
+        _ => Value::Num(arithmetic(op, left, right)),
+    }
+}
+
+/// `min` or `max`, `na` if any argument is.
+fn least_or_most(name: &str, args: &[f64]) -> f64 {
+    if args.iter().any(|arg| arg.is_nan()) {
+        return f64::NAN;
+    }
+    let sorted = {
+        let mut values = args.to_vec();
+        values.sort_by(f64::total_cmp);
+        values
+    };
+    if name == "min" {
+        sorted[0]
+    } else {
+        *sorted.last().unwrap()
+    }
+}

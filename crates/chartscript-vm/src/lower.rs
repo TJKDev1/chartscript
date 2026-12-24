@@ -32,14 +32,15 @@ use core::mem;
 use chartscript_check::builtins::ValueType;
 use chartscript_check::{Checked, DeclarationId, Resolution, Type, TypeKind};
 use chartscript_syntax::ast::{
-    AssignStmt, AstNode, Expr, FnBody, FnDecl, Header, Item, Script as ScriptView,
+    AssignStmt, AstNode, Expr, FnBody, FnDecl, Header, Item, Script as ScriptView, Stmt,
 };
 use chartscript_syntax::{NodeId, Span};
 
 use crate::error::{CompileError, CompileErrorKind};
 use crate::instruction::Instruction;
-use crate::ir::{Address, Body, History, Lasting, Op, Script, State, Step, Target};
+use crate::ir::{Address, Body, History, Lasting, Named, Op, Script, State, Step, Target};
 use crate::missing::Missing;
+use crate::program::NameKind;
 use crate::registers::{Num, Registers, Size, Word};
 use globals::Globals;
 
@@ -64,6 +65,7 @@ pub(crate) fn lower_unrolling(
         input_at: BTreeMap::new(),
         globals: Globals::default(),
         assigned: assigned_names(checked),
+        names: Vec::new(),
         input_histories: Vec::new(),
         input_history_at: BTreeMap::new(),
         body: BodyWriter::default(),
@@ -74,6 +76,7 @@ pub(crate) fn lower_unrolling(
         inputs: lowerer.inputs,
         nums: lowerer.globals.nums,
         words: lowerer.globals.words,
+        names: lowerer.names,
         input_histories: lowerer.input_histories,
     })
 }
@@ -104,6 +107,8 @@ struct Lowerer<'a> {
     globals: Globals,
     /// Each name a statement assigns after its declaration.
     assigned: BTreeSet<DeclarationId>,
+    /// The names that a machine can say the value of.
+    names: Vec<Named>,
     /// The inputs whose history something reads, and where each is among them.
     input_histories: Vec<History>,
     input_history_at: BTreeMap<DeclarationId, usize>,
@@ -166,7 +171,13 @@ impl Lowerer<'_> {
                         self.input(input)?;
                     }
                 }
-                Item::Stmt(statement) => self.statement(statement)?,
+                Item::Stmt(statement) => {
+                    self.statement(statement)?;
+                    // A `for` declares a name too, its variable, which lives only in its block.
+                    if matches!(statement, Stmt::Let(_) | Stmt::State(_)) {
+                        self.note_name(statement.syntax().id());
+                    }
+                }
                 // A function is written when something calls it.
                 Item::Fn(_) | _ => {}
             }
@@ -196,6 +207,38 @@ impl Lowerer<'_> {
             Some(FnBody::Block(block)) => self.block(block),
             Some(_) | None => Err(Stop::Bug(declaration.name)),
         }
+    }
+
+    /// Notes the name that `statement` of the script's own code declares, if it declares one that
+    /// holds one value.
+    fn note_name(&mut self, statement: NodeId) {
+        let checked = self.checked;
+        let Some(id) = checked.names().declared_by(statement) else {
+            return;
+        };
+        let Some(ty) = checked.types().of_declaration(id) else {
+            return;
+        };
+        let declared = checked.names().declaration(id);
+        let Some((name, value)) = declared.zip(self.body.names.get(&id)) else {
+            return;
+        };
+        let kind = match checked.types().kind(ty) {
+            TypeKind::Value(ValueType::Number | ValueType::Fraction | ValueType::Risk)
+            | TypeKind::Unknown => NameKind::Number,
+            TypeKind::Value(ValueType::Bool) => NameKind::Bool,
+            TypeKind::Value(ValueType::Side) => NameKind::Side,
+            TypeKind::Value(_)
+            | TypeKind::Record(_)
+            | TypeKind::List(_)
+            | TypeKind::Nothing
+            | _ => return,
+        };
+        self.names.push(Named {
+            at: name.name,
+            kind,
+            value: *value,
+        });
     }
 
     /// Ends the body being written and adds it to the others.
