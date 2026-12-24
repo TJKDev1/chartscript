@@ -2,13 +2,13 @@
 
 use core::mem;
 
-use chartscript_check::DeclarationId;
+use chartscript_check::{DeclarationId, Resolution};
 use chartscript_maths::RangeEnd;
 use chartscript_syntax::ast::{
     AssignOp, AssignStmt, AstNode, Block, Expr, ForStmt, IfStmt, LetDecl, ReturnStmt, StateDecl,
     Stmt,
 };
-use chartscript_syntax::{Span, SyntaxKind};
+use chartscript_syntax::{Span, SyntaxKind, SyntaxNode};
 
 use super::expressions::Goal;
 use super::{Lowered, Lowerer, Stop, all_at};
@@ -69,6 +69,7 @@ impl<'a> Lowerer<'a> {
         self.release(mark);
         self.body.names.insert(id, variable);
         self.forget_if_assigned(id, variable, size, node.span());
+        self.declare_colors(id, ty, variable, node.span())?;
         if self.checked.history().depth_of(id).is_some() {
             self.note_keeper(node.span())?;
         }
@@ -101,6 +102,7 @@ impl<'a> Lowerer<'a> {
         self.body.names.insert(id, variable);
         self.body.states.push(state);
         self.body.slots.insert(id, slot);
+        self.declare_colors(id, ty, variable, span)?;
         self.note_keeper(span)?;
         Ok(())
     }
@@ -124,7 +126,8 @@ impl<'a> Lowerer<'a> {
         let bug = Stop::Bug(span);
         let target = assignment.target().ok_or(bug)?;
         let mark = self.mark();
-        let variable = self.value(Some(target), span)?;
+        let id = self.assigned_name(target).ok_or(bug)?;
+        let variable = *self.body.names.get(&id).ok_or(bug)?;
         let ty = self.checked.types().of_expression(target.syntax().id());
         let size = self.size_of(ty.ok_or(bug)?, span)?;
         // The value may read the variable, so it's worked out elsewhere and then copied.
@@ -135,6 +138,7 @@ impl<'a> Lowerer<'a> {
                 self.pay(prices::giving(size.values()), span);
                 self.copy(variable, value, size, span);
                 self.step(0, span, Op::Forget(variable.num, size.nums));
+                self.assign_colors(id, span);
                 return Ok(());
             }
             AssignOp::Add => BinaryOp::Add,
@@ -154,6 +158,17 @@ impl<'a> Lowerer<'a> {
         Ok(())
     }
 
+    /// The name that an assignment to `target` assigns.
+    fn assigned_name(&self, target: Expr<'a>) -> Option<DeclarationId> {
+        let Expr::Name(name) = target else {
+            return None;
+        };
+        match self.checked.names().resolution(name.syntax().id())? {
+            Resolution::Declared(id) => Some(id),
+            Resolution::Builtin(_) | Resolution::Unresolved | _ => None,
+        }
+    }
+
     fn if_statement(&mut self, choice: IfStmt<'a>) -> Lowered<()> {
         let span = choice.syntax().span();
         let mark = self.mark();
@@ -171,10 +186,11 @@ impl<'a> Lowerer<'a> {
             };
             self.emit(prices::OPERATION, at, skip);
             self.block(branch.block().ok_or(Stop::Bug(at))?)?;
+            let returned = self.ends_in_jump();
             // Nothing is left to jump over after the last branch, and a branch that ends in a
             // `return` never gets to its end.
             let is_last = branches.peek().is_none() && choice.else_branch().is_none();
-            if !is_last && !self.ends_in_jump() {
+            if !is_last && !returned {
                 let target = Target::Label(end);
                 self.emit(0, at, Instruction::Jump { target });
             }
@@ -221,15 +237,21 @@ impl<'a> Lowerer<'a> {
             range_end,
         };
         if self.unrolled.binary_search(&node.id()).is_ok() {
-            self.unrolled_loop(&range, block, span)?;
+            self.unrolled_loop(&range, block, node)?;
         } else {
-            self.range_loop(&range, block, span)?;
+            self.range_loop(&range, block, node)?;
         }
         self.release(mark);
         Ok(())
     }
 
-    fn range_loop(&mut self, range: &LoopRange, block: Block<'a>, span: Span) -> Lowered<()> {
+    fn range_loop(
+        &mut self,
+        range: &LoopRange,
+        block: Block<'a>,
+        node: SyntaxNode<'a>,
+    ) -> Lowered<()> {
+        let span = node.span();
         let counter_size = Size {
             nums: 0,
             words: RANGE_COUNTER_WORDS,
@@ -261,7 +283,13 @@ impl<'a> Lowerer<'a> {
 
     /// A loop whose body keeps state, which gets a copy of the body for each pass (ADR 0014,
     /// "Compiling"). Each copy has labels of its own, so the body's count from 0.
-    fn unrolled_loop(&mut self, range: &LoopRange, block: Block<'a>, span: Span) -> Lowered<()> {
+    fn unrolled_loop(
+        &mut self,
+        range: &LoopRange,
+        block: Block<'a>,
+        node: SyntaxNode<'a>,
+    ) -> Lowered<()> {
+        let span = node.span();
         let outer_first_label = mem::take(&mut self.body.labels);
         let start = self.body.current.steps.len();
         // Holds the place of the loop's step until its end is known.
@@ -297,6 +325,8 @@ impl<'a> Lowerer<'a> {
         let span = returned.syntax().span();
         let value = returned.value().ok_or(Stop::Bug(span))?;
         self.give_result(value, span)?;
+        let ty = self.checked.types().of_expression(value.syntax().id());
+        self.return_colors(ty.ok_or(Stop::Bug(span))?, span)?;
         self.body.returns = self.body.returns.saturating_add(1);
         self.emit(
             0,

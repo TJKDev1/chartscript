@@ -504,6 +504,11 @@ mod tests {
             &missing("kind", "\"a\\n\""),
         );
         fails(
+            "input kind = \"\\u{41}\" from [\"\\u{42}\", \"u41\"] \"Kind\"",
+            "kind",
+            &missing("kind", "\"\\u{41}\""),
+        );
+        fails(
             "input n = 7_000 from [5, 10] \"N\"",
             "n",
             &missing("n", "7_000"),
@@ -879,6 +884,19 @@ mod tests {
                     &title_not_written(name),
                 );
             }
+        }
+        // An output in a function has the placement rules' error alone.
+        for code in [
+            "fn f(x, t) {\n    plot(x, t)\n    return x\n}",
+            "fn f(x) {\n    plot(x, \"A\")\n    return x\n}\nplot(close, \"A\")",
+        ] {
+            let found = errors(code);
+            assert_eq!(found.len(), 1, "{found:?}");
+            assert!(
+                found[0]
+                    .1
+                    .starts_with("`plot` is an output, which a function can't call")
+            );
         }
         // A title of another type has the type checker's error alone.
         assert_eq!(errors("plot(close, 5)").len(), 1);

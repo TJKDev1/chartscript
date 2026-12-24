@@ -53,6 +53,9 @@ dependencies = [
 [[package]]
 name = "chartscript-syntax"
 version = "0.0.0"
+dependencies = [
+ "chartscript-maths",
+]
 
 [[package]]
 name = "chartscript-vm"

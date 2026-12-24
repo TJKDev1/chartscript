@@ -306,8 +306,12 @@ impl<'a> Walker<'a> {
     }
 
     /// Checks `value`, the title of the output `builtin`, whose name is at `callee`: a text written
-    /// out, which no output above has (BUILTINS.md §13).
+    /// out, which no output above has (BUILTINS.md §13). A function can't call an output, which has its
+    /// error from the placement rules, so its title isn't checked.
     fn check_title(&mut self, builtin: &'static Builtin, value: Expr<'a>, callee: Span) {
+        if self.current.is_some() {
+            return;
+        }
         let span = value.syntax().span();
         let Some(title) = literal_text(value) else {
             self.push_error(span, ConstantError::TitleNotWritten { builtin });

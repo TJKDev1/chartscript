@@ -397,8 +397,10 @@ impl<'a> Text<'a> {
     }
 
     /// The characters the text holds, with its escapes, `{{` and `}}` read (GRAMMAR.md §2, "Text"),
-    /// or `None` if it has a `{…}`, whose value the script works out. Anything the lexer refused,
-    /// such as an unknown escape, is left out.
+    /// or `None` if it has a `{…}`, whose value the script works out.
+    ///
+    /// A text with a syntax error gives what comes before the first thing the lexer refused: `a` for
+    /// `"a\qb"`. So check the tree for errors first.
     #[must_use]
     pub fn value(self) -> Option<String> {
         let mut value = String::new();
@@ -788,6 +790,10 @@ mod tests {
             (r#""\"\\\n\t.""#, "\"\\\n\t."),
             (r#""\u{41}\u{1F600}b}}""#, "A\u{1F600}b}"),
         ] {
+            assert_eq!(value(code).as_deref(), Some(held), "{code}");
+        }
+        // With an error, what comes before it.
+        for (code, held) in [(r#""a\qb""#, "a"), (r#""\u{D800}b""#, "")] {
             assert_eq!(value(code).as_deref(), Some(held), "{code}");
         }
         for code in [r#""a {r}""#, r#""{r:2}""#] {

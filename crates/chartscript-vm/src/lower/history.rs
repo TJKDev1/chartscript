@@ -120,16 +120,17 @@ impl<'a> Lowerer<'a> {
             x: number.num,
         };
         self.emit(0, at, test);
-        self.copy(to, read.now, read.size, at);
+        // The value comes last, so its colours are the ones noted for `to`.
+        let empty = self.constant_word(0);
+        self.copy(to, empty, read.size, at);
         let done = self.new_label();
         let skip = Instruction::JumpIf {
             condition: is_before,
-            is: false,
+            is: true,
             target: Target::Label(done),
         };
         self.emit(0, at, skip);
-        let empty = self.constant_word(0);
-        self.copy(to, empty, read.size, at);
+        self.copy(to, read.now, read.size, at);
         self.step(0, at, Op::Label(done));
         self.release(mark);
     }

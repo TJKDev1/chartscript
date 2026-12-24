@@ -2,7 +2,8 @@
 
 use alloc::format;
 use alloc::string::String;
-use core::fmt::Write as _;
+
+use chartscript_maths::{LiteralError, read_literal};
 
 use super::Lexer;
 use crate::bytes::{is_word, run_length};
@@ -90,14 +91,9 @@ pub(crate) fn number_value(text: &str) -> Option<f64> {
     if number.text.len() != text.len() {
         return None;
     }
-    let kind = number.kind().ok()?;
-    let shift = if kind == SyntaxKind::Percent { 2 } else { 0 };
-    matches!(
-        kind,
-        SyntaxKind::Number | SyntaxKind::Percent | SyntaxKind::Risk
-    )
-    .then(|| number.value(shift))
-    .flatten()
+    matches!(number.unit, "" | "%" | "R")
+        .then(|| number.value().ok())
+        .flatten()
 }
 
 /// A number and what follows it directly, as GRAMMAR.md §2 reads them: the number, then a `%`
@@ -106,6 +102,8 @@ pub(crate) fn number_value(text: &str) -> Option<f64> {
 struct NumberLiteral<'a> {
     /// The whole literal: the number and its unit.
     text: &'a str,
+    /// The number without its unit.
+    number: &'a str,
     /// The digits before the `.`, with any `_`.
     whole: &'a str,
     /// The digits after the `.`, if there is one.
@@ -152,6 +150,7 @@ impl<'a> NumberLiteral<'a> {
         let unit_end = end.saturating_add(unit_length);
         Self {
             text: rest.get(..unit_end).unwrap_or(""),
+            number: rest.get(..end).unwrap_or(""),
             whole: rest.get(..whole_end).unwrap_or(""),
             fraction,
             exponent,
@@ -170,12 +169,10 @@ impl<'a> NumberLiteral<'a> {
             return Err(SyntaxErrorKind::MisplacedUnderscore);
         }
         let whole_number = self.fraction.is_none() && self.exponent.is_none();
-        // A percent is the number nearest a hundredth of the literal, rounded once (GRAMMAR.md §2),
-        // so its decimal point moves two places.
-        let (kind, shift) = match self.unit {
-            "" => (SyntaxKind::Number, 0),
-            "%" => (SyntaxKind::Percent, 2),
-            "R" => (SyntaxKind::Risk, 0),
+        let kind = match self.unit {
+            "" => SyntaxKind::Number,
+            "%" => SyntaxKind::Percent,
+            "R" => SyntaxKind::Risk,
             "m" | "h" | "d" | "w" | "mo" if whole_number => return Ok(SyntaxKind::Timeframe),
             "m" | "h" | "d" | "w" | "mo" => {
                 return Err(SyntaxErrorKind::FractionalTimeframe {
@@ -188,29 +185,26 @@ impl<'a> NumberLiteral<'a> {
                 });
             }
         };
-        let value = self.value(shift);
-        if value.is_some_and(f64::is_infinite) {
-            return Err(SyntaxErrorKind::NumberTooLarge);
+        // The digits are checked above, so only the size can be wrong.
+        if self.value().is_ok() {
+            Ok(kind)
+        } else {
+            Err(SyntaxErrorKind::NumberTooLarge)
         }
-        Ok(kind)
     }
 
-    /// The 64-bit float nearest the number divided by `10^shift`, rounded once.
-    fn value(&self, shift: i64) -> Option<f64> {
-        let mut decimal = String::with_capacity(self.text.len().saturating_add(24));
-        decimal.extend(self.whole.chars().filter(char::is_ascii_digit));
-        if let Some(fraction) = self.fraction {
-            decimal.push('.');
-            decimal.extend(fraction.chars().filter(char::is_ascii_digit));
-        }
-        let exponent = self.exponent_value().saturating_sub(shift);
-        write!(decimal, "e{exponent}").ok()?;
-        // `core` parses decimals correctly rounded, at any length and exponent.
-        decimal.parse().ok()
+    /// The 64-bit float nearest the number, rounded once, and for a percent the one nearest a
+    /// hundredth of it.
+    fn value(&self) -> Result<f64, LiteralError> {
+        read_literal(if self.unit == "%" {
+            self.text
+        } else {
+            self.number
+        })
     }
 
-    /// The exponent, saturated at the bounds of an `i64`. Any exponent past ±1e15 already makes a
-    /// 1 MiB script's number 0 or infinite, so saturating doesn't change the result.
+    /// The exponent of a timeframe, saturated at the bounds of an `i64`. No whole number of minutes that
+    /// fits in a `u64` has one near them, so saturating doesn't change the result.
     fn exponent_value(&self) -> i64 {
         let Some((sign, digits)) = self.exponent else {
             return 0;
@@ -319,6 +313,7 @@ mod tests {
     use alloc::borrow::ToOwned;
     use alloc::string::String;
 
+    use super::number_value;
     use crate::errors::SyntaxErrorKind;
     use crate::lexer::lex_up_to;
     use crate::testing::{failures, owned, owned_tokens, tokens_after_version_line};
@@ -523,6 +518,39 @@ mod tests {
                 1,
                 "{literal} is fine"
             );
+        }
+    }
+
+    // GRAMMAR.md §2: the value is the number nearest the literal, however long its zeros are (#125).
+    #[test]
+    fn long_zeros_that_the_exponent_cancels() {
+        let zeros = "0".repeat(700_000);
+        for literal in [
+            alloc::format!("1{zeros}e-700000"),
+            alloc::format!("0.{zeros}1e700001"),
+        ] {
+            let found = tokens_after_version_line(&literal);
+            assert_eq!(found, [(K::Number, literal.clone())], "one number");
+            assert_eq!(number_value(&literal), Some(1.0), "{}", literal.len());
+        }
+    }
+
+    // GRAMMAR.md §2: only a number, a percent and a risk have a value.
+    #[test]
+    fn values() {
+        for (text, value) in [
+            ("1_0.5e1", Some(105.0)),
+            ("25%", Some(0.25)),
+            ("3R", Some(3.0)),
+            ("4h", None),
+            ("1_", None),
+            ("1e309", None),
+            ("5x", None),
+            ("1 ", None),
+            ("na", None),
+            ("", None),
+        ] {
+            assert_eq!(number_value(text), value, "{text}");
         }
     }
 

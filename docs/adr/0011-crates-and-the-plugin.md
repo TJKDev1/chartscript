@@ -1,7 +1,8 @@
 # 0011: Seven crates, and `script.chartscript` lives here
 
 - Status: accepted, amended by [ADR 0013](0013-bit-identical-numbers.md) (an eighth crate,
-  `chartscript-maths`)
+  `chartscript-maths`) and [ADR 0025](0025-one-reader-for-numbers.md) (`chartscript-syntax` may
+  depend on it)
 - Date: 2026-12-14
 - Issue: #2
 

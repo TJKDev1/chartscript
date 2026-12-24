@@ -16,10 +16,11 @@ set -euo pipefail
 declare -A allowed=(
   # The crate embedders use. The other crates and their lists are in ADR 0011.
   [chartscript]=""
-  # The number rules, shared by the checker and the VM; nothing from this repository (ADR 0013).
+  # The number rules, shared by the lexer, the checker and the VM; nothing from this repository (ADR 0013).
   [chartscript-maths]=""
-  # Tokens, the lexer, the parser and the syntax tree: the bottom layer (ADR 0011).
-  [chartscript-syntax]=""
+  # Tokens, the lexer, the parser and the syntax tree: the bottom layer (ADR 0011). It reads numbers
+  # with the maths crate (ADR 0025).
+  [chartscript-syntax]="chartscript-maths"
   # Names, types and the rules after parsing; never the VM (ADR 0011).
   [chartscript-check]="chartscript-syntax"
   # The compiler from a checked script to bytecode, and the VM (ADR 0011, ADR 0014).
