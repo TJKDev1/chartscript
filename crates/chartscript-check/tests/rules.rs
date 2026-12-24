@@ -9,7 +9,8 @@
 #[cfg(test)]
 mod tests {
     use chartscript_check::{
-        CheckErrorKind, DeclarationKind, Names, Resolution, builtins::BuiltinKind, resolve_names,
+        CheckErrorKind, DeclarationKind, Names, Resolution, builtins::BuiltinKind, check,
+        resolve_names,
     };
     use chartscript_syntax::{SyntaxKind, SyntaxTree, ast::AstNode, ast::NameExpr, parse};
 
@@ -119,7 +120,10 @@ mod tests {
                        bar's value with `x[1]` after the declaration, or use another name";
         fails("let x = x + 1", "x", message);
         fails("state x = x[1]", "x", message);
-        fails("input x = x \"X\"", "x", message);
+        // An input's default is written out, so another declaration wouldn't help.
+        let written = "an input's default is written out, such as `14`, `25%`, `\"EMA\"`, `up` or \
+                       `close`; work out other values in a `let` below the input";
+        fails("input x = x \"X\"", "x", written);
     }
 
     // LANGUAGE.md §6, "Scopes": a function's name is visible from the `fn` on, so a call of
@@ -797,12 +801,13 @@ mod tests {
         );
     }
 
-    // LANGUAGE.md §4: names in text, in an input's limits and in a strategy's header resolve too.
+    // LANGUAGE.md §4: names in text and in a strategy's header resolve too. An input's bounds, step
+    // and choices take no name, so the type checker gives the error for those (LANGUAGE.md §6).
     #[test]
     fn names_everywhere_an_expression_goes() {
         let source = "chartscript 1\nstrategy \"s\", capital: cap\ninput cap = 1 \"C\"\n\
                       input n = 2 from lo to hi step st \"N\"\ninput k = 1 from [a, b] \"K\"\n\
-                      alert(\"{zz:2}\")\n";
+                      let t = \"{zz:2}\"\n";
         let tree = parse(source).unwrap();
         assert_eq!(tree.errors(), [], "parses");
         let names = resolve_names(&tree);
@@ -811,10 +816,17 @@ mod tests {
             .iter()
             .map(|error| error.span.text(source))
             .collect();
+        assert_eq!(unknown, ["cap", "zz"], "each name outside an input");
+        let checked = check(&tree);
+        let all: Vec<&str> = checked
+            .errors()
+            .iter()
+            .map(|error| error.span().text(source))
+            .collect();
         assert_eq!(
-            unknown,
+            all,
             ["cap", "lo", "hi", "st", "a", "b", "zz"],
-            "each name"
+            "one error for each name"
         );
     }
 

@@ -796,6 +796,138 @@ mod tests {
         );
     }
 
+    // BUILTINS.md §2 and §5: `fade`'s opacity has the range `mix`'s share has.
+    #[test]
+    fn fade_takes_an_opacity_from_0_to_100_percent() {
+        checks("let a = fade(up, 0%)\nlet b = fade(up, 100%)");
+        checks("input o = 50% from 0% to 100% \"O\"\nlet c = fade(up, o)");
+        for (opacity, shown) in [("150%", "150%"), ("-0.5%", "-0.5%"), ("50% * 2.5", "125%")] {
+            fails(
+                &format!("let c = fade(up, {opacity})"),
+                opacity,
+                &format!("`fade` needs `opacity` from 0% to 100%; this one is {shown}"),
+            );
+        }
+        fails(
+            "input o = 150% \"O\"\nlet c = fade(up, o)",
+            "o",
+            "`o` defaults to 150%, but `fade` on line 4 takes at most 100%; write `= 100%`",
+        );
+    }
+
+    // BUILTINS.md §13: the opacity of an area may change from bar to bar, and be `na`, but a
+    // constant one goes from 0% to 100%.
+    #[test]
+    fn a_constant_opacity_is_from_0_to_100_percent() {
+        for (name, call) in [
+            ("fill", "fill(high, low, opacity: OPACITY)"),
+            ("paint_background", "paint_background(up, opacity: OPACITY)"),
+            ("paint_background", "paint_background(up, OPACITY)"),
+            (
+                "box",
+                "when close > open {\nbox(bar_index, high, bar_index, low, opacity: OPACITY)\n}",
+            ),
+        ] {
+            let with = |opacity: &str| call.replace("OPACITY", opacity);
+            for allowed in ["0%", "100%", "0% / 0"] {
+                checks(&with(allowed));
+            }
+            for varies in [
+                "state o = 40%\no = 300%\n",
+                "let o = if close > open then 10% else 200%\n",
+            ] {
+                checks(&format!("{varies}{}", with("o")));
+            }
+            for (opacity, shown) in [("150%", "150%"), ("-10%", "-10%")] {
+                fails(
+                    &with(opacity),
+                    opacity,
+                    &format!("`{name}` needs `opacity` from 0% to 100%; this one is {shown}"),
+                );
+            }
+        }
+        fails(
+            "input o = 50% from 0% to 150% \"O\"\nfill(high, low, opacity: o)",
+            "o",
+            "`o` goes to 150%, but `fill` on line 4 takes at most 100%; write `to 100%`",
+        );
+    }
+
+    /// The message for `builtin`'s title that isn't written out.
+    fn title_not_written(builtin: &str) -> String {
+        format!(
+            "`{builtin}`'s `title` names its entry in the settings window, so it can't change; \
+             write a text without a `{{…}}`, such as `\"Average\"`"
+        )
+    }
+
+    // BUILTINS.md §13: a title is a text written out, without a `{…}`. The `row` and `column` of
+    // `show`, and a marker's `text:`, may vary.
+    #[test]
+    fn titles_are_written_out() {
+        checks("plot(close, \"A {{b}} \\\"c\\\"\")\nhline(70, (\"B\"))\nmarker(true, \"C\")");
+        checks("let t = \"T\"\nshow(t, \"at {close}\", 1)\nmarker(true, \"M\", text: t)");
+        for (name, call) in [
+            ("plot", "plot(close, TITLE)"),
+            ("hline", "hline(70, TITLE)"),
+            ("marker", "marker(true, TITLE)"),
+        ] {
+            for title in [
+                "\"Close at {close}\"",
+                "t",
+                "(t)",
+                "if close > open then \"A\" else \"B\"",
+            ] {
+                fails(
+                    &format!("let t = \"T\"\n{}", call.replace("TITLE", title)),
+                    title,
+                    &title_not_written(name),
+                );
+            }
+        }
+        // An output in a function has the placement rules' error alone.
+        for code in [
+            "fn f(x, t) {\n    plot(x, t)\n    return x\n}",
+            "fn f(x) {\n    plot(x, \"A\")\n    return x\n}\nplot(close, \"A\")",
+        ] {
+            let found = errors(code);
+            assert_eq!(found.len(), 1, "{found:?}");
+            assert!(
+                found[0]
+                    .1
+                    .starts_with("`plot` is an output, which a function can't call")
+            );
+        }
+        // A title of another type has the type checker's error alone.
+        assert_eq!(errors("plot(close, 5)").len(), 1);
+    }
+
+    // BUILTINS.md §13: no two titles match, whichever outputs they're on, and however they're
+    // written. The error is at the second, and names the line of the first.
+    #[test]
+    fn no_two_titles_match() {
+        checks("plot(close, \"A\")\nplot(open, \"a\")\nhline(1, \"A \")\nmarker(true, \"\")");
+        let taken = |first: &str, line: u32| {
+            format!(
+                "the `{first}` on line {line} already has this title, and each title names one \
+                 entry in the settings window; give this one a title of its own"
+            )
+        };
+        fails(
+            "plot(close, \"A\")\nplot(open, \"A\")",
+            "\"A\"",
+            &taken("plot", 3),
+        );
+        fails(
+            "let a = 1\nhline(70, \"A{{\")\nmarker(true, \"\\u{41}{{\")",
+            "\"\\u{41}{{\"",
+            &taken("hline", 4),
+        );
+        let three = errors("plot(close, \"A\")\nmarker(true, \"A\")\nplot(open, \"A\")");
+        let expected = ["\"A\"", "\"A\""].map(|text| (text.to_owned(), taken("plot", 3)));
+        assert_eq!(three, expected, "each names the first");
+    }
+
     // BUILTINS.md §2: a share that rounding leaves just outside 0% to 100% is refused, and the
     // message says so in place of its digits.
     #[test]
@@ -1456,6 +1588,10 @@ mod tests {
             "fn f(n) = ema(close, n)\nlet a = f(2.5)",
             "fn f(n) = ema(close, n)\nlet a = f(0)",
             &format!("{RATE}let a = rate(close, bar_index)"),
+            "let c = fade(up, 150%)",
+            "fill(high, low, opacity: 150%)",
+            "plot(close, \"Close at {close}\")",
+            "plot(low, \"Price\")\nplot(high, \"Price\")",
         ];
         for code in cases {
             let found = errors(code);

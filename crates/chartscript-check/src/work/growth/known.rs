@@ -340,6 +340,13 @@ fn history_errors_and_warnings() {
             )]),
         ),
         (
+            "titles that match",
+            Vec::from([
+                once("plot(close, \"L\")\n"),
+                up("plot(close, \"t\")\nplot(close, \"tN\")\n"),
+            ]),
+        ),
+        (
             "warnings",
             Vec::from([
                 once("let line = hl2\n"),

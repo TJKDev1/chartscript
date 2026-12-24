@@ -1,6 +1,8 @@
 //! The walk that checks constants, in source order.
 
+use alloc::collections::btree_map::Entry;
 use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use chartscript_syntax::ast::{
@@ -24,6 +26,7 @@ use crate::placement::Placement;
 use crate::types::{BuiltinParam, Type, TypeKind, Types};
 use crate::walk::{Visitor, is_skipped, walk};
 use crate::work::{Counted as _, count_steps};
+use crate::written::literal_text;
 
 pub(super) struct Walker<'a> {
     tree: &'a SyntaxTree,
@@ -39,6 +42,8 @@ pub(super) struct Walker<'a> {
     values: Vec<FoldedConstant>,
     /// Each input passed as a constant that has a range, and what the walk found about it.
     inputs: BTreeMap<DeclarationId, PassedInput>,
+    /// The title of each output so far, with the output and where its name is.
+    titles: BTreeMap<String, (&'static Builtin, Span)>,
     errors: KeptErrors,
 }
 
@@ -127,6 +132,7 @@ impl<'a> Walker<'a> {
             current: None,
             values: Vec::new(),
             inputs: BTreeMap::new(),
+            titles: BTreeMap::new(),
             errors: KeptErrors::default(),
         }
     }
@@ -255,17 +261,20 @@ impl<'a> Walker<'a> {
     ) {
         let rule = match param.constancy {
             Constancy::Varies => return,
+            Constancy::Title => return self.check_title(builtin, value, callee),
             Constancy::LiteralOrInput => Rule::LiteralOrInput,
             Constancy::Length { .. }
             | Constancy::Offset
             | Constancy::Constant
             | Constancy::Share
+            | Constancy::Opacity
             | Constancy::Place => Rule::Constant,
         };
         let folded = match self.folder.fold(value, rule) {
             Constness::Constant(folded) => folded,
-            // A computed place is rounded down when the script runs (BUILTINS.md §12).
-            Constness::NotConstant { .. } if param.constancy == Constancy::Place => return,
+            // A computed place is rounded down when the script runs (BUILTINS.md §12), and a computed
+            // opacity kept from 0% to 100% (§13).
+            Constness::NotConstant { .. } if param.constancy.may_vary() => return,
             Constness::NotConstant { assigned } => {
                 let error = if rule == Rule::LiteralOrInput {
                     ConstantError::NotLiteralOrInput { builtin, param }
@@ -288,11 +297,34 @@ impl<'a> Walker<'a> {
         };
         if folded.reads.is_empty() {
             self.check_constant(value, &folded, used, None);
-        } else if param.constancy != Constancy::Place {
-            // A place needn't be a constant, so it asks nothing of the parameters it reads.
+        } else if !param.constancy.may_vary() {
+            // What may vary needn't be a constant, so it asks nothing of the parameters it reads.
             let passed_on = self.plain_parameter(value).is_some();
             let ranges: &[ConstantUse] = if passed_on { &[used] } else { &[] };
             self.require(&folded.reads, NeedsConstant::Argument(used), ranges);
+        }
+    }
+
+    /// Checks `value`, the title of the output `builtin`, whose name is at `callee`: a text written
+    /// out, which no output above has (BUILTINS.md §13). A function can't call an output, which has its
+    /// error from the placement rules, so its title isn't checked.
+    fn check_title(&mut self, builtin: &'static Builtin, value: Expr<'a>, callee: Span) {
+        if self.current.is_some() {
+            return;
+        }
+        let span = value.syntax().span();
+        let Some(title) = literal_text(value) else {
+            self.push_error(span, ConstantError::TitleNotWritten { builtin });
+            return;
+        };
+        match self.titles.entry(title) {
+            Entry::Vacant(free) => {
+                free.insert((builtin, callee));
+            }
+            Entry::Occupied(taken) => {
+                let (first, at) = *taken.get();
+                self.push_error(span, ConstantError::TitleTaken { first, at });
+            }
         }
     }
 

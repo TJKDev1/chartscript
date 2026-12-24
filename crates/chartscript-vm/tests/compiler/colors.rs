@@ -125,7 +125,6 @@ fn colours_built_the_same_way_are_one() {
     let half = "mix(up, down, 50%)";
     for (a, b, count) in [
         ("up", "fade(up, 100%)", 1),
-        ("up", "fade(up, 150%)", 1),
         ("fade(up, 40%)", "fade(fade(up, 50%), 40%)", 3),
         ("#7c5cff", "#7C5CFFff", 1),
         (half, half, 3),

@@ -15,8 +15,8 @@ mod tests {
     use core::fmt::Write as _;
 
     use chartscript_check::{
-        CheckError, CheckErrorKind, History, Names, Resolution, TypeKind, Types, check_constants,
-        check_history, check_placement, check_types, resolve_names,
+        CheckError, CheckErrorKind, History, Names, Resolution, TypeError, TypeKind, Types,
+        check_constants, check_history, check_placement, check_types, resolve_names,
     };
     use chartscript_syntax::{MAX_ERRORS, SyntaxKind, SyntaxNode, SyntaxTree, parse};
 
@@ -356,11 +356,37 @@ mod tests {
         found
     }
 
+    /// The bounds, steps and choices of `tree`'s inputs, and the parts of a default that isn't one
+    /// name. The type checker refuses every name in them (LANGUAGE.md §6).
+    fn written_parts(tree: &SyntaxTree) -> Vec<SyntaxNode<'_>> {
+        let mut parts = Vec::new();
+        for node in nodes(tree) {
+            let kind = node.kind();
+            if kind == SyntaxKind::InputDefault {
+                parts.extend(
+                    node.children()
+                        .filter(|value| value.kind() != SyntaxKind::NameExpr),
+                );
+            } else if [
+                SyntaxKind::InputFrom,
+                SyntaxKind::InputTo,
+                SyntaxKind::InputStep,
+                SyntaxKind::InputChoices,
+            ]
+            .contains(&kind)
+            {
+                parts.push(node);
+            }
+        }
+        parts
+    }
+
     /// Checks every name outside a skipped statement resolves to a declaration or a built-in of
     /// its own name, or to nothing, and every name in one is left out. Returns how many resolve to
-    /// nothing.
+    /// nothing outside the [`written_parts`], where the whole check has an error instead.
     fn check_uses(tree: &SyntaxTree, names: &Names) -> usize {
         let source = tree.source();
+        let written = written_parts(tree);
         let mut unresolved = 0_usize;
         for node in nodes(tree) {
             if node.kind() != SyntaxKind::NameExpr {
@@ -383,7 +409,17 @@ mod tests {
                 Resolution::Builtin(builtin) => {
                     assert_eq!(builtin.name, node.text().trim(), "the built-in's name");
                 }
-                Resolution::Unresolved => unresolved = unresolved.saturating_add(1),
+                Resolution::Unresolved => {
+                    let in_part = written.iter().any(|part| {
+                        let span = part.span();
+                        span.start <= node.span().start && node.span().end <= span.end
+                    });
+                    if in_part {
+                        assert!(chartscript_check::check(tree).has_errors(), "in {source:?}");
+                    } else {
+                        unresolved = unresolved.saturating_add(1);
+                    }
+                }
                 _ => panic!("a new resolution"),
             }
         }
@@ -561,6 +597,7 @@ mod tests {
                 matches!(
                     error.kind,
                     CheckErrorKind::UnknownName { .. }
+                        | CheckErrorKind::Type(TypeError::InputDefaultNotWrittenOut)
                         | CheckErrorKind::UsedBeforeDeclaration { .. }
                         | CheckErrorKind::UsedInOwnDeclaration
                         | CheckErrorKind::FunctionReadsScriptValue { .. }

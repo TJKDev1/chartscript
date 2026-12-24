@@ -153,6 +153,18 @@ pub enum ConstantError {
         /// The default in the script.
         default: Span,
     },
+    /// A `title` that isn't a text written out, or that has a `{…}` in it (BUILTINS.md §13).
+    TitleNotWritten {
+        /// The output it's passed to.
+        builtin: &'static Builtin,
+    },
+    /// A `title` that an output above has too (BUILTINS.md §13).
+    TitleTaken {
+        /// The output above.
+        first: &'static Builtin,
+        /// Where its name is, which gives the line.
+        at: Span,
+    },
 }
 
 /// The least or the most a constant argument takes, for an input passed as it.
@@ -463,6 +475,19 @@ impl ConstantError {
                  one of them the default",
                 quoted(default.text(source))
             ),
+            Self::TitleNotWritten { builtin } => write!(
+                f,
+                "`{}`'s `title` names its entry in the settings window, so it can't change; write \
+                 a text without a `{{…}}`, such as `\"Average\"`",
+                builtin.name
+            ),
+            Self::TitleTaken { first, at } => write!(
+                f,
+                "the `{}` on line {} already has this title, and each title names one entry in the \
+                 settings window; give this one a title of its own",
+                first.name,
+                line_of(source, *at)
+            ),
             Self::InputNotWholeNumber { used, part, value } => {
                 write!(f, "`{text}` is {} ", noun(*used))?;
                 write_user(f, *used, source)?;
@@ -627,6 +652,8 @@ const fn noun(used: ConstantUse) -> &'static str {
             // Only what must be a whole number gets here, so of these only a length.
             Constancy::Length { .. }
             | Constancy::Share
+            | Constancy::Opacity
+            | Constancy::Title
             | Constancy::Varies
             | Constancy::Constant
             | Constancy::LiteralOrInput => "a length for",

@@ -323,8 +323,9 @@ peak = max(peak[1] ?? high, high)
   `low`, `close`, `volume`, `hl2`, `hlc3` or `ohlc4`), or `symbol("…")`. Only a number, a fraction
   or a risk input has `from … to` and `step`, and only a number, a text or a risk input has choices.
   Each bound, step and choice has the default's type, and is written out too: a literal, a negative
-  number, or text without a `{…}`. A name, brackets, arithmetic and `na` aren't. An input whose default
-  is a bar field has no range, step or choices.
+  number, or text without a `{…}`. A name, brackets, arithmetic and `na` aren't. A part
+  that isn't written out gives that error alone, even with an undeclared name in it, because declaring the
+  name wouldn't help. An input whose default is a bar field has no range, step or choices.
 - An input can't contradict itself: `from` isn't above `to`, `step` is above 0, and the default is in
   the range, or one of the choices. The default needn't be a whole number of steps from `from`:
   `14 from 2 to 200 step 5` starts at 14. Nor does `step` limit the value. It's what the settings
@@ -591,6 +592,14 @@ Each plot, level and marker gets an entry in the settings window, and so does ea
 have. Users can restyle a script there without editing it. A name counts with every colour assigned to it
 anywhere in the script, so one used for two colours can give an entry that never shows. A second name
 removes it (BUILTINS.md §5).
+
+The `title` of a `plot`, `hline` or `marker` names its entry, so it's written out and no two match, not
+even those of a `plot` and a `marker`:
+
+| Script | Message |
+|---|---|
+| `plot(close, "Close at {close}")` | `plot`'s `title` names its entry in the settings window, so it can't change; write a text without a `{…}`, such as `"Average"` |
+| `plot(high, "Price")`, after `plot(low, "Price")` on line 3 | the `plot` on line 3 already has this title, and each title names one entry in the settings window; give this one a title of its own |
 
 **Candle and background colours are layers.** Each script that calls `paint_candles` gets a layer in
 the chart's layer list. The top layer decides a candle's colour, and a new script's layer goes on top
@@ -898,7 +907,7 @@ inner bar that made the high, so most scripts never loop over intrabars themselv
 
 `tf` and `symbol:` must be literals or inputs, because the chart loads each before the first bar.
 
-Lengths, offsets, `mix`'s share and a few other arguments are constants, worked out before the
+Lengths, offsets, `mix`'s share, `fade`'s opacity and a few other arguments are constants, worked out before the
 first bar ([BUILTINS.md](BUILTINS.md) §2). The errors for constants:
 
 | Script | Message |
@@ -912,6 +921,8 @@ first bar ([BUILTINS.md](BUILTINS.md) §2). The errors for constants:
 | `plot(close, "C", offset: 2.5)` | `plot` needs a whole number for `offset`; this one is 2.5 |
 | `hline(1e300 * 1e300, "H")` | `hline`'s `price` can't be `na`; this one is na |
 | `mix(down, up, 150%)` | `mix` needs `share` from 0% to 100%; this one is 150% |
+| `fade(up, 150%)` | `fade` needs `opacity` from 0% to 100%; this one is 150% |
+| `fill(high, low, opacity: 150%)` | `fill` needs `opacity` from 0% to 100%; this one is 150% |
 | `mix(down, up, 100% - 90% - 10%)` | `mix` needs `share` from 0% to 100%; this one falls just outside after rounding |
 | `mix(down, up, s * 2)`, for `input s = 60%` | `mix` needs `share` from 0% to 100%; these settings make it 120% |
 | `bars(tf)`, for `let tf = 1d` | `bars`'s `tf` must be a literal or an input, because the chart loads it before the first bar; `tf` isn't one |

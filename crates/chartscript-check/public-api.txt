@@ -32,8 +32,10 @@ pub chartscript_check::builtins::Constancy::Length
 pub chartscript_check::builtins::Constancy::Length::from: u32
 pub chartscript_check::builtins::Constancy::LiteralOrInput
 pub chartscript_check::builtins::Constancy::Offset
+pub chartscript_check::builtins::Constancy::Opacity
 pub chartscript_check::builtins::Constancy::Place
 pub chartscript_check::builtins::Constancy::Share
+pub chartscript_check::builtins::Constancy::Title
 pub chartscript_check::builtins::Constancy::Varies
 impl core::clone::Clone for chartscript_check::builtins::Constancy
 pub fn chartscript_check::builtins::Constancy::clone(&self) -> Self
@@ -613,6 +615,11 @@ pub chartscript_check::ConstantError::ParameterNotConstant
 pub chartscript_check::ConstantError::ParameterNotConstant::function: chartscript_syntax::span::Span
 pub chartscript_check::ConstantError::ParameterNotConstant::needs: chartscript_check::NeedsConstant
 pub chartscript_check::ConstantError::ParameterNotConstant::parameter: chartscript_syntax::span::Span
+pub chartscript_check::ConstantError::TitleNotWritten
+pub chartscript_check::ConstantError::TitleNotWritten::builtin: &'static chartscript_check::builtins::Builtin
+pub chartscript_check::ConstantError::TitleTaken
+pub chartscript_check::ConstantError::TitleTaken::at: chartscript_syntax::span::Span
+pub chartscript_check::ConstantError::TitleTaken::first: &'static chartscript_check::builtins::Builtin
 impl core::clone::Clone for chartscript_check::ConstantError
 pub fn chartscript_check::ConstantError::clone(&self) -> Self
 impl core::cmp::Eq for chartscript_check::ConstantError

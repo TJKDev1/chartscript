@@ -302,17 +302,12 @@ fn equal_colours_are_built_the_same_way() {
     }
 }
 
-// BUILTINS.md §5: a `fade` keeps its opacity between 0% and 100%, so 150% is the opaque colour itself.
+// BUILTINS.md §5: an input can be a `fade`'s opacity, from 0% to 100%, which is the opaque colour itself.
+// `every_kind_of_constant_is_checked_with_the_settings` has one past an end.
 #[test]
-fn a_fade_is_from_0_to_1() {
+fn a_fade_takes_its_opacity_from_an_input() {
     let source = script("input much = 50% \"M\"\npaint_candles(fade(up, much))");
-    for (much, expected, colors) in [
-        (-0.5, "up 0%", 2),
-        (0.0, "up 0%", 2),
-        (0.25, "up 25%", 2),
-        (1.0, "up 100%", 1),
-        (1.5, "up 100%", 1),
-    ] {
+    for (much, expected, colors) in [(0.0, "up 0%", 2), (0.25, "up 25%", 2), (1.0, "up 100%", 1)] {
         let mut settings = Settings::new();
         settings.set("much", InputValue::Number(much));
         let mut machine = Machine::new(program_with(&source, &settings));
