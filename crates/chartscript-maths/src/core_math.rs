@@ -13,11 +13,11 @@
 //!
 //! - It rounds only to nearest, so what serves the other rounding modes is gone, and so is what sets
 //!   floating-point flags and `errno`.
-//! - Fused multiply-add is `libm::fma`, whose rare wrong roundings (#154) the error bounds have room for. ADR 0013
-//!   says how we know.
+//! - Fused multiply-add is `fma` here, which works in integers and so gives the same bits everywhere.
 
 mod double_double;
 mod exp;
+mod fma;
 mod log;
 mod parts;
 mod steps;

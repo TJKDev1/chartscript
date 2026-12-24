@@ -97,8 +97,8 @@ holds them. Every maths function is exact or correctly rounded, so its result do
 library's version. `exp` and `log` are this repository's ports of CORE-MATH, and `pow` will be one
 too (#91). The scripts in [`scripts/core-math/`](../scripts/core-math/README.md) wrote their tables
 and test data. `sqrt`, `floor` and `ceil` come from `libm`, and clippy bans the functions in `libm`
-that aren't exact or correctly rounded. The ports use one of those, `fma`, and ADR 0013 says why
-they may.
+that aren't exact or correctly rounded. Its `fma` is one of those, so the ports use this
+repository's own.
 
 A result that isn't finite is stored as the one canonical NaN. The compiler never fuses or reorders
 float operations, and no code looks at a NaN's bits.

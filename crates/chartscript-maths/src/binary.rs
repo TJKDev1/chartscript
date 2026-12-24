@@ -19,25 +19,32 @@ impl Binary {
     /// The exact value of `|x|`, or `None` if it's 2^53 or more, where every number is whole, or
     /// if `x` isn't finite.
     pub(crate) fn of(x: f64) -> Option<Self> {
-        const FRACTION: u64 = (1 << FRACTION_BITS) - 1;
-        const EXPONENT: u64 = 0x7FF;
-        /// The exponent field of the numbers from 2^52 to 2^53, whose last bit is worth 1.
-        const WHOLE_FIELD: u32 = 1075;
-
-        let bits = x.to_bits();
-        let field = u32::try_from((bits >> FRACTION_BITS) & EXPONENT).ok()?;
-        let fraction = bits & FRACTION;
-        // Zero and the subnormals have the field 0. They have no leading 1, and the same scale as
-        // the numbers with the field 1.
-        let (significand, scale) = if field == 0 {
-            (fraction, 1)
-        } else {
-            (fraction.saturating_add(1 << FRACTION_BITS), field)
-        };
+        let (significand, scale) = significand_and_scale(x);
         Some(Self {
             significand,
-            // Fields above `WHOLE_FIELD` are the numbers from 2^53 up, the infinities and the NaNs.
-            binary_places: WHOLE_FIELD.checked_sub(scale)?,
+            // Scales above `WHOLE_SCALE` are the numbers from 2^53 up, the infinities and the NaNs.
+            binary_places: WHOLE_SCALE.checked_sub(scale)?,
         })
+    }
+}
+
+/// The scale of the numbers from 2^52 to 2^53, whose last bit is worth 1.
+pub(crate) const WHOLE_SCALE: u32 = 1075;
+
+/// The whole number, below 2^53, that the bits of a finite `x` hold, and its scale: `|x|` is
+/// `significand × 2^(scale - WHOLE_SCALE)`.
+pub(crate) fn significand_and_scale(x: f64) -> (u64, u32) {
+    const FRACTION: u64 = (1 << FRACTION_BITS) - 1;
+    const EXPONENT: u64 = 0x7FF;
+
+    let bits = x.to_bits();
+    let field = u32::try_from((bits >> FRACTION_BITS) & EXPONENT).unwrap_or(0);
+    let fraction = bits & FRACTION;
+    // Zero and the subnormals have the field 0. They have no leading 1, and the same scale as the
+    // numbers with the field 1.
+    if field == 0 {
+        (fraction, 1)
+    } else {
+        (fraction.saturating_add(1 << FRACTION_BITS), field)
     }
 }

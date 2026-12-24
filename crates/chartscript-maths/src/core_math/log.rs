@@ -20,7 +20,8 @@ mod quick_tables;
 
 use core::ops::Range;
 
-use super::double_double::{DoubleDouble, fma};
+use super::double_double::DoubleDouble;
+use super::fma::fma;
 use super::parts::{LN_2, Parts};
 use super::wide128::Wide128;
 use crate::arithmetic::{NA, finite_or_na};

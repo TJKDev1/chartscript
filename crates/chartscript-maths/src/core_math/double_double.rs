@@ -10,14 +10,7 @@
 //! Copyright (c) 2022-2025 CERN and Inria. Authors: Tom Hubrecht and Paul Zimmermann.
 //! MIT licence, see LICENSE-CORE-MATH.
 
-/// `x × y + z`, rounded once, but for the rare result that rounds the wrong way (#154, ADR 0013).
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the error bounds of the ports have room for what it gets wrong, and nothing else may call it"
-)]
-pub(super) fn fma(x: f64, y: f64, z: f64) -> f64 {
-    libm::fma(x, y, z)
-}
+use super::fma::fma;
 
 /// `high + low`, where `low` is what `high` lacks.
 #[derive(Clone, Copy, Debug)]

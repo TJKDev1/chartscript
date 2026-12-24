@@ -153,6 +153,7 @@ def is_subnormal(result):
 
 def exp_groups(sources):
     finite, hard = results_of("exp", sources)
+    getcontext().prec = DIGITS["exp"]
     source = (sources / "exp/exp.c").read_text()
     rows = source.split("static const double db[][3] = {")[1].split("};")[0].splitlines()
     exceptions = [(0, (x,), *exp_result(x)) for x in (parsed(row.split("{")[1].split(",")[0]) for row in rows if "{" in row)]
