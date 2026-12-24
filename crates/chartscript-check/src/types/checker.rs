@@ -11,13 +11,13 @@ use chartscript_syntax::ast::{
 };
 use chartscript_syntax::{LanguageVersion, NodeId, Span, SyntaxKind, SyntaxToken, SyntaxTree};
 
-use super::calls::Callee;
+use super::calls::{Callee, not_a_method_call};
 use super::expressions::{BinaryOperator, Spanned};
 use super::table::{Mismatch, Slot, TypeTable};
 use super::{BuiltinParam, Type, Types};
 use crate::builtins::{Builtin, BuiltinKind, TYPE_KEYWORDS, ValueType, builtin};
 use crate::errors::{
-    CheckError, CheckErrorKind, InputPart, KeptErrors, Keyword, TypeError, WrittenAs,
+    CheckError, CheckErrorKind, InputPart, KeptErrors, Keyword, Operator, TypeError, WrittenAs,
 };
 use crate::kept::Kept;
 use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
@@ -70,34 +70,25 @@ struct Body {
     returned: bool,
 }
 
-/// A place that takes no list.
+/// A rule that only a value's type decides. A type that isn't known yet follows it, because an assignment or a call
+/// further down can still make it anything. So `finish` checks the rule again once every type is known.
 #[derive(Clone, Copy, Debug)]
-pub(super) enum NoListPlace {
-    /// A record's field.
-    Record,
-    /// An item of another list.
-    List,
-    /// The `parameter` of the built-in `function`, which keeps the value's history.
-    Series {
+pub(super) enum Rule {
+    /// A record's field holds no list.
+    NoListInRecord,
+    /// A list holds no lists.
+    NoListInList,
+    /// The `parameter` of the built-in `function` keeps the value's history, which a list has none of.
+    NoListAsSeries {
         function: &'static str,
         parameter: &'static str,
     },
-}
-
-impl NoListPlace {
-    fn error(self, kept: &Kept) -> TypeError {
-        match self {
-            Self::Record => TypeError::ListInRecord,
-            Self::List => TypeError::ListInList,
-            Self::Series {
-                function,
-                parameter,
-            } => TypeError::ListAsSeries {
-                function: kept.copy(function),
-                parameter: kept.copy(parameter),
-            },
-        }
-    }
+    /// A list isn't assigned after its declaration.
+    NoListAssigned,
+    /// `{…}` in text prints it: a number, text, a bool or a timeframe.
+    Prints,
+    /// `==` and `!=` compare it: anything but a record or a list.
+    Compares(Operator),
 }
 
 /// Where a call is: on its own line, where it may give no value, or where its value is used.
@@ -122,9 +113,10 @@ pub(super) struct Checker<'a> {
     /// Each record the script builds, and the call that builds it. A variable in one, bound
     /// later, can make it larger, so `finish` checks each again.
     pub(super) records: Vec<(Type, Span)>,
-    /// Values whose type wasn't known yet where a list can't go. A call can make one a list later,
-    /// so `finish` checks each again.
-    no_lists: Vec<(Type, Span, NoListPlace)>,
+    /// The rules to check again once every type is known, each with a value's type and place.
+    undecided: Vec<(Rule, Type, Span)>,
+    /// The type of the items of each `list(…)`, and the call.
+    pub(super) new_lists: Vec<(Type, Span)>,
     /// The argument that fixed the type of each parameter with no written type, by the
     /// parameter's type.
     pub(super) fixed_by: BTreeMap<Type, Span>,
@@ -149,7 +141,8 @@ impl<'a> Checker<'a> {
             constants: Vec::new(),
             parameters: Vec::new(),
             records: Vec::new(),
-            no_lists: Vec::new(),
+            undecided: Vec::new(),
+            new_lists: Vec::new(),
             fixed_by: BTreeMap::new(),
             errors: KeptErrors::default(),
             body: None,
@@ -396,8 +389,7 @@ impl<'a> Checker<'a> {
         };
         let target_span = target.syntax().span();
         self.expressions.push((target.syntax().id(), holds));
-        if self.is_list(holds) {
-            self.type_error(target_span, TypeError::ListAssigned);
+        if self.breaks(Rule::NoListAssigned, holds, target_span) {
             self.expr(value, Expect::default());
             return;
         }
@@ -446,22 +438,79 @@ impl<'a> Checker<'a> {
             .map(|typed| typed.ty)
     }
 
-    /// Whether `ty` is a list.
-    pub(super) fn is_list(&self, ty: Type) -> bool {
-        matches!(self.table.slot(ty), Slot::List(_))
+    /// Reports the value of type `ty` at `span` if it breaks `rule`, and says whether it does. If its type isn't known
+    /// yet, `finish` looks at it again.
+    pub(super) fn breaks(&mut self, rule: Rule, ty: Type, span: Span) -> bool {
+        if self.table.is_var(ty) {
+            self.undecided.push((rule, ty, span));
+            return false;
+        }
+        let breaks = !self.follows(rule, ty);
+        if breaks {
+            self.report_broken(rule, ty, span);
+        }
+        breaks
     }
 
-    /// Reports the value at `span`, where `place` takes no list, if `ty` is one, now or once
-    /// `finish` knows every type.
-    pub(super) fn no_list(&mut self, ty: Type, span: Span, place: NoListPlace) -> bool {
-        if self.is_list(ty) {
-            self.type_error_with(span, |_, kept| place.error(kept));
-            return true;
+    /// Whether a value of type `ty` follows `rule`. One of an unknown type does, because it has an error already.
+    fn follows(&self, rule: Rule, ty: Type) -> bool {
+        let slot = self.table.slot(ty);
+        match rule {
+            Rule::NoListInRecord
+            | Rule::NoListInList
+            | Rule::NoListAsSeries { .. }
+            | Rule::NoListAssigned => !matches!(slot, Slot::List(_)),
+            Rule::Prints => match slot {
+                Slot::Value(value) => matches!(
+                    value,
+                    ValueType::Number | ValueType::Text | ValueType::Bool | ValueType::Timeframe
+                ),
+                Slot::Unknown | Slot::Var { .. } => true,
+                Slot::Record(_) | Slot::List(_) | Slot::Nothing | Slot::Link(_) => false,
+            },
+            Rule::Compares(_) => !matches!(slot, Slot::Record(_) | Slot::List(_)),
         }
-        if self.table.is_var(ty) {
-            self.no_lists.push((ty, span, place));
+    }
+
+    fn report_broken(&mut self, rule: Rule, ty: Type, span: Span) {
+        self.type_error_with(span, |table, kept| match rule {
+            Rule::NoListInRecord => TypeError::ListInRecord,
+            Rule::NoListInList => TypeError::ListInList,
+            Rule::NoListAsSeries {
+                function,
+                parameter,
+            } => TypeError::ListAsSeries {
+                function: kept.copy(function),
+                parameter: kept.copy(parameter),
+            },
+            Rule::NoListAssigned => TypeError::ListAssigned,
+            Rule::Prints => TypeError::NotPrintable {
+                found: table.describe(ty, kept),
+            },
+            Rule::Compares(operator) => TypeError::NotComparable {
+                operator,
+                found: table.describe(ty, kept),
+            },
+        });
+    }
+
+    /// Checks what [`breaks`](Self::breaks) couldn't decide, now that every type is known. Then each new list whose
+    /// items turned out to be lists without a `push` or a `set` that says so, as when an item that was read is used
+    /// as a list.
+    fn check_undecided(&mut self) {
+        let mut reported = BTreeSet::new();
+        for (rule, ty, span) in core::mem::take(&mut self.undecided).into_iter().counted() {
+            if !self.follows(rule, ty) {
+                self.report_broken(rule, ty, span);
+                reported.insert(self.table.find(ty));
+            }
         }
-        false
+        for (item, span) in core::mem::take(&mut self.new_lists).into_iter().counted() {
+            // Two lists that a script uses as one share the type of their items.
+            if !self.follows(Rule::NoListInList, item) && reported.insert(self.table.find(item)) {
+                self.report_broken(Rule::NoListInList, item, span);
+            }
+        }
     }
 
     /// A call on its own line: it must give no value (LANGUAGE.md §7).
@@ -769,9 +818,9 @@ impl<'a> Checker<'a> {
         false
     }
 
-    /// The checks that need every type: constants' names, the size of records, lists where a
-    /// list can't go, and fields read before their record was known. Then the errors in source
-    /// order.
+    /// The checks that need every type: constants' names, the size of records, the rules that a value
+    /// whose type wasn't known yet may break, and fields read before their record was known. Then the
+    /// errors in source order.
     fn finish(mut self) -> Types {
         self.check_constant_names();
         for (record, span) in core::mem::take(&mut self.records).into_iter().counted() {
@@ -779,17 +828,17 @@ impl<'a> Checker<'a> {
                 self.type_error(span, TypeError::RecordTooLarge);
             }
         }
-        for (ty, span, place) in core::mem::take(&mut self.no_lists).into_iter().counted() {
-            if self.is_list(ty) {
-                self.type_error_with(span, |_, kept| place.error(kept));
-            }
-        }
+        self.check_undecided();
         for (span, field, ty) in self.table.missing_fields() {
             self.errors.push_with(span, |kept| {
-                let error = TypeError::NoField {
-                    field: kept.copy(field),
-                    found: self.table.describe(ty, kept),
-                    suggestion: None,
+                let error = if let Slot::List(_) = self.table.slot(ty) {
+                    not_a_method_call(field, self.version)
+                } else {
+                    TypeError::NoField {
+                        field: kept.copy(field),
+                        found: self.table.describe(ty, kept),
+                        suggestion: None,
+                    }
                 };
                 CheckError::new(span, CheckErrorKind::Type(error))
             });

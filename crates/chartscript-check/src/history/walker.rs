@@ -207,7 +207,7 @@ impl<'a> Visitor<'a> for Walker<'a> {
         } else if kind == SyntaxKind::PostfixExpr {
             self.check_history_reads(node);
         } else if kind == SyntaxKind::Arg {
-            self.check_series(node);
+            self.check_kept(node);
         } else if kind == SyntaxKind::BinaryExpr {
             self.check_na_comparisons(node);
         } else if kind == SyntaxKind::NameExpr {
@@ -467,13 +467,13 @@ impl<'a> Walker<'a> {
         IndexRead::Earlier
     }
 
-    /// Checks that the argument `node` has a history if it's for a parameter that reads the past, such as
-    /// `value_when`'s `src`. The types pass refuses a list there.
-    fn check_series(&mut self, node: SyntaxNode<'a>) {
+    /// Checks that the argument `node` has a history if it's for a parameter that keeps it, such as
+    /// `value_when`'s `src` or the item of a `push` (ADR 0005). The types pass refuses a list there.
+    fn check_kept(&mut self, node: SyntaxNode<'a>) {
         let Some(passed) = self.types.parameter(node.id()) else {
             return;
         };
-        if passed.param.ty != ParamType::Series {
+        if !matches!(passed.param.ty, ParamType::Series | ParamType::Item) {
             return;
         }
         let Some(value) = Arg::cast(node).and_then(Arg::value) else {
@@ -543,16 +543,19 @@ impl<'a> Walker<'a> {
     }
 
     /// The type of the field the leading field suffixes of `rest` read from a value of type
-    /// `record`, or `record` if `rest` starts with none. `None` if a field isn't one of the
-    /// record's, which has an error of its own.
+    /// `record`, or `record` if `rest` starts with none. A list's methods aren't fields. `None` if a
+    /// field isn't one of the record's, which has an error of its own.
     fn type_after_fields(&self, record: Type, rest: &[Suffix<'a>]) -> Option<Type> {
         let mut ty = record;
         for suffix in rest.iter().counted() {
             let Suffix::Field(field) = suffix else {
                 break;
             };
-            let TypeKind::Record(fields) = self.types.kind(ty) else {
-                return None;
+            let fields = match self.types.kind(ty) {
+                TypeKind::Record(fields) => fields,
+                // What comes after a list is a method, which reads the list itself.
+                TypeKind::List(_) => return Some(ty),
+                TypeKind::Value(_) | TypeKind::Nothing | TypeKind::Unknown => return None,
             };
             let name = field.name()?;
             ty = fields

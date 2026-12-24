@@ -186,6 +186,20 @@ mod tests {
             "a list has no history, so `[…]` can't read it; read an item with `xs.at(1)`, or \
              keep a value in a `state` to read it on later bars",
         );
+        // A method reads the list itself, so it's the same read, and that's the only error.
+        for call in ["at(0)", "size()", "push(2)", "set(0, 2)", "clear()"] {
+            let before = if call.starts_with("at") || call.starts_with("size") {
+                "let a = "
+            } else {
+                ""
+            };
+            fails(
+                &format!("state xs = list(capacity: 5)\nxs.push(close)\n{before}xs[1].{call}"),
+                "xs[1]",
+                "a list has no history, so `[…]` can't read it; read an item with `xs.at(1)`, or \
+                 keep a value in a `state` to read it on later bars",
+            );
+        }
         // A built-in that gives a list too.
         fails(
             "let a = intrabars(1m)[0]",
@@ -193,6 +207,48 @@ mod tests {
             "a list has no history, so `[…]` can't read it; read an item with \
              `intrabars(1m).at(0)`, or keep a value in a `state` to read it on later bars",
         );
+    }
+
+    // LANGUAGE.md §5 and ADR 0005: a list keeps its items and gives an empty value past its end, which a setting
+    // doesn't have, so an item can't be one. A `push` in a function says so once a call passes one.
+    #[test]
+    fn a_setting_is_no_item_of_a_list() {
+        for (setting, name) in [
+            ("dashed", "a dash"),
+            ("steps", "a plot kind"),
+            ("square", "a marker shape"),
+            ("above", "a place"),
+            ("1h", "a timeframe"),
+            ("5%", "a fraction"),
+            ("if close > 1 then dashed else solid", "a dash"),
+        ] {
+            for method in ["push", "set"] {
+                let place = if method == "set" { "0, " } else { "" };
+                fails(
+                    &format!("let xs = list(capacity: 2)\nxs.{method}({place}{setting})"),
+                    setting,
+                    &format!(
+                        "{name} is a setting, which has no history; pass `{method}` a number, bool, text, colour or \
+                         side"
+                    ),
+                );
+            }
+        }
+        fails(
+            "fn f(v) {\n    let xs = list(capacity: 2)\n    xs.push(v)\n    return 0\n}\nlet n = f(dashed)",
+            "v",
+            "a dash is a setting, which has no history; pass `push` a number, bool, text, colour or side",
+        );
+        fails(
+            "let xs = list(capacity: 2)\nxs.push(record(price: high, look: record(style: dashed)))",
+            "record(price: high, look: record(style: dashed))",
+            "this record's `look.style` is a dash, a setting with no history; pass `push` a record without it",
+        );
+        for item in ["1", "true", "\"a\"", "up", "long", "record(a: 1, b: up)"] {
+            checks(&format!(
+                "let xs = list(capacity: 2)\nxs.push({item})\nxs.set(0, {item})"
+            ));
+        }
     }
 
     // ADR 0005: dashes, kinds, shapes, places, timeframes, fractions, risks and symbols are

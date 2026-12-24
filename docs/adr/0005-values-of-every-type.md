@@ -34,7 +34,8 @@ Option 2.
   ([ADR 0003](0003-state-reads-before-assignment.md)). The other types (`dash`, `kind`, `shape`,
   `place`, `timeframe`, `fraction`, `risk`, `symbol`) are settings rather than data, and `x[n]` on
   them is an error, even when an `if` expression picks between two of them. `value_when` reads the past
-  too, so its `src` follows the same rule (added 2026-12-24).
+  too, so its `src` follows the same rule (added 2026-12-24). A list's items follow it as well, because a
+  list keeps values from earlier bars and gives the empty value past its end (added 2026-12-24, #169).
 - **A list's `at` past the end** gives the same empty value, field by field for a record. Before,
   it stopped the script for anything but numbers.
 - **A bare `na` initialiser,** as in `state c = na`, takes its type from what the name is later

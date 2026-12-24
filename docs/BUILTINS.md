@@ -464,7 +464,8 @@ A list keeps its items between bars only when it's declared with `state`.
 A computed place is rounded down, so `xs.at(xs.size() / 2)` is the middle item. One that is `na`,
 below 0 or past the oldest item gives the type's empty value in `at` and does nothing in `set` and
 `remove`. A constant place that is negative or not a whole number is a compile error. The empty
-value is `na` for numbers, and each field's empty value for a record (LANGUAGE.md §5).
+value is `na` for numbers, and each field's empty value for a record (LANGUAGE.md §5). So an item is a
+value of a type with history, or a record of them: a `push` or a `set` of a dash is an error.
 `for item in xs` visits the items newest first, and so does `intrabars`.
 
 `push`, `set`, `remove` and `clear` give no value, so each is a statement of its own. They only

@@ -23,7 +23,7 @@ use chartscript_syntax::ast::{
 };
 use chartscript_syntax::{LanguageVersion, Span, SyntaxToken};
 
-use super::checker::{Checker, Expect, NoListPlace, Place, Typed, span_of};
+use super::checker::{Checker, Expect, Place, Rule, Typed, span_of};
 use super::expressions::Operand;
 use super::table::{MAX_FIELDS, Slot, TypeTable};
 use super::{BuiltinParam, Field, Type};
@@ -503,16 +503,8 @@ impl<'a> Checker<'a> {
             (Slot::Unknown, _) => Operand::unknown(),
             (Slot::Record(_), _) => self.record_field(ty, name),
             (Slot::List(_), Some(method)) if next_is_call => Operand::Method { list: ty, method },
-            (Slot::List(_), Some(_)) => {
-                self.type_error(name.span(), TypeError::MethodNotCalled);
-                Operand::unknown()
-            }
-            (Slot::List(_), None) => {
-                let error = TypeError::NoMethod {
-                    suggestion: list_method_for(name.text(), self.version),
-                    version: self.version,
-                };
-                self.type_error(name.span(), error);
+            (Slot::List(_), _) => {
+                self.type_error(name.span(), not_a_method_call(name.text(), self.version));
                 Operand::unknown()
             }
             // `na` is a number or a colour, which is neither a list nor a record (ADR 0005).
@@ -665,13 +657,8 @@ impl<'a> Checker<'a> {
                 let Some(signature) = &method.signature else {
                     return Values::unmatched(call);
                 };
-                if signature.returns == Returns::Nothing
-                    && let Some(Suffix::Field(field)) = before
-                    && let Some(name) = field.name()
-                {
-                    // Any suffix before the method's name makes the list another value.
-                    let named = if at == 1 { base } else { None };
-                    self.check_list_change(named, name);
+                if signature.returns == Returns::Nothing {
+                    self.check_list_changed(chain, at);
                 }
                 let callee = Rc::new(Callee::builtin(method, signature));
                 let gives = Gives::Builtin(method, signature);
@@ -687,6 +674,23 @@ impl<'a> Checker<'a> {
                 Values::unmatched(call)
             }
             Operand::Library | Operand::LibraryFunction => Values::unmatched(call),
+        }
+    }
+
+    /// Checks that the list may change that the method called by the suffix of `chain` at `at` changes.
+    fn check_list_changed(&mut self, chain: &Chain<'a>, at: usize) {
+        let before = chain.suffixes.get(..at).unwrap_or_default();
+        // A list has no history, which is an error of its own (`history/walker.rs`).
+        let mut others = before.iter().counted();
+        if others.any(|suffix| matches!(suffix, Suffix::Index(_))) {
+            return;
+        }
+        if let Some(Suffix::Field(field)) = before.last()
+            && let Some(name) = field.name()
+        {
+            // Any suffix before the method's name makes the list another value.
+            let named = if at == 1 { chain.postfix.base() } else { None };
+            self.check_list_change(named, name);
         }
     }
 
@@ -718,7 +722,7 @@ impl<'a> Checker<'a> {
             self.type_error(name.span(), TypeError::NamedTwice);
             return;
         }
-        if self.no_list(typed.ty, span_of(arg.value()), NoListPlace::Record) {
+        if self.breaks(Rule::NoListInRecord, typed.ty, span_of(arg.value())) {
             return;
         }
         if record.fields.len() == MAX_FIELDS {
@@ -839,6 +843,13 @@ impl<'a> Checker<'a> {
             Gives::Builtin(builtin, signature) => (builtin, signature.returns),
         };
         self.label_needs_at(builtin, arguments);
+        if returns == Returns::NewList {
+            let item = self.table.var(false);
+            let list = self.table.list(item);
+            self.new_lists
+                .extend(arguments.call.map(|call| (item, call)));
+            return Typed::of(list);
+        }
         Typed::of(match returns {
             Returns::Item => arguments.item.unwrap_or(TypeTable::unknown()),
             Returns::SameAsArgument(index) => given
@@ -965,11 +976,11 @@ impl<'a> Checker<'a> {
             Takes::Builtin(ParamType::Item) => return self.list_item(typed, item, span),
             // A value that keeps its history, such as `value_when`'s `src`, isn't a list.
             Takes::Builtin(ParamType::Series) => {
-                let place = NoListPlace::Series {
+                let rule = Rule::NoListAsSeries {
                     function: callee.builtin.map_or("", |builtin| builtin.name),
                     parameter: param.builtin.map_or("", |builtin| builtin.name),
                 };
-                self.no_list(typed.ty, span, place);
+                self.breaks(rule, typed.ty, span);
                 return typed;
             }
             Takes::Builtin(ParamType::Constant(constants)) => {
@@ -1082,7 +1093,7 @@ impl<'a> Checker<'a> {
 
     /// Checks an item given to `push` or `set` is of the list's type.
     fn list_item(&mut self, typed: Typed, items: Option<Type>, span: Span) -> Typed {
-        if self.no_list(typed.ty, span, NoListPlace::List) {
+        if self.breaks(Rule::NoListInList, typed.ty, span) {
             return typed;
         }
         let Some(item) = items else {
@@ -1213,6 +1224,17 @@ fn callee_name<'a>(
         return None;
     };
     name.name().map(SyntaxToken::text)
+}
+
+/// Why `.name` after a list is wrong, where it isn't the call of a method.
+pub(super) fn not_a_method_call(name: &str, version: LanguageVersion) -> TypeError {
+    if list_methods(version).any(|method| method == name) {
+        return TypeError::MethodNotCalled;
+    }
+    TypeError::NoMethod {
+        suggestion: list_method_for(name, version),
+        version,
+    }
 }
 
 /// The list method Pine's name `name` stands for, or one a few letters away.
