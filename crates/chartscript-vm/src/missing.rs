@@ -12,14 +12,10 @@ use chartscript_check::builtins::{Builtin, ValueType};
 pub enum Missing {
     /// A built-in, such as `ema` or `plot`.
     Builtin(&'static Builtin),
-    /// History, `x[n]`.
-    History,
     /// Libraries, their functions included.
     Libraries,
     /// Lists.
     Lists,
-    /// `state`.
-    State,
     /// Strategies.
     Strategies,
     /// Values of a type, such as text.
@@ -32,10 +28,8 @@ impl fmt::Display for Missing {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let what = match self {
             Self::Builtin(builtin) => return write!(f, "`{}`", builtin.name),
-            Self::History => "history",
             Self::Libraries => "libraries",
             Self::Lists => "lists",
-            Self::State => "`state`",
             Self::Strategies => "strategies",
             Self::Values(ty) => values(*ty),
             Self::When => "`when`",

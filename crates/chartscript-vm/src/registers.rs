@@ -53,6 +53,13 @@ impl Size {
         }
     }
 
+    /// The bytes it takes: 8 for a number and 4 for a word (ADR 0014, "Limits checked before the
+    /// first bar").
+    pub(crate) fn bytes(self) -> u64 {
+        let nums = u64::from(self.nums).saturating_mul(8);
+        nums.saturating_add(u64::from(self.words).saturating_mul(4))
+    }
+
     /// How many values it holds.
     pub(crate) const fn values(self) -> u32 {
         self.nums.saturating_add(self.words)

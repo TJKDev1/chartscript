@@ -2,7 +2,8 @@
 # Writes the fuzz targets' seed corpus: every `chartscript` block in docs/ and docs/corpus/ except
 # docs/corpus/README.md, which the doc-example tests skip too. Each is made a whole script the way
 # those tests make it (a version line and a header before a fragment). The seeds go in
-# fuzz/corpus/<target>/, which git ignores, so the repo stays small and the seeds follow the docs. `cargo fuzz run` adds what it finds to the same folder.
+# fuzz/corpus/<target>/, which git ignores, so the repo stays small and the seeds follow the docs.
+# `cargo fuzz run` adds what it finds to the same folder. `vm` also gets the scripts in fuzz/seeds/vm/.
 #
 # Usage: bash scripts/fuzz-seeds.sh
 set -euo pipefail
@@ -33,8 +34,10 @@ for markdown in "$root"/docs/*.md "$root"/docs/corpus/*.md; do
   ' "$markdown"
 done
 
-for target in parse check; do
+for target in parse check vm; do
   mkdir -p "$root/fuzz/corpus/$target"
   cp "$seeds"/*.cs "$root/fuzz/corpus/$target/"
 done
-echo "$(find "$seeds" -name '*.cs' | wc -l | tr -d ' ') seeds in fuzz/corpus/{parse,check}"
+# Most of the docs' scripts use what the VM can't run yet, so it has a few of its own that it can.
+cp "$root"/fuzz/seeds/vm/*.cs "$root/fuzz/corpus/vm/"
+echo "$(find "$seeds" -name '*.cs' | wc -l | tr -d ' ') seeds in fuzz/corpus/{parse,check,vm}"

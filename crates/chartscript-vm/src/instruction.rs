@@ -8,6 +8,7 @@ use core::fmt;
 
 use chartscript_maths::{RangeEnd, Shortest};
 
+use crate::program::BarField;
 use crate::registers::{Num, Word};
 
 /// An instruction of a [`Program`](crate::Program).
@@ -65,33 +66,109 @@ pub(crate) enum Instruction<P, T> {
     },
     /// Sets the variable of one pass of an unrolled loop.
     SetNum { to: Num<P>, value: f64 },
-    /// Goes on at `to`.
+    /// Goes on at `target`.
     Jump { target: T },
-    /// Goes on at `to` if `condition` is `is`.
+    /// Goes on at `target` if `condition` is `is`.
     JumpIf {
         condition: Word<P>,
         is: bool,
         target: T,
     },
-    /// Works out how many passes a loop over a range makes, before its first. `state` is two
+    /// Works out how many passes a loop over a range makes, before its first. `counter` is two
     /// words: the passes made, set to 0, and that count.
     RangeStart {
-        state: Word<P>,
+        counter: Word<P>,
         from: Num<P>,
         last: Num<P>,
         range_end: RangeEnd,
     },
     /// Sets `variable` for the next pass of the loop, or goes on at `done` when there is none.
     RangeNext {
-        state: Word<P>,
+        counter: Word<P>,
         variable: Num<P>,
         from: Num<P>,
         done: T,
     },
+    /// Sets `count` registers from `to` on to a `state`'s value at the start of the bar, which is what
+    /// its slots hold. On the first bar, a tick included, `first` goes into the slots before that.
+    StartNums {
+        to: Num<P>,
+        first: Num<P>,
+        slot: u32,
+        count: u32,
+    },
+    /// The same for words.
+    StartWords {
+        to: Word<P>,
+        first: Word<P>,
+        slot: u32,
+        count: u32,
+    },
+    /// Writes `count` numbers of `state` to its slots, if this run closes the bar. It comes after the
+    /// `state`'s keep.
+    SaveNums { slot: u32, from: Num<P>, count: u32 },
+    /// The same for words.
+    SaveWords {
+        slot: u32,
+        from: Word<P>,
+        count: u32,
+    },
+    /// Reads `count` values that share the ring `ring`, from the ring's value `value` on, `back` bars
+    /// ago, with `back` rounded down:
+    ///
+    /// - 0 gives the registers from `now` on, as they are at this point of the run.
+    /// - `na`, below 0, or more than the ring keeps gives the empty value. A `state` whose ring has 0
+    ///   bars still keeps 1, in its slot.
+    /// - For a `state`, 1 gives its slot, and on the first bar so does any larger number it keeps.
+    /// - Anything else reads the ring. For a bar before the first, that gives the initial value of a
+    ///   `state`, which its first keep fills the ring with, and the empty value of anything else.
+    ///
+    /// With `keep`, it then keeps the values at `now`, as [`KeepNums`](Self::KeepNums) does, unless the
+    /// ring has 0 bars: they were worked out for this read alone.
+    NumHistory {
+        to: Num<P>,
+        now: Num<P>,
+        ring: u32,
+        value: u8,
+        count: u8,
+        back: Num<P>,
+        keep: bool,
+    },
+    /// The same for words.
+    WordHistory {
+        to: Word<P>,
+        now: Word<P>,
+        ring: u32,
+        value: u8,
+        count: u8,
+        back: Num<P>,
+        keep: bool,
+    },
+    /// Writes this bar's values into the ring `ring`, all `count` of them, if this run closes the bar.
+    /// A ring of 0 bars has none of these.
+    /// On the first bar, the ring of a `state` is filled with its initial value first, from its slots.
+    /// Every read of a value comes before its keep.
+    KeepNums { ring: u32, from: Num<P>, count: u32 },
+    /// The same for words.
+    KeepWords {
+        ring: u32,
+        from: Word<P>,
+        count: u32,
+    },
+    /// A number of the bar `back` bars ago, with `back` rounded down; 0 is this bar. A `back` that's
+    /// `na`, below 0 or before the first bar gives the empty value. It reads the node's inputs, so
+    /// nothing limits how far back it goes.
+    BarNum {
+        to: Num<P>,
+        field: BarField,
+        back: Num<P>,
+    },
+    /// Whether the bar `back` bars ago has closed, with `back` as for [`BarNum`](Self::BarNum).
+    IsClosed { to: Word<P>, back: Num<P> },
 }
 
 /// How many words a loop over a range keeps in its `state`.
-pub(crate) const RANGE_STATE_WORDS: u32 = 2;
+pub(crate) const RANGE_COUNTER_WORDS: u32 = 2;
 
 /// An operator or a built-in on one number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -229,26 +306,111 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
                 target: target_at(target),
             },
             Self::RangeStart {
-                state,
+                counter,
                 from,
                 last,
                 range_end,
             } => Instruction::RangeStart {
-                state: word(state),
+                counter: word(counter),
                 from: num(from),
                 last: num(last),
                 range_end,
             },
             Self::RangeNext {
-                state,
+                counter,
                 variable,
                 from,
                 done,
             } => Instruction::RangeNext {
-                state: word(state),
+                counter: word(counter),
                 variable: num(variable),
                 from: num(from),
                 done: target_at(done),
+            },
+            Self::StartNums {
+                to,
+                first,
+                slot,
+                count,
+            } => Instruction::StartNums {
+                to: num(to),
+                first: num(first),
+                slot,
+                count,
+            },
+            Self::StartWords {
+                to,
+                first,
+                slot,
+                count,
+            } => Instruction::StartWords {
+                to: word(to),
+                first: word(first),
+                slot,
+                count,
+            },
+            Self::SaveNums { slot, from, count } => Instruction::SaveNums {
+                slot,
+                from: num(from),
+                count,
+            },
+            Self::SaveWords { slot, from, count } => Instruction::SaveWords {
+                slot,
+                from: word(from),
+                count,
+            },
+            Self::NumHistory {
+                to,
+                now,
+                ring,
+                value,
+                count,
+                back,
+                keep,
+            } => Instruction::NumHistory {
+                to: num(to),
+                now: num(now),
+                ring,
+                value,
+                count,
+                back: num(back),
+                keep,
+            },
+            Self::WordHistory {
+                to,
+                now,
+                ring,
+                value,
+                count,
+                back,
+                keep,
+            } => Instruction::WordHistory {
+                to: word(to),
+                now: word(now),
+                ring,
+                value,
+                count,
+                back: num(back),
+                keep,
+            },
+            Self::KeepNums { ring, from, count } => Instruction::KeepNums {
+                ring,
+                from: num(from),
+                count,
+            },
+            Self::KeepWords { ring, from, count } => Instruction::KeepWords {
+                ring,
+                from: word(from),
+                count,
+            },
+            Self::BarNum { to, field, back } => Instruction::BarNum {
+                to: num(to),
+                field,
+                back: num(back),
+            },
+            Self::IsClosed { to, back } => Instruction::IsClosed {
+                to: word(to),
+                back: num(back),
             },
         }
     }
@@ -268,11 +430,60 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
             | Self::CopyNums { .. }
             | Self::CopyWords { .. }
             | Self::SetNum { .. }
-            | Self::RangeStart { .. } => None,
+            | Self::RangeStart { .. }
+            | Self::StartNums { .. }
+            | Self::StartWords { .. }
+            | Self::SaveNums { .. }
+            | Self::SaveWords { .. }
+            | Self::NumHistory { .. }
+            | Self::WordHistory { .. }
+            | Self::KeepNums { .. }
+            | Self::KeepWords { .. }
+            | Self::BarNum { .. }
+            | Self::IsClosed { .. } => None,
         }
     }
 
+    /// The slots of `state` the instruction names, if it names any: the first and how many.
+    pub(crate) const fn slots(self) -> Option<(File, u32, u32)> {
+        if let Self::StartNums { slot, count, .. } | Self::SaveNums { slot, count, .. } = self {
+            return Some((File::Num, slot, count));
+        }
+        if let Self::StartWords { slot, count, .. } | Self::SaveWords { slot, count, .. } = self {
+            return Some((File::Word, slot, count));
+        }
+        None
+    }
+
+    /// The ring the instruction names, if it names one, and the values of it: the first and how
+    /// many.
+    pub(crate) fn ring(self) -> Option<(File, u32, u32, u32)> {
+        if let Self::NumHistory {
+            ring, value, count, ..
+        } = self
+        {
+            return Some((File::Num, ring, value.into(), count.into()));
+        }
+        if let Self::WordHistory {
+            ring, value, count, ..
+        } = self
+        {
+            return Some((File::Word, ring, value.into(), count.into()));
+        }
+        if let Self::KeepNums { ring, count, .. } = self {
+            return Some((File::Num, ring, 0, count));
+        }
+        if let Self::KeepWords { ring, count, .. } = self {
+            return Some((File::Word, ring, 0, count));
+        }
+        None
+    }
+
     /// The registers the instruction reads and writes.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per instruction, each with nothing but its own operands"
+    )]
     pub(crate) fn uses(self) -> impl Iterator<Item = Use<P>> {
         use Access::{Read, Write};
         let nums = |access, first: Num<P>, count| Some(Use::new(File::Num, first.0, count, access));
@@ -310,22 +521,70 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
             Self::SetNum { to, .. } => [nums(Write, to, 1), None, None, None],
             Self::JumpIf { condition, .. } => [words(Read, condition, 1), None, None, None],
             Self::RangeStart {
-                state, from, last, ..
+                counter,
+                from,
+                last,
+                ..
             } => {
-                let written = words(Write, state, RANGE_STATE_WORDS);
+                let written = words(Write, counter, RANGE_COUNTER_WORDS);
                 [nums(Read, from, 1), nums(Read, last, 1), written, None]
             }
             Self::RangeNext {
-                state,
+                counter,
                 variable,
                 from,
                 ..
             } => [
                 nums(Read, from, 1),
-                words(Read, state, RANGE_STATE_WORDS),
-                words(Write, state, RANGE_STATE_WORDS),
+                words(Read, counter, RANGE_COUNTER_WORDS),
+                words(Write, counter, RANGE_COUNTER_WORDS),
                 nums(Write, variable, 1),
             ],
+            Self::StartNums {
+                to, first, count, ..
+            } => [nums(Read, first, count), nums(Write, to, count), None, None],
+            Self::StartWords {
+                to, first, count, ..
+            } => [
+                words(Read, first, count),
+                words(Write, to, count),
+                None,
+                None,
+            ],
+            Self::SaveNums { from, count, .. } | Self::KeepNums { from, count, .. } => {
+                [nums(Read, from, count), None, None, None]
+            }
+            Self::SaveWords { from, count, .. } | Self::KeepWords { from, count, .. } => {
+                [words(Read, from, count), None, None, None]
+            }
+            Self::NumHistory {
+                to,
+                now,
+                back,
+                count,
+                ..
+            } => [
+                nums(Read, now, u32::from(count)),
+                nums(Read, back, 1),
+                nums(Write, to, u32::from(count)),
+                None,
+            ],
+            Self::WordHistory {
+                to,
+                now,
+                back,
+                count,
+                ..
+            } => [
+                words(Read, now, u32::from(count)),
+                nums(Read, back, 1),
+                words(Write, to, u32::from(count)),
+                None,
+            ],
+            Self::BarNum { to, back, .. } => [nums(Read, back, 1), nums(Write, to, 1), None, None],
+            Self::IsClosed { to, back, .. } => {
+                [nums(Read, back, 1), words(Write, to, 1), None, None]
+            }
         };
         uses.into_iter().flatten()
     }
@@ -333,14 +592,18 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
 
 impl<P, T> Instruction<P, T> {
     /// Whether an operation pays for it, so that it stands after its stretch's charge. Copies, jumps
-    /// and the head of a loop can come before it.
+    /// and the head of a loop can come before it, and each run pays for what's kept before it starts.
     pub(crate) const fn is_paid_for(&self) -> bool {
         match self {
             Self::Charge { .. }
             | Self::CopyNums { .. }
             | Self::CopyWords { .. }
             | Self::Jump { .. }
-            | Self::RangeNext { .. } => false,
+            | Self::RangeNext { .. }
+            | Self::SaveNums { .. }
+            | Self::SaveWords { .. }
+            | Self::KeepNums { .. }
+            | Self::KeepWords { .. } => false,
             Self::Unary { .. }
             | Self::Binary { .. }
             | Self::Compare { .. }
@@ -349,7 +612,13 @@ impl<P, T> Instruction<P, T> {
             | Self::Not { .. }
             | Self::SetNum { .. }
             | Self::JumpIf { .. }
-            | Self::RangeStart { .. } => true,
+            | Self::RangeStart { .. }
+            | Self::StartNums { .. }
+            | Self::StartWords { .. }
+            | Self::NumHistory { .. }
+            | Self::WordHistory { .. }
+            | Self::BarNum { .. }
+            | Self::IsClosed { .. } => true,
         }
     }
 }
@@ -368,6 +637,10 @@ impl<P> Use<P> {
 /// Writes the instruction as a line of [`Program::listing`](crate::Program::listing): its name,
 /// the register it writes, and what it reads.
 impl fmt::Display for Final {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per instruction, so the listing reads as a table"
+    )]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
             Self::Charge { units, .. } => write!(f, "charge {units}"),
@@ -377,8 +650,12 @@ impl fmt::Display for Final {
             Self::CompareWords { op, to, a, b } => write!(f, "{} {to}, {a}, {b}", op.name()),
             Self::IsNa { to, x } => write!(f, "is_na {to}, {x}"),
             Self::Not { to, x } => write!(f, "not {to}, {x}"),
-            Self::CopyNums { to, from, count } => write_copy(f, &to, &from, count),
-            Self::CopyWords { to, from, count } => write_copy(f, &to, &from, count),
+            Self::CopyNums { to, from, count } => {
+                write_counted(f, format_args!("copy {to}, {from}"), count)
+            }
+            Self::CopyWords { to, from, count } => {
+                write_counted(f, format_args!("copy {to}, {from}"), count)
+            }
             Self::SetNum { to, value } => write!(f, "set {to}, {}", Shortest::new(value)),
             Self::Jump { target } => write!(f, "jump {target}"),
             Self::JumpIf {
@@ -387,7 +664,7 @@ impl fmt::Display for Final {
                 target,
             } => write!(f, "jump_if_{is} {condition}, {target}"),
             Self::RangeStart {
-                state,
+                counter,
                 from,
                 last,
                 range_end,
@@ -397,26 +674,114 @@ impl fmt::Display for Final {
                 } else {
                     ".."
                 };
-                write!(f, "range_start {state}, {from}{dots}{last}")
+                write!(f, "range_start {counter}, {from}{dots}{last}")
             }
             Self::RangeNext {
-                state,
+                counter,
                 variable,
                 from,
                 done,
-            } => write!(f, "range_next {variable}, {state}, {from}, {done}"),
+            } => write!(f, "range_next {variable}, {counter}, {from}, {done}"),
+            Self::StartNums {
+                to,
+                first,
+                slot,
+                count,
+            } => write_counted(f, format_args!("start {to}, {first}, sn{slot}"), count),
+            Self::StartWords {
+                to,
+                first,
+                slot,
+                count,
+            } => write_counted(f, format_args!("start {to}, {first}, sw{slot}"), count),
+            Self::SaveNums { slot, from, count } => {
+                write_counted(f, format_args!("save sn{slot}, {from}"), count)
+            }
+            Self::SaveWords { slot, from, count } => {
+                write_counted(f, format_args!("save sw{slot}, {from}"), count)
+            }
+            Self::NumHistory {
+                to,
+                now,
+                ring,
+                value,
+                count,
+                back,
+                keep,
+            } => {
+                let read = HistoryLine {
+                    ring: ('n', ring),
+                    value,
+                    count,
+                    keep,
+                };
+                read.write(f, format_args!("{to}, {now}"), back)
+            }
+            Self::WordHistory {
+                to,
+                now,
+                ring,
+                value,
+                count,
+                back,
+                keep,
+            } => {
+                let read = HistoryLine {
+                    ring: ('w', ring),
+                    value,
+                    count,
+                    keep,
+                };
+                read.write(f, format_args!("{to}, {now}"), back)
+            }
+            Self::KeepNums { ring, from, count } => {
+                write_counted(f, format_args!("keep hn{ring}, {from}"), count)
+            }
+            Self::KeepWords { ring, from, count } => {
+                write_counted(f, format_args!("keep hw{ring}, {from}"), count)
+            }
+            Self::BarNum { to, field, back } => {
+                write!(f, "bar_field {to}, {}, {back}", field.name())
+            }
+            Self::IsClosed { to, back } => write!(f, "bar_field {to}, is_closed, {back}"),
         }
     }
 }
 
-/// "copy n4, n0", or "copy n4, n0, 3" for three registers.
-fn write_copy(
+/// How the listing writes a read of history: `history n5, n3, hn0, n1`, with `+2` after the ring for
+/// a value past its first, how many at the end if it's more than one, and `history_kept` for one that
+/// keeps what it reads.
+struct HistoryLine {
+    ring: (char, u32),
+    value: u8,
+    count: u8,
+    keep: bool,
+}
+
+impl HistoryLine {
+    fn write(
+        &self,
+        f: &mut fmt::Formatter<'_>,
+        registers: fmt::Arguments<'_>,
+        back: Num<u32>,
+    ) -> fmt::Result {
+        let name = if self.keep { "history_kept" } else { "history" };
+        let (file, ring) = self.ring;
+        write!(f, "{name} {registers}, h{file}{ring}")?;
+        if self.value > 0 {
+            write!(f, "+{}", self.value)?;
+        }
+        write_counted(f, format_args!(", {back}"), self.count.into())
+    }
+}
+
+/// Writes `instruction`, and `count` after it if it's about more than one value.
+fn write_counted(
     f: &mut fmt::Formatter<'_>,
-    to: &dyn fmt::Display,
-    from: &dyn fmt::Display,
+    instruction: fmt::Arguments<'_>,
     count: u32,
 ) -> fmt::Result {
-    write!(f, "copy {to}, {from}")?;
+    f.write_fmt(instruction)?;
     if count == 1 {
         return Ok(());
     }

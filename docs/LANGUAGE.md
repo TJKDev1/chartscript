@@ -215,7 +215,8 @@ compiler can't bound the index ([ADR 0006](adr/0006-state-and-loops-in-functions
 history before the first bar is its initial value. Dashes, kinds, timeframes and the other types
 that only come from literals and inputs have no history
 ([ADR 0005](adr/0005-values-of-every-type.md)). A record has history field by field, so one with a
-field of those types is read a field at a time, as in `p[1].price`. A name declared inside an `if`,
+field of those types is read a field at a time, as in `p[1].price`. The fields of a record that are read
+with history all keep as many bars as the furthest of those reads. A name declared inside an `if`,
 `when` or `for` block has no history, because it has no value on bars where the block doesn't run.
 A loop's variable has none either. A name in brackets is the name: `(x)[1]` is `x[1]`.
 
@@ -619,8 +620,8 @@ Some of these cost more when they handle a lot of data:
 
 A run also starts by paying for what the script keeps from bar to bar: 1, and 1 for every 8 values
 of its `state` (lists aside), its `when` conditions and the series of its own that it reads with
-history. Bar fields such as `close` are free here. Each `state` list that the last run changed adds 1
-for every 8 values it held when the last bar closed.
+history. Bar fields such as `close` and constants such as `long` are free here. Each `state` list
+that the last run changed adds 1 for every 8 values it held when the last bar closed.
 
 Inputs, names, literals, brackets and reading a field cost nothing. A one-line function's `= …` counts as
 its `return`. Code on a `bars(…)` timeframe pays again for each of that timeframe's bars that arrived
@@ -715,8 +716,12 @@ parameter, of its own `let` or `state`, or of a computed expression, even with `
 call keeps its own copy of that history. A loop's bounds and a length take the same constants
 ([BUILTINS.md](BUILTINS.md) §2), and a parameter counts as one when every call passes a constant
 for it. When every index into a series is bounded by constants, the script keeps just that much
-history. Otherwise it keeps 5,000 bars and warns
-([ADR 0006](adr/0006-state-and-loops-in-functions.md)).
+history. Otherwise it keeps 5,000 bars, and the checker will warn about it (#128)
+([ADR 0006](adr/0006-state-and-loops-in-functions.md)). An index is bounded when it's a constant, the
+variable of a loop whose start and end are bounded, `+`, `-` or `*` on those, or a `let` or parameter
+that holds one and is never assigned again. A call isn't, so `src[min(i, 10)]` keeps 5,000 bars, and
+a loop that ends at 10 keeps 10
+([ADR 0024](adr/0024-how-far-back-an-index-reads.md)).
 
 ```chartscript
 fn rate(src, length) {
@@ -726,7 +731,7 @@ fn rate(src, length) {
     }
     return total / length
 }
-let r = rate(close, 10)                 // keeps 11 bars of close
+let r = rate(close, 10)                 // keeps the 10 bars of close before this one
 ```
 
 A `for` over a list has no constant bounds, so a stateful call can't go in one. A parameter that
