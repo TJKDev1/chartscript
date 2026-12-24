@@ -1,7 +1,10 @@
 //! A number's exact value, as the integers its bits hold.
 
 /// The bits of an `f64` that hold its fraction, below the 11 bits of its exponent.
-const FRACTION_BITS: u32 = 52;
+pub(crate) const FRACTION_BITS: u32 = 52;
+
+/// What the exponent's bits hold for a number from 1 to 2. For one from 2 to 4 they hold 1 more, and so on.
+pub(crate) const EXPONENT_OF_ONE: u16 = 1023;
 
 /// The exact value of `|x|` below 2^53, as `significand / 2^binary_places`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

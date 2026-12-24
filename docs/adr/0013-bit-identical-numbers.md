@@ -2,7 +2,8 @@
 
 - Status: accepted, amended by [ADR 0022](0022-fixed-places-in-integers.md) (how `{x}`, `{x:n}` and
   `round` work out their digits) and [ADR 0025](0025-one-reader-for-numbers.md)
-  (`chartscript-syntax` may depend on `chartscript-maths` too)
+  (`chartscript-syntax` may depend on `chartscript-maths` too), and on 2026-12-24 with "How sure the
+  rounding is" below (#91)
 - Date: 2026-12-14
 - Issue: #4
 
@@ -150,8 +151,33 @@ the same bits either way.
 
 **`exp`, `log` and `pow`** are ports of CORE-MATH's binary64 functions to safe Rust. They use only
 correctly rounded operations, so they give the same bits with and without hardware fused
-multiply-add. Their tests run CORE-MATH's hard-to-round inputs on native and WASM targets (#91). If
-`libm` later ships correctly rounded versions, switching to them changes no output.
+multiply-add. Their tests run the hardest of CORE-MATH's hard-to-round inputs on native and WASM
+targets (#91). If `libm` later ships correctly rounded versions, switching to them changes no output.
+
+**Fused multiply-add** (added on 2026-12-24, #91). The ports take this step from `libm::fma`, and the
+paragraph above isn't quite true for it: in version 0.2.16 it rounds some results the wrong way (#154).
+`fma(x, y, 1)` for the numbers with the bits `0x3FF0000002D413CA` and `0x3C9FFFFFFA57D86D` gives
+`0x3FF0000000000000`, and the right result is `0x3FF0000000000001`. Which `fma` a build gets can differ too.
+With the feature `arch` of `libm`, which any crate in the build can turn on, x86-64 and AArch64 use the
+processor's own, and WASM never does.
+
+That changes no result of `exp` and `log` that we know of. Such a result is still no more than a hair over
+half a last place off, and the error bounds of the ports have room for that. We compared the ports, with
+the software `fma`, to CORE-MATH's C code, with the processor's: the same bits on all its hard inputs and
+on 100 million random ones for each function. And on about 22,700 hard results, forcing every step that
+could go wrong the other way changed none. No other code may use `libm::fma`: clippy bans it but for the
+one place in `src/core_math/` that calls it.
+
+**How sure the rounding is** (added on 2026-12-24, #91). A calculation with more digits settles every
+input except one whose exact result lies extremely near the middle between two numbers, so what counts is
+how near one can come.
+
+`exp` and `log` take one number, so the hard inputs can be searched for, and CORE-MATH's authors did
+that. They list 1.1 million for `exp` and 135,000 for `log`. Its file for `log` says that it should have
+every input with 47 or more equal bits after the last place, and its file for `exp` doesn't say how
+complete it is. We checked each of them against the exact result, and all are right.
+
+Such an input would still give the same bits on every machine, because each step does.
 
 **`sqrt`, `floor`, `ceil`, `trunc` and `round`.** `core` on Rust 1.97 has none of them for `no_std`
 targets. They come from `libm` 0.2.16, which the engine already uses and which builds for
