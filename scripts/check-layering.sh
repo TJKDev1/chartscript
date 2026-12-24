@@ -21,8 +21,9 @@ declare -A allowed=(
   # Tokens, the lexer, the parser and the syntax tree: the bottom layer (ADR 0011). It reads numbers
   # with the maths crate (ADR 0025).
   [chartscript-syntax]="chartscript-maths"
-  # Names, types and the rules after parsing; never the VM (ADR 0011).
-  [chartscript-check]="chartscript-syntax"
+  # Names, types and the rules after parsing; never the VM (ADR 0011). It folds constants with the
+  # maths crate, as the VM does (ADR 0013).
+  [chartscript-check]="chartscript-syntax chartscript-maths"
   # The compiler from a checked script to bytecode, and the VM (ADR 0011, ADR 0014).
   [chartscript-vm]="chartscript-syntax chartscript-check chartscript-maths achart-indicator-maths"
 )

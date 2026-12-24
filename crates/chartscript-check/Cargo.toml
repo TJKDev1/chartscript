@@ -12,6 +12,7 @@ categories.workspace = true
 authors.workspace = true
 
 [dependencies]
+chartscript-maths = { path = "../chartscript-maths", version = "0.0.0" }
 chartscript-syntax = { path = "../chartscript-syntax", version = "0.0.0" }
 
 [lints]

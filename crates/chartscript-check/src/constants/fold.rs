@@ -5,6 +5,7 @@
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
+use chartscript_maths::{NA, add, divide, equal, multiply, negate, remainder, subtract};
 use chartscript_syntax::ast::{
     AssignStmt, AstNode, BinaryOp, Expr, InputDecl, InputDefault, LetDecl, NameExpr, UnaryOp,
 };
@@ -256,7 +257,7 @@ impl<'a> Folder<'a> {
                 Task::Negate => {
                     let operand = parts.pop().unwrap_or(Part::UNKNOWN);
                     Part {
-                        value: negate(operand.value),
+                        value: negated(operand.value),
                         from: operand.from,
                     }
                 }
@@ -289,7 +290,7 @@ impl<'a> Folder<'a> {
                 let written = literal.token();
                 count_steps(written.map_or(0, |token| token.text().len()));
                 let value = match written {
-                    Some(token) if token.kind() == SyntaxKind::NaKw => Value::Number(f64::NAN),
+                    Some(token) if token.kind() == SyntaxKind::NaKw => Value::Number(NA),
                     _ => literal.number().map_or(Value::Unknown, Value::Number),
                 };
                 Ok(Some(Part {
@@ -465,25 +466,25 @@ pub(crate) fn assigned_name(statement: AssignStmt<'_>) -> Option<NameExpr<'_>> {
 }
 
 /// `-value`.
-fn negate(value: Value) -> Value {
+fn negated(value: Value) -> Value {
     match value {
-        Value::Number(number) => Value::Number(-number),
+        Value::Number(number) => Value::Number(negate(number)),
         Value::Unknown => Value::Unknown,
     }
 }
 
-/// `left op right`, `na` for a result that isn't finite (ADR 0013).
+/// `left op right`, worked out with the functions the VM runs with, so a constant has the bits the VM would give it
+/// (ADR 0013).
 fn apply(op: BinaryOp, left: Value, right: Value) -> Value {
     let (Value::Number(a), Value::Number(b)) = (left, right) else {
         return Value::Unknown;
     };
     let result = match op {
-        BinaryOp::Add => a + b,
-        BinaryOp::Subtract => a - b,
-        BinaryOp::Multiply => a * b,
-        BinaryOp::Divide => a / b,
-        // The remainder with the sign of the left side, as `mod` is (LANGUAGE.md §7).
-        BinaryOp::Mod => a % b,
+        BinaryOp::Add => add(a, b),
+        BinaryOp::Subtract => subtract(a, b),
+        BinaryOp::Multiply => multiply(a, b),
+        BinaryOp::Divide => divide(a, b),
+        BinaryOp::Mod => remainder(a, b),
         BinaryOp::Or
         | BinaryOp::And
         | BinaryOp::Coalesce
@@ -495,7 +496,7 @@ fn apply(op: BinaryOp, left: Value, right: Value) -> Value {
         | BinaryOp::GreaterOrEqual
         | _ => return Value::Unknown,
     };
-    Value::Number(if result.is_finite() { result } else { f64::NAN })
+    Value::Number(result)
 }
 
 /// Whether `op` is arithmetic, which keeps a constant a constant (BUILTINS.md §2).
@@ -521,7 +522,7 @@ pub(crate) const fn is_arithmetic(op: BinaryOp) -> bool {
 
 /// Whether `value` is a whole number: finite, with nothing after the point.
 pub(crate) fn is_whole(value: f64) -> bool {
-    value.is_finite() && value % 1.0 == 0.0
+    equal(remainder(value, 1.0), 0.0)
 }
 
 /// How far a constant's value may be from one a place takes for a message to say it's off by
@@ -531,6 +532,54 @@ pub(crate) const ROUNDING: f64 = 1e-9;
 /// Whether `value`, which isn't whole, is within [`ROUNDING`] of a whole number, as `0.1 * 3 * 10`
 /// is.
 pub(crate) fn is_nearly_whole(value: f64) -> bool {
-    let fraction = (value % 1.0).abs();
+    let fraction = remainder(value, 1.0).abs();
     value.is_finite() && !(ROUNDING..=1.0 - ROUNDING).contains(&fraction)
+}
+
+#[cfg(test)]
+mod tests {
+    use chartscript_maths::NA;
+    use chartscript_syntax::ast::BinaryOp;
+
+    use super::{Value, apply, negated};
+
+    fn bits(value: Value) -> Option<u64> {
+        match value {
+            Value::Number(number) => Some(number.to_bits()),
+            Value::Unknown => None,
+        }
+    }
+
+    /// ADR 0013: a result that isn't finite is `na`, and there's one `na`, with one set of bits.
+    #[test]
+    fn folding_gives_the_bits_the_vm_would() {
+        for (op, left, right, result) in [
+            (BinaryOp::Add, 0.1, 0.2, 0.300_000_000_000_000_04),
+            (BinaryOp::Subtract, 0.3, 0.1, 0.199_999_999_999_999_98),
+            (BinaryOp::Multiply, 0.1, 3.0, 0.300_000_000_000_000_04),
+            (BinaryOp::Divide, 1.0, 3.0, 0.333_333_333_333_333_3),
+            (BinaryOp::Mod, -7.5, 2.0, -1.5),
+            (BinaryOp::Mod, -4.0, 2.0, -0.0),
+            (BinaryOp::Add, f64::MAX, f64::MAX, NA),
+            (BinaryOp::Subtract, f64::MIN, f64::MAX, NA),
+            (BinaryOp::Multiply, f64::MAX, -2.0, NA),
+            (BinaryOp::Divide, -1.0, 0.0, NA),
+            (BinaryOp::Mod, 1.0, 0.0, NA),
+            (BinaryOp::Add, -NA, 1.0, NA),
+        ] {
+            let folded = apply(op, Value::Number(left), Value::Number(right));
+            assert_eq!(
+                bits(folded),
+                Some(result.to_bits()),
+                "{left} {op:?} {right}"
+            );
+        }
+        for (number, result) in [(1.5, -1.5), (0.0, -0.0), (NA, NA)] {
+            assert_eq!(
+                bits(negated(Value::Number(number))),
+                Some(result.to_bits()),
+                "-{number}"
+            );
+        }
+    }
 }
