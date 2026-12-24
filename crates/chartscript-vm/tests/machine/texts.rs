@@ -72,17 +72,18 @@ fn a_text_is_at_most_1024_bytes_long() {
     assert_eq!(run(&mut machine, 9.0, Pass::Close), Err(last), "for good");
 }
 
-// The error says how long the whole text would be, and not where it passed the most.
+// The error says how long the whole text would be, and not where it passed the most. The filler is as long as the
+// checker lets a text be (LANGUAGE.md §5), so the text is too long before its last value.
 #[test]
 fn a_text_that_is_too_long_says_its_whole_length() {
-    let filler = "a".repeat(2_000);
+    let filler = "a".repeat(1_024);
     let source = script(&format!(
         "when true {{ alert(\"{{close}}{filler}{{open}}\") }}"
     ));
     let error = run(&mut machine_of(&source), 10.0, Pass::Close).unwrap_err();
     assert_eq!(
         error.located(&source).to_string(),
-        "Line 3, column 19: this text would be 2,003 bytes long; text can be at most 1,024 bytes"
+        "Line 3, column 19: this text would be 1,027 bytes long; text can be at most 1,024 bytes"
     );
 }
 

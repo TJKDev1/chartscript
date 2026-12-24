@@ -681,7 +681,7 @@ const fn noun(used: ConstantUse) -> &'static str {
 }
 
 /// A count as a message writes it in words: `10,000`.
-fn shown_count(count: u32) -> String {
+pub(super) fn shown_count(count: u32) -> String {
     grouped(u64::from(count), ',')
 }
 
