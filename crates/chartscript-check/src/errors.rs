@@ -18,9 +18,9 @@ use crate::kept::{KeptFirst, Reported, ScriptText};
 use crate::names::DeclarationKind;
 
 pub use constants::{
-    Assigned, Bound, ConstantError, ConstantUse, NeedsConstant, Passed, ValueFrom,
+    Assigned, Bound, ConstantError, ConstantUse, NeedsConstant, Passed, ValueFrom, shown_number,
+    shown_percent,
 };
-pub(crate) use constants::{shown, shown_percent};
 pub use history::{Brackets, HistoryError};
 pub use placement::{Enclosing, PlacementError, Skipped};
 pub use type_names::TypeName;

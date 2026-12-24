@@ -268,7 +268,8 @@ impl<'a> Lowerer<'a> {
         self.step(prices::OPERATION, span, Op::Pay);
         let before = (self.body.returns, self.body.keepers);
         let written = self.block(block);
-        // A `return` in one pass would skip what the passes after it keep (#124).
+        // A `return` in one pass would skip what the passes after it keep. The checker refuses such
+        // a loop (LANGUAGE.md §9), and this is the safeguard.
         if self.body.returns > before.0 && self.body.keepers > before.1 {
             return Err(Stop::Bug(span));
         }

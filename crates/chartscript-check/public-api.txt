@@ -757,6 +757,8 @@ pub chartscript_check::HistoryError::HistoryOfList
 pub chartscript_check::HistoryError::HistoryOfList::index: chartscript_syntax::span::Span
 pub chartscript_check::HistoryError::HistoryOfList::list: chartscript_syntax::span::Span
 pub chartscript_check::HistoryError::HistoryOfLoopVariable
+pub chartscript_check::HistoryError::HistoryOfNameAfterReturn
+pub chartscript_check::HistoryError::HistoryOfNameAfterReturn::block: chartscript_check::Keyword
 pub chartscript_check::HistoryError::HistoryOfRecordWithSetting
 pub chartscript_check::HistoryError::HistoryOfRecordWithSetting::field: chartscript_check::ScriptText
 pub chartscript_check::HistoryError::HistoryOfRecordWithSetting::field_with_history: core::option::Option<chartscript_check::ScriptText>
@@ -954,6 +956,8 @@ pub chartscript_check::PlacementError::HostColorUsed
 pub chartscript_check::PlacementError::OutputInBlock
 pub chartscript_check::PlacementError::OutputInBlock::block: chartscript_check::Keyword
 pub chartscript_check::PlacementError::OutputInBlock::gap: chartscript_check::builtins::Gap
+pub chartscript_check::PlacementError::StateAfterReturn
+pub chartscript_check::PlacementError::StateAfterReturn::block: chartscript_check::Keyword
 pub chartscript_check::PlacementError::StateInBlock
 pub chartscript_check::PlacementError::StateInBlock::block: chartscript_check::Keyword
 pub chartscript_check::PlacementError::StatefulCallNotEveryBar
@@ -1050,10 +1054,12 @@ impl core::marker::UnsafeUnpin for chartscript_check::ScriptValue
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::ScriptValue
 impl core::panic::unwind_safe::UnwindSafe for chartscript_check::ScriptValue
 #[non_exhaustive] pub enum chartscript_check::Skipped
+pub chartscript_check::Skipped::AfterReturn(chartscript_check::Keyword)
 pub chartscript_check::Skipped::Block(chartscript_check::Keyword)
 pub chartscript_check::Skipped::ElseIfCondition
 pub chartscript_check::Skipped::IfExpression
 pub chartscript_check::Skipped::LoopOverList
+pub chartscript_check::Skipped::LoopWithReturn
 pub chartscript_check::Skipped::LoopWithoutConstantBounds
 pub chartscript_check::Skipped::RightOfAnd
 pub chartscript_check::Skipped::RightOfOr
@@ -1824,3 +1830,5 @@ pub fn chartscript_check::check_index_value(f64) -> core::option::Option<chartsc
 pub fn chartscript_check::check_placement(&chartscript_syntax::tree::SyntaxTree, &chartscript_check::Names, &chartscript_check::History) -> chartscript_check::Placement
 pub fn chartscript_check::check_types(&chartscript_syntax::tree::SyntaxTree, &chartscript_check::Names) -> chartscript_check::Types
 pub fn chartscript_check::resolve_names(&chartscript_syntax::tree::SyntaxTree) -> chartscript_check::Names
+pub fn chartscript_check::shown_number(f64) -> alloc::string::String
+pub fn chartscript_check::shown_percent(f64) -> alloc::string::String

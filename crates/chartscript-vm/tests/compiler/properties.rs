@@ -72,6 +72,8 @@ fn generated_scripts_compile() {
 
 #[test]
 fn generated_scripts_with_missing_parts_give_an_error_or_compile() {
-    let (compiled, _) = compile_scripts(0xd1b5_4a32_d192_ed03, 20, 400);
+    let (compiled, refused) = compile_scripts(0xd1b5_4a32_d192_ed03, 20, 400);
+    // An `ema` in a branch or after an early `return` keeps state where the checker refuses it.
+    assert!(refused <= 200, "the checker refuses {refused} of 400");
     assert!((1..400).contains(&compiled), "{compiled} of 400 compile");
 }
