@@ -667,6 +667,7 @@ fn a_text_prints_its_values() {
 n0 = close
 n1 = open
 n2 = 1
+t0: \"C {num:2} {bool} {num}\"
 0: charge 2
 1: less w0, n1, n0
 2: when_close w0, sw0, 10

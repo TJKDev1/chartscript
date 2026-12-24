@@ -1,34 +1,8 @@
 //! The texts that runs make, worked out by hand (LANGUAGE.md §4 and §8; ADR 0013, "Printing"; ADR 0014, "Text").
 
-use chartscript_vm::{
-    Bars, Effect, Machine, Pass, RunError, RunErrorKind, Settings, UNITS_PER_RUN,
-};
+use chartscript_vm::{Pass, RunErrorKind, UNITS_PER_RUN};
 
-use crate::runs::{program_with, script};
-
-fn machine_of(source: &str) -> Machine {
-    Machine::new(program_with(source, &Settings::new()))
-}
-
-/// Runs `machine` on its next bar, which opens at 2 and has this close.
-fn run(machine: &mut Machine, close: f64, pass: Pass) -> Result<(), RunError> {
-    let rows = machine.closed_bars().strict_add(1);
-    let bars = Bars {
-        open: &vec![2.0; rows],
-        close: &vec![close; rows],
-        ..Bars::default()
-    };
-    machine.run(&bars, pass)
-}
-
-/// The messages that the last run of `machine` fired.
-fn messages(machine: &Machine) -> Vec<&str> {
-    let fired = machine.fired().map(|fired| match fired.effect {
-        Effect::Alert { message } => message,
-        Effect::Enter(_) | Effect::Exit { .. } | Effect::Cancel | _ => panic!("only alerts"),
-    });
-    fired.collect()
-}
+use crate::runs::{machine_of, messages, run, script};
 
 // LANGUAGE.md §4: `{x}` prints a number as short as it goes, `{x:2}` with that many decimals, and a bool as its
 // name. The escapes and `{{` around them are read as in any text.

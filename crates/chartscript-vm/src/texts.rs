@@ -78,6 +78,23 @@ impl Template {
     }
 }
 
+impl fmt::Display for Template {
+    /// As in a listing: `"C {num:2} {bool}"`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("\"")?;
+        for piece in &self.pieces {
+            match piece {
+                // On one line, whatever its characters are.
+                Piece::Literal(text) => write!(f, "{}", text.escape_debug())?,
+                Piece::Number => f.write_str("{num}")?,
+                Piece::Decimals(places) => write!(f, "{{num:{places}}}")?,
+                Piece::Bool => f.write_str("{bool}")?,
+            }
+        }
+        f.write_str("\"")
+    }
+}
+
 impl Piece {
     /// How many values it prints.
     pub(crate) const fn size(&self) -> Size {

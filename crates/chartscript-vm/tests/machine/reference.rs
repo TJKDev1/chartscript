@@ -548,7 +548,7 @@ impl<'a> Reference<'a> {
                     let value = self.eval(interpolation.expr().unwrap(), frame);
                     made.push_str(&printed(&value, interpolation.places()));
                 }
-                _ => panic!("a part of a text"),
+                _ => panic!("the reference doesn't know this part of a text"),
             }
         }
         if values > 0 {

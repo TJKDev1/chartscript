@@ -572,32 +572,34 @@ impl RunError {
     /// has no place.
     #[must_use]
     pub fn located<'a>(&'a self, source: &'a str) -> impl fmt::Display + 'a {
-        fmt::from_fn(move |f| match self.kind {
-            RunErrorKind::OutOfFuel => {
+        fmt::from_fn(move |f| {
+            if self.kind != RunErrorKind::NoBar {
                 let lines = LineIndex::new(source);
                 write_position(f, (source, &lines), self.span, self.calls.iter().copied())?;
-                write!(
-                    f,
-                    ": the script ran out of fuel on bar {}; each run of a bar gets 1,000,000 \
-                         units",
-                    self.bar
-                )
+                f.write_str(": ")?;
             }
-            RunErrorKind::TextTooLong { bytes } => {
-                let lines = LineIndex::new(source);
-                write_position(f, (source, &lines), self.span, self.calls.iter().copied())?;
-                write!(
-                    f,
-                    ": this text would be {} bytes long; text can be at most 1,024 bytes",
-                    grouped(bytes.into())
-                )
-            }
+            self.write_message(f)
+        })
+    }
+
+    fn write_message(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.kind {
+            RunErrorKind::OutOfFuel => write!(
+                f,
+                "the script ran out of fuel on bar {}; each run of a bar gets 1,000,000 units",
+                self.bar
+            ),
+            RunErrorKind::TextTooLong { bytes } => write!(
+                f,
+                "this text would be {} bytes long; text can be at most 1,024 bytes",
+                grouped(bytes.into())
+            ),
             RunErrorKind::NoBar => write!(
                 f,
                 "the script can't run on bar {}, because the bars given end before it",
                 self.bar
             ),
-        })
+        }
     }
 }
 

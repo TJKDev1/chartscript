@@ -325,7 +325,8 @@ impl Program {
     /// The program as text, for tests and for reading: a line for each register that's filled
     /// before a run, one for each ring with the bars it keeps, one for each kernel with its lengths and its `mult`
     /// or `factor` (`k0: bbands 20 x2`), one for each `value_when` with its `occurrence` and its rings
-    /// (`m0: value_when 3 hn0 hw0`), and then one for each instruction, with its index. `n0` is a register of the
+    /// (`m0: value_when 3 hn0 hw0`), one for each text that a run prints, with what it prints in it
+    /// (`t0: "C {num:2} {bool}"`), and then one for each instruction, with its index. `n0` is a register of the
     /// `num` file, `sn0` a slot of `state` in it and `hn0` a ring, and `w0`, `sw0` and `hw0` are those of the
     /// `word` file.
     #[must_use]
@@ -366,6 +367,9 @@ impl Program {
                     write!(f, " hw{ring}")?;
                 }
                 writeln!(f)?;
+            }
+            for (index, template) in self.templates.iter().enumerate() {
+                writeln!(f, "t{index}: {template}")?;
             }
             for (index, instruction) in self.instructions.iter().enumerate() {
                 writeln!(f, "{index}: {instruction}")?;

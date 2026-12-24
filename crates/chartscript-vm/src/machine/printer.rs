@@ -6,12 +6,11 @@ use core::fmt;
 use crate::prices;
 use crate::texts::MAX_TEXT_BYTES;
 
-/// Writes a text, and pays for its bytes as they come. So a long text stops when the fuel runs out, and not
-/// after all of its work.
+/// Writes a text and pays for its bytes as they come, so a run stops as soon as its fuel is gone.
 pub(super) struct Printer<'a> {
-    /// The text so far. It stops growing at the most a text may have.
+    /// The text so far. Nothing is added once it would pass [`MAX_TEXT_BYTES`].
     text: &'a mut String,
-    /// The bytes written, also those past the most.
+    /// How many bytes were written, with those left out of `text`.
     bytes: u32,
     fuel: &'a mut u32,
 }

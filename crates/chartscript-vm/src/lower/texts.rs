@@ -19,27 +19,24 @@ impl<'a> Lowerer<'a> {
     /// Works out the values in `text`, which has a `{…}`, in the order they're written, and then prints it.
     pub(super) fn print(&mut self, text: Text<'a>) -> Lowered<()> {
         let at = text.syntax().span();
-        let mut printed = Vec::new();
         let mut pieces = Vec::new();
         for part in text.parts() {
-            let piece = if let TextPart::Interpolation(interpolation) = part {
-                let piece = self.piece(interpolation)?;
-                printed.push((interpolation, piece.size()));
-                piece
-            } else {
-                Piece::Literal(part.value().ok_or(Stop::Bug(at))?)
-            };
-            pieces.push(piece);
+            pieces.push(match part {
+                TextPart::Interpolation(interpolation) => self.piece(interpolation)?,
+                TextPart::Chunk(_) | _ => Piece::Literal(part.value().ok_or(Stop::Bug(at))?),
+            });
         }
         let template = Template { span: at, pieces };
         let size = template.size();
         let mark = self.mark();
         let values = self.fresh(size);
         let mut next = Size::default();
-        for (interpolation, value_size) in &printed {
-            let goal = Goal::part(moved(values, next), *value_size);
-            self.value_into(interpolation.expr(), interpolation.syntax().span(), goal)?;
-            next = next.plus(*value_size);
+        for (part, piece) in text.parts().zip(&template.pieces) {
+            if let TextPart::Interpolation(interpolation) = part {
+                let goal = Goal::part(moved(values, next), piece.size());
+                self.value_into(interpolation.expr(), interpolation.syntax().span(), goal)?;
+            }
+            next = next.plus(piece.size());
         }
         let print = Instruction::Print {
             template: u32::try_from(self.templates.len()).unwrap_or(u32::MAX),
