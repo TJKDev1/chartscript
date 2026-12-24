@@ -700,9 +700,12 @@ fn an_offset_past_every_bar_is_the_furthest() {
     let offsets: Vec<i64> = program
         .outputs()
         .iter()
-        .map(|found| match found.kind {
-            OutputKind::Plot { offset, .. } => offset,
-            _ => panic!("a plot"),
+        .filter_map(|found| {
+            if let OutputKind::Plot { offset, .. } = found.kind {
+                Some(offset)
+            } else {
+                None
+            }
         })
         .collect();
     assert_eq!(offsets, [i64::MAX, -i64::MAX]);

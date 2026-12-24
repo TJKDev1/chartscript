@@ -1,5 +1,6 @@
 //! [`solve`] against a slow and simple reading of ADR 0027, and what it takes on the worst scripts.
 
+use alloc::borrow::ToOwned as _;
 use alloc::string::{String, ToString as _};
 use alloc::vec::Vec;
 use alloc::{format, vec};
@@ -126,12 +127,15 @@ fn reached(colors: &Colors) -> Vec<Vec<bool>> {
 /// The first `mix` that takes its own colour, and whether only loops lead back to it.
 fn first_feeding_back(colors: &Colors) -> Option<(usize, bool)> {
     let reaches = reached(colors);
-    let mixes = colors.values.iter().enumerate();
-    let own = mixes.filter_map(|(place, value)| match value {
-        ColorValue::Mix { from, .. } if reaches[place][place] => Some((*from, place)),
-        _ => None,
-    });
-    let (maker, place) = own.min()?;
+    let mut own = Vec::new();
+    for (place, value) in colors.values.iter().enumerate() {
+        if let ColorValue::Mix { from, .. } = value
+            && reaches[place][place]
+        {
+            own.push((*from, place));
+        }
+    }
+    let (maker, place) = own.into_iter().min()?;
     let is_history = colors.values.iter().enumerate().any(|(other, value)| {
         matches!(value, ColorValue::Kept { .. }) && reaches[place][other] && reaches[other][place]
     });
@@ -169,17 +173,19 @@ fn slowly(colors: &Colors) -> Option<(ColorTable, Vec<ColorSet>)> {
                     }
                 }
                 ColorValue::Mix { from: maker, .. } => {
-                    for a in sets[from[0]].iter() {
-                        for b in sets[from[1]].iter() {
-                            let share = amount_of(made(maker));
-                            let opacity = None;
-                            set.insert(table.place(Color::Mix {
-                                a,
-                                b,
-                                share,
-                                opacity,
-                            })?);
-                        }
+                    let share = amount_of(made(maker));
+                    let (first, second) = (sets[from[0]], sets[from[1]]);
+                    let pairs = first
+                        .iter()
+                        .flat_map(|a| second.iter().map(move |b| (a, b)));
+                    for (a, b) in pairs {
+                        let opacity = None;
+                        set.insert(table.place(Color::Mix {
+                            a,
+                            b,
+                            share,
+                            opacity,
+                        })?);
                     }
                 }
             }
@@ -394,7 +400,7 @@ fn meeting_ways(fields: usize) -> String {
             .collect();
         format!("record({})", written.join(", "))
     };
-    let mut code = "fn f(p, r, s) {\n".to_string();
+    let mut code = "fn f(p, r, s) {\n".to_owned();
     for name in 0..50 {
         writeln!(code, "let r{name} = r\nlet h{name} = r{name}[1]").unwrap();
     }
@@ -418,11 +424,17 @@ fn meeting_ways(fields: usize) -> String {
 #[test]
 fn the_worst_scripts_stop_at_the_limit() {
     // Copying 7 fields costs 1, and 64 cost 8.
-    for fields in [7, 64] {
+    for (fields, place) in [
+        (7, "Line 104, column 1 (in f, called on line 1235)"),
+        (64, "Line 159, column 1 (in f, called on line 1210)"),
+    ] {
         let (colors, end) = expanded(&meeting_ways(fields));
         let error = end.unwrap_err();
-        assert!(error.contains(TOO_MANY_VALUES), "{fields}: {error}");
-        assert!(error.contains(" (in f, called on line "), "{error}");
+        assert_eq!(
+            error,
+            format!("{place}: {TOO_MANY_VALUES}"),
+            "{fields} fields"
+        );
         // A step adds at most a value and two ways for each of the 64 fields.
         assert!(colors.size() > MOST_VALUES, "{fields} fields");
         assert!(

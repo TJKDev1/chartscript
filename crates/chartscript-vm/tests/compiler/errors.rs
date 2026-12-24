@@ -368,6 +368,17 @@ fn a_setting_of_a_named_type_suits_only_its_input() {
             );
         }
     }
+}
+
+// ADR 0027: a colour's opacity is a fraction from 0% to 100%.
+#[test]
+fn a_setting_of_a_colour_has_an_opacity() {
+    let color = |opacity| {
+        InputValue::Color(WrittenColor {
+            paint: Paint::Role(Role::Up),
+            opacity,
+        })
+    };
     let tint = "input i = up \"I\"\nlet x = i";
     for (opacity, expected) in [
         (1.5, "is 150%, and it goes from 0% to 100%"),

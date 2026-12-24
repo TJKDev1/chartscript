@@ -366,20 +366,7 @@ impl Writer {
                 self.known.colors.push(name.clone());
                 format!("let {name} = {value}\n")
             }
-            10 => {
-                let value = self.color();
-                let targets = self.known.colors.iter().rev();
-                let own: Vec<String> = targets
-                    .filter(|known| known.starts_with('v'))
-                    .take(3)
-                    .cloned()
-                    .collect();
-                if own.is_empty() {
-                    return String::new();
-                }
-                let target = &own[self.random.below(own.len())];
-                format!("{target} = {value}\n")
-            }
+            10 => self.color_assignment(),
             0 | 1 => {
                 let value = self.number(functions);
                 self.known.numbers.push(name.clone());
@@ -430,6 +417,22 @@ impl Writer {
             }
             _ => String::new(),
         }
+    }
+
+    /// Gives a new value to one of the last colours declared, if there's one.
+    fn color_assignment(&mut self) -> String {
+        let value = self.color();
+        let targets = self.known.colors.iter().rev();
+        let own: Vec<String> = targets
+            .filter(|known| known.starts_with('v'))
+            .take(3)
+            .cloned()
+            .collect();
+        if own.is_empty() {
+            return String::new();
+        }
+        let target = &own[self.random.below(own.len())];
+        format!("{target} = {value}\n")
     }
 
     fn number(&mut self, functions: usize) -> String {

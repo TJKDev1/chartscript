@@ -151,7 +151,7 @@ fn values_of(program: &Program, drawn: Drawn<'_>) -> Vec<reference::Value> {
             let shown = match value {
                 Shown::Number(number) => Num(number),
                 Shown::Bool(holds) => Bool(holds),
-                _ => panic!("the generator shows no text"),
+                Shown::Text(_) | _ => panic!("the generator shows no text"),
             };
             vec![shown, color(tint)]
         }

@@ -44,9 +44,15 @@ pub const UNITS_PER_RUN: u32 = 1_000_000;
 /// ```
 /// use chartscript_check::check;
 /// use chartscript_syntax::parse;
-/// use chartscript_vm::{Bars, Machine, Pass, RunError, Settings, Value, compile};
+/// use chartscript_vm::{Bars, Drawn, Machine, OutputKind, Pass, RunError, Settings, compile};
 ///
-/// let source = "chartscript 1\nindicator \"x\"\nstate total = 0\ntotal = total[1] + close\n";
+/// let source = "\
+/// chartscript 1
+/// indicator \"x\"
+/// state total = 0
+/// total = total[1] + close
+/// plot(total, \"Total\")
+/// ";
 /// let tree = parse(source).expect("the script is under 1 MiB");
 /// let program = compile(&check(&tree), &Settings::new()).expect("the script compiles");
 /// let mut machine = Machine::new(program);
@@ -54,34 +60,39 @@ pub const UNITS_PER_RUN: u32 = 1_000_000;
 /// let run = |machine: &mut Machine, close: &[f64], pass| {
 ///     machine.run(&Bars { close, ..Bars::default() }, pass)
 /// };
-/// // What the host shows: `total`, after the last run that finished.
-/// let mut shown = Value::Number(0.0);
-/// let total = |machine: &Machine| machine.values(source).next().expect("it has one name").1;
+/// // What stays the same on every bar, such as a title, is there before the first run.
+/// let plot = &machine.program().outputs()[0];
+/// assert!(matches!(&plot.kind, OutputKind::Plot { title, .. } if title == "Total"));
+///
+/// // What the chart shows on the bar of the last run that finished. A run that fails leaves it.
+/// let shown = |machine: &Machine| match machine.drawn().next() {
+///     Some(Drawn::Plot { value, .. }) => Some(value),
+///     _ => None,
+/// };
+/// assert_eq!(shown(&machine), None, "nothing has run");
 ///
 /// // Two bars have closed, and the third is open.
 /// let mut close = [2.0, 5.0, 4.0];
 /// for _ in 0..2 {
-///     match run(&mut machine, &close, Pass::Close) {
-///         Ok(()) => shown = total(&machine),
+///     if let Err(error) = run(&mut machine, &close, Pass::Close) {
 ///         // The script has stopped for good: the user sees why, and it isn't run again.
-///         Err(error) => panic!("{}", error.located(source)),
+///         panic!("{}", error.located(source));
 ///     }
 /// }
-/// assert_eq!(shown, Value::Number(7.0));
+/// assert_eq!(shown(&machine), Some(7.0));
 ///
 /// for price in [4.5, 3.0] {
 ///     close[2] = price;
-///     match run(&mut machine, &close, Pass::Tick) {
-///         Ok(()) => shown = total(&machine),
+///     if let Err(error) = run(&mut machine, &close, Pass::Tick) {
 ///         // The chart keeps showing the tick before this one, and the next tick can run.
-///         Err(error) => println!("{}", error.located(source)),
+///         println!("{}", error.located(source));
 ///     }
 /// }
-/// assert_eq!(shown, Value::Number(10.0), "each tick starts from the last closed bar");
+/// assert_eq!(shown(&machine), Some(10.0), "each tick starts from the last closed bar");
 ///
 /// close[2] = 3.5;
 /// run(&mut machine, &close, Pass::Close)?;
-/// assert_eq!(total(&machine), Value::Number(10.5));
+/// assert_eq!(shown(&machine), Some(10.5));
 ///
 /// // The exchange corrects the first bar.
 /// close[0] = 1.0;
@@ -89,7 +100,7 @@ pub const UNITS_PER_RUN: u32 = 1_000_000;
 /// for _ in &close {
 ///     run(&mut machine, &close, Pass::Close)?;
 /// }
-/// assert_eq!(total(&machine), Value::Number(9.5));
+/// assert_eq!(shown(&machine), Some(9.5));
 /// # Ok::<(), RunError>(())
 /// ```
 #[derive(Clone, Debug)]

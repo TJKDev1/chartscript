@@ -125,6 +125,11 @@ fn run_on(source: &str, mut live: Machine, mut reloaded: Machine, prices: &[Vec<
                 .collect()
         };
         assert_eq!(bits(&live), bits(&reloaded), "the same values on bar {bar}");
+        // `Debug` writes each number so that it reads back the same, and `na` as `NaN`.
+        let drawn = |machine: &Machine| -> Vec<String> {
+            machine.drawn().map(|draws| format!("{draws:?}")).collect()
+        };
+        assert_eq!(drawn(&live), drawn(&reloaded), "it draws the same on {bar}");
         if units > MOST_UNITS {
             return;
         }
@@ -148,6 +153,7 @@ fn bits_of(value: Value) -> u64 {
         Value::Side(Side::Flat) => 0,
         Value::Side(Side::Long) => 1,
         Value::Side(Side::Short) => 2,
+        Value::Color(color) => color.map_or(0, |id| u64::from(id.index()) + 1),
         Value::Side(_) | _ => panic!("a value the target doesn't know"),
     }
 }

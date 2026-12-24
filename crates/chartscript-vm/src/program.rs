@@ -237,14 +237,19 @@ impl Program {
         self.keeping
     }
 
-    /// The bytes the program and its registers take, at most 192 for each operation (ADR 0023).
+    /// The bytes the program, its registers and the values its outputs draw take, at most 192 for each
+    /// operation (ADR 0023). The texts and colours of the outputs aren't counted, because the source's
+    /// length and [`MAX_OUTPUT_COLORS`](crate::MAX_OUTPUT_COLORS) bound them.
     #[must_use]
     pub fn size_in_bytes(&self) -> usize {
+        // A machine keeps what the outputs draw in the run in progress and in the last one.
         let files = [
             (self.registers.nums, size_of::<f64>()),
             (self.registers.words, size_of::<u32>()),
+            (self.draws.nums, size_of::<[f64; 2]>()),
+            (self.draws.words, size_of::<[u32; 2]>()),
         ];
-        let registers = files.map(|(count, size)| {
+        let values = files.map(|(count, size)| {
             usize::try_from(count)
                 .unwrap_or(usize::MAX)
                 .saturating_mul(size)
@@ -261,7 +266,7 @@ impl Program {
             size_of_val(self.word_rings.as_slice()),
         ]
         .into_iter()
-        .chain(registers)
+        .chain(values)
         .fold(0, usize::saturating_add)
     }
 

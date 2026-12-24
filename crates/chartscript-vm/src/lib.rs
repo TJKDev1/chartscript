@@ -7,7 +7,9 @@
 //! the script costs and writes the [`Program`]. So the work after the first stage is at most a fixed
 //! multiple of the operations counted (ADR 0023), and those stop at [`MAX_OPERATIONS`].
 //!
-//! A [`Machine`] runs the program, once for each bar and for each tick of the open one.
+//! A [`Machine`] runs the program, once for each bar and for each tick of the open one. What the script
+//! draws is in two parts: [`Program::outputs`] has what stays the same on every bar, and
+//! [`Machine::drawn`] the values of the last run.
 //!
 //! Not all of the language is here yet: what the compiler can't translate gives
 //! [`CompileErrorKind::Missing`].

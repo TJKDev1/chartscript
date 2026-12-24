@@ -137,11 +137,47 @@ fn the_deepest_nesting_fits_the_plugin_stack() {
             "conditions",
             around("(if (", "true", ") then true else false)"),
         ),
+        (
+            "choices of colours",
+            around("if true then up else (", "down", ")"),
+        ),
+        ("faded colours", around("fade(", "up", ", 40%)")),
         ("ifs", blocks("if t < 1 {")),
         ("loops", blocks("for v# in 0..2 {")),
     ] {
         let compiled = compile_in_plugin_stack(&code);
         assert!(compiled.is_ok(), "{what} compile");
+    }
+}
+
+/// Checks that the statement `line`, over and over in the script's own code, takes at most 192 bytes an
+/// operation, as an output can't be in a function.
+fn check_own_bytes(line: &str) {
+    let repeated: Vec<String> = (0..2_000)
+        .map(|index| line.replace('#', &index.to_string()))
+        .collect();
+    let program = compile_code(&repeated.join("\n"));
+    let operations = usize::try_from(program.operations()).unwrap();
+    let bytes = program.size_in_bytes().div_ceil(operations);
+    assert!(
+        (8..=192).contains(&bytes),
+        "`{line}` takes {bytes} bytes for each operation"
+    );
+}
+
+// ADR 0023: an output with the values it draws, in the run in progress and in the last one.
+#[test]
+fn outputs_take_at_most_192_bytes_an_operation() {
+    for line in [
+        "plot(close, \"#\")",
+        "hline(1, \"#\")",
+        "marker(is_closed, \"#\")",
+        "fill(open, close)",
+        "paint_candles(up)",
+        "paint_background(up)",
+        "show(\"\", \"\", 1)",
+    ] {
+        check_own_bytes(line);
     }
 }
 
@@ -178,7 +214,10 @@ fn check_bytes(prelude: &str, statement: &str) {
     let operations = usize::try_from(program.operations()).unwrap();
     assert!(operations > 20_000, "enough to count: {operations}");
     let bytes = program.size_in_bytes().div_ceil(operations);
-    assert!(bytes >= 16, "a cost alone takes 16 bytes: {bytes}");
+    assert!(
+        bytes >= 8,
+        "a cost takes 16 bytes, and has a few units: {bytes}"
+    );
     assert!(
         bytes <= 192,
         "`{statement}` takes {bytes} bytes for each operation"
@@ -192,6 +231,13 @@ fn values_take_at_most_192_bytes_an_operation() {
     check_bytes("", &format!("let x# = {}", record(7)));
     check_bytes("", "let x# = b and b");
     check_bytes("", "let x# = min(a, a, a, a, a, a, a, a)");
+}
+
+#[test]
+fn colours_take_at_most_192_bytes_an_operation() {
+    check_bytes("", "let x# = if b then up else down");
+    check_bytes("", "let x# = fade(up, 40%)");
+    check_bytes("", "let x# = mix(up, down, 40%)");
 }
 
 #[test]
