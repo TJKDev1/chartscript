@@ -323,3 +323,52 @@ fn copy<V: Copy>(values: &mut [V], (start, count): (u32, u32), from: u32, to: u3
         values.copy_within(source, goal.start);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use alloc::vec;
+
+    use super::{List, Lists};
+    use crate::lists::ListChange;
+    use crate::registers::Size;
+
+    /// Lists of numbers with room for two, one after the other.
+    fn lists_of(kinds: &[bool]) -> Lists {
+        let mut start = Size::default();
+        let mut lists = vec![];
+        for is_state in kinds {
+            let list = List {
+                capacity: 2,
+                item: Size::NUM,
+                start,
+                is_state: *is_state,
+            };
+            start = start.plus(list.places().unwrap());
+            lists.push(list);
+        }
+        Lists::new(&lists)
+    }
+
+    // ADR 0014, "Lists": a run notes each `state` list that it changes once, and never a `let` list. So the notes
+    // stay in the room they got when the machine was made.
+    #[test]
+    fn a_run_notes_a_changed_state_list_once() {
+        let mut lists = lists_of(&[true, false, true]);
+        let room = lists.changed.capacity();
+        for run in 0..100 {
+            lists.start_run();
+            assert!(lists.changed.is_empty(), "nothing yet in run {run}");
+            for index in [1, 2, 1, 0, 2, 0] {
+                lists.change(ListChange::Push, index, None, (&[1.0], &[]));
+                lists.change(ListChange::Remove, index, Some(0), (&[], &[]));
+                lists.change(ListChange::Clear, index, None, (&[], &[]));
+            }
+            assert_eq!(lists.changed, [2, 0], "each once, in run {run}");
+            if run % 2 == 0 {
+                lists.close_bar();
+                assert!(lists.changed.is_empty(), "kept after run {run}");
+            }
+        }
+        assert_eq!(lists.changed.capacity(), room, "the room it began with");
+    }
+}

@@ -844,6 +844,30 @@ l1: state 50 of 2n 1w
     check_listing(code, expected);
 }
 
+// The items of a list can have words and no numbers. A field after another is read from where it starts.
+#[test]
+fn a_list_of_words_alone() {
+    let code = "\
+let xs = list(capacity: 2)
+xs.push(record(a: is_closed, b: close > open))
+let b = xs.at(0).b";
+    let expected = "\
+n0 = close
+n1 = open
+n2 = 0
+w0 = is_closed
+l0: let 2 of 2w
+0: charge 9
+1: list w1, l0
+2: copy w2, w0
+3: less w3, n1, n0
+4: list_push l0, w2, 2
+5: charge 3
+6: list_at w1, n2, w2, +w1   # `b`, after `a`
+";
+    check_listing(code, expected);
+}
+
 // Reading one field of `position` reads that field alone, also of an earlier bar.
 #[test]
 fn a_field_of_the_position_is_read_alone() {

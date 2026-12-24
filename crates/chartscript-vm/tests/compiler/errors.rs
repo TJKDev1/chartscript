@@ -317,6 +317,7 @@ fn a_list_as_a_value_is_missing() {
     let lists = "let xs = list(capacity: 5)\nxs.push(1)\n";
     for (code, place) in [
         ("let ys = xs", "Line 5, column 10"),
+        ("let ys = intrabars(1m)", "Line 5, column 10"),
         (
             "let ys = (if close > 1 then xs else xs)",
             "Line 5, column 10",
