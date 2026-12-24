@@ -727,6 +727,25 @@ mod tests {
         );
     }
 
+    // LANGUAGE.md §2: a script for a newer version keeps that error alone, while one whose version
+    // line is wrong in another way keeps the others too.
+    #[test]
+    fn a_newer_version_is_the_only_error() {
+        let kinds = |line: &str| {
+            let source = alloc::format!("{line}\nindicator \"x\"\nlet a = 1_\nx @\n");
+            let tree = super::parse(&source).unwrap();
+            let too_new: Vec<bool> = tree
+                .errors()
+                .iter()
+                .map(|error| error.kind.is_too_new())
+                .collect();
+            (too_new, tree.more_errors(), tree.broken_statements().len())
+        };
+        assert_eq!(kinds("chartscript 9"), (Vec::from([true]), 0, 3));
+        assert_eq!(kinds("chartscript 1.0"), (Vec::from([false; 3]), 0, 3));
+        assert_eq!(kinds("chartscript 1"), (Vec::from([false; 2]), 0, 2));
+    }
+
     // ADR 0015: the parser sees only the tokens that aren't trivia.
     #[test]
     fn lookahead_skips_trivia() {
