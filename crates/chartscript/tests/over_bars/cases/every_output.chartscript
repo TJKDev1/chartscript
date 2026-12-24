@@ -1,0 +1,20 @@
+chartscript 1
+indicator "Every output"
+
+input limit = 105 "Level"
+
+let average = (close + close[1] + close[2]) / 3
+let higher = close > close[1]
+let tint = if higher then up else down
+
+plot(average, "Average", color: tint, width: 2)
+plot(volume, "Volume", color: fade(muted, 50%), kind: histogram, offset: 1)
+hline(limit, "Level")
+marker(higher and close > limit, "Breakout", color: accent, shape: arrow_up, place: below, text: "B")
+marker(volume > 2000, "Heavy", at: high + 1, color: #7c5cff)
+fill(high, low, color: mix(up, down, 50%))
+paint_candles(tint)
+paint_background(if higher then up else na, opacity: 25%)
+show("Close", "Now", close)
+show("Higher", "Now", higher, color: tint)
+show("Unit", "Now", "USD")

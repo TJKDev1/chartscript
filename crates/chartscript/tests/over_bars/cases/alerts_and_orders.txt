@@ -1,0 +1,15 @@
+plot "Equity": accent
+  bar 0 to bar 3, tick 2: 10000 accent
+alerts and orders
+  bar 0: alert "Closes at 12"
+  bar 0: cancel
+  bar 1: alert "Closes at 12"
+  bar 1: cancel
+  bar 2, tick 2: live alert "Above 14"
+  bar 2, tick 2: live enter long 25%, stop 2%, take 3R
+  bar 2, tick 3: live exit all 100%
+  bar 2, close: live alert "Closes at 12"
+  bar 2, close: live cancel
+  bar 3, tick 1: live alert "Above 14"
+  bar 3, tick 1: live enter long 25%, stop 2%, take 3R
+  bar 3, tick 2: live exit all 100%

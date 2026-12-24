@@ -149,6 +149,9 @@ Code that does something the docs don't describe is a bug, even when the behavio
   against TradingView's ([ADR 0012](adr/0012-indicator-maths-in-the-engine.md)). Our tests check
   each call: its constants, `na` arguments and short history. Every other built-in has tests
   against reference values here.
+- To test what a script draws, run it over the bars of a CSV file and compare the result with a text
+  file. `crates/chartscript/tests/over_bars/main.rs` says how to add one. Work the values out by
+  hand or with other software before you save them, since a wrong one passes just as well.
 - The parser, the checker and the VM each have a fuzz target (see "Fuzzing" below).
 - Unit tests go in a `#[cfg(test)] mod tests` at the bottom of the file. Integration tests go in
   `tests/`.
