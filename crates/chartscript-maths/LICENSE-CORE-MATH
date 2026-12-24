@@ -1,5 +1,5 @@
-These files are ported from CORE-MATH (https://core-math.gitlabpages.inria.fr/), and `exp.txt` and
-`log.txt` in `tests/numbers/` have inputs from it. In `src/core_math/`:
+These files are ported from CORE-MATH (https://core-math.gitlabpages.inria.fr/), and `exp.txt`, `log.txt` and
+`pow.txt` in `tests/numbers/` have inputs from it. In `src/core_math/`:
 
 - `exp.rs`, `exp/tables.rs`, `steps.rs`, and `double_double.rs` except for what's below:
   Copyright (c) 2022-2026 Alexei Sibidanov <sibid@uvic.ca>.
@@ -7,8 +7,10 @@ These files are ported from CORE-MATH (https://core-math.gitlabpages.inria.fr/),
   Copyright (c) 2022-2026 INRIA and CERN. Authors: Paul Zimmermann and Tom Hubrecht.
 - `log/accurate_tables.rs` and `wide128.rs`:
   Copyright (c) 2022 CERN. Author: Tom Hubrecht.
-- `product` in `double_double.rs`:
+- `pow.rs`, `pow/quick_tables.rs`, and `product` and `fused` in `double_double.rs`:
   Copyright (c) 2022-2025 CERN and Inria. Authors: Tom Hubrecht and Paul Zimmermann.
+- `pow/accurate_tables.rs` and `wide256.rs`:
+  Copyright (c) 2022, 2023 CERN and Inria. Authors: Tom Hubrecht and Paul Zimmermann.
 
 The CORE-MATH code is distributed under the following license
 (MIT license, https://spdx.org/licenses/MIT).

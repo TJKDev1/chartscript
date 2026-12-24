@@ -14,6 +14,8 @@ mod log;
 #[cfg(test)]
 mod pinned;
 #[cfg(test)]
+mod pow;
+#[cfg(test)]
 mod print;
 #[cfg(test)]
 mod range;

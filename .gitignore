@@ -12,3 +12,4 @@
 /fuzz/corpus-local
 /fuzz/artifacts
 /fuzz/corpus
+__pycache__/
