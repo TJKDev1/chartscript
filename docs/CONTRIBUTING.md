@@ -79,10 +79,11 @@ panic, hang or allocate without bound:
 - A loop whose count the script controls is bounded by fuel or a fixed limit.
 - Sizes a script chooses, such as a window length or a list capacity, are checked before anything
   is allocated.
-- The checker's work grows about in step with the script. Its unit tests count that work in steps,
-  not in time, on random scripts and on ones that once took far too long. A new loop over what a
-  script makes long, such as a function's parameters or a type's fields, counts its rounds with
-  `counted()` or `count_steps` (`chartscript-check/src/work.rs`), or the test can't see it.
+- The parser's and the checker's work grows about in step with the script. Their unit tests count that
+  work in steps, not in time, on random scripts and on ones that once took far too long. A new loop
+  over what a script makes long, such as its tokens, a function's parameters or a type's fields, has to
+  be counted, or the tests can't see it. The top of each crate's `src/work.rs` says how, and where to
+  add a script that reaches the loop.
 
 ### Determinism
 

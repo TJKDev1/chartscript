@@ -9,6 +9,7 @@ use alloc::vec::Vec;
 
 use super::SYMBOLS_FOR_KEYWORDS;
 use crate::token::{SyntaxKind, Token};
+use crate::work::count_steps;
 
 /// Rule 3: tokens that can't end a statement, so a line end after one continues it.
 const CANNOT_END: [SyntaxKind; 30] = [
@@ -74,6 +75,7 @@ fn statement_ends(source: &str, tokens: &[Token]) -> Vec<usize> {
     let mut candidate: Option<usize> = None;
     let mut run_started = false;
     for (index, token) in tokens.iter().enumerate() {
+        count_steps(1);
         if token.kind == SyntaxKind::LineEnd && !run_started {
             run_started = true;
             candidate = ends_statement(previous, open.last().copied()).then_some(index);

@@ -13,6 +13,7 @@ use crate::bytes::{is_line_end, is_space, is_word, run_end, run_length};
 use crate::errors::Fix;
 use crate::span::Span;
 use crate::token::VERSION_LINE_WORD;
+use crate::work::count_steps;
 
 /// A version of the ChartScript language: 1, 2, …
 ///
@@ -391,6 +392,7 @@ fn line_end(source: &str) -> &'static str {
 fn skip_blank_lines_and_comments(bytes: &[u8], from: usize) -> usize {
     let mut at = from;
     loop {
+        count_steps(1);
         let skipped = match bytes.get(at..).unwrap_or_default() {
             [b' ' | b'\t' | b'\n', ..] => 1,
             [b'\r', b'\n', ..] => 2,
@@ -407,6 +409,7 @@ fn skip_blank_lines_and_comments(bytes: &[u8], from: usize) -> usize {
 fn version_end(bytes: &[u8], from: usize) -> usize {
     let mut at = from;
     loop {
+        count_steps(1);
         match bytes.get(at..).unwrap_or_default() {
             [] | [b' ' | b'\t' | b'\n' | b'\r', ..] | [b'/', b'/', ..] => return at,
             [_, ..] => at = at.saturating_add(1),
@@ -424,6 +427,7 @@ fn code_after(bytes: &[u8], from: usize) -> Option<Range<usize>> {
     let (mut at, mut end) = (start, start);
     let (mut in_text, mut escaped) = (false, false);
     while let Some(&byte) = bytes.get(at) {
+        count_steps(1);
         let comment = !in_text && byte == b'/' && bytes.get(at.saturating_add(1)) == Some(&b'/');
         if is_line_end(byte) || comment {
             break;
