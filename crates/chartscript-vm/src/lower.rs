@@ -153,9 +153,9 @@ struct Lowerer<'a> {
     draws: Size,
     /// The alerts and orders so far, and how many values of each file they fire with.
     signals: Vec<Signal>,
+    fires: Size,
     /// The texts with a `{…}` so far.
     texts: Vec<Template>,
-    fires: Size,
     /// The options of the header, for a strategy.
     strategy: Option<StrategyOptions>,
     /// Where the values of the account whose history something reads are among `input_histories`.

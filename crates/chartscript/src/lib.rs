@@ -129,10 +129,10 @@ impl Script {
     ///
     /// # Errors
     ///
-    /// [`Error::Run`] if the script runs out of fuel, or `bars` has no row for the bar. After a failed
-    /// [`Pass::Tick`] the script can run again. A script that runs out of fuel on a [`Pass::Close`] has
-    /// stopped: every later run gives the same error until [`restart`](Self::restart). The last bar drawn
-    /// stays in [`Machine::drawn`].
+    /// [`Error::Run`] if the script runs out of fuel or makes a text that's too long, or `bars` has no row
+    /// for the bar. After a failed [`Pass::Tick`] the script can run again. A script that fails in either of
+    /// the first two ways on a [`Pass::Close`] has stopped: every later run gives the same error until
+    /// [`restart`](Self::restart). The last bar drawn stays in [`Machine::drawn`].
     pub fn run(&mut self, bars: &Bars<'_>, pass: Pass) -> Result<(), Error> {
         self.machine.run(bars, pass).map_err(Error::Run)
     }

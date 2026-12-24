@@ -23,7 +23,8 @@ pub(crate) type Final = Instruction<u32, u32>;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Instruction<P, T> {
     /// Takes the price of its whole stretch from the run's fuel. A stretch is the instructions from
-    /// one jump or label to the next, so all of them run or none does. The charge stands where the
+    /// one jump, label or [`Print`](Self::Print) to the next, so once it's paid for, only a `Print` at
+    /// its end can stop the run. The charge stands where the
     /// first cost arises, so a copy that costs nothing by itself can come before it. The program's
     /// costs from `costs` on say which operations it pays for.
     Charge { units: u32, costs: u32 },

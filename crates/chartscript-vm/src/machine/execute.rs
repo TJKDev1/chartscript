@@ -59,7 +59,7 @@ impl Machine {
         Ok(())
     }
 
-    /// Does what `instruction`, which isn't a charge, says.
+    /// Does what `instruction` says, unless it's a charge or a print.
     #[expect(
         clippy::too_many_lines,
         reason = "one arm per instruction, which is the whole of the VM's instruction set"

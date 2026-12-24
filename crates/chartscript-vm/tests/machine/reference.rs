@@ -1,8 +1,8 @@
 //! A script worked out straight from its syntax tree, one bar after another, to compare the VM with.
 //!
-//! It's written from LANGUAGE.md, and has its own code for everything but three things that are tested
-//! elsewhere: the parser, the indicators' kernels (in the engine), and `round` and how numbers print (in
-//! `chartscript-maths`, against exact decimals). It keeps every value of every bar, looks names up by their
+//! It's written from LANGUAGE.md, and has its own code for everything but four things that are tested
+//! elsewhere: the parser, the indicators' kernels (in the engine), and `round` and the printing of numbers
+//! (both in `chartscript-maths`, against exact decimals). It keeps every value of every bar, looks names up by their
 //! text, and counts units as it goes (LANGUAGE.md §8). It covers what the generator writes, and panics on
 //! anything else.
 

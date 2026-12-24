@@ -76,7 +76,8 @@ impl<'a> Lowerer<'a> {
         Ok(())
     }
 
-    /// What the effect `name` is, with what `arguments` say of it before the first bar.
+    /// What the effect `name` is, with what `arguments` say of it before the first bar. If an alert's message has
+    /// a `{…}`, this also writes the code that prints it.
     fn signal_kind(
         &mut self,
         name: &str,
@@ -173,7 +174,7 @@ impl<'a> Lowerer<'a> {
 }
 
 /// Where the value of `param`, one of `params`, is among the values of its effect, and its size. `None` for a
-/// text and for the side of an `exit`, which are the same on every bar.
+/// text, which isn't among them, and for the side of an `exit`, which is the same on every bar.
 fn place_of(param: &Param, params: &[Param]) -> Option<(Size, Size)> {
     let mut place = Size::default();
     for other in params {

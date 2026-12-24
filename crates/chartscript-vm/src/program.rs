@@ -45,10 +45,10 @@ pub struct Program {
     pub(crate) draws: Size,
     /// The alerts and orders, in source order.
     pub(crate) signals: Vec<Signal>,
-    /// The texts that runs make.
-    pub(crate) texts: Vec<Template>,
     /// How many values of each file they fire with.
     pub(crate) fires: Size,
+    /// The texts that runs make.
+    pub(crate) texts: Vec<Template>,
     /// The options of the header, for a strategy.
     pub(crate) strategy: Option<StrategyOptions>,
     /// Every colour the script can make.
@@ -272,8 +272,8 @@ impl Program {
     }
 
     /// The bytes the program, its registers and the values its outputs draw take, at most 192 for each
-    /// operation (ADR 0023). The texts of the outputs and the alerts, and the outputs' colours, aren't counted, because the source's
-    /// length and [`MAX_OUTPUT_COLORS`](crate::MAX_OUTPUT_COLORS) bound them.
+    /// operation (ADR 0023). The characters of texts and the outputs' colours aren't counted: the source's
+    /// length, a run's fuel and [`MAX_OUTPUT_COLORS`](crate::MAX_OUTPUT_COLORS) bound them.
     #[must_use]
     pub fn size_in_bytes(&self) -> usize {
         // A machine keeps what the outputs draw in the run in progress and in the last one.
