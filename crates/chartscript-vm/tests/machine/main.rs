@@ -12,6 +12,8 @@ mod generator;
 #[cfg(test)]
 mod indicators;
 #[cfg(test)]
+mod lists;
+#[cfg(test)]
 mod orders;
 #[cfg(test)]
 mod reference;

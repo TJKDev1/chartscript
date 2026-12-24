@@ -1,5 +1,5 @@
-//! What a script keeps from bar to bar: the slots of its `state`s and the rings of what it reads the
-//! history of (ADR 0014, "Memory").
+//! What a script keeps from bar to bar: the slots of its `state`s, the rings of what it reads the
+//! history of, and its lists (ADR 0014, "Memory").
 //!
 //! Each copy of a function gets slots and rings of its own, in the order the copies are made. Which
 //! registers of a value need a ring, and how many bars it keeps, is known at the end of the copy,
@@ -13,6 +13,7 @@ use super::callers;
 use crate::error::{CompileError, CompileErrorKind, StoragePart};
 use crate::instruction::File;
 use crate::ir::{Body, History};
+use crate::lists::List;
 use crate::program::{CallSite, Origin, Ring};
 use crate::registers::Size;
 use crate::{MAX_STORAGE, prices};
@@ -29,6 +30,10 @@ pub(super) struct Storage {
     states: Vec<(Size, Origin)>,
     /// The bytes each indicator keeps: a kernel's windows, or the rings of a `value_when`.
     windows: Vec<(u64, Origin)>,
+    /// The lists, and where each is declared.
+    lists: Vec<(List, Origin)>,
+    /// Where the items of the next list go.
+    next_items: Size,
     nums: Rings,
     words: Rings,
 }
@@ -85,6 +90,7 @@ pub(super) struct Layout {
     pub(super) num_rings: Vec<Ring>,
     pub(super) word_rings: Vec<Ring>,
     pub(super) slots: Size,
+    pub(super) lists: Vec<List>,
     pub(super) keeping: u32,
 }
 
@@ -139,6 +145,31 @@ impl Storage {
             (size.nums > 0).then(|| self.nums.push(kept, size.nums, None)),
             (size.words > 0).then(|| self.words.push(kept, size.words, None)),
         )
+    }
+
+    /// Makes room for a list of `capacity` items of the size `item`, declared at `origin`, and gives its index.
+    pub(super) fn add_list(
+        &mut self,
+        capacity: u32,
+        item: Size,
+        is_state: bool,
+        origin: Origin,
+    ) -> Option<u32> {
+        let index = u32::try_from(self.lists.len()).ok()?;
+        let list = List {
+            capacity,
+            item,
+            start: self.next_items,
+            is_state,
+        };
+        // A script passes the limit on storage long before these pass a `u32`.
+        let taken = list.places().unwrap_or(Size {
+            nums: u32::MAX,
+            words: u32::MAX,
+        });
+        self.next_items = self.next_items.plus(taken);
+        self.lists.push((list, origin));
+        Some(index)
     }
 
     /// Notes that `size` registers from `offset` on of `history` are read `bars` back, at `origin`.
@@ -204,6 +235,7 @@ impl Storage {
             num_rings: self.nums.rings.clone(),
             word_rings: self.words.rings.clone(),
             slots: self.slots,
+            lists: self.lists.iter().map(|(list, _)| *list).collect(),
             keeping: self.price(),
         })
     }
@@ -230,9 +262,13 @@ impl Storage {
         let of_indicator =
             |(bytes, origin): &(u64, Origin)| (*bytes, StoragePart::Indicator, *origin);
         let windows = self.windows.iter().map(of_indicator);
+        let lists = self
+            .lists
+            .iter()
+            .map(|(list, origin)| (list.bytes(), StoragePart::List, *origin));
         let mut total = 0_u64;
         let mut largest: Option<(u64, StoragePart, Origin)> = None;
-        for part in states.chain(rings).chain(windows) {
+        for part in states.chain(rings).chain(lists).chain(windows) {
             total = total.saturating_add(part.0);
             if largest.is_none_or(|(most, _, _)| part.0 > most) {
                 largest = Some(part);

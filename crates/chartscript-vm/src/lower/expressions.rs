@@ -171,6 +171,8 @@ impl<'a> Lowerer<'a> {
                 match kind {
                     Some(DeclarationKind::Input) => self.input_value(id, span),
                     Some(DeclarationKind::Library) => self.missing(Missing::Libraries, span),
+                    // A method or a `for` reads a list by its name. Anywhere else it's a value.
+                    _ if self.body.lists.contains_key(&id) => self.missing(Missing::Lists, span),
                     _ => self.body.names.get(&id).copied().ok_or(bug),
                 }
             }

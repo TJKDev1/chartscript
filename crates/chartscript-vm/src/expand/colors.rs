@@ -35,6 +35,8 @@ pub(super) enum ColorValue {
     Name {
         newest_link: u32,
     },
+    /// No colour: the word says which list it is, by its index among the program's.
+    List(u32),
 }
 
 /// An operation that makes colours.
@@ -86,6 +88,11 @@ pub(super) struct Colors {
     unread: Vec<Option<WrittenColor>>,
     /// The value in each place of the bodies being expanded.
     places: Vec<u32>,
+    /// For each word of the items of each list, the name that has the colours of everything the script puts there,
+    /// or [`NOTHING`] until something reads or writes the word.
+    list_words: Vec<u32>,
+    /// Where the words of each list start there.
+    lists: Vec<u32>,
     /// How many times something asked for an input, which the tests check.
     #[cfg(test)]
     pub(super) asked: core::cell::Cell<usize>,
@@ -116,6 +123,8 @@ impl Colors {
             held: Vec::new(),
             unread: unread.collect(),
             places: Vec::new(),
+            list_words: Vec::new(),
+            lists: Vec::new(),
             #[cfg(test)]
             asked: core::cell::Cell::new(0),
         }
@@ -136,6 +145,22 @@ impl Colors {
                 self.set(to.saturating_add(by), value);
             }
             return;
+        }
+        if let Instruction::ChangeList {
+            list, item, words, ..
+        } = instruction
+        {
+            self.put_in_list(list, item.word.0, words.into());
+        }
+        if let Some((source, to, first, count)) = read_from_list(instruction) {
+            let value = self.values.get(index(self.in_register(source)));
+            if let Some(ColorValue::List(list)) = value.copied() {
+                for by in 0..count {
+                    let name = self.word_of_list(list, first.saturating_add(by));
+                    self.set(to.saturating_add(by), name);
+                }
+                return;
+            }
         }
         let made = self.made_by(instruction, constants, origin);
         for used in instruction.uses().filter(words(Access::Write)) {
@@ -168,6 +193,44 @@ impl Colors {
             return self.make(made, origin);
         }
         NOTHING
+    }
+
+    /// Notes that the word `register` says it's a new list, the next of the program's, whose items have `words`
+    /// words.
+    pub(super) fn declare_list(&mut self, register: u32, words: u32) {
+        let list = self.add(ColorValue::List(length(&self.lists)));
+        self.lists.push(length(&self.list_words));
+        let end = self.list_words.len().saturating_add(index(words));
+        self.list_words.resize(end, NOTHING);
+        self.set(register, list);
+    }
+
+    /// Notes that the `count` words from the register `from` on go into an item of the list `list`.
+    fn put_in_list(&mut self, list: u32, from: u32, count: u32) {
+        for by in 0..count {
+            let value = self.in_register(from.saturating_add(by));
+            // What has no colours, such as a bool, needs no name.
+            if value != NOTHING {
+                let name = self.word_of_list(list, by);
+                self.add_link(name, value);
+            }
+        }
+    }
+
+    /// The name for the word `word` of the items of the list `list`. All items share it, because each has the
+    /// colours of everything that's put in the list, wherever that stands (ADR 0027).
+    fn word_of_list(&mut self, list: u32, word: u32) -> u32 {
+        let Some(first) = self.lists.get(index(list)) else {
+            return NOTHING;
+        };
+        let place = first.saturating_add(word);
+        let known = at(&self.list_words, place);
+        if known != NOTHING {
+            return known;
+        }
+        let name = self.add(ColorValue::NAME);
+        put(&mut self.list_words, place, name);
+        name
     }
 
     /// Notes what `step` says about the places of a body, whose first is `base`, with its registers from
@@ -220,7 +283,7 @@ impl Colors {
         #[cfg(test)]
         self.asked.update(|asked| asked.strict_add(1));
         let inputs = match value {
-            ColorValue::Nothing => return None,
+            ColorValue::Nothing | ColorValue::List(_) => return None,
             ColorValue::Name { .. } => {
                 let link = self.links.get(index(cursor))?;
                 return Some(Input {
@@ -245,7 +308,10 @@ impl Colors {
     pub(super) const fn first_input(value: ColorValue) -> u32 {
         match value {
             ColorValue::Name { newest_link } => newest_link,
-            ColorValue::Nothing | ColorValue::Made(_) | ColorValue::Either(..) => 0,
+            ColorValue::Nothing
+            | ColorValue::Made(_)
+            | ColorValue::Either(..)
+            | ColorValue::List(_) => 0,
         }
     }
 
@@ -304,6 +370,8 @@ impl Colors {
             .strict_add(self.makers.capacity().strict_mul(size_of::<Maker>()))
             .strict_add(self.held.capacity().strict_mul(size_of::<u32>()))
             .strict_add(self.places.capacity().strict_mul(size_of::<u32>()))
+            .strict_add(self.list_words.capacity().strict_mul(size_of::<u32>()))
+            .strict_add(self.lists.capacity().strict_mul(size_of::<u32>()))
     }
 
     fn set(&mut self, register: u32, value: u32) {
@@ -332,6 +400,29 @@ fn copied(instruction: Final) -> Option<(u32, u32, u32)> {
     {
         // The condition comes first.
         return Some((to.word.0, args.word.0.saturating_add(1), u32::from(words)));
+    }
+    None
+}
+
+/// The words of an item that `instruction` reads from a list: the register that says which list it is, where they
+/// go, the first of them in the item and how many.
+fn read_from_list(instruction: Final) -> Option<(u32, u32, u32, u32)> {
+    if let Instruction::ListAt {
+        to,
+        list,
+        first: (_, first_word),
+        words,
+        ..
+    } = instruction
+    {
+        return Some((list.0, to.word.0, first_word.into(), words.into()));
+    }
+    if let Instruction::ListNext {
+        counter, to, words, ..
+    } = instruction
+    {
+        // The list is the second word of the counter.
+        return Some((counter.0.saturating_add(1), to.word.0, 0, words.into()));
     }
     None
 }

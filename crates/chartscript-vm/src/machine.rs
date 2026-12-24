@@ -3,7 +3,8 @@
 //! [`Machine::run`] goes through the program once, for the bar after the last one that closed. A run's
 //! `state` lives in registers, which it fills from what the last closed bar left. A [`Pass::Close`]
 //! leaves the new values for the next bar, and adds this bar's to each ring. A [`Pass::Tick`] writes
-//! none of that, so the next run starts from the same place without copying anything back. The first
+//! none of that, so the next run starts from the same place. Only a `state` list that a tick changed has to be
+//! copied back, and the change has paid for that ([`Lists`]). The first
 //! bar's runs also put each `state`'s initial value in its slots, and each run writes them again.
 //!
 //! `Program::is_sound` proves that every register, slot and ring a program names exists, that every
@@ -12,6 +13,7 @@
 
 mod execute;
 mod firing;
+mod lists;
 mod memory;
 mod printer;
 
@@ -27,10 +29,11 @@ use crate::effects::Fired;
 use crate::error::{Caller, grouped, write_position};
 use crate::kernels::Kernel;
 use crate::outputs::{Drawn, Values};
-use crate::program::{BarField, Fill, NameKind, Program, callers};
+use crate::program::{BarField, Fill, NameKind, Origin, Program, callers};
 use crate::settings::Side;
 use crate::strategy::{Account, AccountField};
 use firing::Firing;
+use lists::Lists;
 use memory::Memory;
 
 /// The units each run of a bar gets (LANGUAGE.md §8).
@@ -127,6 +130,7 @@ pub struct Machine {
     program: Program,
     nums: Memory<f64>,
     words: Memory<u32>,
+    lists: Lists,
     /// The registers that hold a value of the bar, at most one for each field, and which it is.
     bar_values: Vec<(u32, BarField)>,
     /// The same for the values of the account.
@@ -227,6 +231,7 @@ impl Machine {
         let registers = program.registers;
         let nums = Memory::new(registers.nums, program.slots.nums, &program.num_rings);
         let words = Memory::new(registers.words, program.slots.words, &program.word_rings);
+        let lists = Lists::new(&program.lists);
         let bar_values = values_among(&program.nums, bar_field)
             .chain(values_among(&program.words, bar_field))
             .collect();
@@ -243,6 +248,7 @@ impl Machine {
             program,
             nums,
             words,
+            lists,
             bar_values,
             account_values,
             drawing: values.clone(),
@@ -273,6 +279,7 @@ impl Machine {
     pub fn restart(&mut self) {
         self.nums.clear();
         self.words.clear();
+        self.lists.clear();
         self.set_constants();
         self.has_drawn = false;
         self.firing.clear();
@@ -359,6 +366,7 @@ impl Machine {
         self.is_live = self.closed >= self.live_from;
         self.untouched = self.closed.saturating_add(1);
         self.fill_from(bars);
+        self.lists.start_run();
         let result = self.execute(bars);
         if result.is_ok() {
             // Every run gives every output its values, so what the other set holds doesn't matter.
@@ -371,6 +379,7 @@ impl Machine {
             if let Err(error) = &result {
                 self.stopped = Some(error.clone());
             } else {
+                self.lists.close_bar();
                 self.closed = self.closed.saturating_add(1);
             }
         }
@@ -407,7 +416,11 @@ impl Machine {
             needed = needed.saturating_add(cost.units);
             needed > left
         });
-        let origin = stopped_at.map(|cost| cost.origin);
+        self.no_fuel_at(stopped_at.map(|cost| cost.origin))
+    }
+
+    /// The error of a run that has no fuel left for the operation at `origin`.
+    fn no_fuel_at(&self, origin: Option<Origin>) -> RunError {
         RunError {
             span: origin.map_or(Span::new(0, 0), |found| found.span),
             calls: callers(&self.program.calls, origin.and_then(|found| found.call)).collect(),

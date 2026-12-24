@@ -53,6 +53,7 @@ mod expand;
 mod instruction;
 mod ir;
 mod kernels;
+mod lists;
 mod lower;
 mod machine;
 mod missing;

@@ -15,6 +15,7 @@ use super::effects::is_effect;
 use super::expressions::Goal;
 use super::history::{HistoryOf, Read};
 use super::inputs::without_brackets;
+use super::lists::{Method, MethodCall};
 use super::outputs::is_output;
 use super::{Lowered, Lowerer, Stop, all_at};
 use crate::instruction::{BinaryOp, Instruction, UnaryOp};
@@ -109,6 +110,9 @@ impl<'a> Lowerer<'a> {
         postfix: PostfixExpr<'a>,
         hint: Option<Registers<Address>>,
     ) -> Lowered<Registers<Address>> {
+        if let Some(call) = self.method_call(postfix) {
+            return self.method(call, postfix, hint);
+        }
         let (start, others) = self.start(postfix)?;
         // Only the last value may use the hint. One that a field is read of is larger.
         let for_call = if others == 0 { hint } else { None };
@@ -132,7 +136,63 @@ impl<'a> Lowerer<'a> {
         if others == 0 {
             return Ok(value);
         }
-        self.suffixes(value, &start, postfix)
+        let (shape, done) = self.start_shape(&start);
+        let of = match &start {
+            Start::Value(base) => self.name_read(*base),
+            Start::Account(field) => Some(HistoryOf::Account(*field)),
+            Start::Call(..) => None,
+        };
+        self.suffixes(value, (shape, of), postfix, done)
+    }
+
+    /// The value of `postfix`, which starts with the call `call` of a list's method.
+    fn method(
+        &mut self,
+        call: MethodCall<'a>,
+        postfix: PostfixExpr<'a>,
+        hint: Option<Registers<Address>>,
+    ) -> Lowered<Registers<Address>> {
+        // The method's name and its arguments.
+        let mut done = 2_usize;
+        let (value, shape) = match call.method {
+            Method::Change(change) => return self.change_list(call, change),
+            Method::Size => {
+                let is_last = postfix.suffixes().nth(done).is_none();
+                (
+                    self.list_size(call, hint.filter(|_| is_last)),
+                    Shape::Scalar(Size::NUM),
+                )
+            }
+            Method::At => {
+                // `xs.at(i).price` copies only that field.
+                let mut skipped = Size::default();
+                let mut shape = Shape::Type(call.list.item);
+                for suffix in postfix.suffixes().skip(done) {
+                    let Suffix::Field(field) = suffix else {
+                        break;
+                    };
+                    let (by, field_shape) = self.field(shape, field)?;
+                    skipped = skipped.plus(by);
+                    shape = field_shape;
+                    done = done.saturating_add(1);
+                }
+                let size = self.size_of_shape(shape, call.at)?;
+                let is_last = postfix.suffixes().nth(done).is_none();
+                let result = self.list_at(call, (skipped, size), hint.filter(|_| is_last))?;
+                (result, shape)
+            }
+        };
+        self.suffixes(value, (shape, None), postfix, done)
+    }
+
+    /// The size of a value of `shape`, at `at`.
+    fn size_of_shape(&mut self, shape: Shape<'a>, at: Span) -> Lowered<Size> {
+        match shape {
+            Shape::Type(ty) => self.size_of(ty, at),
+            Shape::Made(call) => self.size_made(call),
+            Shape::BuiltinRecord(fields) => Ok(size_before(fields, None)),
+            Shape::Scalar(size) => Ok(size),
+        }
     }
 
     /// `tr()`, called at `at`.
@@ -230,20 +290,16 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    /// What the suffixes of `postfix` give after `value`, which is what it starts with.
+    /// What the suffixes of `postfix` past the first `done` give after `value`, which those before them gave. `value`
+    /// has a shape, and the history of a name if it's one.
     fn suffixes(
         &mut self,
         value: Registers<Address>,
-        start: &Start<'a>,
+        (mut shape, mut of): (Shape<'a>, Option<HistoryOf>),
         postfix: PostfixExpr<'a>,
+        done: usize,
     ) -> Lowered<Registers<Address>> {
-        let (mut shape, done) = self.start_shape(start);
         let mut place = value;
-        let mut of = match start {
-            Start::Value(base) => self.name_read(*base),
-            Start::Account(field) => Some(HistoryOf::Account(*field)),
-            Start::Call(..) => None,
-        };
         let mut offset = Size::default();
         let mut suffixes = postfix.suffixes().skip(done).peekable();
         while let Some(suffix) = suffixes.next() {
@@ -264,12 +320,7 @@ impl<'a> Lowerer<'a> {
                         offset = offset.plus(by);
                         shape = field_shape;
                     }
-                    let size = match shape {
-                        Shape::Type(ty) => self.size_of(ty, at)?,
-                        Shape::Made(call) => self.size_made(call)?,
-                        Shape::BuiltinRecord(fields) => size_before(fields, None),
-                        Shape::Scalar(size) => size,
-                    };
+                    let size = self.size_of_shape(shape, at)?;
                     let read = Read {
                         of: of.unwrap_or(HistoryOf::Computed),
                         now: place,
@@ -280,7 +331,7 @@ impl<'a> Lowerer<'a> {
                     of = None;
                     offset = Size::default();
                 }
-                // Only a list's methods are called after a `.`: `xs.push(high)`.
+                // Only a list's methods are called after a `.`. This is one on a list without a name.
                 Suffix::Call(_) | _ => {
                     return self.missing(Missing::Lists, suffix.syntax().span());
                 }

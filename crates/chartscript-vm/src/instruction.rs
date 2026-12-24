@@ -9,6 +9,7 @@ use core::fmt;
 use chartscript_maths::{RangeEnd, Shortest};
 
 use crate::kernels::KernelKind;
+use crate::lists::ListChange;
 use crate::machine::Pass;
 use crate::program::BarField;
 use crate::registers::{Num, Registers, Size, Word};
@@ -216,6 +217,45 @@ pub(crate) enum Instruction<P, T> {
     /// `tr()`, the true range of the bar (BUILTINS.md §8). It reads the node's inputs, as [`BarNum`](Self::BarNum)
     /// does.
     TrueRange { to: Num<P> },
+    /// Puts the list `list` of the program's in `to`, where a word is a list's index, and empties it unless it's a
+    /// `state`. Everything that only reads a list takes it from a word.
+    DeclareList { to: Word<P>, list: u32 },
+    /// Changes the list `list` of the program's, at `place` for a [`ListChange::Set`] or a [`ListChange::Remove`]. A
+    /// [`ListChange::Push`] or a [`ListChange::Set`] gives it an item, whose `nums` numbers and `words` words are
+    /// side by side at `item`. A `place` is rounded down, and one that isn't in the list changes nothing. Its charge
+    /// leaves out what depends on how many items there are: the instruction pays for that itself, before it does
+    /// anything.
+    ChangeList {
+        change: ListChange,
+        list: u32,
+        place: Num<P>,
+        item: Registers<P>,
+        nums: u8,
+        words: u8,
+    },
+    /// Puts part of the item at `place` of `list` in the registers from `to` on, with `place` as for
+    /// [`ChangeList`](Self::ChangeList): `nums` of its numbers from `first.0` on, and `words` of its words from
+    /// `first.1` on. A place that isn't in the list gives empty values.
+    ListAt {
+        to: Registers<P>,
+        list: Word<P>,
+        place: Num<P>,
+        first: (u8, u8),
+        nums: u8,
+        words: u8,
+    },
+    /// `to = list.size()`
+    ListSize { to: Num<P>, list: Word<P> },
+    /// Puts the next item of a loop over a list in the registers from `to` on, `nums` numbers and `words` words, or
+    /// goes on at `done` when there is none. `counter` is two words: how many passes there have been, which starts
+    /// at 0, and the list.
+    ListNext {
+        counter: Word<P>,
+        to: Registers<P>,
+        nums: u8,
+        words: u8,
+        done: T,
+    },
     /// Goes on at `done` unless the block of a `when` runs, which `timing` decides from its condition,
     /// what that was on the last closed bar, and the pass. A run that closes the bar then writes the
     /// condition in the slot `slot`.
@@ -280,8 +320,11 @@ impl Timing {
     }
 }
 
-/// How many words a loop over a range keeps in its `state`.
+/// How many words a loop over a range keeps in its `counter`.
 pub(crate) const RANGE_COUNTER_WORDS: u32 = 2;
+
+/// How many words a loop over a list keeps in its `counter`.
+pub(crate) const LIST_COUNTER_WORDS: u32 = 2;
 
 /// An operator or a built-in on one number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -362,6 +405,10 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
     ) -> Instruction<Q, U> {
         let num = |place: Num<P>| Num(num_at(place.0));
         let word = |place: Word<P>| Word(word_at(place.0));
+        let registers = |place: Registers<P>| Registers {
+            num: num(place.num),
+            word: word(place.word),
+        };
         match self {
             Self::Charge { units, costs } => Instruction::Charge { units, costs },
             Self::Unary { op, to, x } => Instruction::Unary {
@@ -566,14 +613,8 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
                 call,
                 nums,
                 words,
-                to: Registers {
-                    num: num(to.num),
-                    word: word(to.word),
-                },
-                args: Registers {
-                    num: num(args.num),
-                    word: word(args.word),
-                },
+                to: registers(to),
+                args: registers(args),
             },
             Self::Kernel {
                 kind,
@@ -583,14 +624,56 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
             } => Instruction::Kernel {
                 kind,
                 kernel,
-                to: Registers {
-                    num: num(to.num),
-                    word: word(to.word),
-                },
-                args: Registers {
-                    num: num(args.num),
-                    word: word(args.word),
-                },
+                to: registers(to),
+                args: registers(args),
+            },
+            Self::DeclareList { to, list } => Instruction::DeclareList { to: word(to), list },
+            Self::ChangeList {
+                change,
+                list,
+                place,
+                item,
+                nums,
+                words,
+            } => Instruction::ChangeList {
+                change,
+                list,
+                place: num(place),
+                item: registers(item),
+                nums,
+                words,
+            },
+            Self::ListAt {
+                to,
+                list,
+                place,
+                first,
+                nums,
+                words,
+            } => Instruction::ListAt {
+                to: registers(to),
+                list: word(list),
+                place: num(place),
+                first,
+                nums,
+                words,
+            },
+            Self::ListSize { to, list } => Instruction::ListSize {
+                to: num(to),
+                list: word(list),
+            },
+            Self::ListNext {
+                counter,
+                to,
+                nums,
+                words,
+                done,
+            } => Instruction::ListNext {
+                counter: word(counter),
+                to: registers(to),
+                nums,
+                words,
+                done: target_at(done),
             },
             Self::When {
                 timing,
@@ -632,7 +715,9 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
     pub(crate) const fn target(self) -> Option<T> {
         match self {
             Self::Jump { target } | Self::JumpIf { target, .. } => Some(target),
-            Self::RangeNext { done, .. } | Self::When { done, .. } => Some(done),
+            Self::RangeNext { done, .. }
+            | Self::ListNext { done, .. }
+            | Self::When { done, .. } => Some(done),
             Self::Charge { .. }
             | Self::Unary { .. }
             | Self::Binary { .. }
@@ -663,6 +748,10 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
             | Self::Kernel { .. }
             | Self::TrueRange { .. }
             | Self::ValueWhen { .. }
+            | Self::DeclareList { .. }
+            | Self::ChangeList { .. }
+            | Self::ListAt { .. }
+            | Self::ListSize { .. }
             | Self::Print { .. }
             | Self::Fire { .. } => None,
         }
@@ -703,7 +792,7 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
 
     /// Whether running it takes units besides those of its charge.
     pub(crate) const fn pays_as_it_runs(self) -> bool {
-        matches!(self, Self::Print { .. })
+        matches!(self, Self::Print { .. } | Self::ChangeList { .. })
     }
 
     /// The signal the instruction fires, if it fires one, and how many values it gives it.
@@ -720,9 +809,42 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
             call, nums, words, ..
         } = self
         {
-            return Some((call, size_of_src(nums, words)));
+            return Some((call, size_of(nums, words)));
         }
         None
+    }
+
+    /// The list that the instruction declares, if it declares one.
+    pub(crate) const fn declared_list(self) -> Option<u32> {
+        if let Self::DeclareList { list, .. } = self {
+            return Some(list);
+        }
+        None
+    }
+
+    /// The list that the instruction changes, if it changes one, and the size of the item it gives it, if it gives
+    /// it one.
+    pub(crate) fn changed_list(self) -> Option<(u32, Option<Size>)> {
+        if let Self::ChangeList {
+            change,
+            list,
+            nums,
+            words,
+            ..
+        } = self
+        {
+            let item = change.has_item().then(|| size_of(nums, words));
+            return Some((list, item));
+        }
+        None
+    }
+
+    /// The same instruction on another list, which `list_at` finds. `None` if it finds none.
+    pub(crate) fn on_list(mut self, list_at: impl Fn(u32) -> Option<u32>) -> Option<Self> {
+        if let Self::DeclareList { list, .. } | Self::ChangeList { list, .. } = &mut self {
+            *list = list_at(*list)?;
+        }
+        Some(self)
     }
 
     /// The kernel the instruction runs, if it runs one, and its kind.
@@ -800,10 +922,60 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
                 args,
                 ..
             } => {
-                let size = size_of_src(num_count, word_count);
+                let size = size_of(num_count, word_count);
                 [
                     nums(Read, args.num, size.nums),
                     words(Read, args.word, size.plus(Size::WORD).words),
+                    nums(Write, to.num, size.nums),
+                    words(Write, to.word, size.words),
+                ]
+            }
+            Self::DeclareList { to, .. } => [words(Write, to, 1), None, None, None],
+            Self::ChangeList {
+                change,
+                place,
+                item,
+                nums: num_count,
+                words: word_count,
+                ..
+            } => {
+                let size = size_of(num_count, word_count);
+                [
+                    nums(Read, place, u32::from(change.has_place())),
+                    nums(Read, item.num, size.nums),
+                    words(Read, item.word, size.words),
+                    None,
+                ]
+            }
+            Self::ListAt {
+                to,
+                list,
+                place,
+                nums: num_count,
+                words: word_count,
+                ..
+            } => {
+                let size = size_of(num_count, word_count);
+                [
+                    words(Read, list, 1),
+                    nums(Read, place, 1),
+                    nums(Write, to.num, size.nums),
+                    words(Write, to.word, size.words),
+                ]
+            }
+            Self::ListSize { to, list } => [words(Read, list, 1), nums(Write, to, 1), None, None],
+            Self::ListNext {
+                counter,
+                to,
+                nums: num_count,
+                words: word_count,
+                ..
+            } => {
+                let size = size_of(num_count, word_count);
+                [
+                    words(Read, counter, LIST_COUNTER_WORDS),
+                    // It counts the pass, and leaves the list.
+                    words(Write, counter, 1),
                     nums(Write, to.num, size.nums),
                     words(Write, to.word, size.words),
                 ]
@@ -954,6 +1126,7 @@ impl<P, T> Instruction<P, T> {
             | Self::CopyWords { .. }
             | Self::Jump { .. }
             | Self::RangeNext { .. }
+            | Self::ListNext { .. }
             | Self::SaveNums { .. }
             | Self::SaveWords { .. }
             | Self::KeepNums { .. }
@@ -983,6 +1156,10 @@ impl<P, T> Instruction<P, T> {
             | Self::Kernel { .. }
             | Self::TrueRange { .. }
             | Self::ValueWhen { .. }
+            | Self::DeclareList { .. }
+            | Self::ChangeList { .. }
+            | Self::ListAt { .. }
+            | Self::ListSize { .. }
             | Self::Print { .. }
             | Self::Fire { .. } => true,
         }
@@ -1137,10 +1314,55 @@ impl fmt::Display for Final {
                 to,
                 args,
             } => {
-                let size = size_of_src(nums, words);
+                let size = size_of(nums, words);
                 write!(f, "value_when m{call}")?;
                 write_values(f, to, size)?;
                 write_values(f, args, size.plus(Size::WORD))
+            }
+            Self::DeclareList { to, list } => write!(f, "list {to}, l{list}"),
+            Self::ChangeList {
+                change,
+                list,
+                place,
+                item,
+                nums,
+                words,
+            } => {
+                write!(f, "list_{} l{list}", change.name())?;
+                if change.has_place() {
+                    write!(f, ", {place}")?;
+                }
+                write_values(f, item, size_of(nums, words))
+            }
+            Self::ListAt {
+                to,
+                list,
+                place,
+                first: (first_num, first_word),
+                nums,
+                words,
+            } => {
+                write!(f, "list_at {list}, {place}")?;
+                write_values(f, to, size_of(nums, words))?;
+                // Where a part starts that isn't at the start of the item.
+                if first_num > 0 {
+                    write!(f, ", +n{first_num}")?;
+                }
+                if first_word > 0 {
+                    write!(f, ", +w{first_word}")?;
+                }
+                Ok(())
+            }
+            Self::ListSize { to, list } => write!(f, "list_size {to}, {list}"),
+            Self::ListNext {
+                counter,
+                to,
+                nums,
+                words,
+                done,
+            } => {
+                write!(f, "list_next {counter}, {done}")?;
+                write_values(f, to, size_of(nums, words))
             }
             Self::When {
                 timing,
@@ -1280,8 +1502,8 @@ impl Equality {
     }
 }
 
-/// The size of the `src` of an [`Instruction::ValueWhen`].
-fn size_of_src(nums: u8, words: u8) -> Size {
+/// The size of a value with this many numbers and words, as an instruction counts them.
+fn size_of(nums: u8, words: u8) -> Size {
     Size {
         nums: nums.into(),
         words: words.into(),

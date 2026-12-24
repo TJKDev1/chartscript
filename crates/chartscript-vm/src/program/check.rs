@@ -7,6 +7,8 @@
 //!   comes right after it, with no jump in between;
 //! - each kernel takes its lengths, and one instruction runs it;
 //! - each `value_when` has rings that hold its values, and one instruction runs it;
+//! - one instruction declares each list, one that changes a list gives it items of its size, and each list's items
+//!   start where those of the one before it end;
 //! - each ring starts where the one before it ends, and the memory a machine allocates is within the
 //!   limits;
 //! - at most one instruction keeps values in each ring;
@@ -18,6 +20,8 @@
 
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
+
+use chartscript_check::builtins::MAX_LENGTH;
 
 use super::{BarField, Cost, Fill, NameKind, Program, Ring};
 use crate::colors::{Color, ColorId};
@@ -49,6 +53,7 @@ impl Program {
             && self.alerts_follow_their_texts()
             && self.kernels_fit()
             && self.value_whens_fit()
+            && self.lists_fit()
             && self.colors_exist()
             && self.calls_end()
             && self.costs_add_up()
@@ -80,8 +85,8 @@ impl Program {
             && self.words.iter().all(word_fits)
     }
 
-    /// Whether the registers take no more than the most operations do, and the slots and rings no more
-    /// than a script may keep.
+    /// Whether the registers take no more than the most operations do, and the slots, rings, lists and kernels no
+    /// more than a script may keep.
     fn memory_fits(&self) -> bool {
         let places = |rings: &[Ring]| {
             rings.iter().fold(0_u32, |total, ring| {
@@ -93,7 +98,9 @@ impl Program {
             words: places(&self.word_rings),
         };
         let kernels = self.kernels.iter().map(|call| call.window_bytes());
+        let lists = self.lists.iter().map(|list| list.bytes());
         let kept = kernels
+            .chain(lists)
             .fold(self.slots.bytes(), u64::saturating_add)
             .saturating_add(rings.bytes());
         let most = BYTES_PER_OPERATION.saturating_mul(u64::from(MAX_OPERATIONS));
@@ -181,6 +188,38 @@ impl Program {
             })
         });
         all_fit && run.next().is_none()
+    }
+
+    /// Whether one instruction declares each list, each instruction that changes one gives it items of its size, and
+    /// their items follow each other. What only reads a list takes it from a word, and gets empty values if that isn't
+    /// one.
+    fn lists_fit(&self) -> bool {
+        let declared = self
+            .instructions
+            .iter()
+            .filter_map(|found| found.declared_list());
+        let mut changes = self
+            .instructions
+            .iter()
+            .filter_map(|found| found.changed_list());
+        let changes_fit = changes.all(|(index, item)| {
+            let list = usize::try_from(index)
+                .ok()
+                .and_then(|at| self.lists.get(at));
+            list.is_some_and(|found| item.is_none_or(|size| size == found.item))
+        });
+        let mut next = Some(Size::default());
+        let follow = self.lists.iter().all(|list| {
+            let is_next = next == Some(list.start);
+            next = list.places().and_then(|taken| {
+                Some(Size {
+                    nums: list.start.nums.checked_add(taken.nums)?,
+                    words: list.start.words.checked_add(taken.words)?,
+                })
+            });
+            is_next && next.is_some() && (1..=MAX_LENGTH).contains(&list.capacity)
+        });
+        changes_fit && follow && declared.eq((0..).zip(&self.lists).map(|(index, _)| index))
     }
 
     /// Whether at most one instruction keeps values in each ring of `file`. A second one would overwrite those of
@@ -492,6 +531,7 @@ mod tests {
                 count: 2,
                 state: None,
             }],
+            lists: vec![],
             keeping: 1,
             operations: units.iter().sum(),
             kernels: vec![],

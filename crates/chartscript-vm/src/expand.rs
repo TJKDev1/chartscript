@@ -14,6 +14,7 @@ mod constants;
 mod filled;
 mod history;
 mod kernels;
+mod lists;
 mod outputs;
 mod solve;
 mod storage;
@@ -88,6 +89,9 @@ struct Expander<'a> {
     kernels: Vec<KernelCall>,
     /// What the calls of `value_when` expanded so far keep.
     value_whens: Vec<ValueWhenCall>,
+    /// Which of the program's lists each list of the bodies being expanded is, one body after another. A pass
+    /// of an unrolled loop that declares a list again has a new one there.
+    lists: Vec<u32>,
 }
 
 /// A body being expanded.
@@ -108,6 +112,8 @@ struct Frame<'a> {
     start: CopyStart,
     /// The place of its first colours in [`Colors`].
     first_place: u32,
+    /// The place of its first list in [`Expander::lists`].
+    first_list: u32,
     /// Its label 0 among all labels.
     first_label: u32,
     /// The label at its end.
@@ -155,6 +161,7 @@ impl<'a> Expander<'a> {
             call: None,
             start,
             first_place: 0,
+            first_list: 0,
             first_label,
             exit,
         };
@@ -173,6 +180,7 @@ impl<'a> Expander<'a> {
             operations: 0,
             kernels: Vec::new(),
             value_whens: Vec::new(),
+            lists: Vec::new(),
         })
     }
 
@@ -208,7 +216,8 @@ impl<'a> Expander<'a> {
             Op::Pay => {}
             Op::Run(instruction) => {
                 let relocated = self.relocated(frame, instruction);
-                self.write(relocated, origin);
+                let own = relocated.on_list(|list| self.list_of(frame, list));
+                self.write(own.ok_or_else(bug)?, origin);
             }
             Op::LoopStart(label) => {
                 self.writer
@@ -240,6 +249,7 @@ impl<'a> Expander<'a> {
             Op::Lasting(lasting) => self.lasting(frame, lasting, origin).ok_or_else(bug)?,
             Op::Kernel(kernel) => self.kernel(frame, kernel, origin).ok_or_else(bug)?,
             Op::ValueWhen(call) => self.value_when(frame, call, origin).ok_or_else(bug)?,
+            Op::DeclareList(list) => self.declare_list(frame, list, origin).ok_or_else(bug)?,
             Op::Colors(colors) => self.color_step(frame, colors),
             Op::Output(output) => self.output(frame, output).ok_or_else(bug)?,
             Op::Exit => self.exit(frame, step.at)?,
@@ -292,6 +302,7 @@ impl<'a> Expander<'a> {
                     | Op::Lasting(_)
                     | Op::Kernel(_)
                     | Op::ValueWhen(_)
+                    | Op::DeclareList(_)
                     | Op::Colors(_)
                     | Op::Output(_)
                     | Op::Exit
@@ -344,6 +355,7 @@ impl<'a> Expander<'a> {
             call: Some(self.writer.add_call(CallSite { function, origin })),
             start: self.storage.open(body),
             first_place: caller.first_place.saturating_add(caller.body.color_places),
+            first_list: caller.first_list.saturating_add(caller.body.lists),
             first_label: self.writer.new_labels(body.labels),
             exit: self.writer.new_labels(1),
         })
@@ -566,6 +578,7 @@ impl<'a> Expander<'a> {
             nums: nums.fills,
             words: words.fills,
             slots: layout.slots,
+            lists: layout.lists,
             num_rings: layout.num_rings,
             word_rings: layout.word_rings,
             keeping: layout.keeping,

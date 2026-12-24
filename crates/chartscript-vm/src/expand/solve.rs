@@ -289,7 +289,10 @@ impl<'a> Solver<'a> {
         let first = group
             .filter_map(|place| match self.value(self.member(place)) {
                 ColorValue::Made(from) => Some(from),
-                ColorValue::Nothing | ColorValue::Either(..) | ColorValue::Name { .. } => None,
+                ColorValue::Nothing
+                | ColorValue::Either(..)
+                | ColorValue::Name { .. }
+                | ColorValue::List(_) => None,
             })
             .filter(|from| matches!(self.made(*from), Some(Made::Mix { .. })))
             .min();
@@ -318,7 +321,10 @@ impl<'a> Solver<'a> {
             let value = self.member(place);
             let fade = match self.value(value) {
                 ColorValue::Made(from) => self.made(from).map(|made| (made, from)),
-                ColorValue::Nothing | ColorValue::Either(..) | ColorValue::Name { .. } => None,
+                ColorValue::Nothing
+                | ColorValue::Either(..)
+                | ColorValue::Name { .. }
+                | ColorValue::List(_) => None,
             };
             if let Some((Made::Fade { opacity, .. }, from)) = fade {
                 let set = self.faded(outside, opacity, from);

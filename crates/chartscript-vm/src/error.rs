@@ -97,6 +97,8 @@ pub enum StoragePart {
     State,
     /// The history of a value.
     History,
+    /// A list.
+    List,
     /// What an indicator such as `sma` looks back over.
     Indicator,
 }
@@ -193,6 +195,7 @@ impl CompileError {
                 match largest {
                     StoragePart::State => "`state`",
                     StoragePart::History => "history",
+                    StoragePart::List => "list",
                     StoragePart::Indicator => "indicator",
                 }
             ),

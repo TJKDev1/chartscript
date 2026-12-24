@@ -72,8 +72,22 @@ impl<V: Stored> Memory<V> {
         value_at(&self.registers, index(register))
     }
 
+    /// The `count` registers from `first` on, or none if one of them isn't there.
+    pub(super) fn slice(&self, first: u32, count: u32) -> &[V] {
+        let places = index(first)..index(first).saturating_add(index(count));
+        self.registers.get(places).unwrap_or_default()
+    }
+
     pub(super) fn set(&mut self, register: u32, value: V) {
         put(&mut self.registers, index(register), value);
+    }
+
+    /// Puts `values` in the `count` registers from `first` on, and the empty value in those left over.
+    pub(super) fn fill(&mut self, first: u32, count: u32, values: impl Iterator<Item = V>) {
+        let padded = values.chain(iter::repeat(V::EMPTY));
+        for (register, value) in (first..first.saturating_add(count)).zip(padded) {
+            self.set(register, value);
+        }
     }
 
     /// Copies `count` registers from `from` on to `to` on. The two don't overlap.
