@@ -98,17 +98,14 @@ fn history_of_the_bar_reads_the_inputs() {
 let x = close[1] + hl2[2]
 let y = is_closed[1]";
     let expected = "\
-n0 = close
-n1 = 1
-n2 = hl2
-n3 = 2
-w0 = is_closed
+n0 = 1
+n1 = 2
 0: charge 6
-1: bar_field n5, close, n1
-2: bar_field n6, hl2, n3
-3: add n4, n5, n6
-4: bar_field w2, is_closed, n1
-5: copy w1, w2
+1: bar_field n3, close, n0
+2: bar_field n4, hl2, n1
+3: add n2, n3, n4
+4: bar_field w1, is_closed, n0
+5: copy w0, w1
 ";
     check_listing(code, expected);
 }
@@ -248,12 +245,11 @@ let a = n[1] + src[n]";
     let expected = "\
 n0 = 3
 n1 = 1
-n2 = close
 hn0: 1 bars
 0: charge 4
-1: history n4, n0, hn0, n1
-2: bar_field n5, close, n0
-3: add n3, n4, n5
+1: history n3, n0, hn0, n1
+2: bar_field n4, close, n0
+3: add n2, n3, n4
 4: keep hn0, n0
 ";
     check_listing(code, expected);
@@ -291,21 +287,20 @@ for i in 1..=2 { t += (close + i)[i] }";
     let expected = "\
 n0 = 0
 n1 = 1
-n2 = 2
-n3 = close
+n2 = close
 hn0: 1 bars
 hn1: 2 bars
 0: charge 10
-1: copy n4, n0
-2: copy n6, n1
-3: set n5, 1
-4: add n7, n3, n5
-5: history_kept n8, n7, hn0, n5
-6: add n4, n4, n8
-7: set n5, 2
-8: add n7, n3, n5
-9: history_kept n8, n7, hn1, n5
-10: add n4, n4, n8
+1: copy n3, n0
+2: copy n5, n1
+3: set n4, 1
+4: add n6, n2, n4
+5: history_kept n7, n6, hn0, n4
+6: add n3, n3, n7
+7: set n4, 2
+8: add n6, n2, n4
+9: history_kept n7, n6, hn1, n4
+10: add n3, n3, n7
 ";
     check_listing(code, expected);
 }
@@ -660,7 +655,7 @@ fn a_constant_index_is_checked_in_each_copy() {
         &[("src", InputValue::Column(BarField::Low))],
     );
     let listing = picked.unwrap().listing().to_string();
-    assert!(listing.contains("bar_field n3, low, n1"), "{listing}");
+    assert!(listing.contains("bar_field n2, low, n0"), "{listing}");
 }
 
 // ADR 0014, "Limits checked before the first bar": 32 MiB, and the error at the largest part.

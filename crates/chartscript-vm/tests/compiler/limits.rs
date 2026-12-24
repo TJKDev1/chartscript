@@ -243,4 +243,11 @@ fn a_body_takes_registers_for_what_it_writes() {
         small,
         "nothing calls it"
     );
+    // Each pass of this loop would keep state, so it's unrolled, and it makes none.
+    let looped = |body: &str| {
+        let code = format!("let x = 0\nfor i in 0..0 {{ x = (x + 1)[1]\n{body} }}");
+        compile_code(&code).size_in_bytes()
+    };
+    let constants: Vec<String> = (0..500).map(|number| format!("x = {number}")).collect();
+    assert_eq!(looped(&constants.join("\n")), looped(""), "nothing runs it");
 }
