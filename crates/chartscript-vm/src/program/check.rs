@@ -16,6 +16,7 @@ use alloc::vec::Vec;
 
 use super::{BarField, Cost, Fill, NameKind, Program, Ring};
 use crate::colors::{Color, ColorId};
+use crate::effects::Signal;
 use crate::instruction::{Access, File, Final};
 use crate::registers::Size;
 use crate::strategy::AccountField;
@@ -33,7 +34,7 @@ impl Program {
             && self.memory_fits()
             && self.names_exist()
             && self.outputs_fit()
-            && self.statements_fit()
+            && self.signals_fit()
             && self.colors_exist()
             && self.calls_end()
             && self.costs_add_up()
@@ -82,11 +83,16 @@ impl Program {
         self.registers.bytes() <= most && kept <= MAX_STORAGE
     }
 
-    /// Whether the values of the alerts and orders follow each other.
-    fn statements_fit(&self) -> bool {
-        let mut statements = self.statements.iter();
-        let end = statements.try_fold(Size::default(), |next, statement| {
-            (statement.first == next).then(|| next.plus(statement.size()))
+    /// Whether one instruction fires each alert and order, and their values follow each other.
+    fn signals_fit(&self) -> bool {
+        let fired = self.instructions.iter().filter_map(|found| found.fired());
+        let own = (0..).zip(self.signals.iter().map(Signal::size));
+        if !fired.eq(own) {
+            return false;
+        }
+        let mut signals = self.signals.iter();
+        let end = signals.try_fold(Size::default(), |next, signal| {
+            (signal.first == next).then(|| next.plus(signal.size()))
         });
         end == Some(self.fires)
     }
@@ -273,17 +279,7 @@ impl Program {
             File::Num => place < self.draws.nums,
             File::Word => place < self.draws.words,
         });
-        let statement_exists = instruction.fired().is_none_or(|(statement, size)| {
-            let index = usize::try_from(statement).unwrap_or(usize::MAX);
-            let found = self.statements.get(index);
-            found.is_some_and(|fired| fired.size() == size)
-        });
-        registers_exist
-            && target_exists
-            && slots_exist
-            && ring_exists
-            && place_exists
-            && statement_exists
+        registers_exist && target_exists && slots_exist && ring_exists && place_exists
     }
 
     const fn slots_of(&self, file: File) -> u32 {
@@ -332,7 +328,7 @@ mod tests {
     use chartscript_syntax::Span;
 
     use crate::colors::{Color, ColorId, ColorTable, Role, WrittenColor};
-    use crate::effects::{ExitSide, Statement, StatementKind, Unit};
+    use crate::effects::{ExitSide, Signal, SignalKind, Unit};
     use crate::instruction::{Final, UnaryOp};
     use crate::outputs::{Output, OutputKind, Texts};
     use crate::program::{BarField, CallSite, Cost, Fill, Name, NameKind, Origin, Program, Ring};
@@ -373,7 +369,7 @@ mod tests {
             words: vec![Fill::Constant(1)],
             registers: Size { nums: 4, words: 4 },
             names: vec![],
-            statements: vec![],
+            signals: vec![],
             fires: Size::default(),
             strategy: None,
             outputs: vec![],
@@ -507,41 +503,45 @@ mod tests {
     }
 
     #[test]
-    fn an_order_gets_the_values_it_takes() {
-        let statement = |kind, first| Statement {
+    fn each_signal_is_fired_once_with_its_values() {
+        let signal = |kind, first| Signal {
             span: Span::new(0, 0),
             kind,
             first,
         };
-        let exit = || StatementKind::Exit {
+        let exit = || SignalKind::Exit {
             side: ExitSide::All,
             size: Unit::Fraction,
         };
         let fire = |index, nums| Final::Fire {
-            statement: index,
+            signal: index,
             nums: Num(0),
             words: Word(0),
             size: Size { nums, words: 0 },
         };
         let one = Size::NUM;
-        for (second_at, fires, instruction, sound) in [
-            (one, one, fire(0, 1), true),
-            (one, one, fire(1, 0), true),
-            (one, one, fire(1, 1), false),
-            (one, one, fire(0, 0), false),
-            (one, one, fire(2, 0), false),
-            (Size::default(), one, fire(0, 1), false),
-            (one, Size::WORD, fire(0, 1), false),
+        let both = [fire(0, 1), fire(1, 0)];
+        for (second_at, fires, instructions, sound) in [
+            (one, one, both.to_vec(), true),
+            (one, one, vec![fire(0, 1), fire(1, 1)], false),
+            (one, one, vec![fire(0, 0), fire(1, 0)], false),
+            (one, one, vec![fire(0, 1)], false),
+            (one, one, vec![fire(1, 0), fire(0, 1)], false),
+            (one, one, vec![fire(0, 1), fire(1, 0), fire(1, 0)], false),
+            (Size::default(), one, both.to_vec(), false),
+            (one, Size::WORD, both.to_vec(), false),
         ] {
+            let mut paid = vec![charge(1, 0)];
+            paid.extend(&instructions);
             let found = Program {
-                statements: vec![
-                    statement(exit(), Size::default()),
-                    statement(StatementKind::Cancel, second_at),
+                signals: vec![
+                    signal(exit(), Size::default()),
+                    signal(SignalKind::Cancel, second_at),
                 ],
                 fires,
-                ..program(vec![charge(1, 0), instruction], &[1])
+                ..program(paid, &[1])
             };
-            assert_eq!(found.is_sound(), sound, "{instruction} of {fires:?}");
+            assert_eq!(found.is_sound(), sound, "{instructions:?} of {fires:?}");
         }
     }
 

@@ -564,7 +564,9 @@ turns it into an ordinary drawing ([ADR 0009](adr/0009-lines-and-boxes.md)).
   `take_price:` are prices. Each side takes a distance or a price, not both.
 - `limit:` makes it a limit order at that price. Without it, it's a market order.
 - `enter` on the side opposite the position closes the position first. `enter` on the same side is
-  ignored unless the header allows more entries with `pyramiding: n`.
+  ignored unless the header allows more entries with `pyramiding: n`: the most a position can have, the
+  first one included. It's at least 1, and 1 when it's left out.
+- `enter(flat, …)` is no order. It opens nothing and closes nothing.
 
 ## 15. Strategy values
 
@@ -572,8 +574,10 @@ Only in strategies.
 
 | Name | Type | Value |
 |---|---|---|
-| `position` | record | `side`, `size`, `entry` (the average fill price) and `pnl` (open profit or loss in the account currency). With no position: `flat`, 0, `na` and 0 |
+| `position` | record | `side`, `size` (above 0 for a short too), `entry` (the average fill price) and `pnl` (open profit or loss in the account currency). With no position: `flat`, 0, `na` and 0 |
 | `equity` | number | Starting capital plus closed and open profit or loss |
+
+Both are about the strategy's own orders, whatever else the user's account holds.
 
 ## 16. Not built in yet
 

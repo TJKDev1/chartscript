@@ -6,8 +6,8 @@ use chartscript_maths::NA;
 use crate::registers::Size;
 use crate::settings::Side;
 
-/// The options of a strategy's header. One that the script leaves out is `None`, and the host has its own
-/// default for it.
+/// The options of a strategy's header. One that the script leaves out is `None`. The host has a default of its
+/// own for `capital:`, `fees:` and `slippage:`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct StrategyOptions {
@@ -17,11 +17,12 @@ pub struct StrategyOptions {
     pub fees: Option<f64>,
     /// `slippage:`, as a fraction of the price.
     pub slippage: Option<f64>,
-    /// `pyramiding:`, how many entries a position can have.
+    /// `pyramiding:`, the most entries a position can have, the first one included. `None` is 1: a second
+    /// `enter` on the same side is ignored.
     pub pyramiding: Option<f64>,
 }
 
-/// The account of a strategy, as its broker has it. A script reads it as `position` and `equity`.
+/// What a strategy's own orders have made of its capital. A script reads it as `position` and `equity`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[expect(
     clippy::exhaustive_structs,
@@ -30,7 +31,8 @@ pub struct StrategyOptions {
 pub struct Account {
     /// `position.side`
     pub side: Side,
-    /// `position.size`
+    /// `position.size`, the quantity held. Above 0 for a short too: `side` says which it is. 0 without a
+    /// position.
     pub size: f64,
     /// `position.entry`, the average fill price. NaN without a position.
     pub entry: f64,

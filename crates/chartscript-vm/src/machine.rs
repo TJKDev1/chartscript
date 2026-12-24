@@ -42,11 +42,11 @@ pub const UNITS_PER_RUN: u32 = 1_000_000;
 /// - **Close the open bar:** put its final prices in its row, and run with [`Pass::Close`]. The
 ///   next run is for the bar after it.
 /// - **Revise a closed bar, or add older bars:** a machine can't go back, so
-///   [`restart`](Self::restart) it and load history again.
+///   [`restart`](Self::restart) it and load history again. Then set the live bars and the account again.
 /// - **Change an input:** compile again, and load history on a new machine.
-/// - **Alerts and orders:** after each run, take what it [`fired`](Self::fired). Say
-///   [which bars are live](Self::set_live_from) once history is loaded, and send only what's live. For a
-///   strategy, give each run [the account](Self::set_account) first.
+/// - **Alerts and orders:** once history is loaded, say [which bars are live](Self::set_live_from). After each
+///   run, take what it [`fired`](Self::fired), and send only what's live. For a strategy, give each run
+///   [the account](Self::set_account) first.
 ///
 /// ```
 /// use chartscript_check::check;
@@ -138,10 +138,11 @@ pub struct Machine {
     effects: Values,
     /// What a strategy reads of its account.
     account: Account,
-    /// The bar of the most recent run, whose [`Firing::fired`] this is.
-    last_bar: usize,
-    /// The first bar that arrived live.
+    /// Whether the bar of the most recent run was live when the run started.
+    is_live: bool,
+    /// The first bar that's live, and the first that hasn't had a run.
     live_from: usize,
+    untouched: usize,
     /// How many bars have closed, which is the row of the bar a run is for.
     closed: usize,
     /// The pass of the run in progress, or of the most recent one.
@@ -220,7 +221,7 @@ impl Machine {
         let effects = Values::new(program.fires);
         let account = first_account(&program);
         let values = Values::new(program.draws);
-        let firing = Firing::new(program.statements.len());
+        let firing = Firing::new(program.signals.len());
         let mut machine = Self {
             program,
             nums,
@@ -233,8 +234,9 @@ impl Machine {
             firing,
             effects,
             account,
-            last_bar: 0,
+            is_live: false,
             live_from: usize::MAX,
+            untouched: 0,
             closed: 0,
             pass: Pass::Tick,
             spent: 0,
@@ -255,8 +257,9 @@ impl Machine {
         self.has_drawn = false;
         self.firing.clear();
         self.account = first_account(&self.program);
-        self.last_bar = 0;
+        self.is_live = false;
         self.live_from = usize::MAX;
+        self.untouched = 0;
         self.closed = 0;
         self.pass = Pass::Tick;
         self.spent = 0;
@@ -329,7 +332,8 @@ impl Machine {
             });
         }
         self.pass = pass;
-        self.last_bar = self.closed;
+        self.is_live = self.closed >= self.live_from;
+        self.untouched = self.closed.saturating_add(1);
         self.fill_from(bars);
         let result = self.execute(bars);
         if result.is_ok() {
@@ -418,25 +422,35 @@ impl Machine {
         outputs.map(|output| output.drawn(&self.drawn))
     }
 
-    /// Says that the bars from the row `row` on arrive live, one after another, after the script was
-    /// added. Until a host says so none of them is, and after a [`restart`](Self::restart) neither, so
-    /// nothing that history fires is ever sent (LANGUAGE.md §3).
+    /// Makes the bars from the row `row` on live (LANGUAGE.md §3). Give the number of rows loaded as history, a
+    /// last bar that's still open included: the next bar to arrive is the first live one. Until a host calls
+    /// this, no bar is live. A bar that has had a run while it wasn't live never becomes live.
     ///
-    /// A host that loads bars whose last one is still open gives the number of rows it loaded: the bar
-    /// after the open one is the first to arrive.
-    pub const fn set_live_from(&mut self, row: usize) {
-        self.live_from = row;
+    /// A [`restart`](Self::restart) forgets it. Every bar loaded after that is history, also one that arrived
+    /// live before, so give the new number of rows, the open bar included. With the old row, what was fired
+    /// since then would be live a second time, and the machine can't see that.
+    pub fn set_live_from(&mut self, row: usize) {
+        // A bar that's live already stays so.
+        let first = row.max(self.untouched.min(self.live_from));
+        self.live_from = first;
     }
 
-    /// Gives a strategy the account it reads in the runs from here on (BUILTINS.md §15). Before a host gives
-    /// one, and after a [`restart`](Self::restart), it has no position, and its equity is the `capital:` of
-    /// the header, or `na` if the header leaves that out. An indicator reads none of it.
+    /// Gives the account that the next runs of a strategy read (BUILTINS.md §15). Set it before every run, ticks
+    /// included, with the fills so far, and `pnl` and `equity` at that run's price. `position[1]` and
+    /// `equity[1]` are what a bar's [`Pass::Close`] run was given.
+    ///
+    /// Before a host gives one, and after a [`restart`](Self::restart), it has no position, and its equity is
+    /// the `capital:` of the header. If the header has none, that's `na`: set [`Account::flat`] with your own
+    /// default before the first run, and again after a restart. An indicator reads none of it.
     pub const fn set_account(&mut self, account: Account) {
         self.account = account;
     }
 
-    /// The alerts and orders that the most recent run fired, in the order it got to them. A run that failed,
-    /// or was refused, fired none, and the next run on the bar can still fire them.
+    /// The alerts and orders that the most recent run fired, in the order it got to them. A run over history
+    /// fires them too, for a backtest: send only those with [`Fired::is_live`].
+    ///
+    /// A run that failed or was refused fired none. After a failed [`Pass::Tick`], the bar's next run can still
+    /// fire them. After a failed [`Pass::Close`] the script has stopped, and fires nothing more.
     ///
     /// ```
     /// use chartscript_check::check;
@@ -464,24 +478,31 @@ impl Machine {
     ///         .collect())
     /// };
     /// let nothing: [&str; 0] = [];
-    /// // One bar of history, and then one that arrives.
+    /// // One bar of history, and then two that arrive.
     /// assert_eq!(run(&mut machine, &[4.0], Pass::Close)?, nothing, "it's history");
     /// machine.set_live_from(1);
     /// assert_eq!(run(&mut machine, &[4.0, 2.0], Pass::Close)?, nothing);
     /// assert_eq!(run(&mut machine, &[4.0, 2.0, 5.0], Pass::Tick)?, ["Above 3"]);
     /// assert_eq!(run(&mut machine, &[4.0, 2.0, 6.0], Pass::Tick)?, nothing, "once a bar");
+    ///
+    /// // The exchange corrects the first bar. All three bars are history now, the open one too.
+    /// machine.restart();
+    /// let corrected = [3.5, 2.0, 6.0];
+    /// for pass in [Pass::Close, Pass::Close, Pass::Tick] {
+    ///     assert_eq!(run(&mut machine, &corrected, pass)?, nothing, "none is sent again");
+    /// }
+    /// machine.set_live_from(3);
     /// # Ok::<(), RunError>(())
     /// ```
     pub fn fired(&self) -> impl Iterator<Item = Fired<'_>> + '_ {
-        let is_live = self.last_bar >= self.live_from;
-        let statements = self.firing.fired().iter().filter_map(|statement| {
-            let index = usize::try_from(*statement).ok()?;
-            self.program.statements.get(index)
+        let signals = self.firing.fired().iter().filter_map(|signal| {
+            let index = usize::try_from(*signal).ok()?;
+            self.program.signals.get(index)
         });
-        statements.map(move |statement| Fired {
-            span: statement.span,
-            is_live,
-            effect: statement.effect(&self.effects),
+        signals.map(move |signal| Fired {
+            span: signal.span,
+            is_live: self.is_live,
+            effect: signal.effect(&self.effects),
         })
     }
 }

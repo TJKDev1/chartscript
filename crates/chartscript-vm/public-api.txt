@@ -860,7 +860,7 @@ pub const fn chartscript_vm::Machine::program(&self) -> &chartscript_vm::Program
 pub fn chartscript_vm::Machine::restart(&mut self)
 pub fn chartscript_vm::Machine::run(&mut self, &chartscript_vm::Bars<'_>, chartscript_vm::Pass) -> core::result::Result<(), chartscript_vm::RunError>
 pub const fn chartscript_vm::Machine::set_account(&mut self, chartscript_vm::Account)
-pub const fn chartscript_vm::Machine::set_live_from(&mut self, usize)
+pub fn chartscript_vm::Machine::set_live_from(&mut self, usize)
 pub const fn chartscript_vm::Machine::units_spent(&self) -> u32
 pub fn chartscript_vm::Machine::values<'a>(&'a self, &'a str) -> impl core::iter::traits::iterator::Iterator<Item = (&'a str, chartscript_vm::Value)> + 'a
 impl core::clone::Clone for chartscript_vm::Machine

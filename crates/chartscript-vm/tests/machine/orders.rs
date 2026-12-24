@@ -118,13 +118,50 @@ fn an_order_has_what_the_script_gives() {
             "enter Long size 1",
         ),
         ("enter(long, size: na + close)", "enter Long size na"),
+        ("enter(long, size: (25%))", "enter Long size 25%"),
         ("exit(long)", "exit Long size 100%"),
+        ("exit(long, 50%)", "exit Long size 50%"),
         ("exit(short, size: 50%)", "exit Short size 50%"),
         ("exit(all, size: 2)", "exit All size 2"),
         ("cancel()", "cancel"),
     ] {
         assert_eq!(ordered(call), expected, "{call}");
     }
+}
+
+// BUILTINS.md §14: `enter` with `flat` is no order, and it doesn't use up the bar.
+#[test]
+fn an_order_to_be_flat_is_none() {
+    let source = strategy(
+        "",
+        "when true on every tick { enter(if close > 2 then long else position.side, size: 1) }",
+    );
+    let mut machine = machine_with(&source, &Settings::new());
+    for (close, pass, expected) in [
+        (1.0, Pass::Tick, None),
+        (3.0, Pass::Tick, Some("enter Long size 1")),
+        (3.0, Pass::Tick, None),
+        (1.0, Pass::Close, None),
+        (1.0, Pass::Close, None),
+    ] {
+        run(&mut machine, close, pass);
+        assert_eq!(fired(&machine).first().map(String::as_str), expected);
+    }
+}
+
+// ADR 0004: `long` is the side where a side is expected, also in a script with a `long` of its own.
+#[test]
+fn a_side_keeps_its_meaning() {
+    let source = strategy(
+        "",
+        "let long = close\nwhen long > 1 {\nexit(long)\nenter(long, size: long)\n}",
+    );
+    let mut machine = machine_with(&source, &Settings::new());
+    run(&mut machine, 3.0, Pass::Close);
+    assert_eq!(
+        fired(&machine),
+        ["exit Long size 100%", "enter Long size 3"]
+    );
 }
 
 // ADR 0020: a risk input's setting is in the order.

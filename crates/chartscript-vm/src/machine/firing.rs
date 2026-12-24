@@ -4,17 +4,17 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-/// What each statement that fires has done.
+/// What each signal that fires has done.
 #[derive(Clone, Debug)]
 pub(super) struct Firing {
     /// The bar that each last fired on. A run that fails takes back what it wrote here.
     last: Vec<Option<usize>>,
-    /// The statements that the most recent run fired, in the order it got to them.
+    /// The signals that the most recent run fired, in the order it got to them.
     fired: Vec<u32>,
 }
 
 impl Firing {
-    /// For `count` statements, none of which has fired.
+    /// For `count` signals, none of which has fired.
     pub(super) fn new(count: usize) -> Self {
         Self {
             last: vec![None; count],
@@ -34,28 +34,28 @@ impl Firing {
         self.fired.clear();
     }
 
-    /// Fires `statement` on the bar `bar`, and says whether it hadn't fired on it before.
-    pub(super) fn fire(&mut self, statement: u32, bar: usize) -> bool {
-        let index = usize::try_from(statement).unwrap_or(usize::MAX);
+    /// Fires `signal` on `bar` unless it already has, and says whether it did.
+    pub(super) fn fire(&mut self, signal: u32, bar: usize) -> bool {
+        let index = usize::try_from(signal).unwrap_or(usize::MAX);
         let Some(last) = self.last.get_mut(index).filter(|last| **last != Some(bar)) else {
             return false;
         };
         *last = Some(bar);
-        self.fired.push(statement);
+        self.fired.push(signal);
         true
     }
 
     /// Takes back what the most recent run fired, which failed.
     pub(super) fn take_back(&mut self) {
-        for statement in self.fired.drain(..) {
-            let index = usize::try_from(statement).unwrap_or(usize::MAX);
+        for signal in self.fired.drain(..) {
+            let index = usize::try_from(signal).unwrap_or(usize::MAX);
             if let Some(last) = self.last.get_mut(index) {
                 *last = None;
             }
         }
     }
 
-    /// The statements that the most recent run fired.
+    /// The signals that the most recent run fired.
     pub(super) fn fired(&self) -> &[u32] {
         &self.fired
     }

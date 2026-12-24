@@ -13,7 +13,7 @@ use chartscript_maths::RangeEnd;
 use chartscript_syntax::Span;
 
 use crate::colors::WrittenColor;
-use crate::effects::Statement;
+use crate::effects::Signal;
 use crate::instruction::{Instruction, Timing};
 use crate::missing::Missing;
 use crate::outputs::Output;
@@ -45,7 +45,7 @@ pub(crate) struct Script {
     pub(crate) draws: Size,
     /// The alerts and orders, in source order. Each is only in the script's own code, outside every loop that's
     /// unrolled, so the program has it once.
-    pub(crate) statements: Vec<Statement>,
+    pub(crate) signals: Vec<Signal>,
     /// How many values of each file they fire with.
     pub(crate) fires: Size,
     /// The options of the header, for a strategy.

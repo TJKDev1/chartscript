@@ -9,7 +9,7 @@ use chartscript_maths::Shortest;
 use chartscript_syntax::{LineIndex, Span};
 
 use crate::colors::{Color, ColorTable};
-use crate::effects::Statement;
+use crate::effects::Signal;
 use crate::error::{Caller, write_position};
 use crate::instruction::Final;
 use crate::outputs::Output;
@@ -40,7 +40,7 @@ pub struct Program {
     /// How many values of each file a run gives the outputs.
     pub(crate) draws: Size,
     /// The alerts and orders, in source order.
-    pub(crate) statements: Vec<Statement>,
+    pub(crate) signals: Vec<Signal>,
     /// How many values of each file they fire with.
     pub(crate) fires: Size,
     /// The options of the header, for a strategy.
@@ -280,9 +280,9 @@ impl Program {
             size_of_val(self.words.as_slice()),
             size_of_val(self.names.as_slice()),
             size_of_val(self.outputs.as_slice()),
-            size_of_val(self.statements.as_slice()),
+            size_of_val(self.signals.as_slice()),
             // The bar it last fired on, and its place in the list of what a run fired.
-            self.statements
+            self.signals
                 .len()
                 .saturating_mul(size_of::<(Option<usize>, u32)>()),
             size_of_val(self.num_rings.as_slice()),

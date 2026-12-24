@@ -64,8 +64,29 @@ impl Color {
 }
 
 /// What an alert or an order fires: its name, with the message of an alert or the side of an `exit`, and each
-/// of its values in the order of BUILTINS.md §14, `na` for one that's left out.
-pub(crate) type Fired = (String, Vec<Value>);
+/// of its values in the order of BUILTINS.md §14 with its unit, `na` for one that's left out.
+pub(crate) type Fired = (String, Vec<(Value, Unit)>);
+
+/// What an amount of an order counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unit {
+    /// A plain number, or a side.
+    None,
+    Percent,
+    Risk,
+}
+
+/// The unit of `written`, an argument of an order: a literal, an input or something worked out.
+fn unit_of(written: Expr<'_>) -> Unit {
+    let text = written.syntax().text();
+    if text.ends_with('%') {
+        Unit::Percent
+    } else if text.ends_with('R') || text == "reward" {
+        Unit::Risk
+    } else {
+        Unit::None
+    }
+}
 
 /// What an output draws: its name, and each argument that changes from bar to bar with its value, in
 /// the order of BUILTINS.md §13.
@@ -503,12 +524,13 @@ impl<'a> Reference<'a> {
                     fired = format!("alert {}", text.syntax().text().trim_matches('"'));
                 }
                 // The side of an `exit` isn't a value: `all` is none.
-                (_, None) if name == "exit" => {
+                (_, None) if name == "exit" && fired == "exit" => {
                     fired = format!("exit {}", written.syntax().text());
                 }
-                (_, None) => in_order.push(self.eval(written, frame)),
+                (_, None) => in_order.push((self.eval(written, frame), unit_of(written))),
                 (_, Some(param)) => {
-                    drop(named.insert(param.text(), self.eval(written, frame)));
+                    let value = (self.eval(written, frame), unit_of(written));
+                    drop(named.insert(param.text(), value));
                 }
             }
         }
@@ -527,15 +549,30 @@ impl<'a> Reference<'a> {
             "exit" => &[("size", 1.0)],
             _ => &[],
         };
+        // The arguments in order come first: the side of an `enter`, and then its size, or that of an `exit`.
         let mut values = in_order;
-        values.extend(params.iter().map(|(param, default)| {
+        let given_in_order = values.len().saturating_sub(usize::from(name == "enter"));
+        for (param, default) in params.iter().skip(given_in_order) {
+            let unit = if *param == "size" {
+                Unit::Percent
+            } else {
+                Unit::None
+            };
             let given = named.get(param).cloned();
-            given.unwrap_or(Value::Num(*default))
-        }));
+            values.push(given.unwrap_or((Value::Num(*default), unit)));
+        }
+        // `na` has no unit.
+        for (value, unit) in &mut values {
+            if matches!(value, Value::Num(number) if number.is_nan()) {
+                *unit = Unit::None;
+            }
+        }
+        // To be flat is no order.
+        let is_none = matches!(values.first(), Some((Value::Side(Side::Flat), _)));
         let is_at = |known: &Span| *known == at;
         let has_fired =
             self.fired_before.iter().any(is_at) || self.fired.iter().any(|(known, _)| is_at(known));
-        if self.looking.is_some() || self.stopped.is_some() || has_fired {
+        if self.looking.is_some() || self.stopped.is_some() || has_fired || is_none {
             return;
         }
         self.fired.push((at, (fired, values)));
@@ -607,6 +644,9 @@ impl<'a> Reference<'a> {
                 "false" => Value::Bool(false),
                 "na" => Value::Num(f64::NAN),
                 text if text.starts_with('#') => Value::Color(Some(Color::literal(text))),
+                risk if risk.ends_with('R') => {
+                    Value::Num(risk.trim_end_matches('R').parse().unwrap())
+                }
                 _ => Value::Num(literal.number().unwrap()),
             },
             Expr::Name(name) => self.name(name.name().unwrap().text(), frame),
