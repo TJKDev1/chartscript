@@ -1455,6 +1455,13 @@ mod tests {
                 "a dash is a setting, which has no history; pass `push` a number, bool, text, colour or side",
             );
         }
+        // A use of an item above the `push` changes nothing.
+        fails(
+            "fn f(v, c) {\n    let xs = list(capacity: 2)\n    let p = if c then xs.at(0) else record(a: v)\n    \
+             xs.push(record(a: v))\n    return 0\n}\nlet n = f(dashed, true)",
+            "record(a: v)",
+            "this record's `a` is a dash, a setting with no history; pass `push` a record without it",
+        );
         // A record whose field is known only from a call.
         fails(
             "fn f(v) {\n    let xs = list(capacity: 2)\n    xs.push(record(a: v))\n    return 0\n}\nlet n = f(dashed)",

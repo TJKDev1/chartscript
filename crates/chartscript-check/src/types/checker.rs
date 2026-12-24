@@ -79,10 +79,10 @@ struct Body {
 pub(super) enum Rule {
     /// A record's field holds no list.
     NoListInRecord,
-    /// A list holds no lists.
-    NoListInList,
-    /// The item that `method` gives a list is no setting, and no record with one (ADR 0005).
-    NoSettingAsItem { method: &'static str },
+    /// A list, whose items are of type `items`, holds no lists.
+    NoListInList { items: Type },
+    /// The item that `method` gives such a list is no setting, and no record with one (ADR 0005).
+    NoSettingAsItem { method: &'static str, items: Type },
     /// The same for the items of a new list, whatever says what they are.
     NoSettingInList,
     /// The `parameter` of the built-in `function` keeps the value's history, which a list has none of.
@@ -496,7 +496,7 @@ impl<'a> Checker<'a> {
             (_, Slot::Unknown) => true,
             (
                 Rule::NoListInRecord
-                | Rule::NoListInList
+                | Rule::NoListInList { .. }
                 | Rule::NoListAsSeries { .. }
                 | Rule::NoListAssigned,
                 _,
@@ -533,7 +533,7 @@ impl<'a> Checker<'a> {
     fn report_broken(&mut self, rule: Rule, ty: Type, span: Span) {
         self.type_error_with(span, |table, kept| match rule {
             Rule::NoListInRecord => TypeError::ListInRecord,
-            Rule::NoListInList => TypeError::ListInList,
+            Rule::NoListInList { .. } => TypeError::ListInList,
             Rule::NoListAsSeries {
                 function,
                 parameter,
@@ -542,7 +542,7 @@ impl<'a> Checker<'a> {
                 parameter: kept.copy(parameter),
             },
             Rule::NoListAssigned => TypeError::ListAssigned,
-            Rule::NoSettingAsItem { method } => match setting_in(table, ty) {
+            Rule::NoSettingAsItem { method, .. } => match setting_in(table, ty) {
                 (None, found) => TypeError::SettingInList { method, found },
                 (Some(field), found) => TypeError::RecordWithSettingInList {
                     method,
@@ -588,49 +588,52 @@ impl<'a> Checker<'a> {
         // Two lists that a script uses as one share the type of their items.
         let mut reported: BTreeSet<Type> = refused
             .into_iter()
-            .map(|item| self.table.find(item))
+            .map(|items| self.table.find(items))
             .counted()
             .collect();
         for (rule, ty, span) in core::mem::take(&mut self.undecided).into_iter().counted() {
             if self.breaks_now(rule, ty, span)
-                && matches!(rule, Rule::NoListInList | Rule::NoSettingAsItem { .. })
+                && let Rule::NoListInList { items } | Rule::NoSettingAsItem { items, .. } = rule
             {
-                reported.insert(self.table.find(ty));
+                reported.insert(self.table.find(items));
             }
         }
-        for (item, span) in core::mem::take(&mut self.new_lists).into_iter().counted() {
-            let shared = self.table.find(item);
+        for (items, span) in core::mem::take(&mut self.new_lists).into_iter().counted() {
+            let shared = self.table.find(items);
             if !reported.contains(&shared)
-                && (self.breaks_now(Rule::NoListInList, item, span)
-                    || self.breaks_now(Rule::NoSettingInList, item, span))
+                && (self.breaks_now(Rule::NoListInList { items }, items, span)
+                    || self.breaks_now(Rule::NoSettingInList, items, span))
             {
                 reported.insert(shared);
             }
         }
     }
 
-    /// Checks `typed`, an item that `method` gives a list whose items are of type `item`. A wrong one doesn't say what
+    /// Checks `typed`, an item that `method` gives a list whose items are of type `items`. A wrong one doesn't say what
     /// the list holds.
     pub(super) fn check_item(
         &mut self,
         typed: Typed,
-        item: Type,
+        items: Type,
         span: Span,
         method: &'static str,
     ) {
-        let rules = [Rule::NoListInList, Rule::NoSettingAsItem { method }];
+        let rules = [
+            Rule::NoListInList { items },
+            Rule::NoSettingAsItem { method, items },
+        ];
         if rules
             .iter()
             .any(|rule| self.breaks_now(*rule, typed.ty, span))
         {
-            self.refused_items.push(item);
+            self.refused_items.push(items);
             return;
         }
-        if let Err(mismatch) = self.table.unify(item, typed.ty) {
-            self.refused_items.push(item);
+        if let Err(mismatch) = self.table.unify(items, typed.ty) {
+            self.refused_items.push(items);
             if !self.report_if_too_large(mismatch, span) {
                 self.type_error_with(span, |table, kept| TypeError::ListItemType {
-                    holds: table.describe(item, kept),
+                    holds: table.describe(items, kept),
                     found: table.describe(typed.ty, kept),
                 });
             }
@@ -638,7 +641,7 @@ impl<'a> Checker<'a> {
         }
         for rule in rules {
             if self.breaks(rule, typed.ty, span) {
-                self.refused_items.push(item);
+                self.refused_items.push(items);
                 return;
             }
         }
