@@ -1,5 +1,8 @@
 //! Views of expressions (GRAMMAR.md §4, "Expressions").
 
+use alloc::string::String;
+use core::str::Chars;
+
 use super::{
     AstNode, child, children, op_of, own_tokens, sides, token, token_of, view_enum, views,
 };
@@ -392,6 +395,53 @@ impl<'a> Text<'a> {
             Element::Node(node) => Interpolation::cast(node).map(TextPart::Interpolation),
         })
     }
+
+    /// The characters the text holds, with its escapes, `{{` and `}}` read (GRAMMAR.md §2, "Text"),
+    /// or `None` if it has a `{…}`, whose value the script works out.
+    ///
+    /// A text with a syntax error gives what comes before the first thing the lexer refused: `a` for
+    /// `"a\qb"`. So check the tree for errors first.
+    #[must_use]
+    pub fn value(self) -> Option<String> {
+        let mut value = String::new();
+        for part in self.parts() {
+            let TextPart::Chunk(chunk) = part else {
+                return None;
+            };
+            let mut rest = chunk.text().chars();
+            while let Some(character) = rest.next() {
+                match character {
+                    '\\' => value.push(escaped(&mut rest)?),
+                    // The lexer takes a brace in a text only when it's doubled.
+                    '{' | '}' => {
+                        value.push(character);
+                        rest.next();
+                    }
+                    _ => value.push(character),
+                }
+            }
+        }
+        Some(value)
+    }
+}
+
+/// The character the escape at `rest` stands for, after its `\`.
+fn escaped(rest: &mut Chars<'_>) -> Option<char> {
+    match rest.next()? {
+        'n' => Some('\n'),
+        't' => Some('\t'),
+        'u' => {
+            let digits: String = rest
+                .by_ref()
+                .take_while(|digit| *digit != '}')
+                .skip(1)
+                .collect();
+            u32::from_str_radix(&digits, 16)
+                .ok()
+                .and_then(char::from_u32)
+        }
+        itself => Some(itself),
+    }
 }
 
 impl<'a> Interpolation<'a> {
@@ -410,6 +460,7 @@ impl<'a> Interpolation<'a> {
 
 #[cfg(test)]
 mod tests {
+    use alloc::format;
     use alloc::vec::Vec;
 
     use super::{
@@ -719,6 +770,34 @@ mod tests {
             let literal_tree = let_tree(literal, &alloc::format!("(Literal {literal})"));
             let found: Literal<'_> = value_as(&literal_tree);
             assert_eq!(found.token().unwrap().text(), literal, "{literal}");
+        }
+    }
+
+    // GRAMMAR.md §2, "Text": what a text holds, with its escapes and doubled braces read.
+    #[test]
+    fn text_values() {
+        let value = |code: &str| {
+            let source = format!("chartscript 1\nindicator \"x\"\nlet v = {code}\n");
+            let built = crate::parse(&source).unwrap();
+            let text_view: Text<'_> = value_as(&built);
+            text_view.value()
+        };
+        for (code, held) in [
+            (r#""""#, ""),
+            (r#""a b – é""#, "a b – é"),
+            (r#""a{{b}}c""#, "a{b}c"),
+            (r#""{{}}{{{{""#, "{}{{"),
+            (r#""\"\\\n\t.""#, "\"\\\n\t."),
+            (r#""\u{41}\u{1F600}b}}""#, "A\u{1F600}b}"),
+        ] {
+            assert_eq!(value(code).as_deref(), Some(held), "{code}");
+        }
+        // With an error, what comes before it.
+        for (code, held) in [(r#""a\qb""#, "a"), (r#""\u{D800}b""#, "")] {
+            assert_eq!(value(code).as_deref(), Some(held), "{code}");
+        }
+        for code in [r#""a {r}""#, r#""{r:2}""#] {
+            assert_eq!(value(code), None, "{code}");
         }
     }
 

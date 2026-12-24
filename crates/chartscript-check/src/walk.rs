@@ -52,3 +52,19 @@ pub(crate) fn is_broken(tree: &SyntaxTree, node: NodeId) -> bool {
 pub(crate) fn is_skipped(tree: &SyntaxTree, node: SyntaxNode<'_>) -> bool {
     node.kind() == SyntaxKind::Error || is_broken(tree, node.id())
 }
+
+/// Whether a node of `kind` is written out: a header, or a part of an input (LANGUAGE.md §2 and §6). The
+/// type checker gives the one error of what isn't, so no other pass looks inside.
+pub(crate) const fn is_written_out(kind: SyntaxKind) -> bool {
+    matches!(
+        kind,
+        SyntaxKind::IndicatorHeader
+            | SyntaxKind::StrategyHeader
+            | SyntaxKind::LibraryHeader
+            | SyntaxKind::InputDefault
+            | SyntaxKind::InputFrom
+            | SyntaxKind::InputTo
+            | SyntaxKind::InputStep
+            | SyntaxKind::InputChoices
+    )
+}

@@ -32,8 +32,10 @@ pub chartscript_check::builtins::Constancy::Length
 pub chartscript_check::builtins::Constancy::Length::from: u32
 pub chartscript_check::builtins::Constancy::LiteralOrInput
 pub chartscript_check::builtins::Constancy::Offset
+pub chartscript_check::builtins::Constancy::Opacity
 pub chartscript_check::builtins::Constancy::Place
 pub chartscript_check::builtins::Constancy::Share
+pub chartscript_check::builtins::Constancy::Title
 pub chartscript_check::builtins::Constancy::Varies
 impl core::clone::Clone for chartscript_check::builtins::Constancy
 pub fn chartscript_check::builtins::Constancy::clone(&self) -> Self
@@ -507,7 +509,6 @@ pub chartscript_check::CheckErrorKind::HidesBuiltin::builtin: &'static chartscri
 pub chartscript_check::CheckErrorKind::HidesName
 pub chartscript_check::CheckErrorKind::HidesName::outer: chartscript_syntax::span::Span
 pub chartscript_check::CheckErrorKind::History(chartscript_check::HistoryError)
-pub chartscript_check::CheckErrorKind::NameInHeader
 pub chartscript_check::CheckErrorKind::NotAssignable
 pub chartscript_check::CheckErrorKind::NotAssignable::what: chartscript_check::NameKind
 pub chartscript_check::CheckErrorKind::Placement(chartscript_check::PlacementError)
@@ -557,10 +558,24 @@ impl core::marker::UnsafeUnpin for chartscript_check::CheckWarningKind
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_check::CheckWarningKind
 impl core::panic::unwind_safe::UnwindSafe for chartscript_check::CheckWarningKind
 #[non_exhaustive] pub enum chartscript_check::ConstantError
+pub chartscript_check::ConstantError::InputDefaultNotAChoice
+pub chartscript_check::ConstantError::InputDefaultNotAChoice::default: chartscript_syntax::span::Span
+pub chartscript_check::ConstantError::InputDefaultOutside
+pub chartscript_check::ConstantError::InputDefaultOutside::default: alloc::string::String
+pub chartscript_check::ConstantError::InputDefaultOutside::from: alloc::string::String
+pub chartscript_check::ConstantError::InputDefaultOutside::to: alloc::string::String
 pub chartscript_check::ConstantError::InputNotWholeNumber
 pub chartscript_check::ConstantError::InputNotWholeNumber::part: chartscript_check::InputPart
 pub chartscript_check::ConstantError::InputNotWholeNumber::used: chartscript_check::ConstantUse
 pub chartscript_check::ConstantError::InputNotWholeNumber::value: alloc::string::String
+pub chartscript_check::ConstantError::InputRangeReversed
+pub chartscript_check::ConstantError::InputRangeReversed::from: alloc::string::String
+pub chartscript_check::ConstantError::InputRangeReversed::from_written: chartscript_syntax::span::Span
+pub chartscript_check::ConstantError::InputRangeReversed::to: alloc::string::String
+pub chartscript_check::ConstantError::InputRangeReversed::to_written: chartscript_syntax::span::Span
+pub chartscript_check::ConstantError::InputStepNotAboveZero
+pub chartscript_check::ConstantError::InputStepNotAboveZero::example: alloc::string::String
+pub chartscript_check::ConstantError::InputStepNotAboveZero::step: alloc::string::String
 pub chartscript_check::ConstantError::InputTooHigh
 pub chartscript_check::ConstantError::InputTooHigh::most: chartscript_check::Bound
 pub chartscript_check::ConstantError::InputTooHigh::part: chartscript_check::InputPart
@@ -599,6 +614,11 @@ pub chartscript_check::ConstantError::ParameterNotConstant
 pub chartscript_check::ConstantError::ParameterNotConstant::function: chartscript_syntax::span::Span
 pub chartscript_check::ConstantError::ParameterNotConstant::needs: chartscript_check::NeedsConstant
 pub chartscript_check::ConstantError::ParameterNotConstant::parameter: chartscript_syntax::span::Span
+pub chartscript_check::ConstantError::TitleNotWritten
+pub chartscript_check::ConstantError::TitleNotWritten::builtin: &'static chartscript_check::builtins::Builtin
+pub chartscript_check::ConstantError::TitleTaken
+pub chartscript_check::ConstantError::TitleTaken::at: chartscript_syntax::span::Span
+pub chartscript_check::ConstantError::TitleTaken::first: &'static chartscript_check::builtins::Builtin
 impl core::clone::Clone for chartscript_check::ConstantError
 pub fn chartscript_check::ConstantError::clone(&self) -> Self
 impl core::cmp::Eq for chartscript_check::ConstantError
@@ -1143,6 +1163,7 @@ pub chartscript_check::TypeError::InOrderAfterNamed::named: chartscript_check::S
 pub chartscript_check::TypeError::IndexNotNumber
 pub chartscript_check::TypeError::IndexNotNumber::found: chartscript_check::TypeName
 pub chartscript_check::TypeError::InputDefaultNotWrittenOut
+pub chartscript_check::TypeError::InputFieldHasNoLimits
 pub chartscript_check::TypeError::InputHasNoChoices
 pub chartscript_check::TypeError::InputHasNoChoices::input: chartscript_check::builtins::ValueType
 pub chartscript_check::TypeError::InputHasNoRange
@@ -1152,6 +1173,9 @@ pub chartscript_check::TypeError::InputLimitType::found: chartscript_check::Type
 pub chartscript_check::TypeError::InputLimitType::input: chartscript_check::builtins::ValueType
 pub chartscript_check::TypeError::InputLimitType::part: chartscript_check::InputPart
 pub chartscript_check::TypeError::InputLimitType::written: chartscript_check::WrittenAs
+pub chartscript_check::TypeError::InputPartNotWrittenOut
+pub chartscript_check::TypeError::InputPartNotWrittenOut::input: chartscript_check::builtins::ValueType
+pub chartscript_check::TypeError::InputPartNotWrittenOut::part: chartscript_check::InputPart
 pub chartscript_check::TypeError::LabelNeedsAt
 pub chartscript_check::TypeError::LibraryAsValue
 pub chartscript_check::TypeError::ListAsSeries
@@ -1216,6 +1240,11 @@ pub chartscript_check::TypeError::NzCalled::tested: core::option::Option<chartsc
 pub chartscript_check::TypeError::OperandType
 pub chartscript_check::TypeError::OperandType::found: chartscript_check::TypeName
 pub chartscript_check::TypeError::OperandType::operator: chartscript_check::Operator
+pub chartscript_check::TypeError::OptionNotWrittenOut
+pub chartscript_check::TypeError::OptionNotWrittenOut::param: &'static chartscript_check::builtins::Param
+pub chartscript_check::TypeError::OptionOutOfRange
+pub chartscript_check::TypeError::OptionOutOfRange::param: &'static chartscript_check::builtins::Param
+pub chartscript_check::TypeError::OptionOutOfRange::value: alloc::string::String
 pub chartscript_check::TypeError::ParameterTypeFixed
 pub chartscript_check::TypeError::ParameterTypeFixed::call: chartscript_syntax::span::Span
 pub chartscript_check::TypeError::ParameterTypeFixed::expected: chartscript_check::TypeName
@@ -1231,6 +1260,7 @@ pub chartscript_check::TypeError::ReturnTypeDiffers::found: chartscript_check::T
 pub chartscript_check::TypeError::ReturnTypeDiffers::returns: chartscript_check::TypeName
 pub chartscript_check::TypeError::RiskOutsideOrder
 pub chartscript_check::TypeError::RiskWithoutStop
+pub chartscript_check::TypeError::ScriptNameNotWrittenOut
 pub chartscript_check::TypeError::SidesDiffer
 pub chartscript_check::TypeError::SidesDiffer::left: chartscript_check::TypeName
 pub chartscript_check::TypeError::SidesDiffer::operator: chartscript_check::Operator

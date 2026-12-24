@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use chartscript_check::builtins::{Builtin, Param, ParamType, Passing, ValueType};
 use chartscript_maths::{NA, read_literal};
 use chartscript_syntax::Span;
-use chartscript_syntax::ast::{AstNode, CallSuffix, Expr, TextPart};
+use chartscript_syntax::ast::{AstNode, CallSuffix, Expr};
 
 use super::inputs::without_brackets;
 use super::{Lowered, Lowerer, Stop, all_at};
@@ -181,14 +181,7 @@ impl<'a> Lowerer<'a> {
         let Some(Expr::Text(text)) = without_brackets(expr) else {
             return self.missing(missing, span);
         };
-        let mut out = String::new();
-        for part in text.parts() {
-            let TextPart::Chunk(chunk) = part else {
-                return self.missing(missing, span);
-            };
-            read_chunk(chunk.text(), &mut out).ok_or(Stop::Bug(span))?;
-        }
-        Ok(out)
+        text.value().map_or_else(|| self.missing(missing, span), Ok)
     }
 }
 
@@ -244,60 +237,4 @@ fn texts_of(name: &str, texts: &[(&str, String)], given: &[Given]) -> Texts {
 fn text_named(name: &str, texts: &[(&str, String)]) -> String {
     let found = texts.iter().find(|(param, _)| *param == name);
     found.map_or_else(String::new, |(_, text)| text.clone())
-}
-
-/// Adds the characters that `chunk` of a text stands for to `out` (GRAMMAR.md §2, "Text"). `None` if
-/// it has an escape that isn't one, which the lexer refuses.
-fn read_chunk(chunk: &str, out: &mut String) -> Option<()> {
-    let mut chars = chunk.chars();
-    while let Some(next) = chars.next() {
-        let read = match next {
-            // `{{` and `}}`.
-            '{' | '}' => chars.next()?,
-            '\\' => match chars.next()? {
-                'n' => '\n',
-                't' => '\t',
-                'u' => {
-                    let digits: String = chars
-                        .by_ref()
-                        .take_while(|digit| *digit != '}')
-                        .skip(1)
-                        .collect();
-                    char::from_u32(u32::from_str_radix(&digits, 16).ok()?)?
-                }
-                quoted @ ('"' | '\\') => quoted,
-                _ => return None,
-            },
-            plain => plain,
-        };
-        out.push(read);
-    }
-    Some(())
-}
-
-#[cfg(test)]
-mod tests {
-    use alloc::string::String;
-
-    use super::read_chunk;
-
-    // GRAMMAR.md §2, "Text".
-    #[test]
-    fn a_text_reads_its_escapes() {
-        for (chunk, expected) in [
-            ("RSI 14", Some("RSI 14")),
-            (r#"a \"b\" \\ c"#, Some(r#"a "b" \ c"#)),
-            (r"a\nb\tc", Some("a\nb\tc")),
-            (r"\u{e9}\u{1F600}!", Some("\u{e9}\u{1F600}!")),
-            ("{{x}}", Some("{x}")),
-            ("", Some("")),
-            (r"\q", None),
-            (r"\u{D800}", None),
-            (r"\", None),
-        ] {
-            let mut out = String::new();
-            let read = read_chunk(chunk, &mut out).map(|()| out.as_str());
-            assert_eq!(read, expected, "{chunk}");
-        }
-    }
 }

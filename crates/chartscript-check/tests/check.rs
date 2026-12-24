@@ -44,7 +44,7 @@ mod tests {
         let mut code = String::new();
         for line in 0..150 {
             writeln!(code, "let a{line} = 1_").unwrap();
-            writeln!(code, "plot(zz{line}, \"Z\")").unwrap();
+            writeln!(code, "plot(zz{line}, \"Z{line}\")").unwrap();
         }
         let source = script(&code);
         let tree = parse(&source).unwrap();
@@ -71,7 +71,7 @@ mod tests {
         let mut code = String::new();
         for line in 0..40 {
             writeln!(code, "let a{line} = 1_").unwrap();
-            writeln!(code, "plot(zz{line}, \"Z\")").unwrap();
+            writeln!(code, "plot(zz{line}, \"Z{line}\")").unwrap();
         }
         let (errors, more) = errors(&code);
         assert_eq!(errors.len(), 80);
@@ -292,7 +292,7 @@ mod tests {
     fn exactly_100_and_101_errors() {
         let mut code = String::new();
         for line in 0..50 {
-            writeln!(code, "let a{line} = 1_\nplot(zz{line}, \"Z\")").unwrap();
+            writeln!(code, "let a{line} = 1_\nplot(zz{line}, \"Z{line}\")").unwrap();
         }
         let (all, more) = errors(&code);
         assert_eq!((all.len(), more), (MAX_ERRORS, 0), "100");
@@ -507,7 +507,7 @@ mod tests {
     fn warnings_and_errors_have_a_100_each() {
         let mut code = lines_that_warn(1);
         for line in 0..120 {
-            writeln!(code, "plot(zz{line}, \"Z\")").unwrap();
+            writeln!(code, "plot(zz{line}, \"Z{line}\")").unwrap();
         }
         code.push_str("plot(line, \"Last\", kind: line)");
         let source = script(&code);
