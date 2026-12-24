@@ -44,7 +44,9 @@ use chartscript_syntax::{NodeId, Span};
 use crate::effects::Signal;
 use crate::error::{CompileError, CompileErrorKind};
 use crate::instruction::Instruction;
-use crate::ir::{Address, Body, History, Lasting, Named, Op, Script, State, Step, Target};
+use crate::ir::{
+    Address, Body, History, KernelStep, Lasting, Named, Op, Script, State, Step, Target,
+};
 use crate::missing::Missing;
 use crate::outputs::Output;
 use crate::program::NameKind;
@@ -78,6 +80,7 @@ pub(crate) fn lower_unrolling(
         input_histories: Vec::new(),
         input_history_at: BTreeMap::new(),
         outputs: Vec::new(),
+        kernels: Vec::new(),
         draws: Size::default(),
         signals: Vec::new(),
         fires: Size::default(),
@@ -94,6 +97,7 @@ pub(crate) fn lower_unrolling(
         names: lowerer.names,
         input_histories: lowerer.input_histories,
         outputs: lowerer.outputs,
+        kernels: lowerer.kernels,
         draws: lowerer.draws,
         signals: lowerer.signals,
         fires: lowerer.fires,
@@ -133,6 +137,8 @@ struct Lowerer<'a> {
     input_histories: Vec<History>,
     input_history_at: BTreeMap<DeclarationId, usize>,
     outputs: Vec<Output>,
+    /// The calls that a kernel works out.
+    kernels: Vec<KernelStep>,
     /// How many values of each file the outputs so far draw.
     draws: Size,
     /// The alerts and orders so far, and how many values of each file they fire with.

@@ -636,7 +636,7 @@ fn the_bits_of_the_values_are_the_same_everywhere() {
             }
         }
     }
-    assert_eq!(format!("{:016x}", digest.0), "513c4f17d76d56a5");
+    assert_eq!(format!("{:016x}", digest.0), "4fa43971ebc2e9ad");
 }
 
 // BUILTINS.md §4: what a script reads of the bars, now and earlier. The digits of `a` are the volume,

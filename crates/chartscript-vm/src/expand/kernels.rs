@@ -5,18 +5,14 @@ use chartscript_maths::whole_index;
 
 use super::{Expander, Frame};
 use crate::instruction::Instruction;
-use crate::ir::KernelStep;
 use crate::kernels::{KernelCall, MOST_LENGTHS};
 use crate::program::Origin;
 
 impl<'a> Expander<'a> {
-    /// Expands `step`, whose lengths have been checked. `None` if one isn't a constant, which is a bug.
-    pub(super) fn kernel(
-        &mut self,
-        frame: &Frame<'a>,
-        step: KernelStep,
-        origin: Origin,
-    ) -> Option<()> {
+    /// Expands the call `index` of the script's `kernels`, whose lengths have been checked. `None` if one of
+    /// them, or its `multiple`, isn't a constant, which is a bug.
+    pub(super) fn kernel(&mut self, frame: &Frame<'a>, index: usize, origin: Origin) -> Option<()> {
+        let step = self.script.kernels.get(index)?;
         let mut lengths = [0; MOST_LENGTHS];
         for (length, register) in lengths.iter_mut().zip(step.lengths) {
             if let Some(found) = register {

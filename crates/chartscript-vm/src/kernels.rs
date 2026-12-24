@@ -4,9 +4,10 @@
 //! To add one:
 //! 1. Give [`KernelKind`] and [`Kernel`] a variant, and add the kind to [`KernelKind::ALL`]. A test fails if it's
 //!    missing there.
-//! 2. Fill in the matches the compiler names. The kernel's docs in the engine say what its windows hold.
-//! 3. Test its values in `tests/machine/indicators.rs`, and add it to `Writer::indicator` and
-//!    `Reference::indicator`, which compare it with the engine on random scripts.
+//! 2. Fill in the matches the compiler names, and its line in `COSTS`. The kernel's docs in the engine say what
+//!    its windows hold.
+//! 3. Test its values in `tests/machine/indicators.rs`, and add it to `Writer::indicator_number` or
+//!    `Writer::event`, and to `Reference::indicator`, which compare it with the engine on random scripts.
 //!
 //! `vwap` needs more: the VM has no calendar yet to say where an `anchor` period starts.
 

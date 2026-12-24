@@ -73,7 +73,9 @@ impl<'a> Lowerer<'a> {
             to,
         };
         let count = u32::try_from(places.len()).unwrap_or(u32::MAX);
-        self.step(prices::call(count), *at, Op::Kernel(step));
+        let index = self.kernels.len();
+        self.kernels.push(step);
+        self.step(prices::call(count), *at, Op::Kernel(index));
         Ok(())
     }
 
