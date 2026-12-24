@@ -4,6 +4,10 @@
 /// each of its passes.
 pub(crate) const OPERATION: u32 = 1;
 
+/// What `pow` adds to its call, because it takes up to three times as long as any other operation does for its
+/// units (ADR 0023).
+pub(crate) const POWER: u32 = 2;
+
 /// The values one unit copies.
 const VALUES_PER_UNIT: u32 = 8;
 

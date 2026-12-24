@@ -98,6 +98,10 @@ fn calls_cost_their_arguments_and_body() {
         ("floor(close)", 2),
         ("ceil(close)", 2),
         ("sqrt(close)", 2),
+        ("log(close)", 2),
+        ("exp(close)", 2),
+        // 2 more than its call (ADR 0023).
+        ("pow(close, 2)", 5),
         ("round(close)", 2),
         ("round(close, 2)", 3),
         ("round(close, digits: 2)", 3),

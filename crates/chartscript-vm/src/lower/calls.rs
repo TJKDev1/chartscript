@@ -97,6 +97,8 @@ enum Maths {
     Round,
     /// `clamp(x, low, high)`
     Clamp,
+    /// `pow(x, y)`
+    Power,
 }
 
 impl<'a> Lowerer<'a> {
@@ -593,7 +595,11 @@ impl<'a> Lowerer<'a> {
         at: Span,
         to: Num<Address>,
     ) -> Lowered<()> {
-        let units = prices::call(count(args));
+        let units = if matches!(function, Maths::Power) {
+            prices::call(count(args)).saturating_add(prices::POWER)
+        } else {
+            prices::call(count(args))
+        };
         let mut nums = args.iter().map(|arg| arg.num);
         let x = nums.next().ok_or(Stop::Bug(at))?;
         // The operations after the first belong to the same call, which is paid for once.
@@ -603,6 +609,7 @@ impl<'a> Lowerer<'a> {
                 return Ok(());
             }
             Maths::Chain(op) => nums.map(|arg| (op, arg)).collect(),
+            Maths::Power => nums.map(|arg| (BinaryOp::Power, arg)).collect(),
             Maths::Round => {
                 let digits = nums.next().unwrap_or_else(|| self.constant_num(0.0).num);
                 Vec::from([(BinaryOp::Round, digits)])
@@ -725,6 +732,9 @@ fn maths(name: &str) -> Option<Maths> {
         "floor" => Maths::Unary(UnaryOp::Floor),
         "ceil" => Maths::Unary(UnaryOp::Ceil),
         "sqrt" => Maths::Unary(UnaryOp::Sqrt),
+        "log" => Maths::Unary(UnaryOp::Log),
+        "exp" => Maths::Unary(UnaryOp::Exp),
+        "pow" => Maths::Power,
         "min" => Maths::Chain(BinaryOp::Min),
         "max" => Maths::Chain(BinaryOp::Max),
         "round" => Maths::Round,
