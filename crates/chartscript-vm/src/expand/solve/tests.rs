@@ -9,8 +9,8 @@ use chartscript_check::check;
 use chartscript_syntax::{Span, parse};
 
 use super::super::Expander;
-use super::super::colors::{ColorValue, Colors, Made};
-use super::solve;
+use super::super::colors::{ColorValue, Colors, Made, NOTHING};
+use super::{most_asks, solve};
 use crate::colors::{Color, ColorId, ColorSet, ColorTable, Paint, WrittenColor};
 use crate::error::CompileErrorKind;
 use crate::lower::lower;
@@ -96,9 +96,13 @@ fn inputs(colors: &Colors, place: usize) -> Vec<usize> {
     let value = colors.values[place];
     let mut found = Vec::new();
     let mut cursor = Colors::first_input(value);
-    while let Some((input, next)) = colors.input(value, cursor) {
-        found.push(usize::try_from(input).unwrap());
-        cursor = next;
+    // No value has more, so a mistake ends too.
+    for _ in 0..colors.links.len().strict_add(3) {
+        let Some(input) = colors.input(value, cursor) else {
+            break;
+        };
+        found.push(usize::try_from(input.value).unwrap());
+        cursor = input.next;
     }
     found
 }
@@ -230,6 +234,29 @@ fn places_in(table: &mut ColorTable, other: &ColorTable) -> Vec<ColorId> {
     places
 }
 
+// A value that gets nothing new, or from two sides the same, is no new one, so it takes no room.
+#[test]
+fn either_of_a_value_and_nothing_is_that_value() {
+    let mut colors = Colors::new(&[], &[]);
+    let [a, b] = [0.25, 0.5].map(|opacity| {
+        let paint = Paint::Rgb([1, 2, 3]);
+        colors.make(Made::Written(WrittenColor { paint, opacity }), origin_of(0))
+    });
+    let known = colors.values.len();
+    for (first, second, expected) in [
+        (a, a, a),
+        (a, NOTHING, a),
+        (NOTHING, b, b),
+        (NOTHING, NOTHING, NOTHING),
+    ] {
+        assert_eq!(colors.either(first, second), expected);
+    }
+    assert_eq!(colors.values.len(), known, "no new value");
+    let both = colors.either(a, b);
+    assert_ne!(both, a);
+    assert_ne!(both, b);
+}
+
 /// How often each end came up in [`check_against_slowly`].
 #[derive(Debug, Default)]
 struct Ends {
@@ -316,19 +343,8 @@ fn expanded(code: &str) -> (Colors, usize) {
 fn check_visits(colors: &Colors) {
     colors.asked.set(0);
     solve(colors).unwrap();
-    // A value has two inputs at most, or its links, and an end to ask for.
-    let inputs_and_ends = colors
-        .values
-        .len()
-        .strict_mul(3)
-        .strict_add(colors.links.len());
-    let asked = colors.asked.get();
-    // A search asks for each twice, and working out a set once. A group with a `fade` has two searches, and
-    // its sets take two more.
-    assert!(
-        asked <= inputs_and_ends.strict_mul(6),
-        "{asked} for {inputs_and_ends} inputs and ends"
-    );
+    let (asked, most) = (colors.asked.get(), most_asks(colors));
+    assert!(asked <= most, "{asked} of at most {most}");
 }
 
 /// `count` `state`s that each fade the history of the next one, and the last one that of the first. With

@@ -13,8 +13,8 @@ use core::ops::Range;
 
 use chartscript_syntax::Span;
 
-use super::colors::{ColorValue, Colors, Made, NOTHING};
-use crate::colors::{Color, ColorId, ColorSet, ColorTable, MAX_COLORS};
+use super::colors::{ColorValue, Colors, Input, Made, NOTHING};
+use crate::colors::{Color, ColorId, ColorSet, ColorTable};
 use crate::error::CompileErrorKind;
 use crate::program::Origin;
 
@@ -52,11 +52,16 @@ pub(super) fn solve(colors: &Colors) -> Result<Solved, Refused> {
         path: Vec::with_capacity(count),
         left: Vec::with_capacity(count.saturating_mul(2)),
         fades: BTreeMap::new(),
+        asks_left: most_asks(colors),
+        lost_count: false,
         too_many: None,
         feeds_back: None,
     };
     solver.write_written();
     solver.search(&Starts::Every, Solver::finish);
+    if solver.lost_count {
+        return Err(solver.refused(u32::MAX, CompileErrorKind::Internal));
+    }
     if let Some(from) = solver.feeds_back {
         return Err(solver.refused(from, CompileErrorKind::MixFeedsBack));
     }
@@ -68,6 +73,18 @@ pub(super) fn solve(colors: &Colors) -> Result<Solved, Refused> {
         solver.solved.bytes_kept = solver.bytes();
     }
     Ok(solver.solved)
+}
+
+/// The most times that working out `colors` asks for an input of a value, or for the end of its inputs. A
+/// value has two inputs at most, or its links. A search asks for each twice, and working out a set once. A
+/// group with a `fade` has two searches, and its sets take two more.
+pub(super) fn most_asks(colors: &Colors) -> usize {
+    let inputs_and_ends = colors
+        .values
+        .len()
+        .saturating_mul(3)
+        .saturating_add(colors.links.len());
+    inputs_and_ends.saturating_mul(6)
 }
 
 struct Solver<'a> {
@@ -84,6 +101,9 @@ struct Solver<'a> {
     left: Vec<u32>,
     /// The colour that each colour of the table is at an opacity, by the bits of the opacity.
     fades: BTreeMap<u64, Vec<Option<ColorId>>>,
+    /// How many times it may still ask for an input. This ends the work if a bug ever makes it go round.
+    asks_left: usize,
+    lost_count: bool,
     /// The maker of the first colour that didn't fit in the table.
     too_many: Option<u32>,
     /// The maker of the first `mix` that takes its own colour.
@@ -158,6 +178,9 @@ impl<'a> Solver<'a> {
             Starts::Group(group) => group.clone(),
         };
         for place in every {
+            if self.lost_count {
+                return;
+            }
             let start = match starts {
                 Starts::Every => u32::try_from(place).unwrap_or(u32::MAX),
                 Starts::Group(_) => self.member(place),
@@ -165,8 +188,11 @@ impl<'a> Solver<'a> {
             if self.lowest_of(start) == 0 {
                 self.visit(&mut search, start);
             }
-            while let Some(visit) = self.path.get(first_visit..).and_then(<[Visit]>::last) {
-                self.go_on(&mut search, *visit);
+            while self.path.len() > first_visit {
+                let Some(visit) = self.path.pop() else {
+                    break;
+                };
+                self.go_on(&mut search, visit);
             }
         }
     }
@@ -182,28 +208,30 @@ impl<'a> Solver<'a> {
         });
     }
 
-    /// Looks at the next input of `visit`, the last on the path, or leaves it after the last input.
+    /// Looks at the next input of `visit`, which was the last on the path, and puts it back there, or leaves it
+    /// after the last input.
     fn go_on(&mut self, search: &mut Search<'a>, visit: Visit) {
-        let Visit { value, .. } = visit;
+        let Visit { value, cursor, .. } = visit;
         let known = self.lowest_of(value);
-        if let Some((input, cursor)) = self.colors.input(self.value(value), visit.cursor) {
-            let lowest = self.lowest_of(input);
+        if let Some(input) = self.ask(self.value(value), cursor) {
+            let lowest = self.lowest_of(input.value);
             if lowest == 0 {
                 // It asks for the same input again once that has been visited.
-                self.visit(search, input);
+                self.path.push(visit);
+                self.visit(search, input.value);
                 return;
             }
             let leads_back = lowest < known;
             if leads_back {
                 self.set_lowest(value, lowest);
             }
-            if let Some(last) = self.path.last_mut() {
-                last.cursor = cursor;
-                last.is_first = visit.is_first && !leads_back;
-            }
+            self.path.push(Visit {
+                value,
+                cursor: input.next,
+                is_first: visit.is_first && !leads_back,
+            });
             return;
         }
-        self.path.pop();
         self.left.push(value);
         if visit.is_first {
             // The values that lead back to this one were left after it was visited, and so have a number
@@ -217,18 +245,17 @@ impl<'a> Solver<'a> {
         }
     }
 
-    /// Works out the sets of `group`, whose inputs outside it are done. Once the table is full, the search
-    /// only looks for a `mix` that feeds back, because that error comes first.
+    /// Works out the sets of `group`, whose inputs outside it are done. It goes on after an error, because one
+    /// that comes later can be the one to report.
     fn finish(&mut self, group: Range<usize>) {
         // A value alone can't lead to itself: only a name gets colours from later values, and
         // `Colors::add_link` leaves out a link from a name to itself.
         if group.len() == 1 {
-            if self.too_many.is_none() {
-                let alone = self.member(group.start);
-                let set = self.set_of(alone);
-                self.put(alone, set);
-            }
-        } else if !self.find_mix(group.clone()) && self.too_many.is_none() {
+            let alone = self.member(group.start);
+            let set = self.set_of(alone);
+            self.put(alone, set);
+        } else {
+            self.find_mix(group.clone());
             self.finish_fades(group.clone());
         }
         for place in group {
@@ -257,8 +284,8 @@ impl<'a> Solver<'a> {
         self.union_of_done(value)
     }
 
-    /// Notes the first `mix` of `group` as one that feeds back, and says whether there's one.
-    fn find_mix(&mut self, group: Range<usize>) -> bool {
+    /// Notes the first `mix` of `group`, if there's one, as one that feeds back.
+    fn find_mix(&mut self, group: Range<usize>) {
         let first = group
             .filter_map(|place| match self.value(self.member(place)) {
                 ColorValue::Made(from) => Some(from),
@@ -269,13 +296,14 @@ impl<'a> Solver<'a> {
         if let Some(from) = first {
             self.feeds_back = Some(self.feeds_back.map_or(from, |known| known.min(from)));
         }
-        first.is_some()
     }
 
-    /// Works out the sets of values that lead back to each other, none of them a `mix`. A colour that comes
-    /// in from outside reaches all of them, but only at the opacity of a `fade` if it can't get past one. So
-    /// each `fade` has all of those colours at its opacity, and the others get colours from outside and from
-    /// the `fade`s that lead to them without another between.
+    /// Works out the sets of values that lead back to each other. If one is a `mix` there's an error, and what
+    /// this gives doesn't matter.
+    ///
+    /// Otherwise a colour that comes in from outside reaches all of them, but only at the opacity of a `fade`
+    /// if it can't get past one. So each `fade` has all of those colours at its opacity, and the others get
+    /// colours from outside and from the `fade`s that lead to them without another between.
     ///
     /// With `a = fade(b[1], 50%)` and `b = a[1]`, where `a` starts as `up` and `b` as `down`, the colours from
     /// outside are `up` and `down`. The `fade` has both at 50%. `a` has those and `up`, and `b` has what `a`
@@ -283,7 +311,8 @@ impl<'a> Solver<'a> {
     fn finish_fades(&mut self, group: Range<usize>) {
         let mut outside = ColorSet::default();
         for place in group.clone() {
-            outside.add_all(self.union_of_done(self.member(place)));
+            let value = self.member(place);
+            outside.add_all(self.union_of_done(value));
         }
         for place in group.clone() {
             let value = self.member(place);
@@ -309,7 +338,8 @@ impl<'a> Solver<'a> {
     fn finish_equal(&mut self, group: Range<usize>) {
         let mut all = ColorSet::default();
         for place in group.clone() {
-            all.add_all(self.union_of_done(self.member(place)));
+            let value = self.member(place);
+            all.add_all(self.union_of_done(value));
         }
         for place in group {
             let value = self.member(place);
@@ -319,15 +349,15 @@ impl<'a> Solver<'a> {
     }
 
     /// The colours of the inputs of `value` that have their sets.
-    fn union_of_done(&self, value: u32) -> ColorSet {
+    fn union_of_done(&mut self, value: u32) -> ColorSet {
         let kind = self.value(value);
         let mut set = ColorSet::default();
         let mut cursor = Colors::first_input(kind);
-        while let Some((input, next)) = self.colors.input(kind, cursor) {
-            if self.lowest_of(input) == DONE {
-                set.add_all(self.set(input));
+        while let Some(input) = self.ask(kind, cursor) {
+            if self.lowest_of(input.value) == DONE {
+                set.add_all(self.set(input.value));
             }
-            cursor = next;
+            cursor = input.next;
         }
         set
     }
@@ -363,16 +393,10 @@ impl<'a> Solver<'a> {
 
     /// Every colour that the `mix` `maker` makes of one of `a` and one of `b`.
     fn mixed(&mut self, (a, b): (ColorSet, ColorSet), share: f64, maker: u32) -> ColorSet {
-        let pairs = a.len().saturating_mul(b.len());
-        // Each pair is a colour of its own, so more than the table holds don't fit.
-        if usize::try_from(pairs).unwrap_or(usize::MAX) > MAX_COLORS {
-            self.too_many.get_or_insert(maker);
-            return ColorSet::default();
-        }
         // Thousands of `mix`es can make the same colours, and going through the table once for each is
         // quicker than looking up every pair.
         let mut mixed = self.solved.table.mixes_of(a, b, share);
-        if mixed.len() == pairs {
+        if mixed.len() == a.len().saturating_mul(b.len()) {
             return mixed;
         }
         for first in a.iter() {
@@ -413,6 +437,17 @@ impl<'a> Solver<'a> {
             .strict_add(self.lowest.capacity().strict_mul(size_of::<u32>()))
             .strict_add(self.path.capacity().strict_mul(size_of::<Visit>()))
             .strict_add(self.left.capacity().strict_mul(size_of::<u32>()))
+    }
+
+    /// [`Colors::input`], as long as it has asks left.
+    fn ask(&mut self, value: ColorValue, cursor: u32) -> Option<Input> {
+        let Some(left) = self.asks_left.checked_sub(1) else {
+            self.lost_count = true;
+            self.path.clear();
+            return None;
+        };
+        self.asks_left = left;
+        self.colors.input(value, cursor)
     }
 
     fn made(&self, maker: u32) -> Option<Made> {

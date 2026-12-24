@@ -103,9 +103,7 @@ impl<'a> Lowerer<'a> {
             Start::Call(Callee::Maths(function), call) => {
                 self.maths_call(*function, call, for_call)
             }
-            Start::Call(callee @ (Callee::Fade | Callee::Mix), call) => {
-                self.color_call(matches!(callee, Callee::Mix), call, for_call)
-            }
+            Start::Call(Callee::Fade | Callee::Mix, call) => self.color_call(call, for_call),
             // It gives no value, so nothing reads one there.
             Start::Call(Callee::Output(builtin), call) => self
                 .output(builtin, call.arguments, call.at)
@@ -429,10 +427,9 @@ impl<'a> Lowerer<'a> {
         Ok(result)
     }
 
-    /// A call of `mix`, or of `fade`.
+    /// A call of `fade`, which has two arguments, or of `mix`, which has three.
     fn color_call(
         &mut self,
-        is_mix: bool,
         call: &Called<'a>,
         hint: Option<Registers<Address>>,
     ) -> Lowered<Registers<Address>> {
@@ -442,12 +439,12 @@ impl<'a> Lowerer<'a> {
         self.release(mark);
         let to = result.word;
         let instruction = match args.as_slice() {
-            [x, opacity] if !is_mix => Instruction::Fade {
+            [x, opacity] => Instruction::Fade {
                 to,
                 x: x.word,
                 opacity: opacity.num,
             },
-            [a, b, share] if is_mix => Instruction::Mix {
+            [a, b, share] => Instruction::Mix {
                 to,
                 a: a.word,
                 b: b.word,

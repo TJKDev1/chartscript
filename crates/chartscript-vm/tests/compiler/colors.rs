@@ -145,6 +145,24 @@ fn colours_built_the_same_way_are_one() {
     }
 }
 
+// The settings window lists the colours in the order that the code reads them, whichever is assigned last.
+#[test]
+fn written_colours_are_in_the_order_of_the_code() {
+    let program = compile_code(
+        "let c = muted\nif close > open { c = down } else { c = up }\npaint_candles(fade(c, 50%))",
+    );
+    let count = u32::try_from(program.colors().len()).unwrap();
+    assert_eq!(count, 6);
+    let known = program.colors().iter().take(3).map(|color| match color {
+        Color::Written(WrittenColor { paint, .. }) => format!("{paint:?}"),
+        Color::Mix { .. } | _ => panic!("none is mixed"),
+    });
+    assert_eq!(
+        known.collect::<Vec<_>>(),
+        ["Role(Muted)", "Role(Down)", "Role(Up)"]
+    );
+}
+
 // ADR 0027: code that's never expanded, and a value that nothing reads, make none.
 #[test]
 fn what_is_never_used_makes_no_colours() {
