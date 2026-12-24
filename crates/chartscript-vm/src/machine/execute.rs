@@ -317,16 +317,14 @@ impl Machine {
     ) {
         let mut given = Given {
             nums: [chartscript_maths::NA; 2],
-            word: 0,
+            // A kernel without a word among its arguments doesn't look at it.
+            word: self.words.get(args.word.0),
             bar: bars.whole(self.closed),
         };
         let first = args.num.0;
         let places = first..first.saturating_add(kind.args().nums);
         for (number, place) in given.nums.iter_mut().zip(places) {
             *number = self.nums.get(place);
-        }
-        if kind.args().words > 0 {
-            given.word = self.words.get(args.word.0);
         }
         let index = usize::try_from(kernel).unwrap_or(usize::MAX);
         let found = self.kernels.get_mut(index).and_then(Option::as_mut);
