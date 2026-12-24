@@ -15,7 +15,9 @@ fn paid_lengths(name: &str) -> usize {
         | "falling" => 1,
         "pivot_high" | "pivot_low" => 2,
         "stoch" | "ichimoku" => 3,
-        _ => 0,
+        "ema" | "rma" | "rsi" | "macd" | "atr" | "keltner" | "adx" | "supertrend"
+        | "heikin_ashi" | "bars_since" | "crossover" | "crossunder" | "cross" => 0,
+        _ => panic!("no price for the indicator `{name}`"),
     }
 }
 

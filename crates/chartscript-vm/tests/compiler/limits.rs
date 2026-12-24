@@ -291,7 +291,8 @@ fn colours_take_at_most_192_bytes_an_operation() {
 
 #[test]
 fn indicators_take_at_most_192_bytes_an_operation() {
-    // What a kernel holds doesn't depend on the call, so the ones with few operations take the most.
+    // A call takes the same room in the program whatever its arguments, so those that count the fewest
+    // operations take the most bytes for each. The windows aren't in the program.
     for call in [
         "ema(a, 3)",
         "sma(a, 1)",

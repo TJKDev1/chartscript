@@ -25,9 +25,11 @@ const BARS: u32 = 12;
 
 /// The prices of the bars.
 struct Prices {
+    open: Vec<f64>,
     high: Vec<f64>,
     low: Vec<f64>,
     close: Vec<f64>,
+    volume: Vec<f64>,
 }
 
 impl Prices {
@@ -42,6 +44,10 @@ impl Prices {
             })
             .collect();
         Self {
+            open: close.iter().map(|price| 1.0 - price).collect(),
+            volume: (0..BARS)
+                .map(|bar| f64::from(bar.strict_mul(5).strict_rem(7)) * 10.0)
+                .collect(),
             high: close.iter().map(|price| price + 1.5).collect(),
             low: close.iter().map(|price| price - 2.0).collect(),
             close,
@@ -57,6 +63,8 @@ impl Prices {
         };
         let price = f64::from(u32::try_from(row).unwrap()) + f64::from(tick) * 4.25;
         Self {
+            open: other(&self.open, price / 4.0),
+            volume: other(&self.volume, price * 3.0),
             high: other(&self.high, 9.0 - price),
             low: other(&self.low, if tick == 0 { f64::NAN } else { -price }),
             close: other(&self.close, price / 2.0),
@@ -65,10 +73,12 @@ impl Prices {
 
     fn bars(&self) -> Bars<'_> {
         Bars {
+            time: &[],
+            open: &self.open,
             high: &self.high,
             low: &self.low,
             close: &self.close,
-            ..Bars::default()
+            volume: &self.volume,
         }
     }
 }

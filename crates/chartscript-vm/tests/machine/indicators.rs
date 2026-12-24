@@ -2,6 +2,11 @@
 //! engine tests the maths, so this is about the call: its arguments, ticks, `na`, and a kernel of its own
 //! for each copy (BUILTINS.md §6 to §10; ADR 0012; ADR 0014, "Memory").
 
+extern crate alloc;
+
+use alloc::collections::BTreeSet;
+
+use chartscript_check::builtins::{BUILTINS, DocFile, Role};
 use chartscript_vm::{Bars, Machine, Pass, Settings, Value};
 
 use crate::runs::{program_with, script};
@@ -88,7 +93,8 @@ fn weighted_averages() {
             "na na 3.833 7.333",
         ]
     );
-    // Along a straight line Hull's average has no lag, so it's the close. It needs 4 bars, and 2 of those.
+    // Along a straight line Hull's average has no lag, so it's the close. The averages over 4 bars
+    // start on bar 3, and the one over 2 of their results a bar later.
     let hull = on_bars("let h = hma(close, 4)", &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
     assert_eq!(hull, ["na na na na 5 6"]);
     // (9 × 100 + 12 × 200) / 300, (12 × 200 + 10 × 100) / 300 and (10 × 100 + 8 × 300) / 400.
@@ -107,7 +113,8 @@ let slow = stoch(length: 2, k: 2, d: 1).k";
     assert_eq!(
         on_whole_bars(code, &FOUR_BARS),
         [
-            // 12 between 8 and 12, 10 between 9 and 13, and 8 between 7 and 13.
+            // 12 between 8 and 12, 10 between 9 and 13, and 8 between 7 and 13. `d` is the mean of two of those.
+            // `slow` has the averaging in `k` instead, so it's the same.
             "na 100 25 16.667",
             "na na 62.5 20.833",
             "na na 62.5 20.833",
@@ -128,14 +135,16 @@ fn other_oscillators() {
             "na 100 200 66.667 -80",
         ]
     );
-    // The flow rises by 11 × 200 on bar 1, stays level on bar 2 and falls by 8.667 × 300 on bar 3.
+    // The rising flow is 11 × 200 on bar 1 and the falling flow 8.667 × 300 on bar 3. Bar 2 has the same `hlc3`,
+    // so it counts as neither. Over 3 bars that's 100 × 2200 / (2200 + 2600).
     let of_bars = "let m = mfi(3)\nlet n = mfi(length: 2)\nlet c = cci(length: 2)";
     assert_eq!(
         on_whole_bars(of_bars, &FOUR_BARS),
         [
             "na na na 45.833",
             "na na 100 0",
-            // The source is `hlc3` unless the script gives one. Two equal values are no distance apart.
+            // The source is `hlc3` unless the script gives one. Two equal values are no distance apart. Of two
+            // others, the last is as far from their mean as the mean distance, so it's 1 / 0.015 either way.
             "na 66.667 na -66.667",
         ]
     );
@@ -259,7 +268,8 @@ fn supertrend() {
         on_whole_bars(code, &bars),
         [
             // The ranges are 2, 2, 5, 2 and 7. The upper band stays at 12 until the close is above it, the lower
-            // one is 14 − 5 and then 15 − 2, and the last close falls below that.
+            // one is 14 − 5 and then 15 − 2, and the last close falls below that, so the line is the
+            // upper band, 9 + 7.
             "12 12 9 13 16",
             "Short Short Long Long Short",
             "Flat Short Short Long Long",
@@ -278,11 +288,22 @@ let line = a.adx
 let plus = a.plus
 let minus = a.minus";
     // +DM is 2, 1 and 0 from bar 1 on, and −DM 0, 0 and 3. Their averages over 2 are 1.5 and 0.75, and 0 and
-    // 1.5. The `atr` is 2.75 and 3.375 on those bars.
+    // 1.5. The `atr` is 2.75 and 3.375 on those bars. So `plus` is 100 × 1.5 / 2.75 and then 100 × 0.75 / 3.375,
+    // and `minus` 0 and then 100 × 1.5 / 3.375. `adx` is 100 × (44.444 − 22.222) / (44.444 + 22.222) on the last
+    // bar.
     assert_eq!(
         on_whole_bars(code, &FOUR_BARS),
         ["na na 100 33.333", "na na 54.545 22.222", "na na 0 44.444"]
     );
+    // The bar without a close is skipped. The last one is 15 − 10 above the first, and its range is 15 − 9.
+    let gap = Bars {
+        high: &[10.0, 12.0, 15.0],
+        low: &[8.0, 9.0, 14.0],
+        close: &[9.0, NONE, 15.0],
+        ..Bars::default()
+    };
+    let after_gap = on_whole_bars("let p = adx(length: 1, smoothing: 1).plus", &gap);
+    assert_eq!(after_gap, ["na na 83.333"]);
 }
 
 // BUILTINS.md §8.
@@ -290,18 +311,23 @@ let minus = a.minus";
 fn ichimoku() {
     let code = "\
 let i = ichimoku(conversion: 1, base: 2, span_b: 3)
-let a = i.conversion
-let b = i.base
-let c = i.span_a
-let d = i.span_b
-let e = i.lagging";
+let conversion = i.conversion
+let base = i.base
+let span_a = i.span_a
+let span_b = i.span_b
+let lagging = i.lagging";
     assert_eq!(
         on_whole_bars(code, &FOUR_BARS),
         [
+            // The middle of the bar.
             "9 10.5 11.5 9",
+            // The middle of the last two bars: (12 + 8) / 2, (13 + 9) / 2 and (13 + 7) / 2.
             "na 10 11 10",
+            // Halfway between those two.
             "na 10.25 11.25 9.5",
+            // The middle of the last three: (13 + 8) / 2 and (13 + 7) / 2.
             "na na 10.5 10",
+            // The close.
             "9 12 10 8",
         ]
     );
@@ -319,7 +345,7 @@ let d = ha.close";
     assert_eq!(
         on_whole_bars(code, &FOUR_BARS),
         [
-            // Halfway the bar's own open and close, then halfway those of the last candle.
+            // Halfway between the bar's own open and close, then halfway between those of the last candle.
             "8.5 8.625 9.563 10.406",
             "10 12 13 11",
             "8 8.625 9.563 7",
@@ -333,14 +359,14 @@ let d = ha.close";
 #[test]
 fn windows() {
     let code = "\
-let a = highest(close, 2)
-let b = lowest(close, 2)
-let c = sum(close, 2)
-let d = change(close)
-let e = change(close, 2)
-let f = linreg(close, 3)
-let g = linreg(close, 3, offset: 1)
-let h = bars_since(close > 4)";
+let top = highest(close, 2)
+let bottom = lowest(close, 2)
+let total = sum(close, 2)
+let by_one = change(close)
+let by_two = change(close, 2)
+let line_now = linreg(close, 3)
+let line_before = linreg(close, 3, offset: 1)
+let since = bars_since(close > 4)";
     assert_eq!(
         on_bars(code, &[1.0, 5.0, 2.0, 2.0]),
         [
@@ -446,52 +472,173 @@ fn the_ends_of_the_rules() {
     assert_eq!(huge, ["true true false"]);
 }
 
+/// A call of each stateful built-in but those in `MISSING`, with every field of what it gives.
+const CALLS: [(&str, &[&str]); 34] = [
+    ("heikin_ashi()", &["open", "high", "low", "close"]),
+    ("sma(close, 2)", &[]),
+    ("ema(close, 3)", &[]),
+    ("rma(close, 2)", &[]),
+    ("wma(close, 2)", &[]),
+    ("vwma(close, 2)", &[]),
+    ("hma(close, 2)", &[]),
+    ("rsi(close, 2)", &[]),
+    ("stoch(length: 2, d: 2)", &["k", "d"]),
+    (
+        "macd(close, fast: 1, slow: 3, signal: 2)",
+        &["macd", "signal", "hist"],
+    ),
+    ("cci(length: 3)", &[]),
+    ("mfi(length: 2)", &[]),
+    ("roc(close, 1)", &[]),
+    ("atr(2)", &[]),
+    ("stdev(close, 2)", &[]),
+    ("bbands(close, length: 2)", &["upper", "mid", "lower"]),
+    (
+        "keltner(close, length: 2, atr_length: 2)",
+        &["upper", "mid", "lower"],
+    ),
+    ("donchian(length: 2)", &["upper", "mid", "lower"]),
+    ("adx(length: 2, smoothing: 2)", &["adx", "plus", "minus"]),
+    ("supertrend(factor: 0.5, atr_length: 2)", &["line", "side"]),
+    (
+        "ichimoku(conversion: 1, base: 2, span_b: 3)",
+        &["conversion", "base", "span_a", "span_b", "lagging"],
+    ),
+    ("highest(close, 2)", &[]),
+    ("lowest(close, 2)", &[]),
+    ("sum(close, 2)", &[]),
+    ("change(close)", &[]),
+    ("linreg(close, 3)", &[]),
+    ("bars_since(close > 5)", &[]),
+    ("crossover(close, 5)", &[]),
+    ("crossunder(close, 5)", &[]),
+    ("cross(close, 5)", &[]),
+    ("rising(close, 1)", &[]),
+    ("falling(close, 1)", &[]),
+    ("pivot_high(close, left: 1, right: 1)", &[]),
+    ("pivot_low(close, left: 1, right: 1)", &[]),
+];
+
+/// The stateful built-ins that the VM doesn't have yet.
+const MISSING: [&str; 2] = ["vwap", "value_when"];
+
+/// A script that holds each value `call` gives.
+fn script_of(call: &str, fields: &[&str]) -> String {
+    if fields.is_empty() {
+        return script(&format!("let x = {call}"));
+    }
+    let names = fields
+        .iter()
+        .map(|field| format!("\nlet {field}_now = whole.{field}"));
+    script(&format!("let whole = {call}{}", names.collect::<String>()))
+}
+
+#[test]
+fn every_stateful_built_in_is_called() {
+    let called: Vec<&str> = CALLS
+        .iter()
+        .map(|(call, _)| call.split('(').next().unwrap())
+        .chain(MISSING)
+        .collect();
+    for builtin in BUILTINS {
+        if builtin.role == Role::Stateful && builtin.doc.file == DocFile::Builtins {
+            assert!(called.contains(&builtin.name), "`{}`", builtin.name);
+        }
+    }
+}
+
+/// Bars whose five prices all differ, and go up and down.
+struct Moving([[f64; 6]; 5]);
+
+impl Moving {
+    const fn new() -> Self {
+        Self([
+            [5.0, 4.5, 7.0, 4.0, 9.5, 3.5],
+            [6.0, 7.0, 7.5, 9.5, 10.0, 8.5],
+            [3.0, 4.0, 4.5, 3.5, 2.5, 3.0],
+            [4.0, 6.0, 5.0, 9.0, 3.0, 8.0],
+            [100.0, 300.0, 200.0, 500.0, 250.0, 400.0],
+        ])
+    }
+
+    /// These bars as on a tick of the bar `row`, with every price of that bar this far off.
+    fn while_open(&self, row: usize, off: f64) -> Self {
+        Self(self.0.map(|mut column| {
+            column[row] += off;
+            column
+        }))
+    }
+
+    const fn bars(&self) -> Bars<'_> {
+        let Self([open, high, low, close, volume]) = self;
+        Bars {
+            time: &[],
+            open,
+            high,
+            low,
+            close,
+            volume,
+        }
+    }
+}
+
 // ADR 0014, "Memory": a tick peeks, and only the close pushes. So ticks change nothing for the runs after them.
 #[test]
 fn a_tick_keeps_nothing() {
-    let code = "let a = sma(close, 2)\nlet b = ema(close, 3)\nlet c = crossover(close, 5)\n\
-                let r = rsi(close, 2)\nlet t = atr(2)\n\
-                let h = hma(close, 2)\nlet v = vwma(close, 2)\nlet s = stoch(length: 2, d: 2).d\n\
-                let m = mfi(2)\nlet x = adx(length: 2, smoothing: 2).adx\nlet i = ichimoku(conversion: 1, base: 2, span_b: 3).span_a\n\
-                let k = heikin_ashi().open\nlet n = bars_since(close > 5)\nlet u = tr()\n\
-                let w = rising(close, 1)\nlet p = pivot_low(close, left: 1, right: 1)\nlet q = linreg(close, 3)";
-    let source = script(code);
-    let program = program_with(&source, &Settings::new());
-    let mut live = Machine::new(program.clone());
-    let mut reloaded = Machine::new(program);
-    let closes = [4.0, 6.0, 5.0, 9.0, 3.0, 8.0];
-    let bars = Bars {
-        high: &closes,
-        low: &closes,
-        close: &closes,
-        ..Bars::default()
-    };
-    for (bar, close) in closes.iter().enumerate() {
-        let mut ticks = Vec::new();
-        for price in [100.0, NONE, 1.0, *close] {
-            let mut open = closes;
-            open[bar] = price;
-            let still_open = Bars {
-                high: &open,
-                low: &open,
-                close: &open,
-                ..Bars::default()
-            };
-            live.run(&still_open, Pass::Tick).unwrap();
-            ticks = values(&live, &source);
+    let closed = Moving::new();
+    for (call, fields) in CALLS {
+        let source = script_of(call, fields);
+        let program = program_with(&source, &Settings::new());
+        let mut live = Machine::new(program.clone());
+        let mut reloaded = Machine::new(program);
+        let mut seen = Vec::new();
+        for bar in 0..6 {
+            let mut ticks = Vec::new();
+            for off in [100.0, NONE, -3.0, 0.0] {
+                let open = closed.while_open(bar, off);
+                live.run(&open.bars(), Pass::Tick).unwrap();
+                ticks.push(values(&live, &source));
+            }
+            live.run(&closed.bars(), Pass::Close).unwrap();
+            reloaded.run(&closed.bars(), Pass::Close).unwrap();
+            let right = values(&reloaded, &source);
+            assert_eq!(values(&live, &source), right, "{call} on bar {bar}");
+            assert_eq!(
+                ticks[3], right,
+                "{call} on a tick at the close of bar {bar}"
+            );
+            seen.push(ticks);
         }
-        live.run(&bars, Pass::Close).unwrap();
-        reloaded.run(&bars, Pass::Close).unwrap();
-        assert_eq!(
-            values(&live, &source),
-            values(&reloaded, &source),
-            "bar {bar}"
-        );
-        assert_eq!(ticks, values(&live, &source), "a tick at the last price");
+        // Without values, or on bars that don't move them, the above would say nothing.
+        let last = &seen[5];
+        for (place, value) in last[3].iter().enumerate() {
+            assert_ne!(value, "na", "{call} never has a value");
+            let of_name = seen.iter().flatten().map(|tick| &tick[place]);
+            let different: BTreeSet<&String> = of_name.filter(|found| *found != "na").collect();
+            assert!(different.len() > 1, "{call} is always {value}");
+        }
     }
-    live.restart();
-    live.run(&bars, Pass::Close).unwrap();
-    assert_eq!(values(&live, &source)[..2], ["na", "4"], "as new");
+}
+
+// ADR 0014, "Memory": after a restart every kernel is new.
+#[test]
+fn a_restart_forgets_every_kernel() {
+    let bars = Moving::new();
+    for (call, fields) in CALLS {
+        let source = script_of(call, fields);
+        let mut machine = Machine::new(program_with(&source, &Settings::new()));
+        let mut run_all = || -> Vec<Vec<String>> {
+            let runs = (0..6).map(|_| {
+                machine.run(&bars.bars(), Pass::Close).unwrap();
+                values(&machine, &source)
+            });
+            let found = runs.collect();
+            machine.restart();
+            found
+        };
+        let first = run_all();
+        assert_eq!(run_all(), first, "{call}");
+    }
 }
 
 // LANGUAGE.md §9: each call of a function, and each pass of a loop, has a kernel of its own.

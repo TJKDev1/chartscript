@@ -274,21 +274,21 @@ impl Writer {
         )
     }
 
-    /// A call of a built-in of BUILTINS.md §10.
-    fn event(&mut self, a: &str, b: &str, length: &str) -> String {
+    /// An indicator that gives a bool: an event of BUILTINS.md §10, or whether `supertrend` is long.
+    fn bool_indicator(&mut self, a: &str, b: &str, length: &str) -> String {
         match self.random.below(8) {
             0 => format!("crossover({a}, {b})"),
             1 => format!("crossunder({a}, {b})"),
             2 => format!("cross({a}, {b})"),
             3 => format!("rising({a}, {length})"),
             4 => format!("falling({a}, {length})"),
-            7 => String::from("(supertrend(factor: 0.2, atr_length: 1).side == long)"),
             5 => format!("pivot_high({a}, left: 2, right: {length})"),
-            _ => format!("pivot_low({a}, left: {length}, right: 1)"),
+            6 => format!("pivot_low({a}, left: {length}, right: 1)"),
+            _ => String::from("(supertrend(factor: 0.2, atr_length: 1).side == long)"),
         }
     }
 
-    /// A call of a built-in of BUILTINS.md §6 to §9, or of a field of its record.
+    /// A call of a built-in of BUILTINS.md §4 and §6 to §9, or of a field of its record.
     fn indicator_number(&mut self, a: &str, length: &str) -> String {
         let averages = ["sma", "ema", "rma", "wma", "vwma", "rsi", "roc", "stdev"];
         let windows = ["highest", "lowest", "sum", "change"];
@@ -296,7 +296,7 @@ impl Writer {
             0..=2 => format!("{}({a}, {length})", self.random.pick(&averages)),
             3 | 4 => format!("{}({a}, {length})", self.random.pick(&windows)),
             5 => format!("hma({a}, {length} + 1)"),
-            6 => format!("linreg({a}, {length}, offset: 2)"),
+            6 => format!("linreg({a}, {length} + 1, offset: 2)"),
             7 => format!("bars_since({})", self.bool_name()),
             8 => format!(
                 "macd({a}, fast: 1, slow: {length}, signal: 2).{}",
@@ -350,11 +350,11 @@ impl Writer {
         let length = self.random.pick(&["1", "2", "3", "n", "n * 2 - 1"]);
         let is_bool = self.random.below(3) == 0;
         let call = if is_bool {
-            let event = self.event(&a, &b, length);
+            let holds = self.bool_indicator(&a, &b, length);
             if self.random.below(3) == 0 {
-                format!("{event} and {}", self.bool_name())
+                format!("{holds} and {}", self.bool_name())
             } else {
-                event
+                holds
             }
         } else {
             self.indicator_number(&a, length)
