@@ -14,8 +14,9 @@ use chartscript_syntax::{
 use super::suggest::closest;
 use super::{Declaration, DeclarationId, DeclarationKind, Names, Resolution};
 use crate::builtins::{BUILTINS, builtin};
-use crate::errors::{CheckError, CheckErrorKind, KeptErrors, NameKind, ScriptValue};
-use crate::walk::{Visitor, is_broken, walk};
+use crate::errors::{CheckError, CheckErrorKind, KeptErrors, NameKind, ScriptValue, TypeError};
+use crate::kept::Kept;
+use crate::walk::{Visitor, is_broken, is_written_out, walk};
 use crate::work::{Counted as _, count_steps};
 use crate::written::pine_nz_callee;
 
@@ -48,8 +49,9 @@ pub(super) struct Resolver<'a> {
     /// Whether the walk is in a function's body. Functions are only declared at the top level, so
     /// they never nest.
     in_function: bool,
-    /// Whether the walk is in the script's header, whose options take constants only.
-    in_header: bool,
+    /// The script's header, or the input's default, bound, step or choice, that the walk is in. Each is
+    /// written out, so the type checker refuses an undeclared name in one (LANGUAGE.md §2 and §6).
+    written_part: Option<NodeId>,
     /// The name of the `let`, `state`, `input` or `use` being walked, whose value can't read it.
     declaring: Option<&'a str>,
 
@@ -124,6 +126,8 @@ enum NameUse {
     Assigned,
     /// Called as Pine's `nz(…)`, whose error the type checker gives.
     PineNzCall,
+    /// The whole default of an input.
+    InputDefault,
 }
 
 impl<'a> Resolver<'a> {
@@ -135,7 +139,7 @@ impl<'a> Resolver<'a> {
             declared_names: Vec::new(),
             open: Vec::new(),
             in_function: false,
-            in_header: false,
+            written_part: None,
             declaring: None,
             scopes: Vec::new(),
             first_in_scope: BTreeMap::new(),
@@ -165,8 +169,8 @@ impl<'a> Visitor<'a> for Resolver<'a> {
             false
         } else if kind == SyntaxKind::Error {
             false
-        } else if is_header(node) {
-            self.in_header = true;
+        } else if is_written_out(kind) {
+            self.written_part = Some(node.id());
             true
         } else if kind == SyntaxKind::FnDecl {
             if let Some(name) = FnDecl::cast(node).and_then(FnDecl::name) {
@@ -200,8 +204,8 @@ impl<'a> Visitor<'a> for Resolver<'a> {
     /// Handles `node` after its children: declares the name of a `let`, `state`, `input` or
     /// `use`, whose value is resolved by now, and closes the scope `node` opened.
     fn leave(&mut self, node: SyntaxNode<'a>) {
-        if is_header(node) {
-            self.in_header = false;
+        if self.written_part == Some(node.id()) {
+            self.written_part = None;
         }
         if let Some((name, kind)) = statement_name(node) {
             self.declaring = None;
@@ -382,8 +386,12 @@ impl<'a> Resolver<'a> {
                 self.error(name.span(), CheckErrorKind::NotAssignable { what });
             }
             Resolution::Builtin(found)
-        } else if self.in_header {
-            self.error(name.span(), CheckErrorKind::NameInHeader);
+        } else if self.written_part.is_some() {
+            // The type checker says the whole part has to be written out. The resolver gives that
+            // error only for a default that's one name, which may be a built-in's, misspelt.
+            if parent.kind() == SyntaxKind::InputDefault {
+                self.unresolved(text, name.span(), NameUse::InputDefault);
+            }
             Resolution::Unresolved
         } else {
             let pine_nz = PostfixExpr::cast(parent)
@@ -432,13 +440,15 @@ impl<'a> Resolver<'a> {
     /// of unknown names stays linear. Pine's `nz(…)` has its error from the type checker.
     fn finish(mut self) -> Names {
         for name in core::mem::take(&mut self.unresolved).into_iter().counted() {
-            if let Some(kind) = self.declared_out_of_reach(&name) {
+            // An input's default takes no declared name, wherever it's declared.
+            if name.used != NameUse::InputDefault
+                && let Some(kind) = self.declared_out_of_reach(&name)
+            {
                 self.error(name.span, kind);
             } else if name.used != NameUse::PineNzCall {
                 let mut errors = core::mem::take(&mut self.errors);
                 errors.push_with(name.span, |kept| {
-                    let suggestion = self.suggest(&name).map(|found| kept.copy(found));
-                    CheckError::new(name.span, CheckErrorKind::UnknownName { suggestion })
+                    CheckError::new(name.span, self.unknown(&name, kept))
                 });
                 self.errors = errors;
             }
@@ -452,6 +462,21 @@ impl<'a> Resolver<'a> {
             uses: self.uses,
             errors,
             more_errors,
+        }
+    }
+
+    /// The error for `name`, which resolved to nothing. An input's default is written out, so the
+    /// only names suggested for one are built in, and no declaration would help (LANGUAGE.md §6).
+    fn unknown(&self, name: &Unresolved<'a>, kept: &Kept) -> CheckErrorKind {
+        let is_default = name.used == NameUse::InputDefault;
+        let suggestion = self
+            .suggest(name)
+            .filter(|found| !is_default || builtin(found, self.version).is_some());
+        if is_default && suggestion.is_none() {
+            return CheckErrorKind::Type(TypeError::InputDefaultNotWrittenOut);
+        }
+        CheckErrorKind::UnknownName {
+            suggestion: suggestion.map(|found| kept.copy(found)),
         }
     }
 
@@ -590,14 +615,6 @@ fn statement_name(node: SyntaxNode<'_>) -> Option<(SyntaxToken<'_>, DeclarationK
     } else {
         Some((UseDecl::cast(node)?.alias()?, DeclarationKind::Library))
     }
-}
-
-/// Whether `node` is a header that takes options: an indicator's or a strategy's.
-fn is_header(node: SyntaxNode<'_>) -> bool {
-    matches!(
-        node.kind(),
-        SyntaxKind::IndicatorHeader | SyntaxKind::StrategyHeader
-    )
 }
 
 /// Whether `name`, a `NameExpr`, is what its parent assigns.

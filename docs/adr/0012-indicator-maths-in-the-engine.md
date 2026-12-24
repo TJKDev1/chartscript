@@ -1,7 +1,7 @@
 # 0012: Indicator maths in an engine crate that the engine and ChartScript call
 
 - Status: accepted, amended by [ADR 0023](0023-what-an-operation-costs.md) (a window call costs 1, 1
-  for each argument and its lengths)
+  for each argument and its lengths), and on 2026-12-24 with "The width of bands" below (#148)
 - Date: 2026-12-14
 - Issue: #3
 
@@ -143,6 +143,13 @@ clamps `period` to 1 to 10,000 with a linear map (engine ADR 0062): a saved work
 period loads with 10,000, and the host reports the change as it reports a value it drops. Keeping
 the plugins' range and capping only scripts would need kernels without a cap, and the cap is what
 keeps a kernel's memory bounded.
+
+**The width of bands** (added on 2026-12-24, #148). `new` also takes the `mult` of `Bbands` and
+`Keltner` and the `factor` of `Supertrend`, once, as it takes the lengths. So scripts pass a constant
+for each, and not `na`. TradingView's own versions set them in the settings too. A script that wants a
+width that changes from bar to bar works out the bands from `sma` and `stdev`, or `ema` and `atr`, as
+BUILTINS.md §8 says and the error suggests. `supertrend` has no such one-line form, because its bands
+remember where they were.
 
 **Fuel.** A kernel call can cost far more than one instruction: a `peek` on `sma(close, 10_000)`,
 which sums its window afresh to keep its bits (engine #450), is 10,000 additions on every tick.

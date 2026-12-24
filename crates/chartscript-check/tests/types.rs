@@ -20,7 +20,8 @@ mod tests {
 
     /// `code` after a version line, and after an indicator's header unless it has a header.
     fn script(code: &str) -> String {
-        if code.starts_with("strategy ") || code.starts_with("indicator ") {
+        let headers = ["indicator ", "strategy ", "library "];
+        if headers.iter().any(|header| code.starts_with(header)) {
             format!("chartscript 1\n{code}\n")
         } else {
             format!("chartscript 1\nindicator \"x\"\n{code}\n")
@@ -493,12 +494,54 @@ mod tests {
             "`3R` is a multiple of the stop, so this call needs `stop:` or `stop_price:` \
              too",
         ),
+        // LANGUAGE.md §2: the header.
+        (
+            "indicator \"RSI {n}\"",
+            "\"RSI {n}\"",
+            "a script's name can't change, so it can't have a `{…}`; for plain braces, write `{{` and \
+             `}}`",
+        ),
+        (
+            "strategy \"s\", capital: cap",
+            "cap",
+            "`capital:` has to be a plain value, such as `10_000`, because it's read before the script \
+             runs; it can't be `na`, and it can't have a name, brackets or arithmetic",
+        ),
+        (
+            "strategy \"s\", capital: 0",
+            "0",
+            "`capital:` has to be above 0, because the account starts with it; this one is 0",
+        ),
+        (
+            "strategy \"s\", slippage: -1%",
+            "-1%",
+            "`slippage:` has to be from 0% to 100%; this one is -1%",
+        ),
+        (
+            "strategy \"s\", pyramiding: 0",
+            "0",
+            "`pyramiding:` has to be a whole number from 1 to 1,000, because it's the most entries a \
+             position can have, the first one included; this one is 0; write `1` to never add to a \
+             position",
+        ),
         // LANGUAGE.md §6: inputs.
         (
             "input n = 2 * 7 \"N\"",
             "2 * 7",
             "an input's default is written out, such as `14`, `25%`, `\"EMA\"`, `up` or `close`; \
              work out other values in a `let` below the input",
+        ),
+        (
+            "let lo = 10\ninput n = 15 from lo to 20 \"N\"",
+            "lo",
+            "the `from` of a number input is written out, such as `14`; write the value itself, \
+             without a name, brackets or arithmetic",
+        ),
+        (
+            "input src = close from [1, 2] \"Source\"",
+            "1",
+            "an input whose default is a bar field lets the user pick another one, so it has no \
+             range, step or choices; leave them out",
         ),
         (
             "input n = 14 from 1% to 50 \"N\"",
@@ -1407,11 +1450,309 @@ mod tests {
         let message = "an input's default is written out, such as `14`, `25%`, `\"EMA\"`, `up` or \
                        `close`; work out other values in a `let` below the input";
         fails("input n = rsi \"N\"", "rsi", message);
+        fails("input t = \"at {close}\" \"T\"", "\"at {close}\"", message);
         fails("input n = rsi(close, 14) \"N\"", "rsi(close, 14)", message);
         fails(
             "input n = symbol(\"ETH/USD\").x \"N\"",
             "symbol(\"ETH/USD\").x",
             message,
+        );
+    }
+
+    // LANGUAGE.md §2: a strategy's options are written out, and one that isn't has one error.
+    #[test]
+    fn a_strategys_options_are_written_out() {
+        for (option, example, values) in [
+            (
+                "capital",
+                "10_000",
+                [
+                    "close",
+                    "max(1, 2)",
+                    "if true then 1 else 2",
+                    "(5)",
+                    "2 * 5",
+                    "na",
+                    "cap",
+                    "up",
+                    // The later passes have errors of their own for these, but not in a header.
+                    "live",
+                    "all",
+                    "if true then ema(close, 3) else 2",
+                    "enter(long, size: 1)",
+                    "na == na",
+                    "close[-1]",
+                ]
+                .as_slice(),
+            ),
+            ("fees", "0.05%", ["0.1% / 2", "equity * 1%"].as_slice()),
+            ("slippage", "0.05%", ["(1%)"].as_slice()),
+            ("pyramiding", "2", ["1 + 1", "bar_index"].as_slice()),
+        ] {
+            for value in values {
+                let message = format!(
+                    "`{option}:` has to be a plain value, such as `{example}`, because it's read before \
+                     the script runs; it can't be `na`, and it can't have a name, brackets or arithmetic"
+                );
+                assert_eq!(
+                    errors(&format!("strategy \"s\", {option}: {value}")),
+                    [((*value).to_owned(), message)],
+                    "{option}: {value}"
+                );
+            }
+        }
+        // An option that's wrong in another way has that error alone.
+        let twice = "`capital:` is given twice; remove one";
+        assert_eq!(
+            errors("strategy \"s\", capital: 5, capital: close"),
+            [("capital".to_owned(), twice.to_owned())]
+        );
+        let text = "`strategy`'s `capital:` takes a number; this is text";
+        assert_eq!(
+            errors("strategy \"s\", capital: \"a\""),
+            [("\"a\"".to_owned(), text.to_owned())]
+        );
+    }
+
+    // LANGUAGE.md §2: what each option of a strategy takes.
+    #[test]
+    fn a_strategys_options_have_a_range() {
+        for options in [
+            "capital: 0.01, fees: 0%, slippage: 0%, pyramiding: 1",
+            "capital: 1e300, fees: 100%, slippage: 100%, pyramiding: 1_000",
+            "capital: 10_000, fees: 0.05%, slippage: 0.02%, pyramiding: 2.0",
+            "slippage: -0%",
+        ] {
+            assert_eq!(
+                errors(&format!("strategy \"s\", {options}")),
+                [],
+                "{options}"
+            );
+        }
+        let capital =
+            "`capital:` has to be above 0, because the account starts with it; this one is ";
+        let entries = "`pyramiding:` has to be a whole number from 1 to 1,000, because it's the most \
+                       entries a position can have, the first one included; this one is ";
+        for (option, value, message) in [
+            ("capital", "0", format!("{capital}0")),
+            ("capital", "-10_000", format!("{capital}-10,000")),
+            (
+                "fees",
+                "-0.1%",
+                "`fees:` has to be from 0% to 100%; this one is -0.1%".to_owned(),
+            ),
+            (
+                "fees",
+                "150%",
+                "`fees:` has to be from 0% to 100%; this one is 150%".to_owned(),
+            ),
+            (
+                "slippage",
+                "-1%",
+                "`slippage:` has to be from 0% to 100%; this one is -1%".to_owned(),
+            ),
+            (
+                "pyramiding",
+                "0",
+                format!("{entries}0; write `1` to never add to a position"),
+            ),
+            ("pyramiding", "-1", format!("{entries}-1")),
+            ("pyramiding", "1.5", format!("{entries}1.5")),
+            ("pyramiding", "1_001", format!("{entries}1,001")),
+            ("pyramiding", "1e300", format!("{entries}1e300")),
+        ] {
+            assert_eq!(
+                errors(&format!("strategy \"s\", {option}: {value}")),
+                [(value.to_owned(), message)],
+                "{option}: {value}"
+            );
+        }
+    }
+
+    // LANGUAGE.md §2: a script's name is written out.
+    #[test]
+    fn a_scripts_name_is_written_out() {
+        let message = "a script's name can't change, so it can't have a `{…}`; for plain braces, write \
+                       `{{` and `}}`";
+        for (before, after) in [
+            ("indicator", " on chart"),
+            ("strategy", ", capital: 5"),
+            ("library", " version 1.0"),
+        ] {
+            assert_eq!(
+                errors(&format!("{before} \"a {{{{b}}}}\"{after}")),
+                [],
+                "{before}"
+            );
+            for inside in ["close", "equity", "live", "ema(close, 3)", "na == na"] {
+                let name = format!("\"a {{{inside}}}\"");
+                assert_eq!(
+                    errors(&format!("{before} {name}{after}")),
+                    [(name, message.to_owned())],
+                    "{before}"
+                );
+            }
+        }
+    }
+
+    /// The message for `part`, as in "the `from`", of an input of a type, such as `number`, that
+    /// isn't written out.
+    fn not_written_out(part: &str, ty: &str, example: &str) -> String {
+        format!(
+            "{part} of a {ty} input is written out, such as `{example}`; write the value itself, \
+             without a name, brackets or arithmetic"
+        )
+    }
+
+    // LANGUAGE.md §6: an input's bounds, step and choices are written out, and one that isn't is
+    // the input's only error.
+    #[test]
+    fn the_parts_of_an_input_are_written_out() {
+        checks(
+            "input n = -2 from -5 to 10 step 0.5 \"N\"\ninput s = 5% from 1% to 9% step 1% \"S\"",
+        );
+        checks(
+            "input kind = \"EMA\" from [\"SMA\", \"EMA {{x}}\", \"EMA\"] \"K\"\ninput r = 1R from [1R, 2R] \"R\"",
+        );
+        for (input, part, message) in [
+            (
+                "input n = 5 from na to 10 \"N\"",
+                "na",
+                not_written_out("the `from`", "number", "14"),
+            ),
+            (
+                "let lo = 10\ninput n = 15 from lo to 20 \"N\"",
+                "lo",
+                not_written_out("the `from`", "number", "14"),
+            ),
+            (
+                "input n = 5 from 1 to (3) \"N\"",
+                "(3)",
+                not_written_out("the `to`", "number", "14"),
+            ),
+            (
+                "input n = 50 from 1 to close \"N\"",
+                "close",
+                not_written_out("the `to`", "number", "14"),
+            ),
+            (
+                "input s = 5% from 1% to 9% step 1% / 2 \"S\"",
+                "1% / 2",
+                not_written_out("the `step`", "fraction", "25%"),
+            ),
+            (
+                "input r = 3R from 1R to 10R step not 1 \"R\"",
+                "not 1",
+                not_written_out("the `step`", "risk", "3R"),
+            ),
+            (
+                "input n = 10 from [5, 2 * 5] \"N\"",
+                "2 * 5",
+                not_written_out("each choice", "number", "14"),
+            ),
+            (
+                "input kind = \"EMA\" from [(\"SMA\"), \"WMA\"] \"K\"",
+                "(\"SMA\")",
+                not_written_out("each choice", "text", "\"EMA\""),
+            ),
+            (
+                "let a = \"SMA\"\ninput kind = \"EMA\" from [a, \"WMA\"] \"K\"",
+                "a",
+                not_written_out("each choice", "text", "\"EMA\""),
+            ),
+            (
+                "input kind = \"EMA\" from [\"{close}\", \"WMA\"] \"K\"",
+                "\"{close}\"",
+                not_written_out("each choice", "text", "\"EMA\""),
+            ),
+        ] {
+            fails(input, part, &message);
+        }
+    }
+
+    // LANGUAGE.md §6: a name in a part of an input gives only the part's error, because declaring it
+    // wouldn't help. A default may be a built-in's name, so a misspelt one is named.
+    #[test]
+    fn an_unknown_name_in_an_input_gives_one_error() {
+        let from = not_written_out("the `from`", "number", "14");
+        for part in ["zz", "n", "later", "zz + 1", "(zz)", "nz(zz)", "clse"] {
+            fails(
+                &format!("input n = 15 from {part} to 20 \"N\"\nlet later = 1"),
+                part,
+                &from,
+            );
+        }
+        fails(
+            "input b = true from zz to zy \"B\"",
+            "zz",
+            "a bool input has no range",
+        );
+        let default = "an input's default is written out, such as `14`, `25%`, `\"EMA\"`, `up` or \
+                       `close`; work out other values in a `let` below the input";
+        for value in ["zz", "n", "later", "clse + 1", "fst"] {
+            fails(
+                &format!("input fast = 9 \"F\"\ninput n = {value} \"N\"\nlet later = 1"),
+                value,
+                default,
+            );
+        }
+        fails(
+            "input src = clse \"S\"",
+            "clse",
+            "`clse` isn't declared; did you mean `close`?",
+        );
+        // The later passes have errors of their own for these, but not in an input.
+        for value in [
+            "live",
+            "equity",
+            "if true then ema(close, 3) else 2",
+            "enter(long, size: 1)",
+            "na == na",
+            "close[-1]",
+        ] {
+            fails(&format!("input n = {value} \"N\""), value, default);
+            fails(
+                &format!("input n = 15 from {value} to 20 \"N\""),
+                value,
+                &from,
+            );
+        }
+        // The names after an input are looked up as before.
+        fails(
+            "input n = 15 from 10 to 20 \"N\"\nlet x = zz",
+            "zz",
+            "`zz` isn't declared; declare it above this line, as in `let zz = …`",
+        );
+    }
+
+    // LANGUAGE.md §6: an input whose default is a bar field has no range, step or choices, and gets
+    // one error, at the first.
+    #[test]
+    fn a_bar_field_input_has_no_range_or_choices() {
+        checks("input src = close \"Source\"");
+        let message = "an input whose default is a bar field lets the user pick another one, so \
+                       it has no range, step or choices; leave them out";
+        for (parts, first) in [
+            ("from [1, 2]", "1"),
+            ("from 10 to 20", "10"),
+            ("from 20 to 10 step 0", "20"),
+            ("step 0", "0"),
+        ] {
+            fails(
+                &format!("input src = close {parts} \"Source\""),
+                first,
+                message,
+            );
+        }
+    }
+
+    // LANGUAGE.md §6: a fraction input takes no choices, and that's its only error.
+    #[test]
+    fn a_fraction_input_has_no_choices() {
+        fails(
+            "input s = 5% from [1%, 2%] \"S\"",
+            "1%",
+            "a fraction input has no choices",
         );
     }
 
@@ -1427,22 +1768,6 @@ mod tests {
             "input r = 3R from 1R to 10R step 1% \"R\"",
             "1%",
             "the `step` of a risk input is a multiple of the stop; this is a fraction",
-        );
-        assert_eq!(
-            errors("input r = 3R from 1R to 10R step not 1 \"R\""),
-            [
-                (
-                    String::from("not 1"),
-                    String::from(
-                        "the `step` of a risk input is a multiple of the stop; this is a bool"
-                    )
-                ),
-                (
-                    String::from("1"),
-                    String::from("`not` takes bools, such as `close > open`; this is a number")
-                ),
-            ],
-            "no `R` after `not 1`"
         );
     }
 

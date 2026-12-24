@@ -11,12 +11,13 @@ use chartscript_syntax::ast::{
 use chartscript_syntax::{Span, SyntaxKind, SyntaxNode, SyntaxTree};
 
 use super::Folded;
+use super::inputs::{Contradiction, contradiction};
 use crate::builtins::BuiltinKind;
 use crate::errors::{Assigned, ValueFrom};
 use crate::names::{DeclarationId, DeclarationKind, Names, Resolution};
 use crate::walk::{Visitor, walk};
 use crate::work::{Counted as _, count_steps};
-use crate::written::plain_name;
+use crate::written::{is_literal, plain_name};
 
 /// What counts as a constant in a place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,6 +110,9 @@ pub(crate) struct Folder<'a> {
     aliases: BTreeMap<DeclarationId, DeclarationId>,
     /// Each input and its value with its default, or `None` if its default is a series.
     inputs: BTreeMap<DeclarationId, Option<Part>>,
+    /// Each input that contradicts itself, and how. Its value isn't known, so the one mistake
+    /// gives one error.
+    contradictions: BTreeMap<DeclarationId, Contradiction>,
     /// Each declaration a statement assigns after it's declared, and the first such statement.
     assigned: BTreeMap<DeclarationId, Span>,
 }
@@ -124,6 +128,7 @@ impl<'a> Folder<'a> {
             lets: BTreeMap::new(),
             aliases: BTreeMap::new(),
             inputs: BTreeMap::new(),
+            contradictions: BTreeMap::new(),
             assigned: BTreeMap::new(),
         };
         let declarations = folder.find_assignments();
@@ -155,7 +160,14 @@ impl<'a> Folder<'a> {
         let Some(id) = self.names.declared_by(input.syntax().id()) else {
             return;
         };
-        let part = self.input(input);
+        let mut part = self.input(input);
+        if let Some(found) = contradiction(input, |value| self.number(value)) {
+            self.contradictions.insert(id, found);
+            part = part.map(|settings| Part {
+                value: Value::Unknown,
+                ..settings
+            });
+        }
         self.inputs.insert(id, part);
     }
 
@@ -175,6 +187,26 @@ impl<'a> Folder<'a> {
                 self.aliases.insert(id, named);
             }
             self.lets.insert(id, folded);
+        }
+    }
+
+    /// How the input `id` contradicts itself, if it does.
+    pub(super) fn contradiction(&self, id: DeclarationId) -> Option<Contradiction> {
+        self.contradictions.get(&id).copied()
+    }
+
+    /// The number that `value`, a part of an input, is. `None` for one that isn't written out, such
+    /// as `na` or a name, which has the type checker's error (LANGUAGE.md §6).
+    pub(super) fn number(&self, value: Expr<'a>) -> Option<f64> {
+        if !is_literal(value) {
+            return None;
+        }
+        match self.fold(value, Rule::Constant) {
+            Constness::Constant(FoldedValue {
+                value: Value::Number(number),
+                ..
+            }) => Some(number),
+            Constness::Constant(_) | Constness::NotConstant { .. } => None,
         }
     }
 

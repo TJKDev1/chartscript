@@ -117,9 +117,10 @@ gives. So these sets need no repeated passes: collect the colours that come in f
 from outside are `up` and `down`. The `fade` has both at 50%. `a` has those and `up`, and `b` has what `a`
 has and `down`.
 
-**An opacity outside 0% to 100%.** An input can give `fade` one, and `opacity:` can change from bar to
-bar. The nearest of 0% and 100% counts, so `fade(up, 150%)` is `up` in the table too. An `opacity:` of
-`na` draws nothing. The VM does this, so a host only gets opacities from 0 to 1.
+**An opacity outside 0% to 100%.** The checker refuses one that's written, and the compiler one that a
+setting gives, so `fade` never gets one. The `opacity:` of an output can change from bar to bar. There
+the nearest of 0% and 100% counts, and `na` draws nothing. The VM does this, so a host only gets
+opacities from 0 to 1.
 
 **The work.** The compiler keeps one value for each name and field in each copy, one for each choice and
 each colour that's made, and one link for each assignment. It visits each a fixed number of times. The

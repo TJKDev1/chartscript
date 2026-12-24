@@ -137,8 +137,13 @@ pub fn check_argument_value(
                 from,
                 through,
             }),
-            // A place's `na` gives the type's empty value (BUILTINS.md §12).
-            Constancy::Place | Constancy::Varies | Constancy::LiteralOrInput => None,
+            // A place's `na` gives the type's empty value (BUILTINS.md §12), and an opacity's draws
+            // nothing (§13).
+            Constancy::Place
+            | Constancy::Opacity
+            | Constancy::Varies
+            | Constancy::LiteralOrInput
+            | Constancy::Title => None,
         };
     }
     let range = param.constancy.range()?;

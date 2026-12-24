@@ -121,6 +121,50 @@ pub enum ConstantError {
         /// The part's value, as the message writes it.
         value: String,
     },
+    /// An input whose `from` is above its `to`, so no value fits (LANGUAGE.md §6).
+    InputRangeReversed {
+        /// `from`'s value, as the message writes it: `20`, `25%` or `3R`.
+        from: String,
+        /// `to`'s value, the same way.
+        to: String,
+        /// `from`'s value in the script, for the fix.
+        from_written: Span,
+        /// `to`'s value in the script.
+        to_written: Span,
+    },
+    /// An input whose `step` is 0 or below (LANGUAGE.md §6).
+    InputStepNotAboveZero {
+        /// The step, as the message writes it.
+        step: String,
+        /// A step of the same type that would do: `1`, `1%` or `1R`.
+        example: String,
+    },
+    /// An input whose default is outside its own `from … to` (LANGUAGE.md §6).
+    InputDefaultOutside {
+        /// The default, as the message writes it.
+        default: String,
+        /// `from`'s value, the same way.
+        from: String,
+        /// `to`'s value, the same way.
+        to: String,
+    },
+    /// An input whose default isn't one of its choices (LANGUAGE.md §6).
+    InputDefaultNotAChoice {
+        /// The default in the script.
+        default: Span,
+    },
+    /// A `title` that isn't a text written out, or that has a `{…}` in it (BUILTINS.md §13).
+    TitleNotWritten {
+        /// The output it's passed to.
+        builtin: &'static Builtin,
+    },
+    /// A `title` that an output above has too (BUILTINS.md §13).
+    TitleTaken {
+        /// The output above.
+        first: &'static Builtin,
+        /// Where its name is, which gives the line.
+        at: Span,
+    },
 }
 
 /// The least or the most a constant argument takes, for an input passed as it.
@@ -404,6 +448,46 @@ impl ConstantError {
                 write!(f, " takes at most {}; write ", most.shown())?;
                 write_fix(f, *part, *most)
             }
+            Self::InputRangeReversed {
+                from,
+                to,
+                from_written,
+                to_written,
+            } => write!(
+                f,
+                "`{text}` goes from {from} to {to}, so no value fits; write `from {} to {}`",
+                quoted(to_written.text(source)),
+                quoted(from_written.text(source))
+            ),
+            Self::InputStepNotAboveZero { step, example } => write!(
+                f,
+                "`{text}` has a `step` of {step}, and a step has to be above 0; write one such as \
+                 `step {example}`"
+            ),
+            Self::InputDefaultOutside { default, from, to } => write!(
+                f,
+                "`{text}` defaults to {default}, but it goes from {from} to {to}; write a default \
+                 in that range"
+            ),
+            Self::InputDefaultNotAChoice { default } => write!(
+                f,
+                "`{text}` defaults to {}, which isn't one of its choices; add it to them, or make \
+                 one of them the default",
+                quoted(default.text(source))
+            ),
+            Self::TitleNotWritten { builtin } => write!(
+                f,
+                "`{}`'s `title` names its entry in the settings window, so it can't change; write \
+                 a text without a `{{…}}`, such as `\"Average\"`",
+                builtin.name
+            ),
+            Self::TitleTaken { first, at } => write!(
+                f,
+                "the `{}` on line {} already has this title, and each title names one entry in the \
+                 settings window; give this one a title of its own",
+                first.name,
+                line_of(source, *at)
+            ),
             Self::InputNotWholeNumber { used, part, value } => {
                 write!(f, "`{text}` is {} ", noun(*used))?;
                 write_user(f, *used, source)?;
@@ -419,7 +503,8 @@ impl ConstantError {
 
 /// "`ema`'s `length` must be a constant: …; `x` isn't one", or, for a `let` assigned again on
 /// a line, "…, and `length` is assigned on line 6, so it isn't one; give the new value its own
-/// `let`".
+/// `let`". For the width of `bbands` or `keltner`, it goes on with how to write bands whose width
+/// changes.
 fn write_not_constant(
     f: &mut fmt::Formatter<'_>,
     builtin: &Builtin,
@@ -440,6 +525,23 @@ fn write_not_constant(
              arithmetic on them; `{}` isn't one",
             quoted(text)
         ),
+    }?;
+    match upper_band(builtin, param) {
+        Some(upper) if reassigned.is_none() => write!(
+            f,
+            "; for a width that changes from bar to bar, work out the bands yourself: the upper one is \
+             `{upper}`, and the lower one has `-` in place of `+`"
+        ),
+        Some(_) | None => Ok(()),
+    }
+}
+
+/// How a script writes the upper band of `builtin` itself, if `param` sets how wide its bands are.
+fn upper_band(builtin: &Builtin, param: &Param) -> Option<&'static str> {
+    match (builtin.name, param.name) {
+        ("bbands", "mult") => Some("sma(src, length) + mult * stdev(src, length)"),
+        ("keltner", "mult") => Some("ema(src, length) + mult * atr(atr_length)"),
+        _ => None,
     }
 }
 
@@ -568,6 +670,8 @@ const fn noun(used: ConstantUse) -> &'static str {
             // Only what must be a whole number gets here, so of these only a length.
             Constancy::Length { .. }
             | Constancy::Share
+            | Constancy::Opacity
+            | Constancy::Title
             | Constancy::Varies
             | Constancy::Constant
             | Constancy::LiteralOrInput => "a length for",
