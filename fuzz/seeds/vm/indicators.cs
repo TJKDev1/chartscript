@@ -16,6 +16,9 @@ let k = stoch(length: length, d: 2)[1].k
 let averages = rma(close, length) + wma(close, 2) + vwma(close, 3) + hma(close, length + 1)
 let others = cci(length: length) + mfi(length: 3) + roc(close, 1) + stdev(close, length) + tr()
 let bands = donchian(length: length)
+let wide = bbands(close, length: length, mult: length / 2).upper - keltner(close, length: 3, atr_length: 2).lower
+let stop = supertrend(factor: 1, atr_length: length)
+let goes_up = stop[1].side == long
 let cloud = ichimoku(conversion: 1, base: 2, span_b: length)
 let ends = highest(high, length) - lowest(low, 2) + sum(close, 3) + change(close) + linreg(close, length, offset: 1)
 let recent = bars_since(cross(close, bands.mid)) + adx(length: 2).plus + heikin_ashi().open

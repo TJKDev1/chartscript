@@ -565,6 +565,7 @@ mod tests {
         let call = |kind, length| KernelCall {
             kind,
             lengths: [length, 0, 0, 0],
+            multiple: None,
         };
         let run = |kind, kernel| Final::Kernel {
             kind,

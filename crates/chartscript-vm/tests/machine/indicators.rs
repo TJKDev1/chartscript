@@ -213,6 +213,62 @@ let lower = bands.lower";
     );
 }
 
+// BUILTINS.md §8. An input can say how far away the bands are.
+#[test]
+fn bands_a_multiple_away() {
+    let code = "\
+input far = 2 \"Far\"
+let b = bbands(close, length: 2, mult: far)
+let upper = b.upper
+let mid = b.mid
+let lower = b.lower
+let near = bbands(close, length: 2, mult: far / 4).upper
+let k = keltner(close, length: 3, atr_length: 2)
+let top = k.upper
+let middle = k.mid
+let bottom = k.lower";
+    assert_eq!(
+        on_whole_bars(code, &FOUR_BARS),
+        [
+            // The deviation is half the distance between the two closes: 1.5, 1 and 1.
+            "na 13.5 13 11",
+            "na 10.5 11 9",
+            "na 7.5 9 7",
+            "na 11.25 11.5 9.5",
+            // The `ema` over 3, and twice the `atr` over 2, which is 2.5, 2.75 and 3.375.
+            "na 15.5 15.75 15.875",
+            "9 10.5 10.25 9.125",
+            "na 5.5 4.75 2.375",
+        ]
+    );
+}
+
+// BUILTINS.md §8.
+#[test]
+fn supertrend() {
+    let closes = [10.0, 10.0, 14.0, 15.0, 9.0];
+    let bars = Bars {
+        high: &closes.map(|close| close + 1.0),
+        low: &closes.map(|close| close - 1.0),
+        close: &closes,
+        ..Bars::default()
+    };
+    let code = "let s = supertrend(factor: 1, atr_length: 1)\nlet line = s.line\nlet side = s.side\n\
+                let before = s[1].side\nlet later = supertrend(factor: 1, atr_length: 2).side";
+    assert_eq!(
+        on_whole_bars(code, &bars),
+        [
+            // The ranges are 2, 2, 5, 2 and 7. The upper band stays at 12 until the close is above it, the lower
+            // one is 14 − 5 and then 15 − 2, and the last close falls below that.
+            "12 12 9 13 16",
+            "Short Short Long Long Short",
+            "Flat Short Short Long Long",
+            // The second bar has the first `atr` over 2.
+            "Flat Short Long Long Short",
+        ]
+    );
+}
+
 // BUILTINS.md §8.
 #[test]
 fn adx() {
@@ -528,6 +584,9 @@ fn a_window_costs_its_length() {
         ("crossunder(close, 3)", 3),
         ("tr()", 1),
         ("heikin_ashi()", 1),
+        ("bbands(close, length: 20, mult: 2)", 24),
+        ("keltner(close, length: 20, mult: 2, atr_length: 10)", 5),
+        ("supertrend(factor: 3, atr_length: 10)", 3),
         ("linreg(close, 50, offset: 3)", 54),
         ("pivot_high(close, left: 5, right: 7)", 16),
         ("stoch(length: 5, k: 2, d: 3)", 14),

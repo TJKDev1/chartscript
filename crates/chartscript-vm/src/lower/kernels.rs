@@ -45,6 +45,7 @@ impl<'a> Lowerer<'a> {
         self.note_keeper(*at)?;
         let mut lengths = [None; MOST_LENGTHS];
         let mut free = lengths.iter_mut();
+        let mut multiple = None;
         let mut values = Vec::new();
         for param in builtin.signature.ok_or(bug)?.params {
             let given = arguments.args().zip(places).find(|(arg, _)| {
@@ -57,6 +58,8 @@ impl<'a> Lowerer<'a> {
             };
             if matches!(param.constancy, Constancy::Length { .. }) {
                 *free.next().ok_or(bug)? = Some(place.num);
+            } else if param.constancy == Constancy::Constant {
+                multiple = Some(place.num);
             } else {
                 let is_bool = param.ty == ParamType::Value(ValueType::Bool);
                 values.push((place, if is_bool { Size::WORD } else { Size::NUM }));
@@ -65,6 +68,7 @@ impl<'a> Lowerer<'a> {
         let step = KernelStep {
             kind,
             lengths,
+            multiple,
             args: self.side_by_side(&values, kind.args(), *at),
             to,
         };

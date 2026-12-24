@@ -308,7 +308,7 @@ impl Program {
     }
 
     /// The program as text, for tests and for reading: a line for each register that's filled
-    /// before a run, one for each ring with the bars it keeps, one for each kernel with its lengths, and then
+    /// before a run, one for each ring with the bars it keeps, one for each kernel with its lengths and its `mult` or `factor` (`k0: bbands 20 x2`), and then
     /// one for each instruction, with its index. `n0` is a register of the `num` file, `sn0` a slot of `state` in
     /// it and `hn0` a ring, and `w0`, `sw0` and `hw0` are those of the `word` file.
     #[must_use]
@@ -334,6 +334,9 @@ impl Program {
                 write!(f, "k{index}: {}", kernel.kind.name())?;
                 for length in kernel.own_lengths() {
                     write!(f, " {length}")?;
+                }
+                if let Some(multiple) = kernel.multiple {
+                    write!(f, " x{}", Shortest::new(multiple))?;
                 }
                 writeln!(f)?;
             }

@@ -276,12 +276,13 @@ impl Writer {
 
     /// A call of a built-in of BUILTINS.md §10.
     fn event(&mut self, a: &str, b: &str, length: &str) -> String {
-        match self.random.below(7) {
+        match self.random.below(8) {
             0 => format!("crossover({a}, {b})"),
             1 => format!("crossunder({a}, {b})"),
             2 => format!("cross({a}, {b})"),
             3 => format!("rising({a}, {length})"),
             4 => format!("falling({a}, {length})"),
+            7 => String::from("(supertrend(factor: 0.2, atr_length: 1).side == long)"),
             5 => format!("pivot_high({a}, left: 2, right: {length})"),
             _ => format!("pivot_low({a}, left: {length}, right: 1)"),
         }
@@ -291,7 +292,7 @@ impl Writer {
     fn indicator_number(&mut self, a: &str, length: &str) -> String {
         let averages = ["sma", "ema", "rma", "wma", "vwma", "rsi", "roc", "stdev"];
         let windows = ["highest", "lowest", "sum", "change"];
-        match self.random.below(13) {
+        match self.random.below(15) {
             0..=2 => format!("{}({a}, {length})", self.random.pick(&averages)),
             3 | 4 => format!("{}({a}, {length})", self.random.pick(&windows)),
             5 => format!("hma({a}, {length} + 1)"),
@@ -313,7 +314,16 @@ impl Writer {
                 "ichimoku(conversion: 1, base: {length}, span_b: 3).{}",
                 self.random.pick(&["base", "span_a", "span_b", "lagging"])
             ),
+            12 => {
+                let band = self.random.pick(&["upper", "mid", "lower"]);
+                format!("bbands({a}, length: {length}, mult: n / 4).{band}")
+            }
+            13 => {
+                let band = self.random.pick(&["upper", "mid", "lower"]);
+                format!("keltner({a}, length: {length}, mult: 0.5, atr_length: 2).{band}")
+            }
             _ => String::from(self.random.pick(&[
+                "supertrend(factor: 0.2, atr_length: 1).line",
                 "atr(3)",
                 "tr()",
                 "mfi(length: 2)",

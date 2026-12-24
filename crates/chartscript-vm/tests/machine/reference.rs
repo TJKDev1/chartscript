@@ -17,9 +17,10 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use core::cmp::Ordering;
 
 use achart_indicator_maths::{
-    Adx, Atr, Bar, BarsSince, Cci, Change, Cross, CrossInput, Crossover, Crossunder, Donchian, Ema,
-    Falling, HeikinAshi, Highest, Hma, Ichimoku, Indicator, Linreg, Lowest, MAX_LENGTH, Macd, Mfi,
-    PivotHigh, PivotLow, Rising, Rma, Roc, Rsi, Sma, Stdev, Stoch, Sum, Vwma, VwmaInput, Wma,
+    Adx, Atr, BandsOutput, Bar, BarsSince, Bbands, Cci, Change, Cross, CrossInput, Crossover,
+    Crossunder, Donchian, Ema, Falling, HeikinAshi, Highest, Hma, Ichimoku, Indicator, Keltner,
+    KeltnerInput, Linreg, Lowest, MAX_LENGTH, Macd, Mfi, PivotHigh, PivotLow, Rising, Rma, Roc,
+    Rsi, Side as TrendSide, Sma, Stdev, Stoch, Sum, Supertrend, Vwma, VwmaInput, Wma,
 };
 use chartscript_maths::round;
 use chartscript_syntax::ast::{
@@ -984,7 +985,7 @@ impl<'a> Reference<'a> {
             close: bar(self.bars.close, row),
             volume: bar(self.bars.volume, row),
         });
-        let (mut values, lengths) = split_lengths(name, args);
+        let (mut values, lengths, multiple) = split_lengths(name, args);
         if name == "cci" && values.is_empty() {
             let sum =
                 [self.bars.high, self.bars.low, self.bars.close].map(|column| column[self.row]);
@@ -998,7 +999,7 @@ impl<'a> Reference<'a> {
         let paid = match name {
             "stoch" | "ichimoku" => 3,
             "pivot_high" | "pivot_low" => 2,
-            "ema" | "rma" | "rsi" | "macd" | "atr" | "adx" => 0,
+            "ema" | "rma" | "rsi" | "macd" | "atr" | "keltner" | "adx" | "supertrend" => 0,
             _ => 1,
         };
         self.pay(lengths.iter().take(paid).sum(), at);
@@ -1018,6 +1019,13 @@ impl<'a> Reference<'a> {
                 .iter()
                 .map(|(field, value)| ((*field).to_owned(), number(*value)));
             Value::Record(named.collect())
+        };
+        let bands = |found: BandsOutput| {
+            record(&[
+                ("upper", found.upper),
+                ("mid", found.mid),
+                ("lower", found.lower),
+            ])
         };
         let length = |place: usize| lengths[place];
         match name {
@@ -1053,14 +1061,29 @@ impl<'a> Reference<'a> {
             "roc" => number(last_of(Roc::new(length(0)).unwrap(), first())),
             "atr" => number(last_of(Atr::new(length(0)).unwrap(), bars)),
             "stdev" => number(last_of(Stdev::new(length(0)).unwrap(), first())),
-            "donchian" => {
-                let found = last_of(Donchian::new(length(0)).unwrap(), bars);
-                record(&[
-                    ("upper", found.upper),
-                    ("mid", found.mid),
-                    ("lower", found.lower),
-                ])
+            "bbands" => bands(last_of(Bbands::new(length(0), multiple).unwrap(), first())),
+            "keltner" => {
+                let new = Keltner::new(length(0), multiple, length(1)).unwrap();
+                let inputs = first().zip(bars).map(|(src, whole_bar)| KeltnerInput {
+                    src,
+                    bar: whole_bar,
+                });
+                bands(last_of(new, inputs))
             }
+            "supertrend" => {
+                let found = last_of(Supertrend::new(multiple, length(0)).unwrap(), bars);
+                let side = match found.side {
+                    TrendSide::Flat => Side::Flat,
+                    TrendSide::Long => Side::Long,
+                    TrendSide::Short => Side::Short,
+                };
+                let line = (String::from("line"), number(found.line));
+                Value::Record(BTreeMap::from([
+                    line,
+                    (String::from("side"), Value::Side(side)),
+                ]))
+            }
+            "donchian" => bands(last_of(Donchian::new(length(0)).unwrap(), bars)),
             "adx" => {
                 let found = last_of(Adx::new(length(0), length(1)).unwrap(), bars);
                 record(&[
@@ -1233,7 +1256,9 @@ fn lengths_of(name: &str) -> Option<&'static [(&'static str, u32)]> {
         | "highest" | "lowest" | "sum" | "rising" | "falling" => &[("length", 0)],
         "stoch" => &[("length", 14), ("k", 1), ("d", 3)],
         "macd" => &[("fast", 12), ("slow", 26), ("signal", 9)],
-        "cci" | "donchian" => &[("length", 20)],
+        "cci" | "bbands" | "donchian" => &[("length", 20)],
+        "keltner" => &[("length", 20), ("atr_length", 10)],
+        "supertrend" => &[("atr_length", 10)],
         "mfi" => &[("length", 14)],
         "change" => &[("length", 1)],
         "linreg" => &[("length", 0), ("offset", 0)],
@@ -1250,28 +1275,36 @@ fn lengths_of(name: &str) -> Option<&'static [(&'static str, u32)]> {
     })
 }
 
-/// The arguments `args` of the indicator `name` that can change from bar to bar, and all its lengths.
-fn split_lengths(name: &str, args: Vec<(Option<String>, Value)>) -> (Vec<Value>, Vec<u32>) {
+/// The arguments `args` of the indicator `name` that can change from bar to bar, all its lengths, and its
+/// `mult` or `factor`.
+fn split_lengths(name: &str, args: Vec<(Option<String>, Value)>) -> (Vec<Value>, Vec<u32>, f64) {
     let params = lengths_of(name).unwrap();
     // The lengths come last, and the values before them have no names in what the generator writes.
     let values = match name {
         "crossover" | "crossunder" | "cross" => 2,
-        "stoch" | "mfi" | "atr" | "donchian" | "adx" | "ichimoku" | "heikin_ashi" => 0,
+        "stoch" | "mfi" | "atr" | "donchian" | "adx" | "supertrend" | "ichimoku"
+        | "heikin_ashi" => 0,
         _ => 1,
     };
     let mut varying = Vec::new();
+    let mut multiple = if name == "supertrend" { 3.0 } else { 2.0 };
     let mut lengths: Vec<u32> = params.iter().map(|(_, default)| *default).collect();
     for (place, (param, value)) in args.into_iter().enumerate() {
         let by_name = |known: String| params.iter().position(|(own, _)| *own == known).unwrap();
         let is_length = param.as_ref().is_some_and(|known| known != "src");
-        if place < values && !is_length {
+        let is_multiple = param
+            .as_deref()
+            .is_some_and(|known| known == "mult" || known == "factor");
+        if is_multiple {
+            multiple = value.num();
+        } else if place < values && !is_length {
             varying.push(value);
         } else {
             let length = param.map_or_else(|| place.strict_sub(values), by_name);
             lengths[length] = whole(value.num());
         }
     }
-    (varying, lengths)
+    (varying, lengths, multiple)
 }
 
 /// What `kernel` gives for the last of `inputs`, after all of those before it.

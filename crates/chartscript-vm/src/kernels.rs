@@ -11,15 +11,17 @@
 //! `vwap` needs more: the VM has no calendar yet to say where an `anchor` period starts.
 
 use achart_indicator_maths::{
-    Adx, AdxOutput, Atr, BandsOutput, Bar, BarsSince, Cci, Change, Cross, CrossInput, Crossover,
-    Crossunder, Donchian, Ema, Falling, HeikinAshi, HeikinAshiOutput, Highest, Hma, Ichimoku,
-    IchimokuOutput, Indicator, LengthError, Linreg, Lowest, Macd, MacdOutput, Mfi, PivotHigh,
-    PivotLow, Rising, Rma, Roc, Rsi, Sma, Stdev, Stoch, StochOutput, Sum, Vwma, VwmaInput, Wma,
+    Adx, AdxOutput, Atr, BandsOutput, Bar, BarsSince, Bbands, Cci, Change, Cross, CrossInput,
+    Crossover, Crossunder, Donchian, Ema, Falling, HeikinAshi, HeikinAshiOutput, Highest, Hma,
+    Ichimoku, IchimokuOutput, Indicator, Keltner, KeltnerInput, LengthError, Linreg, Lowest, Macd,
+    MacdOutput, Mfi, PivotHigh, PivotLow, Rising, Rma, Roc, Rsi, Side as TrendSide, Sma, Stdev,
+    Stoch, StochOutput, Sum, Supertrend, SupertrendOutput, Vwma, VwmaInput, Wma,
 };
 use chartscript_maths::NA;
 
 use crate::machine::Pass;
 use crate::registers::Size;
+use crate::settings::Side;
 
 /// The most lengths a kernel has.
 pub(crate) const MOST_LENGTHS: usize = 4;
@@ -45,8 +47,11 @@ pub(crate) enum KernelKind {
     Roc,
     Atr,
     Stdev,
+    Bbands,
+    Keltner,
     Donchian,
     Adx,
+    Supertrend,
     Ichimoku,
     Highest,
     Lowest,
@@ -78,10 +83,12 @@ struct Row {
 }
 
 /// The kernel of one call, in one copy of the code.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct KernelCall {
     pub(crate) kind: KernelKind,
     pub(crate) lengths: Lengths,
+    /// `mult` or `factor`: how many deviations or ranges away the bands are. `None` for a kind without bands.
+    pub(crate) multiple: Option<f64>,
 }
 
 /// A kernel and what it keeps from bar to bar.
@@ -102,8 +109,11 @@ pub(crate) enum Kernel {
     Roc(Roc),
     Atr(Atr),
     Stdev(Stdev),
+    Bbands(Bbands),
+    Keltner(Keltner),
     Donchian(Donchian),
     Adx(Adx),
+    Supertrend(Supertrend),
     Ichimoku(Ichimoku),
     Highest(Highest),
     Lowest(Lowest),
@@ -156,6 +166,8 @@ const fn row(
 
 const NUM: Size = Size::NUM;
 const BOOL: Size = Size::WORD;
+/// `supertrend`'s `line` and `side`.
+const LINE_AND_SIDE: Size = Size { nums: 1, words: 1 };
 
 /// A record of this many numbers.
 const fn record(nums: u32) -> Size {
@@ -164,7 +176,7 @@ const fn record(nums: u32) -> Size {
 
 impl KernelKind {
     /// Every kind, in the order of BUILTINS.md.
-    pub(crate) const ALL: [Self; 31] = [
+    pub(crate) const ALL: [Self; 34] = [
         Self::HeikinAshi,
         Self::Sma,
         Self::Ema,
@@ -180,8 +192,11 @@ impl KernelKind {
         Self::Roc,
         Self::Atr,
         Self::Stdev,
+        Self::Bbands,
+        Self::Keltner,
         Self::Donchian,
         Self::Adx,
+        Self::Supertrend,
         Self::Ichimoku,
         Self::Highest,
         Self::Lowest,
@@ -217,8 +232,11 @@ impl KernelKind {
             Self::Roc => row("roc", (1, 0), NUM, (1, 1)),
             Self::Atr => row("atr", (0, 0), NUM, (1, 0)),
             Self::Stdev => row("stdev", (1, 0), NUM, (1, 1)),
+            Self::Bbands => row("bbands", (1, 0), record(3), (1, 1)),
+            Self::Keltner => row("keltner", (1, 0), record(3), (2, 0)),
             Self::Donchian => row("donchian", (0, 0), record(3), (1, 1)),
             Self::Adx => row("adx", (0, 0), record(3), (2, 0)),
+            Self::Supertrend => row("supertrend", (0, 0), LINE_AND_SIDE, (1, 0)),
             Self::Ichimoku => row("ichimoku", (0, 0), record(5), (4, 3)),
             Self::Highest => row("highest", (1, 0), NUM, (1, 1)),
             Self::Lowest => row("lowest", (1, 0), NUM, (1, 1)),
@@ -278,6 +296,7 @@ impl KernelCall {
             | KernelKind::Wma
             | KernelKind::Cci
             | KernelKind::Stdev
+            | KernelKind::Bbands
             | KernelKind::Highest
             | KernelKind::Lowest
             | KernelKind::Sum
@@ -299,7 +318,9 @@ impl KernelCall {
             | KernelKind::Rsi
             | KernelKind::Macd
             | KernelKind::Atr
+            | KernelKind::Keltner
             | KernelKind::Adx
+            | KernelKind::Supertrend
             | KernelKind::BarsSince
             | KernelKind::Crossover
             | KernelKind::Crossunder
@@ -311,6 +332,7 @@ impl KernelCall {
     /// The kernel, before its first bar. The compiler has checked the lengths, so an error is a bug.
     pub(crate) fn start(self) -> Result<Kernel, LengthError> {
         let [first, second, third, _] = self.lengths;
+        let multiple = self.multiple.unwrap_or(NA);
         Ok(match self.kind {
             KernelKind::HeikinAshi => Kernel::HeikinAshi(HeikinAshi::new()),
             KernelKind::Sma => Kernel::Sma(Sma::new(first)?),
@@ -327,8 +349,11 @@ impl KernelCall {
             KernelKind::Roc => Kernel::Roc(Roc::new(first)?),
             KernelKind::Atr => Kernel::Atr(Atr::new(first)?),
             KernelKind::Stdev => Kernel::Stdev(Stdev::new(first)?),
+            KernelKind::Bbands => Kernel::Bbands(Bbands::new(first, multiple)?),
+            KernelKind::Keltner => Kernel::Keltner(Keltner::new(first, multiple, second)?),
             KernelKind::Donchian => Kernel::Donchian(Donchian::new(first)?),
             KernelKind::Adx => Kernel::Adx(Adx::new(first, second)?),
+            KernelKind::Supertrend => Kernel::Supertrend(Supertrend::new(multiple, first)?),
             KernelKind::Ichimoku => Kernel::Ichimoku(Ichimoku::new(first, second, third)?),
             KernelKind::Highest => Kernel::Highest(Highest::new(first)?),
             KernelKind::Lowest => Kernel::Lowest(Lowest::new(first)?),
@@ -374,8 +399,11 @@ impl Kernel {
             Self::Roc(kernel) => step(kernel, a, pass),
             Self::Atr(kernel) => step(kernel, bar, pass),
             Self::Stdev(kernel) => step(kernel, a, pass),
+            Self::Bbands(kernel) => step(kernel, a, pass),
+            Self::Keltner(kernel) => step(kernel, KeltnerInput { src: a, bar }, pass),
             Self::Donchian(kernel) => step(kernel, bar, pass),
             Self::Adx(kernel) => step(kernel, bar, pass),
+            Self::Supertrend(kernel) => step(kernel, bar, pass),
             Self::Ichimoku(kernel) => step(kernel, bar, pass),
             Self::Highest(kernel) => step(kernel, a, pass),
             Self::Lowest(kernel) => step(kernel, a, pass),
@@ -444,6 +472,20 @@ impl From<AdxOutput> for Results {
     }
 }
 
+impl From<SupertrendOutput> for Results {
+    fn from(SupertrendOutput { line, side }: SupertrendOutput) -> Self {
+        let own = match side {
+            TrendSide::Flat => Side::Flat,
+            TrendSide::Long => Side::Long,
+            TrendSide::Short => Side::Short,
+        };
+        Self {
+            word: own.word(),
+            ..numbers([line])
+        }
+    }
+}
+
 impl From<IchimokuOutput> for Results {
     fn from(
         IchimokuOutput {
@@ -499,7 +541,7 @@ mod tests {
     use crate::registers::Size;
 
     /// The stateful built-ins of BUILTINS.md §4 and §6 to §10 that no kernel works out yet.
-    const MISSING: &[&str] = &["bbands", "keltner", "supertrend", "value_when", "vwap"];
+    const MISSING: &[&str] = &["value_when", "vwap"];
 
     fn builtin_of(kind: KernelKind) -> &'static Builtin {
         let found = BUILTINS.iter().find(|builtin| builtin.name == kind.name());
@@ -523,7 +565,11 @@ mod tests {
     fn call(kind: KernelKind, given: &[u32]) -> KernelCall {
         let mut lengths = [0; MOST_LENGTHS];
         lengths[..given.len()].copy_from_slice(given);
-        KernelCall { kind, lengths }
+        KernelCall {
+            kind,
+            lengths,
+            multiple: None,
+        }
     }
 
     #[test]
@@ -618,7 +664,7 @@ mod tests {
     /// For each kind some lengths, what BUILTINS.md §2, "Fuel", adds to the price for them, and what the
     /// engine's docs say of its windows: how many values they hold, and how many a `peek` or a `push` reads. Read
     /// those docs again when the pin of the engine's crate moves.
-    const COSTS: [(KernelKind, &[u32], u32, u64, u32); 31] = [
+    const COSTS: [(KernelKind, &[u32], u32, u64, u32); 34] = [
         (KernelKind::HeikinAshi, &[], 0, 0, 0),
         (KernelKind::Sma, &[50], 50, 50, 50),
         (KernelKind::Ema, &[50], 0, 0, 0),
@@ -640,8 +686,11 @@ mod tests {
         (KernelKind::Roc, &[50], 50, 51, 2),
         (KernelKind::Atr, &[50], 0, 0, 0),
         (KernelKind::Stdev, &[50], 50, 50, 100),
+        (KernelKind::Bbands, &[20], 20, 20, 40),
+        (KernelKind::Keltner, &[20, 10], 0, 0, 0),
         (KernelKind::Donchian, &[20], 20, 40, 40),
         (KernelKind::Adx, &[14, 14], 0, 0, 0),
+        (KernelKind::Supertrend, &[10], 0, 0, 0),
         (
             KernelKind::Ichimoku,
             &[9, 26, 52, 26],

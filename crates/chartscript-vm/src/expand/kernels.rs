@@ -24,9 +24,14 @@ impl<'a> Expander<'a> {
                 *length = whole_index(value)?;
             }
         }
+        let multiple = match step.multiple {
+            Some(found) => Some(self.constants.value(self.num(frame, found).0)?),
+            None => None,
+        };
         let call = KernelCall {
             kind: step.kind,
             lengths,
+            multiple,
         };
         self.pay_extra(call.extra_units(), origin);
         self.storage.note_kernel(call.window_bytes(), origin);

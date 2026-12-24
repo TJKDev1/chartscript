@@ -303,6 +303,8 @@ fn indicators_take_at_most_192_bytes_an_operation() {
         "mfi(length: 1)",
         "donchian(length: 1)",
         "adx()",
+        "supertrend()",
+        "keltner(a)",
         "stoch()",
         "ichimoku()",
     ] {

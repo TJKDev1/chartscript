@@ -255,6 +255,8 @@ pub(crate) struct KernelStep {
     pub(crate) kind: KernelKind,
     /// Its lengths, which are constants in each copy.
     pub(crate) lengths: [Option<Num<Address>>; MOST_LENGTHS],
+    /// Its `mult` or `factor`, a constant too.
+    pub(crate) multiple: Option<Num<Address>>,
     /// Where its other arguments are, side by side.
     pub(crate) args: Registers<Address>,
     pub(crate) to: Registers<Address>,

@@ -10,8 +10,9 @@ use crate::generator::Writer;
 /// How many lengths of the indicator `name` cost extra, from its first on (BUILTINS.md §2, "Fuel").
 fn paid_lengths(name: &str) -> usize {
     match name {
-        "sma" | "wma" | "vwma" | "hma" | "cci" | "mfi" | "roc" | "stdev" | "donchian"
-        | "highest" | "lowest" | "sum" | "change" | "linreg" | "rising" | "falling" => 1,
+        "sma" | "wma" | "vwma" | "hma" | "cci" | "mfi" | "roc" | "stdev" | "bbands"
+        | "donchian" | "highest" | "lowest" | "sum" | "change" | "linreg" | "rising"
+        | "falling" => 1,
         "pivot_high" | "pivot_low" => 2,
         "stoch" | "ichimoku" => 3,
         _ => 0,
@@ -39,7 +40,10 @@ fn check_prices(program: &Program, listing: &str, source: &str) {
         .map(|line| {
             let mut words = line.split(' ').skip(1);
             let paid = paid_lengths(words.next().unwrap());
-            let lengths = words.map(|length| length.parse::<u32>().unwrap());
+            // `k0: bbands 20 x2` ends in its `mult`.
+            let lengths = words
+                .filter(|word| !word.starts_with('x'))
+                .map(|length| length.parse::<u32>().unwrap());
             lengths.take(paid).sum::<u32>()
         })
         .sum();
