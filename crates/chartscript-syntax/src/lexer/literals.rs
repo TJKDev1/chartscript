@@ -9,6 +9,7 @@ use super::Lexer;
 use crate::bytes::{is_word, run_length};
 use crate::errors::SyntaxErrorKind;
 use crate::token::SyntaxKind;
+use crate::work::count_steps;
 
 impl Lexer<'_> {
     /// Reads a token that starts with a digit: a library's version after `version`, a version
@@ -160,6 +161,7 @@ impl<'a> NumberLiteral<'a> {
 
     /// The token the literal is, or the error that says why it isn't one.
     fn kind(&self) -> Result<SyntaxKind, SyntaxErrorKind> {
+        count_steps(self.text.len());
         let digit_runs = [
             Some(self.whole),
             self.fraction,
@@ -268,6 +270,7 @@ fn whole_after_scaling(value: u64, scale: i64) -> Option<u64> {
 
 /// Whether `run` is the grammar's `digits`: digits, with each `_` between two of them.
 pub(super) fn is_digits(run: &str) -> bool {
+    count_steps(run.len());
     run.starts_with(|first: char| first.is_ascii_digit())
         && run.ends_with(|last: char| last.is_ascii_digit())
         && !run.contains("__")

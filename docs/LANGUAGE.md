@@ -1,6 +1,6 @@
 # ChartScript: language draft
 
-Status: **draft**. Nothing is implemented. Three decisions are settled: English
+Status: **draft**, and partly implemented: the [README](../README.md) says what runs. Three decisions are settled: English
 `if … then … else`, braces for blocks, and `when` for events. The
 [decision records](adr/README.md) settle others, and the rest is a proposal. §13 records the questions answered since the first draft.
 

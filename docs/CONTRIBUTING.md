@@ -79,10 +79,11 @@ panic, hang or allocate without bound:
 - A loop whose count the script controls is bounded by fuel or a fixed limit.
 - Sizes a script chooses, such as a window length or a list capacity, are checked before anything
   is allocated.
-- The checker's work grows about in step with the script. Its unit tests count that work in steps,
-  not in time, on random scripts and on ones that once took far too long. A new loop over what a
-  script makes long, such as a function's parameters or a type's fields, counts its rounds with
-  `counted()` or `count_steps` (`chartscript-check/src/work.rs`), or the test can't see it.
+- The parser's and the checker's work grows about in step with the script. Their unit tests count that
+  work in steps, not in time, on random scripts and on ones that once took far too long. A new loop
+  over what a script makes long, such as its tokens, a function's parameters or a type's fields, has to
+  be counted, or the tests can't see it. The top of each crate's `src/work.rs` says how, and where to
+  add a script that reaches the loop.
 
 ### Determinism
 
@@ -148,6 +149,9 @@ Code that does something the docs don't describe is a bug, even when the behavio
   against TradingView's ([ADR 0012](adr/0012-indicator-maths-in-the-engine.md)). Our tests check
   each call: its constants, `na` arguments and short history. Every other built-in has tests
   against reference values here.
+- To test what a script draws, run it over the bars of a CSV file and compare the result with a text
+  file. `crates/chartscript/tests/over_bars/main.rs` says how to add one. Work the values out by
+  hand or with other software before you save them, since a wrong one passes just as well.
 - The parser, the checker and the VM each have a fuzz target (see "Fuzzing" below).
 - Unit tests go in a `#[cfg(test)] mod tests` at the bottom of the file. Integration tests go in
   `tests/`.

@@ -109,8 +109,8 @@ impl Program {
         end == Some(self.fires)
     }
 
-    /// Whether each kernel takes its lengths and its multiple, and one instruction runs it, which is of its kind. A kernel that
-    /// ran twice on a bar would count it as two.
+    /// Whether each kernel takes its lengths and its multiple, and one instruction runs it, which is of its kind.
+    /// A kernel that ran twice on a bar would count it as two.
     fn kernels_fit(&self) -> bool {
         let run = self.instructions.iter().filter_map(|found| found.kernel());
         let listed = (0..).zip(self.kernels.iter().map(|call| call.kind));

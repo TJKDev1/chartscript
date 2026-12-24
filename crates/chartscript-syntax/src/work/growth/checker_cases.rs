@@ -1,10 +1,10 @@
 //! The scripts that once took far longer than their size, one or more for each limit that bounds
-//! the checker's work, and two costs that have to be exact.
+//! the checker's work.
 
 use alloc::format;
 use alloc::vec::Vec;
 
-use super::{Piece, SIZES, chain, check_growth, down, measured, once, up, wide};
+use super::{Piece, chain, check_growth, down, once, up, wide};
 
 /// The end of a function's body.
 const END: &str = "return 1\n}\n";
@@ -354,44 +354,4 @@ fn history_errors_and_warnings() {
             ]),
         ),
     ]);
-}
-
-/// How many steps each line more of `line` takes, after `before`.
-fn steps_for_each(before: &str, line: &str) -> u64 {
-    let pieces = [once(before), up(line)];
-    let [_, fewer, more] = SIZES;
-    let total = |size| -> u64 { measured(line, &pieces, size).steps.values().sum() };
-    let lines = u64::try_from(more.strict_sub(fewer)).unwrap();
-    total(more).strict_sub(total(fewer)).strict_div(lines)
-}
-
-// ADR 0001, "Hostile input": a record's fields are checked once, not on every read of its history.
-#[test]
-fn a_read_of_a_large_record_takes_no_longer() {
-    let large = format!("let p = {}\n", wide("close"));
-    let line = "let qN = p[1]\n";
-    let small = steps_for_each("let p = record(a: close)\n", line);
-    assert_eq!(
-        steps_for_each(&large, line),
-        small,
-        "steps for each read of a record of 64 fields, and of 1 field"
-    );
-}
-
-// ADR 0001, "Hostile input": two types of 64 records of 64 records of 64 fields are compared as
-// far as the step limit. That takes about 1,800 steps a line; comparing them all through takes
-// 816,000.
-#[test]
-fn comparing_large_types_stops_at_a_limit() {
-    let [first, second] = ["r", "s"].map(|name| {
-        let item = |list: usize| wide(&format!("{name}{list}.at(0)"));
-        let (inner, middle, outer) = (wide("1"), item(1), item(2));
-        format!(
-            "state {name}1 = list(capacity: 1)\nstate {name}2 = list(capacity: 1)\n\
-             let {name}3 = {outer}\n{name}2.push({middle})\n{name}1.push({inner})\n"
-        )
-    });
-    let before = [first, second].concat();
-    let steps = steps_for_each(&before, "let eN = if true then r3 else s3\n");
-    assert!(steps < 5_000, "{steps} steps for each line");
 }

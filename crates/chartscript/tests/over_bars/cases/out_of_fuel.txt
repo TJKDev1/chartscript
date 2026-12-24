@@ -1,0 +1,6 @@
+plot "Total": accent
+  bar 0: 14850 accent
+  bar 1: 29700 accent
+  bar 2: 44550 accent
+  bar 3: failed
+bar 3: Line 10, column 9: the script ran out of fuel on bar 3; each run of a bar gets 1,000,000 units

@@ -1,0 +1,8 @@
+plot "Rise a day": warning opacity 0.75
+  bar 0 to bar 1: na warning opacity 0.75 width 2
+  bar 2: -0.5 warning opacity 0.75 width 2
+  bar 3: -3.25 warning opacity 0.75 width 2
+  bar 4: -0.75 warning opacity 0.75 width 2
+  bar 5: 4.125 warning opacity 0.75 width 2
+  bar 6: 2.75 warning opacity 0.75 width 2
+  bar 7: 1.25 warning opacity 0.75 width 2

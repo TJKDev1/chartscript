@@ -16,6 +16,7 @@ use crate::token::SyntaxKind;
 /// # Errors
 ///
 /// [`Stuck`], from looking at the next token.
+#[cfg_attr(test, track_caller)]
 pub(super) fn expected(p: &mut Parser<'_>, what: Expected) -> Result<(), Stuck> {
     let found = p.nth_token(0)?;
     let span = p.next_span()?;
@@ -39,6 +40,7 @@ pub(super) fn expected(p: &mut Parser<'_>, what: Expected) -> Result<(), Stuck> 
 /// # Errors
 ///
 /// [`Stuck`], from looking at the next token.
+#[cfg_attr(test, track_caller)]
 pub(super) fn error_here(p: &mut Parser<'_>, kind: SyntaxErrorKind) -> Result<(), Stuck> {
     let span = p.next_span()?;
     p.error(SyntaxError { span, kind });
@@ -51,6 +53,7 @@ pub(super) fn error_here(p: &mut Parser<'_>, kind: SyntaxErrorKind) -> Result<()
 /// # Errors
 ///
 /// [`Stuck`], from looking at the next token.
+#[cfg_attr(test, track_caller)]
 pub(super) fn at_statement_end(p: &mut Parser<'_>) -> Result<bool, Stuck> {
     Ok(p.nth(0)?.is_none_or(ends_statement))
 }

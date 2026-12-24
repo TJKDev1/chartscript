@@ -1,11 +1,17 @@
 //! Byte tests that the lexer and the version line's reader share.
 
+use crate::work::count_steps;
+
 /// The number of bytes at the start of `rest` that `belongs` accepts.
+#[cfg_attr(test, track_caller)]
 pub(crate) fn run_length(rest: &[u8], belongs: impl Fn(u8) -> bool) -> usize {
-    rest.iter().take_while(|byte| belongs(**byte)).count()
+    let length = rest.iter().take_while(|byte| belongs(**byte)).count();
+    count_steps(length);
+    length
 }
 
 /// The end of the run of bytes from `from` that `belongs` accepts.
+#[cfg_attr(test, track_caller)]
 pub(crate) fn run_end(bytes: &[u8], from: usize, belongs: impl Fn(u8) -> bool) -> usize {
     let rest = bytes.get(from..).unwrap_or_default();
     from.saturating_add(run_length(rest, belongs))
