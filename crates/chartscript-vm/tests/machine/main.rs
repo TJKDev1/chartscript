@@ -10,6 +10,10 @@ mod draws;
 #[path = "../compiler/generator.rs"]
 mod generator;
 #[cfg(test)]
+mod orders;
+#[cfg(test)]
 mod reference;
 #[cfg(test)]
 mod runs;
+#[cfg(test)]
+mod whens;

@@ -10,7 +10,7 @@
 //! A [`Machine`] runs the program, once for each bar and for each tick of the open one. What the script
 //! draws is in two parts: [`Program::outputs`] has what stays the same on every bar, and
 //! [`Machine::drawn`] the values of the last run. A colour in either is a [`ColorId`], a place in
-//! [`Program::colors`].
+//! [`Program::colors`]. [`Machine::fired`] has the alerts and orders of the last run.
 //!
 //! Not all of the language is here yet: what the compiler can't translate gives
 //! [`CompileErrorKind::Missing`].
@@ -47,6 +47,7 @@ extern crate alloc;
 
 mod bars;
 mod colors;
+mod effects;
 mod error;
 mod expand;
 mod instruction;
@@ -59,18 +60,21 @@ mod prices;
 mod program;
 mod registers;
 mod settings;
+mod strategy;
 
 use chartscript_check::{Checked, ScriptError};
 use chartscript_syntax::Span;
 
 pub use bars::Bars;
 pub use colors::{Color, ColorId, MAX_COLORS, Paint, Role, WrittenColor};
+pub use effects::{Amount, Effect, Entry, ExitSide, Fired};
 pub use error::{Caller, CompileError, CompileErrorKind, LimitPassed, SettingError, StoragePart};
 pub use machine::{Machine, Pass, RunError, RunErrorKind, UNITS_PER_RUN, Value};
 pub use missing::Missing;
 pub use outputs::{Dash, Drawn, Output, OutputKind, Place, PlotKind, Shape, Shown};
 pub use program::{BarField, Program};
 pub use settings::{InputType, InputValue, Settings, Side};
+pub use strategy::{Account, StrategyOptions};
 
 /// The most operations a script has once its calls are expanded and its loops that keep state are
 /// unrolled (ADR 0014, ADR 0023).

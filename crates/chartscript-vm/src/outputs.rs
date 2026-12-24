@@ -455,7 +455,7 @@ impl Output {
 }
 
 /// `values` from the one at `first` on.
-fn from<V>(values: &[V], first: u32) -> &[V] {
+pub(crate) fn from<V>(values: &[V], first: u32) -> &[V] {
     let start = usize::try_from(first).unwrap_or(usize::MAX);
     values.get(start..).unwrap_or_default()
 }

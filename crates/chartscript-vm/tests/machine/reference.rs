@@ -18,11 +18,11 @@ use core::cmp::Ordering;
 
 use chartscript_maths::round;
 use chartscript_syntax::ast::{
-    AssignOp, AstNode, BinaryExpr, BinaryOp, Block, Expr, FnBody, FnDecl, ForStmt, IfStmt, Item,
-    PostfixExpr, Script, Stmt, Suffix, UnaryOp,
+    AssignOp, AstNode, BinaryExpr, BinaryOp, Block, CallSuffix, Expr, FnBody, FnDecl, ForStmt,
+    IfStmt, Item, PostfixExpr, Script, Stmt, Suffix, UnaryOp, WhenStmt,
 };
 use chartscript_syntax::{Span, SyntaxKind, SyntaxTree};
-use chartscript_vm::{Bars, Pass, Side, UNITS_PER_RUN};
+use chartscript_vm::{Account, Bars, Pass, Side, UNITS_PER_RUN};
 
 /// A value. `na` is NaN.
 #[derive(Clone, Debug)]
@@ -60,6 +60,31 @@ impl Color {
         let opaque = if opacity.is_empty() { "ff" } else { opacity };
         let alpha = u8::from_str_radix(opaque, 16).unwrap();
         Self::Written(color.to_owned(), f64::from(alpha) / 255.0)
+    }
+}
+
+/// What an alert or an order fires: its name, with the message of an alert or the side of an `exit`, and each
+/// of its values in the order of BUILTINS.md §14 with its unit, `na` for one that's left out.
+pub(crate) type Fired = (String, Vec<(Value, Unit)>);
+
+/// What an amount of an order counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unit {
+    /// A plain number, or a side.
+    None,
+    Percent,
+    Risk,
+}
+
+/// The unit of `written`, an argument of an order: a literal, an input or something worked out.
+fn unit_of(written: Expr<'_>) -> Unit {
+    let text = written.syntax().text();
+    if text.ends_with('%') {
+        Unit::Percent
+    } else if text.ends_with('R') || text == "reward" {
+        Unit::Risk
+    } else {
+        Unit::None
     }
 }
 
@@ -140,6 +165,8 @@ pub(crate) struct Reference<'a> {
     tree: &'a SyntaxTree,
     bars: Bars<'a>,
     pass: Pass,
+    /// The account of each run: the one now last, after those of the closed bars.
+    accounts: Vec<Account>,
     row: usize,
     /// The value of each name and computed read on every closed bar. Whatever is read with history is
     /// worked out on every bar (LANGUAGE.md §9), so its value at `n` is that of bar `n`.
@@ -156,6 +183,10 @@ pub(crate) struct Reference<'a> {
     stopped: Option<Stop>,
     /// What this run has drawn.
     drawn: Vec<Drawn>,
+    /// What this run has fired, each with its place.
+    fired: Vec<(Span, Fired)>,
+    /// The statements that earlier runs on this bar fired.
+    fired_before: Vec<Span>,
     /// The paths of the values the script keeps, while [`Reference::price_of_keeping`] looks for them.
     looking: Option<BTreeSet<Path>>,
 }
@@ -177,6 +208,8 @@ pub(crate) struct Outcome {
     /// The values of all the script's names.
     pub(crate) names: BTreeMap<String, Value>,
     pub(crate) drawn: Vec<Drawn>,
+    /// What it fires, in order.
+    pub(crate) fired: Vec<Fired>,
     pub(crate) units: u32,
     pub(crate) stopped: Option<Stop>,
 }
@@ -232,6 +265,7 @@ impl<'a> Reference<'a> {
             tree,
             bars,
             pass: Pass::Close,
+            accounts: vec![Account::flat(1_000.0)],
             row: 0,
             kept: BTreeMap::new(),
             now: BTreeMap::new(),
@@ -241,6 +275,8 @@ impl<'a> Reference<'a> {
             calls: Vec::new(),
             stopped: None,
             drawn: Vec::new(),
+            fired: Vec::new(),
+            fired_before: Vec::new(),
             looking: None,
         };
         made.keeping = made.price_of_keeping();
@@ -266,23 +302,33 @@ impl<'a> Reference<'a> {
     }
 
     /// Runs the bar at the row after the last one closed, with `bars`.
-    pub(crate) fn run(&mut self, bars: Bars<'a>, pass: Pass) -> Outcome {
+    pub(crate) fn run(&mut self, bars: Bars<'a>, account: Account, pass: Pass) -> Outcome {
+        self.accounts.truncate(self.row);
+        self.accounts.push(account);
         self.bars = bars;
         self.pass = pass;
         self.units = self.keeping;
         self.stopped = None;
         self.now.clear();
         self.drawn.clear();
+        self.fired.clear();
         let names = self.script();
+        if self.stopped.is_some() {
+            self.fired.clear();
+        }
+        self.fired_before
+            .extend(self.fired.iter().map(|(at, _)| *at));
         if pass == Pass::Close {
             for (path, value) in core::mem::take(&mut self.now) {
                 self.kept.entry(path).or_default().push(value);
             }
+            self.fired_before.clear();
             self.row = self.row.strict_add(1);
         }
         Outcome {
             names,
             drawn: core::mem::take(&mut self.drawn),
+            fired: self.fired.drain(..).map(|(_, fired)| fired).collect(),
             units: self.units,
             stopped: self.stopped.take(),
         }
@@ -422,6 +468,7 @@ impl<'a> Reference<'a> {
             }
             Stmt::If(choice) => return self.if_statement(choice, frame),
             Stmt::For(repeated) => return self.for_statement(repeated, frame),
+            Stmt::When(event) => self.when(event, frame),
             Stmt::Return(returned) => {
                 let value = self.eval(returned.value().unwrap(), frame);
                 self.pay_for(&value, at);
@@ -439,6 +486,96 @@ impl<'a> Reference<'a> {
             ),
         }
         Flow::Next
+    }
+
+    /// Runs the block of `event` if its form says so (LANGUAGE.md §8).
+    fn when(&mut self, event: WhenStmt<'a>, frame: &mut Frame) {
+        let holds = self.eval(event.condition().unwrap(), frame).bool();
+        self.pay(1, event.syntax().span());
+        let path = format!("when {}", event.syntax().id().get());
+        let block = event.block().unwrap();
+        if let Some(paths) = &mut self.looking {
+            paths.insert(path);
+            self.block(block, frame);
+            return;
+        }
+        let bars = self.kept.get(&path).and_then(|values| values.last());
+        let held = bars.is_some_and(Value::bool);
+        self.now.insert(path, Value::Bool(holds));
+        let form = event
+            .timing()
+            .map_or_else(String::new, |written| written.syntax().text().to_owned());
+        let is_time = self.pass == Pass::Close || form.ends_with("tick");
+        let is_new = !held || form.starts_with("on every");
+        if holds && is_time && is_new {
+            self.block(block, frame);
+        }
+    }
+
+    /// Fires the alert or the order `call` of `name`, at `at`, unless it has fired on this bar.
+    fn effect(&mut self, name: &str, call: CallSuffix<'a>, at: Span, frame: &mut Frame) {
+        let mut fired = name.to_owned();
+        let mut in_order = Vec::new();
+        let mut named = BTreeMap::new();
+        for arg in call.args() {
+            let written = arg.value().unwrap();
+            match (written, arg.name()) {
+                (Expr::Text(text), _) => {
+                    fired = format!("alert {}", text.syntax().text().trim_matches('"'));
+                }
+                // The side of an `exit` isn't a value: `all` is none.
+                (_, None) if name == "exit" && fired == "exit" => {
+                    fired = format!("exit {}", written.syntax().text());
+                }
+                (_, None) => in_order.push((self.eval(written, frame), unit_of(written))),
+                (_, Some(param)) => {
+                    let value = (self.eval(written, frame), unit_of(written));
+                    drop(named.insert(param.text(), value));
+                }
+            }
+        }
+        let count = u32::try_from(call.args().count()).unwrap();
+        self.pay(count.strict_add(1), at);
+        let params: &[(&str, f64)] = match name {
+            "enter" => &[
+                ("size", f64::NAN),
+                ("stop", f64::NAN),
+                ("take", f64::NAN),
+                ("stop_price", f64::NAN),
+                ("take_price", f64::NAN),
+                ("trail", f64::NAN),
+                ("limit", f64::NAN),
+            ],
+            "exit" => &[("size", 1.0)],
+            _ => &[],
+        };
+        // The arguments in order come first: the side of an `enter`, and then its size, or that of an `exit`.
+        let mut values = in_order;
+        let given_in_order = values.len().saturating_sub(usize::from(name == "enter"));
+        for (param, default) in params.iter().skip(given_in_order) {
+            let unit = if *param == "size" {
+                Unit::Percent
+            } else {
+                Unit::None
+            };
+            let given = named.get(param).cloned();
+            values.push(given.unwrap_or((Value::Num(*default), unit)));
+        }
+        // `na` has no unit.
+        for (value, unit) in &mut values {
+            if matches!(value, Value::Num(number) if number.is_nan()) {
+                *unit = Unit::None;
+            }
+        }
+        // To be flat is no order.
+        let is_none = matches!(values.first(), Some((Value::Side(Side::Flat), _)));
+        let is_at = |known: &Span| *known == at;
+        let has_fired =
+            self.fired_before.iter().any(is_at) || self.fired.iter().any(|(known, _)| is_at(known));
+        if self.looking.is_some() || self.stopped.is_some() || has_fired || is_none {
+            return;
+        }
+        self.fired.push((at, (fired, values)));
     }
 
     fn if_statement(&mut self, choice: IfStmt<'a>, frame: &mut Frame) -> Flow {
@@ -507,12 +644,15 @@ impl<'a> Reference<'a> {
                 "false" => Value::Bool(false),
                 "na" => Value::Num(f64::NAN),
                 text if text.starts_with('#') => Value::Color(Some(Color::literal(text))),
+                risk if risk.ends_with('R') => {
+                    Value::Num(risk.trim_end_matches('R').parse().unwrap())
+                }
                 _ => Value::Num(literal.number().unwrap()),
             },
             Expr::Name(name) => self.name(name.name().unwrap().text(), frame),
             Expr::Unary(unary) => {
                 let value = self.eval(unary.operand().unwrap(), frame);
-                self.pay(1, at);
+                self.pay(1, unary.operator().unwrap().span());
                 if unary.op() == Some(UnaryOp::Not) {
                     Value::Bool(!value.bool())
                 } else {
@@ -595,6 +735,18 @@ impl<'a> Reference<'a> {
             "long" => return Value::Side(Side::Long),
             "short" => return Value::Side(Side::Short),
             "flat" => return Value::Side(Side::Flat),
+            "equity" => self.accounts[row].equity,
+            "position" => {
+                let account = self.accounts[row];
+                let fields = [
+                    ("side", Value::Side(account.side)),
+                    ("size", Value::Num(account.size)),
+                    ("entry", Value::Num(account.entry)),
+                    ("pnl", Value::Num(account.pnl)),
+                ];
+                let named = fields.map(|(field, value)| (field.to_owned(), value));
+                return Value::Record(named.into_iter().collect());
+            }
             "close" => price(bars.close),
             "low" => price(bars.low),
             "hl2" => finite(price(bars.high) + price(bars.low)) / 2.0,
@@ -696,20 +848,31 @@ impl<'a> Reference<'a> {
         let then = usize::try_from(row.strict_sub(bars_back)).unwrap();
         match read.name {
             // A name is the script's or a parameter's before it's a built-in's.
-            Some(found) if !frame.names.contains_key(found) => self.builtin(found, then),
+            Some(found) if !frame.names.contains_key(found) => {
+                read.field_of(&self.builtin(found, then))
+            }
             _ => read.field_of(&self.kept[&path][then]),
         }
     }
 
     /// Notes the values that `read` keeps at `path`, while this looks for them. `now` is one of them.
     fn look_at(&mut self, read: &Read<'_>, path: &str, now: &Value, frame: &Frame) {
+        let of_account = read
+            .name
+            .filter(|name| matches!(*name, "equity" | "position"));
         // Values of the bar and constants aren't kept.
         let is_free = read.name.is_some_and(|name| {
             !frame.names.contains_key(name) || self.input_is_column(name) == Some(true)
         });
-        if let Some(paths) = self.looking.as_mut().filter(|_| !is_free) {
+        if let Some(paths) = self
+            .looking
+            .as_mut()
+            .filter(|_| !is_free || of_account.is_some())
+        {
             let fields = read.fields.iter();
-            let whole = fields.fold(path.to_owned(), |of, field| format!("{of}.{field}"));
+            // The whole script shares its account.
+            let start = of_account.unwrap_or(path).to_owned();
+            let whole = fields.fold(start, |of, field| format!("{of}.{field}"));
             now.add_paths(&whole, paths);
         }
     }
@@ -772,7 +935,7 @@ impl<'a> Reference<'a> {
         }
     }
 
-    /// Draws the output `postfix` calls.
+    /// Draws the output `postfix` calls, or fires its alert or its order.
     fn output(&mut self, postfix: PostfixExpr<'a>, frame: &mut Frame) {
         let (Some(Expr::Name(called)), Some(Suffix::Call(call))) =
             (postfix.base(), postfix.suffixes().next())
@@ -780,6 +943,10 @@ impl<'a> Reference<'a> {
             panic!("a call");
         };
         let name = called.name().unwrap().text();
+        if matches!(name, "alert" | "enter" | "exit" | "cancel") {
+            self.effect(name, call, up_to(postfix, call), frame);
+            return;
+        }
         let mut in_order = Vec::new();
         let mut named = BTreeMap::new();
         for arg in call.args() {

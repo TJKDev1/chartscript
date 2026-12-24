@@ -4,7 +4,7 @@ use super::storage::Run;
 use super::{Expander, Frame};
 use crate::FALLBACK_BARS;
 use crate::instruction::Instruction;
-use crate::ir::{Address, History, HistoryRead, Lasting, ReadOf, State};
+use crate::ir::{Address, History, HistoryRead, Lasting, ReadOf, State, When};
 use crate::program::{BarField, Origin};
 use crate::registers::{Num, Registers, Size, Word};
 use crate::settings::InputValue;
@@ -20,6 +20,7 @@ impl<'a> Expander<'a> {
         match lasting {
             Lasting::Start(state, first) => self.start_state(frame, state, first, origin),
             Lasting::Save(state) => self.save_state(frame, state, origin),
+            Lasting::When(head) => self.when(frame, head, origin),
             Lasting::Read(read) => return self.read_history(frame, read, origin),
             Lasting::Keep(index) => {
                 let history = frame.body.histories.get(index)?;
@@ -90,6 +91,20 @@ impl<'a> Expander<'a> {
                 origin,
             );
         }
+    }
+
+    /// Decides whether the block of a `when` runs, and leaves its condition for the next bar.
+    fn when(&mut self, frame: &Frame<'a>, head: When, origin: Origin) {
+        self.storage.note_state(Size::WORD, origin);
+        self.write(
+            Instruction::When {
+                timing: head.timing,
+                condition: self.word(frame, head.condition),
+                slot: frame.start.slots.words.saturating_add(head.slot),
+                done: frame.first_label.saturating_add(head.done),
+            },
+            origin,
+        );
     }
 
     /// Reads history: a bar's from the node's inputs, and any other from a ring.

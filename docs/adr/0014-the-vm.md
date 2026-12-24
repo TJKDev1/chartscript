@@ -286,7 +286,7 @@ that's read with history gets a ring on that clock (Clocks, below).
    `bar mod D`, and then each of its `state`s into its slots. On the first bar it fills a `state`'s
    ring with the initial value before that. It can't wait for the end of the run, because later code
    uses the body's registers again.
-3. On `close` only: save the changed lists, and clear the fired flags of alerts and orders.
+3. On `close` only: save the changed lists.
 
 A run's outputs, its effects, its drawings and the fired flags it sets take effect only when it
 finishes.
@@ -376,12 +376,21 @@ in the rest of the block: its `state` changes roll back anyway, and its drawings
 tick, as `on every tick`'s do (ADR 0018). Telling the first such tick apart would need a flag per
 `when` outside the rollback for no gain. LANGUAGE.md §8 states the new reading.
 
-Each `alert`, `enter`, `exit` and `cancel` statement has a fired flag that lives outside the carried
-state: a tick's rollback leaves it alone, and it's cleared when a bar closes. A statement whose flag
-is set does nothing. One that fires sets the flag and adds a record to the run's effects: the
-statement, the kind, its evaluated arguments, and whether the run is live. The host decides from
-that whether an alert or order is sent (LANGUAGE.md §3). So a run records at most one effect per
+For each `alert`, `enter`, `exit` and `cancel` statement the VM keeps the bar it last fired on, outside the
+carried state, so a tick's rollback leaves it alone. A statement that has fired on this bar does nothing,
+and neither does `enter` with `flat`, which is no order. One that fires adds a record to the run's
+effects: the statement, the kind, its evaluated arguments, and whether the run is live. The host decides
+from that whether an alert or order is sent (LANGUAGE.md §3). So a run records at most one effect per
 statement.
+
+A run is live if its bar arrived after the script was added. The host says from which row on that is. A host
+that never says it sends nothing, and a bar that has had a run before that never becomes live. After a
+restart, because a bar was revised, every bar loaded again is history, also one that was live before.
+
+A strategy reads its account, `position` and `equity`, as the host gave it before the run. Before the first
+order it has no position, and its equity is the header's `capital:`, or `na` if the header leaves that
+out and the host hasn't given its default. The script keeps the history it reads
+of them in rings, as for any value, because the engine doesn't keep it.
 
 ### Drawings
 

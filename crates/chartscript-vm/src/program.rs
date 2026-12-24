@@ -9,10 +9,12 @@ use chartscript_maths::Shortest;
 use chartscript_syntax::{LineIndex, Span};
 
 use crate::colors::{Color, ColorTable};
+use crate::effects::Signal;
 use crate::error::{Caller, write_position};
 use crate::instruction::Final;
 use crate::outputs::Output;
 use crate::registers::Size;
+use crate::strategy::{AccountField, StrategyOptions};
 
 /// A script compiled for one set of settings. It doesn't change once it's made.
 ///
@@ -37,6 +39,12 @@ pub struct Program {
     pub(crate) outputs: Vec<Output>,
     /// How many values of each file a run gives the outputs.
     pub(crate) draws: Size,
+    /// The alerts and orders, in source order.
+    pub(crate) signals: Vec<Signal>,
+    /// How many values of each file they fire with.
+    pub(crate) fires: Size,
+    /// The options of the header, for a strategy.
+    pub(crate) strategy: Option<StrategyOptions>,
     /// Every colour the script can make.
     pub(crate) colors: ColorTable,
     /// The registers of each file, those filled included.
@@ -59,6 +67,7 @@ pub struct Program {
 pub(crate) enum Fill<V> {
     Constant(V),
     Bar(BarField),
+    Account(AccountField),
 }
 
 /// A `let` or a `state` of the script's own code that holds one value.
@@ -223,6 +232,12 @@ impl Program {
         &self.outputs
     }
 
+    /// The options of the script's header if it's a strategy, and `None` for an indicator.
+    #[must_use]
+    pub const fn strategy(&self) -> Option<StrategyOptions> {
+        self.strategy
+    }
+
     /// Every colour the script can make, each once (ADR 0027). A [`ColorId`](crate::ColorId) is a place
     /// in this list. The two colours of a `mix` come before it, so a host can work out the list from the
     /// front.
@@ -239,7 +254,7 @@ impl Program {
     }
 
     /// The bytes the program, its registers and the values its outputs draw take, at most 192 for each
-    /// operation (ADR 0023). The texts and colours of the outputs aren't counted, because the source's
+    /// operation (ADR 0023). The texts of the outputs and the alerts, and the outputs' colours, aren't counted, because the source's
     /// length and [`MAX_OUTPUT_COLORS`](crate::MAX_OUTPUT_COLORS) bound them.
     #[must_use]
     pub fn size_in_bytes(&self) -> usize {
@@ -249,6 +264,8 @@ impl Program {
             (self.registers.words, size_of::<u32>()),
             (self.draws.nums, size_of::<[f64; 2]>()),
             (self.draws.words, size_of::<[u32; 2]>()),
+            (self.fires.nums, size_of::<f64>()),
+            (self.fires.words, size_of::<u32>()),
         ];
         let values = files.map(|(count, size)| {
             usize::try_from(count)
@@ -263,6 +280,11 @@ impl Program {
             size_of_val(self.words.as_slice()),
             size_of_val(self.names.as_slice()),
             size_of_val(self.outputs.as_slice()),
+            size_of_val(self.signals.as_slice()),
+            // The bar it last fired on, and its place in the list of what a run fired.
+            self.signals
+                .len()
+                .saturating_mul(size_of::<(Option<usize>, u32)>()),
             size_of_val(self.num_rings.as_slice()),
             size_of_val(self.word_rings.as_slice()),
         ]
@@ -282,12 +304,14 @@ impl Program {
                 match fill {
                     Fill::Constant(value) => writeln!(f, "n{index} = {}", Shortest::new(*value))?,
                     Fill::Bar(field) => writeln!(f, "n{index} = {}", field.name())?,
+                    Fill::Account(field) => writeln!(f, "n{index} = {}", field.name())?,
                 }
             }
             for (index, fill) in self.words.iter().enumerate() {
                 match fill {
                     Fill::Constant(value) => writeln!(f, "w{index} = {value}")?,
                     Fill::Bar(field) => writeln!(f, "w{index} = {}", field.name())?,
+                    Fill::Account(field) => writeln!(f, "w{index} = {}", field.name())?,
                 }
             }
             write_rings(f, 'n', &self.num_rings)?;

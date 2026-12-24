@@ -4,10 +4,10 @@
 #![no_main]
 
 use chartscript_check::check;
-use chartscript_syntax::parse;
+use chartscript_syntax::{Span, parse};
 use chartscript_vm::{
-    Bars, CompileErrorKind, Drawn, Machine, Pass, RunError, Settings, Side, UNITS_PER_RUN, Value,
-    compile,
+    Account, Bars, CompileErrorKind, Drawn, Machine, Pass, RunError, Settings, Side, UNITS_PER_RUN,
+    Value, compile,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -104,10 +104,25 @@ fn run_on(source: &str, mut live: Machine, mut reloaded: Machine, prices: &[Vec<
     };
     let mut units = 0_u32;
     for bar in 0..BARS {
+        // Any account will do, as long as both have it.
+        let at = |column: &[f64]| column.get(bar).copied().unwrap_or(f64::NAN);
+        let account = Account {
+            side: if at(close) > at(open) {
+                Side::Long
+            } else {
+                Side::Short
+            },
+            size: at(close),
+            entry: at(open),
+            ..Account::flat(at(high))
+        };
+        live.set_account(account);
+        reloaded.set_account(account);
         // Out of fuel or not, it leaves nothing behind.
         if let Err(error) = live.run(&still_open, Pass::Tick) {
             check_error(source, &error, bar);
         }
+        let on_tick: Vec<Span> = live.fired().map(|fired| fired.span).collect();
         units = units.saturating_add(live.units_spent());
         let result = live.run(&bars, Pass::Close);
         units = units.saturating_add(live.units_spent());
@@ -118,23 +133,46 @@ fn run_on(source: &str, mut live: Machine, mut reloaded: Machine, prices: &[Vec<
             check_error(source, &error, bar);
             return;
         }
-        let bits = |machine: &Machine| -> Vec<(String, u64)> {
-            machine
-                .values(source)
-                .map(|(name, value)| (name.to_owned(), bits_of(value)))
-                .collect()
-        };
-        assert_eq!(bits(&live), bits(&reloaded), "the same values on bar {bar}");
-        // `Debug` writes each number so that it reads back the same, and `na` as `NaN`.
-        let drawn = |machine: &Machine| -> Vec<String> {
-            machine.drawn().map(|draws| format!("{draws:?}")).collect()
-        };
-        assert_eq!(drawn(&live), drawn(&reloaded), "it draws the same on {bar}");
-        check_colors(&live, source);
+        check_same(&live, &reloaded, source);
+        // What a reload fires, the live machine fired on the tick or now.
+        let on_close: Vec<Span> = live.fired().map(|fired| fired.span).collect();
+        for fired in reloaded.fired() {
+            let is_known = on_tick.contains(&fired.span) || on_close.contains(&fired.span);
+            assert!(is_known, "the live machine never fired {fired:?}");
+        }
         if units > MOST_UNITS {
             return;
         }
     }
+}
+
+/// Checks that `live`, which also ran while the bar was open, holds, draws and fires what `reloaded` does.
+fn check_same(live: &Machine, reloaded: &Machine, source: &str) {
+    let bits = |machine: &Machine| -> Vec<(String, u64)> {
+        machine
+            .values(source)
+            .map(|(name, value)| (name.to_owned(), bits_of(value)))
+            .collect()
+    };
+    assert_eq!(bits(live), bits(reloaded), "the same values");
+    // `Debug` writes each number so that it reads back the same, and `na` as `NaN`.
+    let drawn = |machine: &Machine| -> Vec<String> {
+        machine.drawn().map(|draws| format!("{draws:?}")).collect()
+    };
+    assert_eq!(drawn(live), drawn(reloaded), "it draws the same");
+    // The reloaded machine may fire more here, because the live one fired some on the tick. They're compared as
+    // text, because `na` equals nothing.
+    let fired = |machine: &Machine| -> Vec<String> {
+        machine
+            .fired()
+            .map(|effect| format!("{effect:?}"))
+            .collect()
+    };
+    let others = fired(reloaded);
+    for effect in fired(live) {
+        assert!(others.contains(&effect), "a reload fires {effect} too");
+    }
+    check_colors(live, source);
 }
 
 /// Checks that every colour `machine` made is in the program's table, and each that an output drew is one the

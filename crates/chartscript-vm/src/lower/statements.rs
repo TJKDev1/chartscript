@@ -48,7 +48,7 @@ impl<'a> Lowerer<'a> {
                 Ok(())
             }
             Stmt::State(declaration) => self.state_declaration(declaration),
-            Stmt::When(_) => self.missing(Missing::When, span),
+            Stmt::When(event) => self.when(event),
             _ => Err(Stop::Bug(span)),
         }
     }

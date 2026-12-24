@@ -10,6 +10,7 @@ use chartscript_check::{BuiltinParam, DeclarationId, Folded, Resolution, Type, T
 use chartscript_syntax::ast::{Arg, AstNode, CallSuffix, Expr, FieldSuffix, PostfixExpr, Suffix};
 use chartscript_syntax::{Span, SyntaxToken};
 
+use super::effects::is_effect;
 use super::expressions::Goal;
 use super::history::{HistoryOf, Read};
 use super::inputs::without_brackets;
@@ -20,10 +21,13 @@ use crate::ir::{Address, Call, Op};
 use crate::missing::Missing;
 use crate::prices;
 use crate::registers::{Num, Registers, Size, Word};
+use crate::strategy::AccountField;
 
 /// What a postfix expression starts with: a value, or the call of a name.
 enum Start<'a> {
     Value(Expr<'a>),
+    /// A field of `position`, which is read without the others.
+    Account(AccountField),
     Call(Callee, Called<'a>),
 }
 
@@ -40,6 +44,8 @@ enum Callee {
     Mix,
     /// One that draws, such as `plot`.
     Output(&'static Builtin),
+    /// One that a `when` fires, such as `alert`.
+    Effect(&'static Builtin),
     /// A built-in the compiler can't translate yet.
     Missing(&'static Builtin),
 }
@@ -98,17 +104,14 @@ impl<'a> Lowerer<'a> {
         let for_call = if others == 0 { hint } else { None };
         let found = match &start {
             Start::Value(base) => self.value(Some(*base), base.syntax().span()),
+            Start::Account(field) => Ok(self.account_value(*field)),
             Start::Call(Callee::Function(id), call) => self.function_call(*id, call, for_call),
             Start::Call(Callee::Record, call) => self.record(call, for_call),
             Start::Call(Callee::Maths(function), call) => {
                 self.maths_call(*function, call, for_call)
             }
             Start::Call(Callee::Fade | Callee::Mix, call) => self.color_call(call, for_call),
-            // It gives no value, so nothing reads one there.
-            Start::Call(Callee::Output(builtin), call) => self
-                .output(builtin, call.arguments, call.at)
-                .map(|()| all_at(Address::Local(0))),
-            Start::Call(Callee::Missing(builtin), call) => self.missing_call(builtin, call),
+            Start::Call(callee, call) => self.statement_call(callee, call),
         };
         let value = found?;
         if others == 0 {
@@ -117,11 +120,34 @@ impl<'a> Lowerer<'a> {
         self.suffixes(value, &start, postfix)
     }
 
+    /// A call that's a statement of its own, so it's never nested in another, or one that's missing. It gives
+    /// no value, so nothing reads one there.
+    fn statement_call(
+        &mut self,
+        callee: &Callee,
+        call: &Called<'a>,
+    ) -> Lowered<Registers<Address>> {
+        match callee {
+            Callee::Output(builtin) => self.output(builtin, call.arguments, call.at)?,
+            Callee::Effect(builtin) => self.effect(builtin, call.arguments, call.at)?,
+            Callee::Missing(builtin) => return self.missing_call(builtin, call),
+            Callee::Function(_)
+            | Callee::Record
+            | Callee::Maths(_)
+            | Callee::Fade
+            | Callee::Mix => return Err(Stop::Bug(call.at)),
+        }
+        Ok(all_at(Address::Local(0)))
+    }
+
     /// What `postfix` starts with, and how many suffixes come after that.
     fn start(&self, postfix: PostfixExpr<'a>) -> Lowered<(Start<'a>, usize)> {
         let span = postfix.syntax().span();
         let base = postfix.base().ok_or(Stop::Bug(span))?;
         let count = postfix.suffixes().count();
+        if let Some(field) = self.position_field(base, postfix) {
+            return Ok((Start::Account(field), count.saturating_sub(1)));
+        }
         let Some(Suffix::Call(arguments)) = postfix.suffixes().next() else {
             return Ok((Start::Value(base), count));
         };
@@ -143,6 +169,16 @@ impl<'a> Lowerer<'a> {
         Ok((Start::Call(callee, call), count.saturating_sub(1)))
     }
 
+    /// The field that `postfix`, which starts with `base`, reads of `position`, if it's `position.field`.
+    fn position_field(&self, base: Expr<'a>, postfix: PostfixExpr<'a>) -> Option<AccountField> {
+        let Some(Suffix::Field(field)) = postfix.suffixes().next() else {
+            return None;
+        };
+        let is_position = self.written_name(base) == Some("position");
+        let name = field.name().filter(|_| is_position)?;
+        AccountField::named(name.text())
+    }
+
     /// What the suffixes of `postfix` give after `value`, which is what it starts with.
     fn suffixes(
         &mut self,
@@ -154,16 +190,19 @@ impl<'a> Lowerer<'a> {
         let of_type = |ty: Option<Type>| ty.map_or(Shape::Scalar(Size::NUM), Shape::Type);
         let (mut shape, done) = match start {
             Start::Value(base) => (of_type(types.of_expression(base.syntax().id())), 0),
+            Start::Account(field) => (Shape::Scalar(field.size()), 1),
             Start::Call(Callee::Function(id), _) => (of_type(types.of_declaration(*id)), 1),
             Start::Call(Callee::Record, call) => (Shape::Made(call.arguments), 1),
             Start::Call(Callee::Fade | Callee::Mix, _) => (Shape::Scalar(Size::WORD), 1),
-            Start::Call(Callee::Maths(_) | Callee::Output(_) | Callee::Missing(_), _) => {
-                (Shape::Scalar(Size::NUM), 1)
-            }
+            Start::Call(
+                Callee::Maths(_) | Callee::Output(_) | Callee::Effect(_) | Callee::Missing(_),
+                _,
+            ) => (Shape::Scalar(Size::NUM), 1),
         };
         let mut place = value;
         let mut of = match start {
             Start::Value(base) => self.name_read(*base),
+            Start::Account(field) => Some(HistoryOf::Account(*field)),
             Start::Call(..) => None,
         };
         let mut offset = Size::default();
@@ -537,7 +576,7 @@ fn count(args: &[Registers<Address>]) -> u32 {
 }
 
 /// `at`, moved `by` registers in each file.
-const fn moved(at: Registers<Address>, by: Size) -> Registers<Address> {
+pub(super) const fn moved(at: Registers<Address>, by: Size) -> Registers<Address> {
     Registers {
         num: Num(at.num.0.after(by.nums)),
         word: Word(at.word.0.after(by.words)),
@@ -551,6 +590,7 @@ fn callee_of(builtin: &'static Builtin) -> Callee {
         "fade" => Callee::Fade,
         "mix" => Callee::Mix,
         name if is_output(name) => Callee::Output(builtin),
+        name if is_effect(name) => Callee::Effect(builtin),
         name => maths(name).map_or(Callee::Missing(builtin), Callee::Maths),
     }
 }

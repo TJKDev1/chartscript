@@ -113,10 +113,10 @@ time on its final values, and only then do those `state` values carry over to th
 
 **Effects** are what a script does outside itself: `alert`, `label`, `segment`, `box`, `enter`, `exit`
 and `cancel`. Only `when` blocks may contain them (§8). An alert or order statement fires at most
-once per bar. A drawing statement draws each time it runs. Alerts and orders only fire for bars
+once per bar. A drawing statement draws each time it runs. Alerts and orders are only sent for bars
 that arrive after the script was added. Running over history on load, or again after the data
-behind a bar was revised, draws plots, markers, labels, segments and boxes but fires no alerts or
-orders.
+behind a bar was revised, draws plots, markers, labels, segments and boxes but sends no alerts or
+orders. A backtest fills the orders of history itself.
 
 **No look-ahead.** These rules keep a backtest to what live trading would have known:
 
@@ -672,7 +672,8 @@ Some of these cost more when they handle a lot of data:
 
 A run also starts by paying for what the script keeps from bar to bar: 1, and 1 for every 8 values
 of its `state` (lists aside), its `when` conditions and the series of its own that it reads with
-history. Bar fields such as `close` and constants such as `long` are free here. Each `state` list
+history, `position` and `equity` included. Bar fields such as `close` and constants such as `long` are
+free here. Each `state` list
 that the last run changed adds 1 for every 8 values it held when the last bar closed.
 
 Inputs, names, literals, brackets and reading a field cost nothing. A one-line function's `= …` counts as
@@ -998,7 +999,7 @@ when crossunder(f, s) {
   accept a multiple of the stop, `3R`, or a risk input such as
   `input reward = 3R from 1R to 10R step 0.5R "Target"` ([ADR 0020](adr/0020-risk-inputs.md)).
 - `enter` against the open position closes it first. Adding to a position needs `pyramiding: n` in
-  the header.
+  the header, the most entries a position can have.
 - `exit(long)`, `exit(short)`, `exit(all)`, and `exit(long, size: 50%)` for part. `cancel()` removes
   waiting orders.
 - `position` has `side`, `size`, `entry` and `pnl`.

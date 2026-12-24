@@ -94,10 +94,11 @@ state it keeps:
 - 1, and 1 for every 8 values, rounded down once for the total. The values are those of its `state`
   variables that aren't lists, one for each `when`, and those of each series whose history the script
   reads. A series counts once however often it's read, and a record counts only the fields read with
-  history. A `state` read with history counts as both. Bar fields and fields of `bars(…)` don't
-  count, because the engine keeps their history, and neither do constants such as `long`, which are
-  the same on every bar. A parameter read with history counts in each call, even when it's passed a
-  bar field, because each call keeps its own copy (LANGUAGE.md §9). A run counts what's on the
+  history. A `state` read with history counts as both. `equity` and the fields of `position` count too,
+  because the script keeps their history. Bar fields and fields of `bars(…)` don't count, because the
+  engine keeps theirs, and neither do constants such as `long`, which are the same on every bar. A
+  parameter read with history counts in each call, even when it's passed a bar field, because each call
+  keeps its own copy (LANGUAGE.md §9). A run counts what's on the
   chart's clock, and a pass what's on its own. This price is the same on every run. The 250,000
   operations keep it below 250,000 units, because an operation declares or reads fewer than 8 values
   for each unit it costs.

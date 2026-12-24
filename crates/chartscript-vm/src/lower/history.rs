@@ -12,6 +12,7 @@ use crate::ir::{Address, History, HistoryRead, InputKind, Lasting, Op, ReadOf, T
 use crate::prices;
 use crate::program::BarField;
 use crate::registers::{Num, Registers, Size};
+use crate::strategy::AccountField;
 
 /// What a read of history reads.
 #[derive(Clone, Copy, Debug)]
@@ -20,6 +21,10 @@ pub(super) enum HistoryOf {
     Name(DeclarationId),
     Input(DeclarationId),
     Bar(BarField),
+    /// `equity`, or a field of `position`.
+    Account(AccountField),
+    /// All of `position`, or a field of `position[n]`.
+    Position,
     /// A built-in constant, such as `long`.
     Constant,
     /// A value that's worked out for the read, such as `(a + b)[1]`.
@@ -54,7 +59,11 @@ impl<'a> Lowerer<'a> {
             Resolution::Builtin(builtin) if matches!(builtin.kind, BuiltinKind::Constant(_)) => {
                 Some(HistoryOf::Constant)
             }
-            Resolution::Builtin(builtin) => BarField::named(builtin.name).map(HistoryOf::Bar),
+            Resolution::Builtin(builtin) => match builtin.name {
+                "equity" => Some(HistoryOf::Account(AccountField::Equity)),
+                "position" => Some(HistoryOf::Position),
+                field => BarField::named(field).map(HistoryOf::Bar),
+            },
             Resolution::Unresolved | _ => None,
         }
     }
@@ -81,6 +90,11 @@ impl<'a> Lowerer<'a> {
             HistoryOf::Name(id) => ReadOf::Name(self.history_of(id, at)?),
             HistoryOf::Input(id) => self.input_read(id, at)?,
             HistoryOf::Bar(field) => ReadOf::Bar(field),
+            HistoryOf::Account(field) => self.account_read(field),
+            HistoryOf::Position => {
+                self.position_read(read, to, back, at);
+                return Ok(to);
+            }
             HistoryOf::Constant => {
                 self.constant_read(read, to, back, at);
                 return Ok(to);
@@ -133,6 +147,44 @@ impl<'a> Lowerer<'a> {
         self.copy(to, read.now, read.size, at);
         self.step(0, at, Op::Label(done));
         self.release(mark);
+    }
+
+    /// Reads the fields of `position` that `read` is about as they were `back` bars ago, into `to`. The script
+    /// keeps the history of each field on its own.
+    fn position_read(&mut self, read: &Read, to: Registers<Address>, back: Num<Address>, at: Span) {
+        let Read { offset, size, .. } = *read;
+        let nums = (0..).zip(AccountField::POSITION_NUMS);
+        // The whole read is one operation, which pays for all of its copies.
+        let mut units = prices::giving(size.values());
+        for (place, field) in nums.chain([(0, AccountField::Side)]) {
+            let is_word = field == AccountField::Side;
+            let (first, count) = if is_word {
+                (offset.words, size.words)
+            } else {
+                (offset.nums, size.nums)
+            };
+            let own = u32::checked_sub(place, first);
+            let Some(by) = own.filter(|by| *by < count) else {
+                continue;
+            };
+            let into = if is_word {
+                to
+            } else {
+                Registers {
+                    num: Num(to.num.0.after(by)),
+                    ..to
+                }
+            };
+            let step = Op::Lasting(Lasting::Read(HistoryRead {
+                of: self.account_read(field),
+                offset: Size::default(),
+                size: field.size(),
+                back,
+                to: into,
+            }));
+            self.step(units, at, step);
+            units = 0;
+        }
     }
 
     /// Where the history of the name `id` is among the body's.
