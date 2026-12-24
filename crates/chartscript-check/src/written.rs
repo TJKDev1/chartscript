@@ -9,6 +9,8 @@ use core::str::Chars;
 use chartscript_syntax::SyntaxKind;
 use chartscript_syntax::ast::{Expr, NameExpr, PostfixExpr, Suffix, Text, TextPart, UnaryOp};
 
+use crate::work::count_steps;
+
 /// The name `value` is, in brackets or not: `x` and `(x)`, but not `x.a` or `-x`.
 ///
 /// A read of history on a plain name reads the history of what the name means, so `(x)[1]` is
@@ -86,6 +88,7 @@ pub(crate) fn text_value(text: Text<'_>) -> Option<String> {
         let TextPart::Chunk(chunk) = part else {
             return None;
         };
+        count_steps(chunk.text().len());
         let mut rest = chunk.text().chars();
         while let Some(character) = rest.next() {
             match character {

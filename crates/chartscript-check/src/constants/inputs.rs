@@ -8,6 +8,7 @@ use chartscript_syntax::ast::{
     Expr, InputChoices, InputDecl, InputDefault, InputFrom, InputStep, InputTo,
 };
 
+use crate::work::Counted as _;
 use crate::written::text_value;
 
 /// How an input contradicts itself. The numbers are in the input's own unit: 0.25 for `25%`, and 3
@@ -69,7 +70,7 @@ fn is_a_choice<'a>(
     number: impl Fn(Expr<'a>) -> Option<f64>,
 ) -> bool {
     if let Some(value) = number(default) {
-        return choices.values().any(|choice| {
+        return choices.values().counted().any(|choice| {
             number(choice).is_none_or(|other| other.partial_cmp(&value) == Some(Ordering::Equal))
         });
     }
@@ -84,5 +85,6 @@ fn is_a_choice<'a>(
     };
     choices
         .values()
+        .counted()
         .any(|choice| text(choice).is_none_or(|other| other == value))
 }

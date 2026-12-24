@@ -2,15 +2,18 @@
 //! names as long as fit (ADR 0001, "Hostile input"; GRAMMAR.md §7, "Limits"). Each check runs
 //! after the names are resolved, so the types are checked too.
 //!
-//! Each finishes in time linear in the script, give or take a logarithm, and the deep ones run in
-//! `PLUGIN_STACK_SIZE` bytes of stack, the stack the plugin is linked with: the program's own on
-//! WASM (`scripts/check-no-std.sh --wasm-tests`), and a thread's elsewhere.
+//! These check the results at full size, and that each check ends. That the work grows in step with
+//! the script is what `src/work/growth.rs` checks. They run in `PLUGIN_STACK_SIZE` bytes of stack,
+//! the stack the plugin is linked with: the program's own on WASM (`scripts/check-no-std.sh
+//! --wasm-tests`), and a thread's elsewhere.
 
 // Clippy's `tests_outside_test_module` wants tests in a `#[cfg(test)]` module, and inside it the
 // helpers may use `unwrap`, `panic!` and indexing, as clippy.toml allows in tests.
 #[cfg(test)]
 mod tests {
     use core::fmt::Write as _;
+    use core::time::Duration;
+    use std::sync::mpsc::{RecvTimeoutError, channel};
 
     use chartscript_check::{
         CheckErrorKind, Names, Placement, ScriptText, check, check_history, check_types,
@@ -18,17 +21,35 @@ mod tests {
     };
     use chartscript_syntax::{MAX_NESTING, MAX_SCRIPT_BYTES, PLUGIN_STACK_SIZE, parse};
 
-    /// Runs `work` in a stack of `PLUGIN_STACK_SIZE` bytes.
+    /// The size of the scripts that take the longest to check, a few seconds in a debug build.
+    const HALF_A_MEBIBYTE: usize = 512 * 1024;
+
+    /// How long a check may take before it counts as a hang. Each takes a few seconds at most. If
+    /// a busy machine needs longer, make the script smaller, not this larger.
+    const HANG: Duration = Duration::from_mins(1);
+
+    /// Runs `work` in a stack of `PLUGIN_STACK_SIZE` bytes, and fails if it's still running after
+    /// [`HANG`]. On WASM, which has no threads, only CI's own time limit stops a hang.
     fn in_plugin_stack<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
         if cfg!(target_family = "wasm") {
             return work();
         }
-        std::thread::Builder::new()
+        let (sender, receiver) = channel();
+        let worker = std::thread::Builder::new()
             .stack_size(PLUGIN_STACK_SIZE)
-            .spawn(work)
-            .unwrap()
-            .join()
-            .unwrap()
+            .spawn(move || {
+                let done = work();
+                sender.send(()).unwrap();
+                done
+            })
+            .unwrap();
+        // Work that panics drops the sender, and `join` passes the panic on.
+        assert_ne!(
+            receiver.recv_timeout(HANG),
+            Err(RecvTimeoutError::Timeout),
+            "still running after {HANG:?}: see src/work/growth.rs for work that grows too fast"
+        );
+        worker.join().unwrap()
     }
 
     /// The names of `code` after a version line and a header, with its syntax errors, as the
@@ -500,20 +521,6 @@ mod tests {
         assert_eq!(errors, Vec::<(String, String)>::new(), "no errors");
     }
 
-    /// Runs `work` and checks it took less than `limit`, which is far more than it takes, so
-    /// only work that grows faster than the script fails it.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "a test's time limit, not a script's clock (LANGUAGE.md §1)"
-    )]
-    fn within<T>(limit: core::time::Duration, work: impl FnOnce() -> T) -> T {
-        let start = std::time::Instant::now();
-        let done = work();
-        let took = start.elapsed();
-        assert!(took < limit, "took {took:?}, over {limit:?}");
-        done
-    }
-
     // ADR 0001, "Hostile input": a `record` with 80,000 fields stops collecting them past 64,
     // finds a field named twice without comparing every pair, and checks every value.
     #[test]
@@ -522,9 +529,7 @@ mod tests {
         fields.push(String::from("a5: 1"));
         fields.push(String::from("z: 1 + \"a\""));
         let code = format!("let r = record({})", fields.join(", "));
-        let (errors, more) = within(core::time::Duration::from_secs(30), || {
-            type_check_in_plugin_stack(code)
-        });
+        let (errors, more) = type_check_in_plugin_stack(code);
         let texts: Vec<&str> = errors.iter().map(|(text, _)| text.as_str()).collect();
         assert_eq!(texts.len(), 3, "{texts:?}");
         assert!(
@@ -536,21 +541,19 @@ mod tests {
         assert_eq!(more, 0, "no more");
     }
 
-    // ADR 0001, "Hostile input": a function with 60,000 parameters called 100,000 times with
-    // none. Each call shares the function's parameters and looks at the first only, each kept
-    // error lists a few, and the errors past 100 are counted, not stored.
+    // ADR 0001, "Hostile input": a function with 60,000 parameters called again and again with
+    // none. Each call shares the function's parameters and looks at the first only, each kept error
+    // lists a few, and the errors past 100 are counted, not stored.
     #[test]
     fn a_long_signature_called_again_and_again() {
         let params: Vec<String> = (0..60_000).map(|n| format!("a{n}")).collect();
         let mut code = format!("fn f({}) = 1\n", params.join(","));
         let mut calls = 0_usize;
-        while code.len() < MAX_SCRIPT_BYTES - 1_000 {
+        while code.len() < HALF_A_MEBIBYTE {
             code.push_str("f()\n");
             calls += 1;
         }
-        let (errors, more) = within(core::time::Duration::from_secs(30), || {
-            type_check_in_plugin_stack(code)
-        });
+        let (errors, more) = type_check_in_plugin_stack(code);
         assert_eq!(errors.len(), 100, "100 kept");
         assert_eq!(
             more,
@@ -567,7 +570,7 @@ mod tests {
 
     // ADR 0001, "Hostile input": an unknown named argument to a function with 60,000 parameters,
     // 20,000 times. Only a kept error looks through the parameters for the closest name and
-    // writes them out; doing so for each call takes about 2 ms, which the limit catches.
+    // writes them out.
     #[test]
     fn an_unknown_argument_again_and_again() {
         let params: Vec<String> = (0..60_000).map(|n| format!("a{n}")).collect();
@@ -575,9 +578,7 @@ mod tests {
         for _ in 0..20_000 {
             code.push_str("f(zz: 1)\n");
         }
-        let (errors, more) = within(core::time::Duration::from_secs(20), || {
-            type_check_in_plugin_stack(code)
-        });
+        let (errors, more) = type_check_in_plugin_stack(code);
         assert_eq!(errors.len(), 100, "100 kept");
         assert_eq!(more, 3 * 20_000 + 2 - 100, "the rest counted");
         assert_eq!(
@@ -691,9 +692,7 @@ mod tests {
             writeln!(code, "let b{count} = a[{count}] + close[1]").unwrap();
             count += 1;
         }
-        let (errors, more, reads) = within(core::time::Duration::from_secs(30), || {
-            history_in_plugin_stack(code)
-        });
+        let (errors, more, reads) = history_in_plugin_stack(code);
         assert_eq!(errors, Vec::<(String, String)>::new(), "no errors");
         assert_eq!(more, 0, "none left out");
         assert_eq!(reads, 2 * count, "every read");
@@ -719,7 +718,8 @@ mod tests {
     }
 
     // ADR 0001, "Hostile input": a record of 63 fields, nested ones included, read with history
-    // on every line of 1 MiB. The history pass checks its fields once, not on every read.
+    // on every line of 1 MiB. The history pass checks its fields once, not on every read, which
+    // `src/work/growth.rs` counts.
     #[test]
     fn a_mebibyte_of_reads_of_a_large_record() {
         let inner: Vec<String> = (0..31).map(|n| format!("b{n}: close")).collect();
@@ -731,18 +731,18 @@ mod tests {
             writeln!(code, "let q{count} = p[1]").unwrap();
             count += 1;
         }
-        let source = format!("chartscript 1\nindicator \"deep\"\n{code}\n");
-        let tree = parse(&source).unwrap();
-        assert_eq!(tree.errors(), [], "parses");
-        let names = resolve_names(&tree);
-        let types = check_types(&tree, &names);
-        assert_eq!(types.errors(), [], "no type errors");
-        // About 1 s in a debug build, where checking the fields on every read took 8 s.
-        let history = within(core::time::Duration::from_secs(5), || {
-            check_history(&tree, &names, &types)
+        let reads = in_plugin_stack(move || {
+            let source = format!("chartscript 1\nindicator \"deep\"\n{code}\n");
+            let tree = parse(&source).unwrap();
+            assert_eq!(tree.errors(), [], "parses");
+            let names = resolve_names(&tree);
+            let types = check_types(&tree, &names);
+            assert_eq!(types.errors(), [], "no type errors");
+            let history = check_history(&tree, &names, &types);
+            assert_eq!(history.errors(), [], "no history errors");
+            history.reads().len()
         });
-        assert_eq!(history.errors(), [], "no history errors");
-        assert_eq!(history.reads().len(), count, "every read");
+        assert_eq!(reads, count, "every read");
     }
 
     /// The errors `check` gives for `code`, after a version line and a strategy's header, which
@@ -866,17 +866,15 @@ mod tests {
             writeln!(code, "if true {{\n    let a{count} = ema(close, 3)\n}}").unwrap();
             count += 1;
         }
-        let (errors, placement) = within(core::time::Duration::from_secs(30), || {
-            check_in_plugin_stack(code)
-        });
+        let (errors, placement) = check_in_plugin_stack(code);
         assert_eq!(errors.len(), 100, "100 kept");
         assert_eq!(placement.more_errors(), count - 100, "the rest counted");
         assert_eq!(errors[0].1, in_block("ema", "if"), "each in its block");
         assert_eq!(placement.stateful_calls().len(), count, "every call");
     }
 
-    // ADR 0001, "Hostile input", ADR 0006: 1 MiB of functions, each passing its parameter on to
-    // the one above, whose loop holds a stateful call. Every parameter needs a constant, so the
+    // ADR 0001, "Hostile input", ADR 0006: half a MiB of functions, each passing its parameter on
+    // to the one above, whose loop holds a stateful call. Every parameter needs a constant, so the
     // last call's value gets the error, found in one walk.
     #[test]
     fn a_long_chain_of_loop_bounds() {
@@ -885,15 +883,13 @@ mod tests {
              }\n    return t\n}\n",
         );
         let mut count = 1_usize;
-        while code.len() < MAX_SCRIPT_BYTES - 1_000 {
+        while code.len() < HALF_A_MEBIBYTE {
             writeln!(code, "fn f{count}(n) = f{}(n + 1)", count - 1).unwrap();
             count += 1;
         }
         let last = count - 1;
         writeln!(code, "let a = f{last}(close)").unwrap();
-        let (errors, placement) = within(core::time::Duration::from_secs(30), || {
-            check_in_plugin_stack(code)
-        });
+        let (errors, placement) = check_in_plugin_stack(code);
         assert_eq!(
             errors,
             [(
@@ -922,14 +918,12 @@ mod tests {
             "+n".repeat(40_000)
         );
         let mut count = 0_usize;
-        while code.len() < MAX_SCRIPT_BYTES - 1_000 {
+        while code.len() < HALF_A_MEBIBYTE {
             code.push_str("t += ema(close, 3)\n");
             count += 1;
         }
         code.push_str("}\nreturn t\n}\nlet a = f(2)\nlet b = f(bar_index)\n");
-        let (errors, placement) = within(core::time::Duration::from_secs(30), || {
-            check_in_plugin_stack(code)
-        });
+        let (errors, placement) = check_in_plugin_stack(code);
         assert_eq!(
             errors,
             [(
@@ -961,14 +955,12 @@ mod tests {
         let constants = vec!["1"; params.len()].join(",");
         let tail = format!("}}\nreturn t\n}}\nlet a = f({constants})\n");
         let mut count = 0_usize;
-        while code.len() + tail.len() < MAX_SCRIPT_BYTES - 1_000 {
+        while code.len() + tail.len() < HALF_A_MEBIBYTE {
             code.push_str("t += ema(close, 3)\n");
             count += 1;
         }
         code.push_str(&tail);
-        let (errors, placement) = within(core::time::Duration::from_secs(30), || {
-            check_in_plugin_stack(code)
-        });
+        let (errors, placement) = check_in_plugin_stack(code);
         assert_eq!(errors, Vec::<(String, String)>::new(), "constants for each");
         assert_eq!(
             placement.stateful_calls().len(),
@@ -989,9 +981,7 @@ mod tests {
         }
         let last = count - 1;
         writeln!(code, "let s = sma(close, a{last})").unwrap();
-        let (errors, _) = within(core::time::Duration::from_secs(30), || {
-            check_in_plugin_stack(code)
-        });
+        let (errors, _) = check_in_plugin_stack(code);
         assert_eq!(
             errors,
             [(
@@ -1035,14 +1025,12 @@ mod tests {
             others.join(",")
         );
         let mut count = 0_usize;
-        while code.len() + tail.len() < MAX_SCRIPT_BYTES - 1_000 {
+        while code.len() + tail.len() < HALF_A_MEBIBYTE {
             code.push_str("t += ema(close, m)\n");
             count += 1;
         }
         code.push_str(&tail);
-        let (errors, placement) = within(core::time::Duration::from_secs(30), || {
-            check_in_plugin_stack(code)
-        });
+        let (errors, placement) = check_in_plugin_stack(code);
         assert_eq!(
             errors,
             [(
@@ -1082,13 +1070,11 @@ mod tests {
     fn one_input_passed_as_many_lengths() {
         let mut code = String::from("input n = 14 from 1 to 20_000 \"N\"\n");
         let mut count = 0_usize;
-        while code.len() < MAX_SCRIPT_BYTES - 1_000 {
+        while code.len() < HALF_A_MEBIBYTE {
             writeln!(code, "let a{count} = sma(close, n)").unwrap();
             count += 1;
         }
-        let (errors, _) = within(core::time::Duration::from_secs(30), || {
-            check_in_plugin_stack(code)
-        });
+        let (errors, _) = check_in_plugin_stack(code);
         assert_eq!(
             errors,
             [(
@@ -1112,13 +1098,11 @@ mod tests {
             writeln!(code, "let e{count} = equity").unwrap();
             count += 1;
         }
-        let (kept, more) = within(core::time::Duration::from_secs(30), || {
-            in_plugin_stack(move || {
-                let source = format!("chartscript 1\nindicator \"x\"\n{code}\n");
-                let tree = parse(&source).unwrap();
-                let checked = check(&tree);
-                (checked.errors().len(), checked.more_errors())
-            })
+        let (kept, more) = in_plugin_stack(move || {
+            let source = format!("chartscript 1\nindicator \"x\"\n{code}\n");
+            let tree = parse(&source).unwrap();
+            let checked = check(&tree);
+            (checked.errors().len(), checked.more_errors())
         });
         assert_eq!(kept, 100, "the first 100");
         assert_eq!(more, count - 100, "the rest counted");
@@ -1129,12 +1113,10 @@ mod tests {
     #[test]
     fn one_input_passed_as_many_shares() {
         let mut code = String::from("input s = 150% \"S\"\n");
-        while code.len() < MAX_SCRIPT_BYTES - 1_000 {
+        while code.len() < HALF_A_MEBIBYTE {
             code.push_str("plot(1, \"P\", color: mix(down, up, s))\n");
         }
-        let (errors, _) = within(core::time::Duration::from_secs(30), || {
-            check_in_plugin_stack(code)
-        });
+        let (errors, _) = check_in_plugin_stack(code);
         assert_eq!(
             errors,
             [(
@@ -1147,15 +1129,15 @@ mod tests {
         );
     }
 
-    // GRAMMAR.md §7, "How many errors", and ADR 0001, "Hostile input": a mebibyte of errors of
-    // one six-line block, repeated, that gives a syntax error and one error from each pass. The
+    // GRAMMAR.md §7, "How many errors", and ADR 0001, "Hostile input": half a mebibyte of errors
+    // of one six-line block, repeated, that gives a syntax error and one error from each pass. The
     // driver keeps the first 100 of them all and counts the rest, without the work growing with
     // their number.
     #[test]
-    fn a_mebibyte_of_every_kind_of_error() {
+    fn half_a_mebibyte_of_every_kind_of_error() {
         let mut code = String::new();
         let mut count = 0_usize;
-        while code.len() < MAX_SCRIPT_BYTES - 1_000 {
+        while code.len() < HALF_A_MEBIBYTE {
             writeln!(
                 code,
                 "let a{count} = 1_\nlet b{count} = zz\nlet c{count} = 1 + \"t\"\n\
@@ -1164,21 +1146,19 @@ mod tests {
             .unwrap();
             count += 1;
         }
-        let (more, first) = within(core::time::Duration::from_secs(30), || {
-            in_plugin_stack(move || {
-                let source = format!("chartscript 1\nindicator \"x\"\n{code}\n");
-                let tree = parse(&source).unwrap();
-                let checked = check(&tree);
-                let errors = checked.errors();
-                assert_eq!(errors.len(), 100, "the first 100");
-                assert!(errors.is_sorted_by_key(|error| error.span().start));
-                let first: Vec<String> = errors
-                    .iter()
-                    .take(6)
-                    .map(|error| error.span().text(&source).to_owned())
-                    .collect();
-                (checked.more_errors(), first)
-            })
+        let (more, first) = in_plugin_stack(move || {
+            let source = format!("chartscript 1\nindicator \"x\"\n{code}\n");
+            let tree = parse(&source).unwrap();
+            let checked = check(&tree);
+            let errors = checked.errors();
+            assert_eq!(errors.len(), 100, "the first 100");
+            assert!(errors.is_sorted_by_key(|error| error.span().start));
+            let first: Vec<String> = errors
+                .iter()
+                .take(6)
+                .map(|error| error.span().text(&source).to_owned())
+                .collect();
+            (checked.more_errors(), first)
         });
         assert_eq!(
             first,
@@ -1198,15 +1178,13 @@ mod tests {
             writeln!(code, "plot(line, \"L{count}\", kind: line)").unwrap();
             count += 1;
         }
-        let (kept, more) = within(core::time::Duration::from_secs(30), || {
-            in_plugin_stack(move || {
-                let source = format!("chartscript 1\nindicator \"x\"\n{code}\n");
-                let tree = parse(&source).unwrap();
-                let checked = check(&tree);
-                let warnings = checked.warnings();
-                assert!(warnings.is_sorted_by_key(|warning| warning.span.start));
-                (warnings.len(), checked.more_warnings())
-            })
+        let (kept, more) = in_plugin_stack(move || {
+            let source = format!("chartscript 1\nindicator \"x\"\n{code}\n");
+            let tree = parse(&source).unwrap();
+            let checked = check(&tree);
+            let warnings = checked.warnings();
+            assert!(warnings.is_sorted_by_key(|warning| warning.span.start));
+            (warnings.len(), checked.more_warnings())
         });
         assert_eq!(kept, 100, "the first 100");
         assert_eq!(more, count - 100, "the rest counted");
@@ -1421,8 +1399,9 @@ mod tests {
     }
 
     /// Checks `line` after `before`, again and again up to `bytes`, with each `N` in it a number of
-    /// its own, then `after`. It has to parse, and every pass to finish within 30 seconds. Work that
-    /// grows with the square of the script takes minutes at the size each test gives.
+    /// its own, then `after`. It has to parse, and every pass to finish. `src/work/growth.rs` counts
+    /// the work of the same scripts, so the slowest are only large enough here to pass the
+    /// checker's limits.
     fn check_repeated(before: &str, line: &str, after: &str, bytes: usize) {
         let mut source = format!("chartscript 1\nindicator \"x\"\n{before}");
         for count in 0..bytes {
@@ -1432,12 +1411,10 @@ mod tests {
             source.push_str(&line.replace('N', &count.to_string()));
         }
         source.push_str(after);
-        within(core::time::Duration::from_secs(30), || {
-            in_plugin_stack(move || {
-                let tree = parse(&source).unwrap();
-                assert_eq!(tree.errors(), [], "the script parses");
-                let _checked = check(&tree);
-            });
+        in_plugin_stack(move || {
+            let tree = parse(&source).unwrap();
+            assert_eq!(tree.errors(), [], "the script parses");
+            let _checked = check(&tree);
         });
     }
 
@@ -1519,10 +1496,10 @@ mod tests {
             record_of_64("l1.at(0)"),
             record_of_64("1")
         );
-        check_repeated(&before, " and r3", "\n", 128 * 1024);
-        check_repeated(&before, "\nlet hN = r3[1]", "\n", 128 * 1024);
+        check_repeated(&before, " and r3", "\n", 8 * 1024);
+        check_repeated(&before, "\nlet hN = r3[1]", "\n", 8 * 1024);
         let assigned = before.replace("let y = r3", "let r4 = r1");
-        check_repeated(&assigned, "\nr3 = r4", "\n", 128 * 1024);
+        check_repeated(&assigned, "\nr3 = r4", "\n", 8 * 1024);
         // Two of them, with the same fields but no type in common.
         let copy = before
             .replace("l1", "m1")
@@ -1532,7 +1509,7 @@ mod tests {
             .replace("r3", "s3")
             .replace("let y = s3", "");
         let equal = format!("{}\n{copy}", before.replace("let y = r3", ""));
-        check_repeated(&equal, "\nr3 = s3", "\n", 256 * 1024);
+        check_repeated(&equal, "\nr3 = s3", "\n", 16 * 1024);
     }
 
     // ADR 0001, "Hostile input": two parameters that can't be merged, compared on every line. Each
@@ -1553,7 +1530,8 @@ mod tests {
         }
         reads.push_str("let z = p == q");
         let end = "\nreturn 1\n}\n";
-        check_repeated(&reads, " and p == q", end, 512 * 1024);
+        let bytes = reads.len() + 16 * 1024;
+        check_repeated(&reads, " and p == q", end, bytes);
         // The same, with no name in common inside the first 64.
         let different: String = reads
             .lines()
@@ -1565,7 +1543,7 @@ mod tests {
                 }
             })
             .collect();
-        check_repeated(different.trim_end(), " and p == q", end, 512 * 1024);
+        check_repeated(different.trim_end(), " and p == q", end, bytes);
     }
 
     // ADR 0001, "Hostile input": a record 60 deep that doesn't fit, passed on every line.
@@ -1578,8 +1556,8 @@ mod tests {
             ".a".repeat(60),
             deep("\"x\"")
         );
-        check_repeated(&reads, "f(r)\n", "", 256 * 1024);
-        check_repeated(&reads, "f(record(a: r))\n", "", 256 * 1024);
+        check_repeated(&reads, "f(r)\n", "", 32 * 1024);
+        check_repeated(&reads, "f(record(a: r))\n", "", 32 * 1024);
     }
 
     // ADR 0001, "Hostile input": a long name in a call isn't copied for each suffix, argument or

@@ -35,6 +35,7 @@ use crate::errors::{TypeError, TypeName};
 use crate::kept::{Kept, ScriptText};
 use crate::names::Resolution;
 use crate::names::suggest::closest;
+use crate::work::Counted as _;
 use crate::written::{BareNa, bare_na, pine_nz_callee};
 
 /// The function a call is to, as the checker matches arguments to it. A function the script
@@ -112,7 +113,7 @@ impl<'s> Callee<'s> {
 
     fn new(name: &'s str, params: Vec<CalleeParam<'s>>, repeats_last: bool) -> Self {
         let mut places = BTreeMap::new();
-        for (index, param) in params.iter().enumerate() {
+        for (index, param) in params.iter().counted().enumerate() {
             places.entry(param.name).or_insert(index);
         }
         let mut optional = params
@@ -151,7 +152,7 @@ impl<'s> Callee<'s> {
             self.params.iter().collect()
         };
         let mut text = String::from("(");
-        for (index, param) in shown.iter().enumerate() {
+        for (index, param) in shown.iter().counted().enumerate() {
             if index > 0 {
                 text.push_str(", ");
             }
@@ -297,7 +298,7 @@ enum Gives {
 
 impl<'a> Values<'a> {
     fn unmatched(call: CallSuffix<'a>) -> Self {
-        let args: Vec<Arg<'a>> = call.args().collect();
+        let args: Vec<Arg<'a>> = call.args().counted().collect();
         Self::Unmatched(args.into_iter())
     }
 
@@ -383,7 +384,7 @@ impl<'a> Checker<'a> {
         };
         Chain {
             postfix,
-            suffixes: postfix.suffixes().collect(),
+            suffixes: postfix.suffixes().counted().collect(),
             next: 0,
             operand,
             operand_end: span_of(base).end,
@@ -570,7 +571,7 @@ impl<'a> Checker<'a> {
 
     /// Pine's `na(x)`, which ChartScript writes `x is na`. Its arguments are checked as values.
     fn na_called(&mut self, call: CallSuffix<'a>, span: Span) -> Values<'a> {
-        let args: Vec<Arg<'a>> = call.args().collect();
+        let args: Vec<Arg<'a>> = call.args().counted().collect();
         let tested = match args.as_slice() {
             [only] if only.name().is_none() => only.value().map(|value| value.syntax().span()),
             _ => None,
@@ -589,7 +590,7 @@ impl<'a> Checker<'a> {
     /// Pine's `nz(x)` or `nz(x, y)`, which ChartScript writes `x ?? 0` or `x ?? y`. Its
     /// arguments are checked as values.
     fn nz_called(&mut self, call: CallSuffix<'a>, span: Span) -> Values<'a> {
-        let args: Vec<Arg<'a>> = call.args().collect();
+        let args: Vec<Arg<'a>> = call.args().counted().collect();
         let in_order = |arg: &Arg<'a>| {
             arg.name()
                 .is_none()
@@ -628,7 +629,7 @@ impl<'a> Checker<'a> {
             .checked_sub(1)
             .and_then(|index| chain.suffixes.get(index));
         chain.callee = callee_name(chain.operand, base, before);
-        let args = || call.args().collect();
+        let args = || call.args().counted().collect();
         match chain.operand {
             Operand::Builtin(builtin) => match &builtin.signature {
                 None => Values::unmatched(call),
@@ -674,7 +675,7 @@ impl<'a> Checker<'a> {
     /// `record(name: value, …)`: a record of the named arguments (ADR 0007). Past 64 fields the
     /// record is too large, and the values after are still checked.
     fn record_call(call: CallSuffix<'a>, span: Span) -> Values<'a> {
-        let args: Vec<Arg<'a>> = call.args().collect();
+        let args: Vec<Arg<'a>> = call.args().counted().collect();
         Values::Record(Box::new(RecordCall {
             all_named: !args.is_empty(),
             args: args.into_iter(),
@@ -796,6 +797,7 @@ impl<'a> Checker<'a> {
         if callee
             .params
             .iter()
+            .counted()
             .all(|param| matches!(param.takes, Takes::Builtin(_)))
         {
             self.risk_needs_stop(callee, given);
@@ -1069,10 +1071,15 @@ impl<'a> Checker<'a> {
     /// Reports the first required parameter no argument gave. Every parameter before it was
     /// given, so this looks at no more parameters than the call has arguments.
     fn missing_argument(&mut self, callee: &Callee<'_>, given: &Given, call: Span) {
-        let missing = callee.params.iter().enumerate().find(|(index, param)| {
-            !given.contains_key(index)
-                && matches!(param.passing, Passing::InOrder | Passing::ByName)
-        });
+        let missing = callee
+            .params
+            .iter()
+            .counted()
+            .enumerate()
+            .find(|(index, param)| {
+                !given.contains_key(index)
+                    && matches!(param.passing, Passing::InOrder | Passing::ByName)
+            });
         if let Some((_, param)) = missing {
             self.type_error_with(call, |_, kept| TypeError::MissingArgument {
                 function: kept.copy(callee.name),
@@ -1122,7 +1129,7 @@ impl<'a> Checker<'a> {
         if has_stop {
             return;
         }
-        for argument in given.values() {
+        for argument in given.values().counted() {
             if self.table.is(argument.ty, ValueType::Risk) {
                 self.type_error(argument.value, TypeError::RiskWithoutStop);
             }
@@ -1221,6 +1228,7 @@ impl Matcher<'_> {
             .iter()
             .enumerate()
             .skip(self.in_order)
+            .counted()
             .find(|(_, param)| param.passing == Passing::InOrder)
             .map(|(index, _)| index);
         if let Some(index) = found {
@@ -1250,6 +1258,7 @@ impl Matcher<'_> {
             .iter()
             .enumerate()
             .skip(self.by_name)
+            .counted()
             .find(|(_, param)| param.passing != Passing::InOrder)
             .map(|(index, _)| index);
         self.by_name = found.map_or(callee.params.len(), |index| index.saturating_add(1));
