@@ -349,10 +349,7 @@ fn lists_take_at_most_192_bytes_an_operation() {
     check_bytes("", &format!("{declared}\nx#.push(a)"));
     check_bytes("", &format!("{declared}\nx#.push(r)"));
     check_bytes("", &format!("{declared}\nif b {{ x#.push(m) }}"));
-    check_bytes(
-        "",
-        &format!("state x# = list(capacity: 1)\nx#.push(m)\nx#.clear()"),
-    );
+    check_bytes("", "state x# = list(capacity: 1)\nx#.push(m)\nx#.clear()");
     check_bytes(
         "",
         &format!("{declared}\nx#.push(m)\nx#.set(0, m)\nx#.remove(0)"),

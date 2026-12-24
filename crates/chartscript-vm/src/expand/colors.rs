@@ -132,9 +132,9 @@ impl Colors {
 
     /// Notes what `instruction`, of the operation at `origin`, leaves in the registers it writes.
     pub(super) fn note(&mut self, instruction: Final, constants: &Constants, origin: Origin) {
-        let words =
+        let in_words =
             |access| move |used: &Use<u32>| used.file == File::Word && used.access == access;
-        for used in instruction.uses().filter(words(Access::Read)) {
+        for used in instruction.uses().filter(in_words(Access::Read)) {
             for register in registers(used.first, used.count) {
                 self.read(register, origin);
             }
@@ -163,7 +163,7 @@ impl Colors {
             }
         }
         let made = self.made_by(instruction, constants, origin);
-        for used in instruction.uses().filter(words(Access::Write)) {
+        for used in instruction.uses().filter(in_words(Access::Write)) {
             for register in registers(used.first, used.count) {
                 self.set(register, made);
             }

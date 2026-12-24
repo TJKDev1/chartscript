@@ -37,6 +37,8 @@ pub chartscript_check::builtins::Constancy::Place
 pub chartscript_check::builtins::Constancy::Share
 pub chartscript_check::builtins::Constancy::Title
 pub chartscript_check::builtins::Constancy::Varies
+impl chartscript_check::builtins::Constancy
+pub const fn chartscript_check::builtins::Constancy::may_vary(self) -> bool
 impl core::clone::Clone for chartscript_check::builtins::Constancy
 pub fn chartscript_check::builtins::Constancy::clone(&self) -> Self
 impl core::cmp::Eq for chartscript_check::builtins::Constancy

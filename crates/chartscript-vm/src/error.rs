@@ -103,6 +103,17 @@ pub enum StoragePart {
     Indicator,
 }
 
+impl StoragePart {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::State => "`state`",
+            Self::History => "history",
+            Self::List => "list",
+            Self::Indicator => "indicator",
+        }
+    }
+}
+
 /// Why an input doesn't take the setting it was given.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
@@ -192,12 +203,7 @@ impl CompileError {
                  script may use {} MiB; this {} is the largest part",
                 grouped(bytes.div_ceil(MEBIBYTE)),
                 MAX_STORAGE.div_ceil(MEBIBYTE),
-                match largest {
-                    StoragePart::State => "`state`",
-                    StoragePart::History => "history",
-                    StoragePart::List => "list",
-                    StoragePart::Indicator => "indicator",
-                }
+                largest.name()
             ),
             CompileErrorKind::TooManyColors => write!(
                 f,

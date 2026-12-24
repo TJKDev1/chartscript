@@ -203,14 +203,16 @@ when the node is built and nothing writes.
 | History | `history_num d, series, n` with a constant or register `n`; `bar_field d, column, n` |
 | State | `load_state_num d, slot`, `store_state_num slot, a` |
 | Built-ins | `call_builtin id, args, results, kernel` |
-| Lists | `list_push list, item`, `list_at d, list, i`, `list_set list, i, item`, `list_remove list, i`, `list_size d, list`, `list_clear list`, `list_next item, list, t` |
+| Lists | `list d, n`, `list_push n, item`, `list_set n, i, item`, `list_remove n, i`, `list_clear n`, `list_at d, list, i`, `list_size d, list`, `list_next item, list, t` |
 | Text | `text_join d, a, b`, `print template, nums, words` |
 | Outputs and effects | `output col, a`, `when_check id, cond, mode, t`, `effect id, kind, args`, `draw kind, key, args` |
 | Fuel | `charge units` |
 
 `d` is the register written, `a` and `b` are registers read, and `t` is a jump target. `loop_next`
-and `list_next` move a loop to its next number or item, or jump to `t` when there is none. `charge`
-takes the units of the source operations up to the next jump, jump target or `print` (Fuel, below).
+and `list_next` move a loop to its next number or item, or jump to `t` when there is none. `list` is a
+register that says which list it is, and `n` the list itself (Lists, below). `charge`
+takes the units of the source operations up to the next jump, jump target, `print` or change of a list
+(Fuel, below).
 
 Every number result goes through the finiteness check of ADR 0013. `and` and `or` jump past their
 right side when the left decides, which is safe because a stateful call can't sit there (§9).
@@ -285,7 +287,7 @@ that's read with history gets a ring on that clock (Clocks, below).
 
 `run(bar, pass)` runs the program once, where `pass` is `tick` or `close`:
 
-1. Restore every `state` list the last run changed (Lists), and take back the drawings the bar's
+1. Restore every `state` list that a tick changed (Lists), and take back the drawings the bar's
    earlier runs made (Drawings).
 2. Run each clock's passes (Clocks), then the chart's code from its first instruction. A built-in
    call calls `peek` on a tick and `push` on `close`. On `close` only, the end of each body, a
@@ -349,17 +351,26 @@ pass gives, and the next run throws away what else it did.
 
 ### Lists
 
-A list's items are stored by field, in one array per file of `capacity × fields`, as a ring with a
-head and a length, so `push` and `clear` cost the same at any size. `at(i)` counts from the newest.
-A computed place is rounded down, as a computed history index is, so `xs.at(xs.size() / 2)` is the
-middle item. One that is `na`, below 0 or past the oldest item gives the empty value
-(ADR 0017 says what `set` and `remove` do with it).
+Each expanded copy of the code that declares a list has one of its own, and so has each pass of an unrolled
+loop. A list is never in a register. A `word` register says which list it is, as an index, so a name, and
+later a parameter or an `if` expression, passes a list on without its items. What only reads a list (`at`,
+`size` and `for`) takes it from a register. What changes one works on a name that `let` or `state` declares
+(ADR 0017), so the instruction names the list itself, and the check of the finished program proves that each
+item fits.
 
-A `let` list is emptied where it's declared, on every run. A `state` list keeps a second copy, the
+A list is a ring of rows, one for each item it can hold, with the item's numbers side by side in an array of
+numbers and its words in one of words. All lists share the two arrays. With the row of its newest item and
+its length, `push` and `clear` cost the same at any size. `remove` moves each older item up a row. `at(i)`
+counts from the newest. A computed place is rounded down, as a computed history index is, so
+`xs.at(xs.size() / 2)` is the middle item. One that is `na`, below 0 or past the oldest item gives the empty
+value (ADR 0017 says what `set` and `remove` do with it).
+
+A `let` list is emptied where it's declared, each time that runs. A `state` list keeps a second copy, the
 items as the last closed bar left them, and a flag that `push`, `set`, `remove` and `clear` set. A
 run starts by copying the saved items back over a list whose flag is set, and `close` copies a
-flagged list's items into the saved copy. So a tick pays only for the lists the tick before it
-changed. A list can't change inside a `for` over the same list (ADR 0017).
+flagged list's items into the saved copy. So a tick pays only for the lists it changes itself, and it pays
+at its first change of each, before that copy is made ([ADR 0023](0023-what-an-operation-costs.md)). A list
+can't change inside a `for` over the same list (ADR 0017).
 
 ### `when`, alerts and orders
 
@@ -456,7 +467,7 @@ The extras:
 
 Copying the carried state, the ring writes, saving lists on `close`, a clock's second copy and
 putting back its ring log cost nothing, because the layout fixes or bounds their size (Clocks).
-The VM charges each stretch of instructions between jumps and `print`s at once, and when the budget runs out it
+The VM charges each stretch of instructions between jumps, `print`s and changes of lists at once, and when the budget runs out it
 reports the operation a run in source order would have stopped at.
 
 **Running out.** A final pass that runs out of fuel, or hits another run-time error, stops the

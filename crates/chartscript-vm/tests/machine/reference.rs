@@ -508,10 +508,10 @@ impl<'a> Reference<'a> {
                 frame.names.insert(name, named);
             }
             Stmt::State(declaration) => {
-                let first = self.eval(declaration.value().unwrap(), frame);
-                self.pay_for(&first, at);
+                let value = self.eval(declaration.value().unwrap(), frame);
+                self.pay_for(&value, at);
                 let name = declaration.name().unwrap().text().to_owned();
-                let first = first.named(&name);
+                let first = value.named(&name);
                 let path = format!("{}/{name}", frame.path);
                 if let Some(paths) = &mut self.looking {
                     first.add_paths(&format!("state {path}"), paths);
@@ -521,12 +521,12 @@ impl<'a> Reference<'a> {
                     .get(&path)
                     .and_then(|values| values.last())
                     .cloned();
-                let value = last.unwrap_or_else(|| {
+                let held = last.unwrap_or_else(|| {
                     self.initial.insert(path, first.clone());
                     first
                 });
                 frame.states.push(name.clone());
-                frame.names.insert(name, value);
+                frame.names.insert(name, held);
             }
             Stmt::Assign(assignment) => {
                 let value = self.eval(assignment.value().unwrap(), frame);

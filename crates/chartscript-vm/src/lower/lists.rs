@@ -256,8 +256,11 @@ impl<'a> Lowerer<'a> {
             })
             .word;
         self.pay(prices::OPERATION, span);
-        let none = self.constant_word(0);
-        for (to, from) in [(counter.0, none.word), (counter.0.after(1), list.handle)] {
+        let no_passes = self.constant_word(0);
+        for (to, from) in [
+            (counter.0, no_passes.word),
+            (counter.0.after(1), list.handle),
+        ] {
             let copy = Instruction::CopyWords {
                 to: Word(to),
                 from,
@@ -292,5 +295,5 @@ fn price(args: &[Registers<Address>], size: Size) -> u32 {
 
 /// How many values of a file a record has. That's at most 64 (LANGUAGE.md §7), so it fits.
 fn narrow(values: u32, at: Span) -> Lowered<u8> {
-    u8::try_from(values).map_err(|_| Stop::Bug(at))
+    u8::try_from(values).ok().ok_or(Stop::Bug(at))
 }

@@ -1,6 +1,6 @@
 # 0027: Which colours a script can make
 
-- Status: accepted
+- Status: accepted, amended on 2026-12-24 (#24: the colours of lists)
 - Date: 2026-12-24
 - Issue: #35
 
@@ -86,6 +86,10 @@ matter in which order a compiler works them out:
   read is. A `state`'s initial value is its declaration's. Each copy of a function has names of its own,
   and so has each copy of an unrolled loop's body, for the names declared in it.
 - `x[n]` has the same colours as `x`, for any `n`, and `value_when(cond, src)` the same as `src`.
+- A list has, for each field of its items, the colours of everything that `push` and `set` give it, wherever
+  they stand. `xs.at(i)` and the item of a `for item in xs` have the colours of the list. `remove` and `clear`
+  take none away, and a place without an item gives `na`, which has none. Each copy of a function has lists of
+  its own, and so has each copy of an unrolled loop's body, for the lists declared in it.
 
 Two colours are one when they're built the same way ([ADR 0005](0005-values-of-every-type.md)). That
 decides the count, and what `==` gives:
@@ -99,7 +103,8 @@ decides the count, and what `==` gives:
   `mix(up, down, 0%)`.
 
 **A colour that feeds back.** These rules can lead from a value back to itself, in a loop, through
-history or on the same bar, as in `c = mix(c, down, 50%)`. If a way back goes through a `mix`, that's an
+history or on the same bar, as in `c = mix(c, down, 50%)`. A list is such a way too, as in
+`xs.push(mix(xs.at(0), down, 50%))`. If a way back goes through a `mix`, that's an
 error, also when there's a `fade` on it. In a loop or through history each `mix` could make a new colour
 without end. On the same bar it couldn't, but the sets don't tell the two apart, and one fix always
 works: a name of its own for the mixed colour, as in `let mixed = mix(c, down, 50%)`, that isn't
@@ -123,7 +128,8 @@ the nearest of 0% and 100% counts, and `na` draws nothing. The VM does this, so 
 opacities from 0 to 1.
 
 **The work.** The compiler keeps one value for each name and field in each copy, one for each choice and
-each colour that's made, and one link for each assignment. It visits each a fixed number of times. The
+each colour that's made, and one link for each assignment. A list counts as a name for each field of its items
+that something reads or writes, and a `push` or a `set` as an assignment. It visits each a fixed number of times. The
 250,000 operations bound them, because copying 8 values costs 1 more
 ([ADR 0023](0023-what-an-operation-costs.md)). The worst is a copy of 63 colours for 8 operations, so
 there are fewer than 8 values and 8 links for each operation, and fewer than 2,000,000 of each. The sets
@@ -143,4 +149,5 @@ scripts we know. One of them has almost 1,900,000 values that all lead back to e
   `c = fade(c, 50%)`, which has `up` and `up` at 50%. An entry can be too many, and is never missing. A
   name of its own for the second colour removes it. No script in the corpus does this.
 - `c = mix(c, down, 50%)` needs a second name, even where it would make one colour.
-- Lists of colours (#24) need a rule here: what `at` can give.
+- A list that holds a colour for one item gives an output a settings entry for it, also where the output only ever
+  reads another item.

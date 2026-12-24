@@ -1,7 +1,7 @@
 # 0023: What an operation costs
 
 - Status: accepted, amended by [ADR 0027](0027-which-colours-a-script-can-make.md) (at most 256 colours
-  in a script, not 4,096)
+  in a script, not 4,096) and on 2026-12-24 (#24: the run that changes a `state` list pays for its copy)
 - Date: 2026-12-23
 - Issue: #120
 
@@ -102,12 +102,21 @@ state it keeps:
   chart's clock, and a pass what's on its own. This price is the same on every run. The 250,000
   operations keep it below 250,000 units, because an operation declares or reads fewer than 8 values
   for each unit it costs.
-- For each `state` list that the run or pass before it changed, 1 for every 8 values the list holds
-  in its saved copy, rounded down. That pays for the one copy such a change causes: a tick's change
-  is copied back, and a closed bar's is saved.
+
+**Changing a `state` list.** The first `push`, `set`, `remove` or `clear` that a run, or a pass over a bar of a
+clock, makes on a `state` list adds 1 for every 8 values the list held when the last bar closed, rounded down.
+It adds them whether or not the call finds an item to change, and pays before anything changes. That covers
+the one copy the change causes. After a tick the saved items are copied back, and those are the ones it paid
+for. When the bar closes, the items are saved. There can be more by then, but only as many as the run pushed,
+and each `push` has paid at least 2, and 1 for every 8 values of its item.
+
+Until 2026-12-24 this ADR had the next run pay. A closing run after ticks that changed a list then cost more
+than the same run on a reload, which has no ticks, so it could run out of fuel where the reload doesn't. ADR
+0014 promises that both stop on the same final passes. Now what a run pays depends only on its bar and on what
+the last closed bar left.
 
 A clock's second copy (ADR 0014, "Clocks") leaves its `state` lists out. A list is copied into it only
-when a pass first changes that list, and the price of the changed list pays for that copy.
+when a pass first changes that list, and that change pays for the copy.
 
 **The 250,000 operations** are counted in the same units on the expanded code, whether or not an
 operation runs. An unrolled loop counts 1 to start, and 1 and its body for each pass. Any other loop

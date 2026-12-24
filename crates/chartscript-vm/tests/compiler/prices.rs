@@ -183,10 +183,10 @@ fn a_list_method_is_a_call_that_copies_one_item() {
 // to keep.
 #[test]
 fn a_state_list_is_not_kept_for_a_price() {
-    let lists: String = (0..100)
+    let lists: Vec<String> = (0..100)
         .map(|index| format!("state xs{index} = list(capacity: 5)\nxs{index}.push(1)\n"))
         .collect();
-    assert_eq!(compile_code(&lists).units_for_keeping(), 1);
+    assert_eq!(compile_code(&lists.concat()).units_for_keeping(), 1);
 }
 
 // ADR 0014, "Fuel": each unit is for an operation at a place, in the order a run gets to them.

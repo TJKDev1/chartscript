@@ -728,18 +728,20 @@ fn lists_count_towards_the_storage() {
     };
     // 1 KiB for each item, in 32 MiB. The history takes one of the 32,768.
     let lists = |keyword: &str, capacities: [u32; 4]| {
-        let mut code = String::from("let a = (close + 1)[128]\n");
-        for (index, capacity) in capacities.iter().enumerate() {
-            let pushed = record(if keyword == "let" { 64 } else { 32 }, "close");
-            // A field is 8 bytes, so 64 are 512 bytes, or 32 twice.
-            code.push_str(&format!(
-                "{keyword} l{index} = list(capacity: {capacity})\nl{index}.push({pushed})\n"
-            ));
-            code.push_str(&format!(
-                "{keyword} m{index} = list(capacity: {capacity})\nm{index}.push({pushed})\n"
-            ));
-        }
-        code
+        // 512 bytes for each item of a `let`, and twice 256 for one of a `state`.
+        let pushed = record(if keyword == "let" { 64 } else { 32 }, "close");
+        let list = |name: String, capacity: u32| {
+            format!("{keyword} {name} = list(capacity: {capacity})\n{name}.push({pushed})\n")
+        };
+        let pairs: Vec<String> = (0..)
+            .zip(capacities)
+            .map(|(index, capacity)| {
+                ["l", "m"]
+                    .map(|name| list(format!("{name}{index}"), capacity))
+                    .concat()
+            })
+            .collect();
+        format!("let a = (close + 1)[128]\n{}", pairs.concat())
     };
     for (keyword, column) in [("let", 10), ("state", 12)] {
         compile_code(&lists(keyword, [10_000, 10_000, 10_000, 2_767]));
@@ -754,7 +756,7 @@ fn lists_count_towards_the_storage() {
     }
     // Half as much for words, so twice as many items.
     let words = |capacity: u32| {
-        let lines: String = (0..13)
+        let lines: Vec<String> = (0..13)
             .map(|index| {
                 format!(
                     "let w{index} = list(capacity: 10_000)\nw{index}.push({})\n",
@@ -763,7 +765,8 @@ fn lists_count_towards_the_storage() {
             })
             .collect();
         format!(
-            "{lines}let last = list(capacity: {capacity})\nlast.push({})",
+            "{}let last = list(capacity: {capacity})\nlast.push({})",
+            lines.concat(),
             record(64, "true")
         )
     };

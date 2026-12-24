@@ -527,6 +527,20 @@ impl Writer {
         format!("{list}.{call}\n")
     }
 
+    /// A new list, a change to one or a loop over one, whose variable gets its name from `name`.
+    fn list_statement(&mut self, name: &str, functions: usize) -> String {
+        match self.random.below(6) {
+            0 => self.new_list("let", functions),
+            1 | 2 if self.room > 0 => {
+                self.room = self.room.strict_sub(1);
+                let out = self.list_loop(name, functions);
+                self.room = self.room.strict_add(1);
+                out
+            }
+            _ => self.list_change(functions),
+        }
+    }
+
     /// A `for` over a list, or nothing if there's none.
     fn list_loop(&mut self, name: &str, functions: usize) -> String {
         let Some(list) = self.list_of("l", |_, _| true) else {
@@ -753,15 +767,10 @@ impl Writer {
     fn statement(&mut self, functions: usize) -> String {
         self.made = self.made.strict_add(1);
         let name = format!("v{}", self.made);
-        match self.random.below(17) {
-            11 => self.new_list("let", functions),
-            12..=14 => self.list_change(functions),
-            15 | 16 if self.room > 0 => {
-                self.room = self.room.strict_sub(1);
-                let out = self.list_loop(&name, functions);
-                self.room = self.room.strict_add(1);
-                out
-            }
+        if self.random.below(17) > 10 {
+            return self.list_statement(&name, functions);
+        }
+        match self.random.below(11) {
             9 => {
                 let value = self.color();
                 self.known.colors.push(name.clone());
@@ -783,17 +792,7 @@ impl Writer {
                 self.known.records.push(name.clone());
                 format!("let {name} = {value}\n")
             }
-            4 => {
-                let value = self.number(functions);
-                let op = self.random.pick(&["=", "+=", "-=", "*=", "/="]);
-                let target = self
-                    .known
-                    .numbers
-                    .last()
-                    .cloned()
-                    .filter(|last| last.starts_with('v'));
-                target.map_or_else(String::new, |found| format!("{found} {op} {value}\n"))
-            }
+            4 => self.number_assignment(functions),
             5 | 6 if self.room > 0 => {
                 self.room = self.room.strict_sub(1);
                 let (first, second) = (self.bool(), self.bool());
@@ -819,6 +818,15 @@ impl Writer {
             }
             _ => String::new(),
         }
+    }
+
+    /// Changes the last number declared, if the script has one of its own.
+    fn number_assignment(&mut self, functions: usize) -> String {
+        let value = self.number(functions);
+        let op = self.random.pick(&["=", "+=", "-=", "*=", "/="]);
+        let last = self.known.numbers.last();
+        last.filter(|name| name.starts_with('v'))
+            .map_or_else(String::new, |found| format!("{found} {op} {value}\n"))
     }
 
     /// Gives a new value to one of the last colours declared, if there's one.

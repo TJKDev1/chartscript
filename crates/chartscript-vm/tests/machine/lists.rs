@@ -315,7 +315,7 @@ impl Change {
 
 /// A script that does to a list of `capacity` what the close says, with records so that both files have items.
 fn changing(capacity: u32) -> String {
-    let reads: String = (0..=capacity)
+    let reads: Vec<String> = (0..=capacity)
         .map(|place| {
             format!("let at{place} = xs.at({place}).a\nlet flag{place} = xs.at({place}).b\n")
         })
@@ -338,7 +338,8 @@ else if close == 301 {{
     for i in 0..2_000_000 {{ xs.set(0, item(i)) }}
 }}
 let size = xs.size()
-{reads}"
+{}",
+        reads.concat()
     ))
 }
 
