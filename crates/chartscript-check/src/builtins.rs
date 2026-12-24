@@ -956,7 +956,11 @@ pub const BUILTINS: &[Builtin] = &[
     function(
         "linreg",
         9,
-        &[SRC, LENGTH, optional("offset", NUMBER, "0").length_from(0)],
+        &[
+            SRC,
+            LENGTH.length_from(2),
+            optional("offset", NUMBER, "0").length_from(0),
+        ],
         GIVES_NUMBER,
     )
     .stateful(),

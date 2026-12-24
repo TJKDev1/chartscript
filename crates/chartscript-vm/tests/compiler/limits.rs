@@ -291,11 +291,26 @@ fn colours_take_at_most_192_bytes_an_operation() {
 
 #[test]
 fn indicators_take_at_most_192_bytes_an_operation() {
-    check_bytes("", "let x# = ema(a, 3)");
-    check_bytes("", "let x# = sma(a, 1)");
-    check_bytes("", "let x# = rsi(a, 3)");
-    check_bytes("", "let x# = atr(3)");
-    check_bytes("", "let x# = crossover(a, 3)");
+    // A call takes the same room in the program whatever its arguments, so those that count the fewest
+    // operations take the most bytes for each. The windows aren't in the program.
+    for call in [
+        "ema(a, 3)",
+        "sma(a, 1)",
+        "rsi(a, 3)",
+        "atr(3)",
+        "crossover(a, 3)",
+        "tr()",
+        "heikin_ashi()",
+        "mfi(length: 1)",
+        "donchian(length: 1)",
+        "adx()",
+        "supertrend()",
+        "keltner(a)",
+        "stoch()",
+        "ichimoku()",
+    ] {
+        check_bytes("", &format!("let x# = {call}"));
+    }
 }
 
 #[test]
