@@ -225,9 +225,9 @@ All plain.
 | `round(x, digits: 0)` | Number: the decimal with `digits` places nearest `x`, half away from zero: `round(2.5)` is 3 |
 | `floor(x)` `ceil(x)` | number |
 | `sqrt(x)` | Number, `na` below 0 |
-| `pow(x, y)` | number |
+| `pow(x, y)` | Number: `x` to the power `y`. 1 for any `x` when `y` is 0. `na` for an `x` below 0 with a `y` that isn't whole, and for 0 with a `y` below 0 |
 | `log(x)` | Number: the natural logarithm, `na` at 0 or below |
-| `exp(x)` | number |
+| `exp(x)` | Number: e to the power `x` |
 | `clamp(x, low, high)` | Number: `x` kept between `low` and `high` |
 
 `round` works from the exact value of `x`, so `round(1.005, 2)` is 1: the number written `1.005` is

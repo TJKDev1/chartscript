@@ -100,6 +100,7 @@ pub const fn chartscript_maths::max(f64, f64) -> f64
 pub const fn chartscript_maths::min(f64, f64) -> f64
 pub const fn chartscript_maths::multiply(f64, f64) -> f64
 pub const fn chartscript_maths::negate(f64) -> f64
+pub fn chartscript_maths::pow(f64, f64) -> f64
 pub fn chartscript_maths::range_passes(f64, f64, chartscript_maths::RangeEnd) -> u32
 pub fn chartscript_maths::range_value(f64, u32) -> f64
 pub fn chartscript_maths::read_literal(&str) -> core::result::Result<f64, chartscript_maths::LiteralError>

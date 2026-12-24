@@ -6,8 +6,8 @@
 //! outside a script through [`finite_or_na`] first: an infinity isn't a number. A function that
 //! gets one anyway still never returns an infinity, but its result has no meaning in the language.
 //!
-//! [`exp`] and [`log`] are correctly rounded: ports of CORE-MATH, whose licence is in `LICENSE-CORE-MATH`.
-//! `pow` isn't here yet (#91).
+//! [`exp`], [`log`] and [`pow`] are correctly rounded: ports of CORE-MATH, whose licence is in
+//! `LICENSE-CORE-MATH`.
 //!
 //! ```
 //! use chartscript_maths::{NA, Fixed, Shortest, divide, read_literal, round};
@@ -37,7 +37,7 @@ pub use arithmetic::{
     NA, abs, add, clamp, divide, equal, finite_or_na, less, less_or_equal, max, min, multiply,
     negate, remainder, subtract,
 };
-pub use core_math::{exp, log};
+pub use core_math::{exp, log, pow};
 pub use print::{Fixed, Shortest};
 pub use range::{RangeEnd, range_passes, range_value};
 pub use read::{LiteralError, read_literal};

@@ -163,10 +163,14 @@ processor's instead, so two builds could give different bits.
 input except one whose exact result lies extremely near the middle between two numbers, so what counts is
 how near one can come.
 
-`exp` and `log` take one number, so the hard inputs can be searched for, and CORE-MATH's authors did
-that. They list 1.1 million for `exp` and 135,000 for `log`. Its file for `log` says that it should have
-every input with 47 or more equal bits after the last place, and its file for `exp` doesn't say how
-complete it is. We checked each of them against the exact result, and all are right.
+- **`exp` and `log`** take one number, so the hard inputs can be searched for, and CORE-MATH's authors did
+  that. They list 1.1 million for `exp` and 135,000 for `log`. Its file for `log` says that it should have
+  every input with 47 or more equal bits after the last place, and its file for `exp` doesn't say how
+  complete it is. We checked each of them against the exact result, and all are right.
+- **`pow`** takes two, which are too many to search. The million hard ones that CORE-MATH lists are right,
+  the ones exactly in the middle included. But nobody has proven how near the others can come. Our calculation is off by less than a 2^-240th of the result. A power nearer to the middle
+  than that, and not on it, would count as being on it, and could come out one last place off. None is
+  known, and at the same point CORE-MATH stops and asks for a report.
 
 Such an input would still give the same bits on every machine, because each step does.
 

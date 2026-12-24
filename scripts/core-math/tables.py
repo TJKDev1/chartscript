@@ -1,4 +1,4 @@
-"""Writes the tables of `exp` and `log` from the C sources of CORE-MATH. See README.md."""
+"""Writes the tables of `exp`, `log` and `pow` from the C sources of CORE-MATH. See README.md."""
 
 import re
 import struct
@@ -9,6 +9,8 @@ COMMIT = "441f0ee772d5643ff21b223ebdaf320505302694"
 SIBIDANOV = "2022-2026 Alexei Sibidanov <sibid@uvic.ca>."
 LOG_AUTHORS = "2022-2026 INRIA and CERN. Authors: Paul Zimmermann and Tom Hubrecht."
 HUBRECHT = "2022 CERN. Author: Tom Hubrecht."
+POW_AUTHORS = "2022-2025 CERN and Inria. Authors: Tom Hubrecht and Paul Zimmermann."
+QINT_AUTHORS = "2022, 2023 CERN and Inria. Authors: Tom Hubrecht and Paul Zimmermann."
 
 
 def grouped(digits):
@@ -168,6 +170,73 @@ it's `P_2`.""",
     )
 
 
+def pow_quick_tables(sources):
+    c = Source(sources / "pow/pow.h")
+    pairs = lambda name: [row_of(*map(double, row)) for row in c.rows(name)]
+    return (
+        header("the quick calculation of [`pow`](super::pow())", "pow/pow.h", POW_AUTHORS)
+        + first_step(181, "The first step of [`INVERSES`]: 181/256 is just below the least `m`.")
+        + quick_inverses(c, 8, 9)
+        + table(
+            """`2^(i/64)` for each `i` below 64: a number and the small number to add to it. In C it's `T1`. That's
+nearly the table of `exp`, but without its changes.""",
+            "COARSE",
+            "[u64; 2]",
+            pairs("T1"),
+        )
+        + table(
+            "`2^(i/4096)` for each `i` below 64, as in [`COARSE`]. In C it's `T2`.",
+            "FINE",
+            "[u64; 2]",
+            pairs("T2"),
+        )
+    )
+
+
+def pow_accurate_tables(sources):
+    c = Source(sources / "pow/qint.h")
+    limbs = ["hh", "hl", "lh", "ll"]
+    kind = "Wide256"
+    single = lambda name: [wide(kind, row) for row in c.wide(name, limbs)]
+    pairs = lambda a, b: [row_of(*both) for both in zip(single(a), single(b))]
+    return (
+        header("the accurate calculation of [`pow`](super::pow())", "pow/qint.h", QINT_AUTHORS)
+        + "\nuse super::super::wide256::Wide256;\n"
+        + first_step(90, "The first step of [`INVERSES`]: 90/128 is just below the least `m`.")
+        + table(
+            """For each step of 1/128 from [`FIRST_STEP`] on, a number `r` near the inverse of what's in the step, and
+`-ln r`. In C they're `_INVERSE_3_1` and `_LOG_INV_3_1`.""",
+            "INVERSES",
+            "[Wide256; 2]",
+            pairs("_INVERSE_3_1", "_LOG_INV_3_1"),
+        )
+        + first_step(8128, "The first step of [`FINE_INVERSES`].", "FIRST_FINE_STEP")
+        + table(
+            """For each step of 1/8192 from [`FIRST_FINE_STEP`] on, the same for `m × r`. In C they're `_INVERSE_3_2` and
+`_LOG_INV_3_2`.""",
+            "FINE_INVERSES",
+            "[Wide256; 2]",
+            pairs("_INVERSE_3_2", "_LOG_INV_3_2"),
+        )
+        + table(
+            """The coefficients of `z^18` down to `z` of a polynomial near `ln (1 + z)`, made by CORE-MATH with Sollya: off
+by less than 2^-268.16 for a `z` below 2^-13 in size. In C it's `P_3`.""",
+            "LOGARITHM",
+            kind,
+            single("P_3"),
+        )
+        + table("`2^(i/64)` for each `i` below 64. In C it's `T1_3`.", "COARSE", kind, single("T1_3"))
+        + table("`2^(i/4096)` for each `i` below 64. In C it's `T2_3`.", "FINE", kind, single("T2_3"))
+        + table(
+            """The coefficients of `z^14` down to 1 of a polynomial near `e^z`, made by CORE-MATH with Sollya: off by less
+than 2^-242.18 for a `z` below 0.00016923 in size. In C it's `Q_3`.""",
+            "EXPONENTIAL",
+            kind,
+            single("Q_3"),
+        )
+    )
+
+
 def main():
     sources = Path(sys.argv[1]) / "src/binary64"
     ports = Path(__file__).parents[2] / "crates/chartscript-maths/src/core_math"
@@ -175,8 +244,11 @@ def main():
         "exp/tables.rs": exp_tables,
         "log/quick_tables.rs": log_quick_tables,
         "log/accurate_tables.rs": log_accurate_tables,
+        "pow/quick_tables.rs": pow_quick_tables,
+        "pow/accurate_tables.rs": pow_accurate_tables,
     }.items():
         (ports / file).write_text(tables(sources), encoding="utf-8")
 
 
-main()
+if __name__ == "__main__":
+    main()

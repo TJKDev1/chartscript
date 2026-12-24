@@ -1,4 +1,4 @@
-//! How `exp` takes a power of e apart.
+//! How `exp` and `pow` take a power of e apart.
 //!
 //! Ported from `src/binary64/exp/exp.c` of CORE-MATH, commit
 //! 441f0ee772d5643ff21b223ebdaf320505302694.

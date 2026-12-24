@@ -1,4 +1,4 @@
-"""Writes the hard inputs of `exp` and `log` and their results, for the tests. See README.md.
+"""Writes the hard inputs of `exp`, `log` and `pow` and their results, for the tests. See README.md.
 
 Each result is worked out with Python's `decimal` to far more digits than a number has, so nothing here depends
 on the functions under test, or on CORE-MATH."""
@@ -8,12 +8,16 @@ import random
 import struct
 import sys
 from decimal import Decimal, getcontext
+from fractions import Fraction
 from multiprocessing import Pool
 from pathlib import Path
 
+from tables import Source
+
 COMMIT = "441f0ee772d5643ff21b223ebdaf320505302694"
-DIGITS = {"exp": 70, "log": 80}
+DIGITS = {"exp": 70, "log": 80, "pow": 100}
 NA = 0x7FF8000000000000
+MIDDLE = Decimal(10) ** -40  # A result nearer to the middle than this has to be exactly there.
 LEAST_NORMAL = 2.0**-1022
 
 
@@ -25,18 +29,34 @@ def number(value):
     return struct.unpack("<d", struct.pack("<Q", value))[0]
 
 
-def rounded(exact):
+def is_exact_power(power, x, y):
+    """Whether `x^y` is exactly `power`, for an `x` above 0."""
+    exponent = Fraction(y)
+    fraction, places = math.frexp(x)
+    if fraction == 0.5:
+        # x is 2^(places - 1), so the power is one of 2 as well.
+        places = (places - 1) * exponent
+        return places.denominator == 1 and power == Fraction(2) ** int(places)
+    return power**exponent.denominator == Fraction(x) ** exponent.numerator
+
+
+def rounded(exact, x, y=None):
     """The bits of the number nearest `exact`, and how far `exact` is from the middle between two, in last places:
-    below 0 if it's below the middle."""
+    below 0 if it's below the middle. For one exactly in the middle that's 0, or -0 if it rounds down."""
     near = float(exact)
     if math.isinf(near):
         return NA, None
     other = math.nextafter(near, math.inf if exact > Decimal(near) else -math.inf)
-    apart = Decimal(math.ulp(near)) if math.isinf(other) else abs(Decimal(other) - Decimal(near))
+    middle = (Fraction(near) + Fraction(other)) / 2 if math.isfinite(other) else None
+    apart = abs(Decimal(other) - Decimal(near)) if middle else Decimal(math.ulp(near))
     distance = Decimal("0.5") - abs(exact - Decimal(near)) / apart
-    # Neither function has a result exactly in the middle, so these digits have to tell the side.
-    assert distance > Decimal(10) ** -40, exact
-    return bits(near), float(-distance if exact > Decimal(near) else distance)
+    if exact > Decimal(near):
+        distance = -distance
+    if abs(distance) < MIDDLE:
+        assert y is not None and is_exact_power(middle, x, y), (x, y)
+        near = min(near, other, key=lambda one: bits(one) & 1)
+        return bits(near), 0.0 if near > middle else -0.0
+    return bits(near), float(distance)
 
 
 def exp_result(x):
@@ -44,7 +64,7 @@ def exp_result(x):
         return NA, None
     if x < -800:
         return 0, None
-    return rounded(Decimal(x).exp())
+    return rounded(Decimal(x).exp(), x)
 
 
 def log_result(x):
@@ -52,10 +72,30 @@ def log_result(x):
         return NA, None
     if x == 1:
         return 0, None
-    return rounded(Decimal(x).ln())
+    return rounded(Decimal(x).ln(), x)
 
 
-RESULTS = {"exp": exp_result, "log": log_result}
+def pow_result(x, y):
+    if not (math.isfinite(x) and math.isfinite(y)):
+        return NA, None
+    if y == 0:
+        return bits(1.0), None
+    is_whole, is_odd = y % 1 == 0, y % 2 == 1
+    if x == 0:
+        return (NA if y < 0 else bits(x) if is_odd else 0), None
+    if x < 0 and not is_whole:
+        return NA, None
+    sign = 1 << 63 if x < 0 and is_odd else 0
+    exponent = Decimal(y) * Decimal(abs(x)).ln()
+    if exponent > 720:
+        return NA, None
+    if exponent < -760:
+        return sign, None
+    result, distance = rounded(exponent.exp(), abs(x), y)
+    return (result if result == NA else result | sign), distance
+
+
+RESULTS = {"exp": exp_result, "log": log_result, "pow": pow_result}
 
 
 def inputs_in(path):
@@ -65,7 +105,7 @@ def inputs_in(path):
         values = text.split("#")[0].strip()
         if not values:
             continue
-        found = (parsed(values),)
+        found = tuple(map(parsed, values.split(",")[: 2 if path.stem == "pow" else 1]))
         key = tuple(map(bits, found))
         if key not in seen:
             seen.add(key)
@@ -101,7 +141,7 @@ def first_of_each(ones, kind, count):
     seen = {}
     kept = []
     for one in ones:
-        value = kind(one[1][0]), one[3] > 0
+        value = kind(*one[1]), math.copysign(1, one[3])
         seen[value] = seen.get(value, 0) + 1
         if seen[value] <= count:
             kept.append(one)
@@ -193,9 +233,66 @@ def log_groups(sources):
     ]
 
 
+def pow_rows(source):
+    """For each table of `pow`, what gives the row or entry it uses for `x^y`. The two tables of powers are the same
+    for both calculations, but for a step that lies halfway."""
+    inverses = [
+        Fraction(bits_of_one[0] << 128 | bits_of_one[1], 1 << 255 - exponent)
+        for bits_of_one, exponent, _ in source.wide("_INVERSE_3_1", ["hh", "hl", "lh", "ll"])
+    ]
+
+    def step(x, places):
+        m = math.frexp(x)[0]
+        return int((m if m * 2 > math.sqrt(2) else m * 2) * 2**places)
+
+    def fine_step(x):
+        m = math.frexp(x)[0]
+        near = Fraction(m if m * 2 > math.sqrt(2) else m * 2) * inverses[step(x, 7) - 90]
+        return int(near * 8192)
+
+    def power_step(x, y):
+        return int(Decimal(y) * Decimal(x).ln() * 4096 / Decimal(2).ln())
+
+    return {
+        "the quick calculation's `INVERSES`": lambda x, _: step(x, 8),
+        "the accurate one's `INVERSES`": lambda x, _: step(x, 7),
+        "`FINE_INVERSES`": lambda x, _: fine_step(x),
+        "`COARSE`": lambda x, y: power_step(x, y) >> 6 & 63,
+        "`FINE`": lambda x, y: power_step(x, y) & 63,
+    }
+
+
+def pow_groups(sources):
+    getcontext().prec = DIGITS["pow"]
+    finite, hard = results_of("pow", sources)
+    # For the others `pow` doesn't work out a logarithm.
+    worked_out = [one for one in hard if one[1][0] > 0 and one[1][1] not in (0.5, 1, 2)]
+    middle = [one for one in hard if one[3] == 0]
+    worked_out_middle = [one for one in worked_out if one[3] == 0]
+    others = [one for one in worked_out if one[3] != 0]
+    special = [one for one in finite if one[3] is None or one[1][0] <= 0 or abs(one[1][0]) == 1]
+    every = lambda ones, count: ones[:: max(1, len(ones) // count)][:count]
+    rows = pow_rows(Source(sources / "pow/qint.h"))
+    return [
+        *(
+            (f"The first power exactly in the middle that rounds up, and the first that rounds down, for each entry of {table}", first_of_each(worked_out_middle, row, 1))
+            for table, row in rows.items()
+        ),
+        *(
+            (f"The 2 other powers nearest the middle on each side of it, for each entry of {table}", first_of_each(others, row, 2))
+            for table, row in rows.items()
+        ),
+        ("Powers that are exactly in the middle between two numbers, from all of CORE-MATH's", every(middle, 100)),
+        ("The other powers nearest to one", others[:1000]),
+        ("The other powers with a subnormal result nearest to one", [one for one in others if is_subnormal(one[2])][:200]),
+        ("Powers with an x of 0 or below, no result, or an x of 1 in size, from all of CORE-MATH's", every(special, 300)),
+    ]
+
+
 ABOUT = {
     "exp": ("Inputs of `exp` that are hard to round", "x", "e^x", "`exp.wc` and `exp.c` in `src/binary64/exp/`"),
     "log": ("Inputs of `log` that are hard to round", "x", "ln x", "`src/binary64/log/log.wc`"),
+    "pow": ("Powers that are hard to round", "x, of y", "x^y", "`src/binary64/pow/pow.wc`"),
 }
 
 
@@ -226,7 +323,7 @@ def write(name, groups, folder):
 def main():
     sources = Path(sys.argv[1]) / "src/binary64"
     tests = Path(__file__).parents[2] / "crates/chartscript-maths/tests/numbers"
-    groups = {"exp": exp_groups, "log": log_groups}
+    groups = {"exp": exp_groups, "log": log_groups, "pow": pow_groups}
     for name in sys.argv[2:] or groups:
         write(name, groups[name](sources), tests)
 

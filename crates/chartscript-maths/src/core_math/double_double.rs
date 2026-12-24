@@ -1,12 +1,12 @@
 //! Numbers held as the sum of two `f64`s: about 106 bits, from operations that each round once.
 //!
-//! `sum` and `product` take two `f64`s and are exact. `add`, `multiply` and `multiply_add` take pairs,
+//! `sum` and `product` take two `f64`s and are exact. `add`, `multiply`, `fused` and `multiply_add` take pairs,
 //! and round.
 //!
 //! Ported from `src/binary64/exp/exp.c` of CORE-MATH, commit
 //! 441f0ee772d5643ff21b223ebdaf320505302694.
 //! Copyright (c) 2022-2026 Alexei Sibidanov <sibid@uvic.ca>.
-//! `product` is from `src/binary64/pow/pow.h` there.
+//! `product` and `fused` are from `src/binary64/pow/pow.h` there.
 //! Copyright (c) 2022-2025 CERN and Inria. Authors: Tom Hubrecht and Paul Zimmermann.
 //! MIT licence, see LICENSE-CORE-MATH.
 
@@ -43,6 +43,17 @@ impl DoubleDouble {
         Self {
             high,
             low: fma(x, y, -high),
+        }
+    }
+
+    /// `self × other`, in the order of operations `pow.h` uses. [`multiply`](Self::multiply) keeps that of `exp.c`,
+    /// because the exceptions of `exp` were found with it.
+    pub(crate) fn fused(self, other: Self) -> Self {
+        let highs = Self::product(self.high, other.high);
+        let low = fma(self.low, other.high, highs.low);
+        Self {
+            high: highs.high,
+            low: fma(self.high, other.low, low),
         }
     }
 
