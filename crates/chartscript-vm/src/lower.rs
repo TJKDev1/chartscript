@@ -19,6 +19,7 @@
 //! same body can't run, so the walk leaves it out.
 
 mod calls;
+mod chain;
 mod colors;
 mod effects;
 mod expressions;

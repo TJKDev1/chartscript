@@ -60,7 +60,7 @@ impl<'a> Lowerer<'a> {
         let ty = checked.types().of_declaration(id).ok_or(bug)?;
         let value = declaration.value().ok_or(bug)?;
         if let Some(item) = self.item_type(ty) {
-            return self.list_declaration(id, item, value, (false, node.span()));
+            return self.list_declaration(id, item, value, node.span());
         }
         let size = self.size_of(ty, value.syntax().span())?;
         let variable = self.fresh(size);
@@ -88,7 +88,7 @@ impl<'a> Lowerer<'a> {
         let ty = checked.types().of_declaration(id).ok_or(bug)?;
         let value = declaration.value().ok_or(bug)?;
         if let Some(item) = self.item_type(ty) {
-            return self.list_declaration(id, item, value, (true, span));
+            return self.list_declaration(id, item, value, span);
         }
         let size = self.size_of(ty, value.syntax().span())?;
         let variable = self.fresh(size);

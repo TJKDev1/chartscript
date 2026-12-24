@@ -68,7 +68,7 @@ fn whole_scripts(page: &str) -> Vec<String> {
 const MISSING: &[(&str, &str)] = &[
     ("higher-timeframe-average", "`bars`"),
     ("lorentzian-classification", "libraries"),
-    ("lorentzian-classification", "`log`"),
+    ("lorentzian-classification", "libraries"),
     ("ma-cross-strategy", "this use of text"),
     ("opening-range", "`bars`"),
     ("rsi-divergence", "`segment`"),

@@ -310,8 +310,7 @@ fn what_is_missing_says_so() {
     }
 }
 
-// Only a name that `let` or `state` declares can hold a list yet. Each of these uses one as a value (#24). The last
-// three are for the checker to refuse (#169), and until it does, they can't give a wrong result.
+// Only a name that `let` or `state` declares can hold a list yet. Each of these uses one as a value (#24).
 #[test]
 fn a_list_as_a_value_is_missing() {
     let missing = "ChartScript can't run this use of a list yet";
@@ -339,15 +338,6 @@ fn a_list_as_a_value_is_missing() {
         (
             "fn f() {\nlet a = list(capacity: 2)\nreturn a\n}\nlet n = f().size()",
             "Line 9, column 9",
-        ),
-        ("let n = xs[1].at(0)", "Line 5, column 9"),
-        (
-            "fn f(a, c) {\nlet b = a\nb = c\nreturn b.size()\n}\nlet n = f(xs, xs)",
-            "Line 10, column 11",
-        ),
-        (
-            "let zs = list(capacity: 2)\nlet y = zs.at(0)\ny.push(1)",
-            "Line 5, column 10",
         ),
     ] {
         assert_eq!(

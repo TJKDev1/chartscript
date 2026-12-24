@@ -1,17 +1,16 @@
 //! Lists: their declarations, their methods, and `for item in xs` (LANGUAGE.md §5, BUILTINS.md §12).
 //!
-//! The items of a list never go through registers as a whole. A word says which list it is, and a name that holds a
-//! list keeps that word. What only reads a list takes it from the word. A change always works on a name that `let`
-//! or `state` declares, so it names the list itself.
+//! An item goes through registers, and a whole list never does. What only reads a list takes the list's handle
+//! (`crate::lists`), which a name that holds a list keeps in a word. A change always works on a name that `let` or
+//! `state` declares, so it names the list itself.
 
 use chartscript_check::builtins::Builtin;
-use chartscript_check::{DeclarationId, Resolution, Type, TypeKind};
+use chartscript_check::{DeclarationId, DeclarationKind, Resolution, Type, TypeKind};
 use chartscript_syntax::Span;
-use chartscript_syntax::ast::{
-    AstNode as _, Block, CallSuffix, Expr, ForStmt, PostfixExpr, Suffix,
-};
+use chartscript_syntax::ast::{AstNode as _, Block, CallSuffix, Expr, ForStmt, Suffix};
 
-use super::calls::count;
+use super::calls::{Shape, count};
+use super::chain::{Chain, Link};
 use super::inputs::without_brackets;
 use super::{Lowered, Lowerer, Stop, all_at};
 use crate::instruction::{Instruction, LIST_COUNTER_WORDS};
@@ -26,7 +25,6 @@ use crate::registers::{Registers, Size, Word};
 pub(super) struct NamedList {
     /// Its number among the body's lists.
     pub(super) number: u32,
-    /// The word that says which list it is.
     pub(super) handle: Word<Address>,
     /// The type of its items.
     pub(super) item: Type,
@@ -34,16 +32,29 @@ pub(super) struct NamedList {
 
 /// A call of a list's method.
 #[derive(Clone, Copy)]
-pub(super) struct MethodCall {
-    pub(super) list: NamedList,
-    pub(super) method: Method,
+pub(super) struct MethodCall<'a> {
+    list: NamedList,
+    method: Method,
+    arguments: CallSuffix<'a>,
     /// From the list to the end of the call.
-    pub(super) at: Span,
+    at: Span,
+}
+
+/// The call of a list's method, with the fields right after it.
+#[derive(Clone, Copy)]
+pub(super) struct MethodRead<'a> {
+    call: MethodCall<'a>,
+    /// Which part of an item it gives, for `at`: what comes after the values `skipped`.
+    skipped: Size,
+    size: Size,
+    pub(super) shape: Shape<'a>,
+    /// How many suffixes it takes.
+    pub(super) links: usize,
 }
 
 /// What a method does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Method {
+enum Method {
     Change(ListChange),
     At,
     Size,
@@ -82,8 +93,10 @@ impl<'a> Lowerer<'a> {
         id: DeclarationId,
         item: Type,
         value: Expr<'a>,
-        (is_state, at): (bool, Span),
+        at: Span,
     ) -> Lowered<()> {
+        let declared = self.checked.names().declaration(id);
+        let is_state = declared.is_some_and(|found| found.kind == DeclarationKind::State);
         let written = value.syntax().span();
         let Some((builtin, made)) = self.new_list(value) else {
             return self.missing(Missing::Lists, written);
@@ -152,29 +165,111 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    /// The call of a list's method that `postfix` starts with, if it does.
-    pub(super) fn method_call(&self, postfix: PostfixExpr<'a>) -> Option<MethodCall> {
-        let mut suffixes = postfix.suffixes();
-        let (Some(Suffix::Field(name)), Some(Suffix::Call(arguments))) =
-            (suffixes.next(), suffixes.next())
+    /// The call of a list's method that `chain` starts with, if it does.
+    pub(super) fn method_call(&self, chain: &Chain<'a>) -> Option<MethodCall<'a>> {
+        let [
+            Link {
+                suffix: Suffix::Field(name),
+                ..
+            },
+            Link {
+                suffix: Suffix::Call(arguments),
+                span,
+            },
+            ..,
+        ] = chain.links.as_slice()
         else {
             return None;
         };
-        let start = postfix.syntax().span().start;
         Some(MethodCall {
-            list: self.named_list(postfix.base()?)?,
+            list: self.named_list(chain.base)?,
             method: Method::named(name.name()?.text())?,
-            at: Span::new(start, arguments.syntax().span().end),
+            arguments: *arguments,
+            at: *span,
         })
     }
 
-    /// Runs a call that changes a list, with its arguments at `args`.
-    pub(super) fn change_list(
+    /// What `call`, which `chain` starts with, gives with the fields after it.
+    pub(super) fn method_read(
         &mut self,
-        call: MethodCall,
+        call: MethodCall<'a>,
+        chain: &Chain<'a>,
+    ) -> Lowered<MethodRead<'a>> {
+        // The method's name and its arguments.
+        let mut links = 2_usize;
+        let mut skipped = Size::default();
+        let mut shape = match call.method {
+            Method::At => Shape::Type(call.list.item),
+            Method::Size => Shape::Scalar(Size::NUM),
+            Method::Change(_) => Shape::Scalar(Size::default()),
+        };
+        // `xs.at(i).price` copies only that field (ADR 0023).
+        for link in chain.links.iter().skip(links) {
+            let Suffix::Field(field) = link.suffix else {
+                break;
+            };
+            let (by, field_shape) = self.field(shape, field)?;
+            skipped = skipped.plus(by);
+            shape = field_shape;
+            links = links.saturating_add(1);
+        }
+        Ok(MethodRead {
+            call,
+            skipped,
+            size: self.size_of_shape(shape, call.at)?,
+            shape,
+            links,
+        })
+    }
+
+    /// Calls the method that `read` says. A call that changes a list gives no value, so nothing reads one there.
+    ///
+    /// A place can have such a call in it, as deep as calls nest, so what comes after the arguments is in a function
+    /// of its own.
+    pub(super) fn method(
+        &mut self,
+        read: &MethodRead<'a>,
+        hint: Option<Registers<Address>>,
+    ) -> Lowered<Registers<Address>> {
+        let result = self.hint_or_fresh(hint, read.size);
+        let mark = self.mark();
+        let args = self.arguments(read.call.arguments)?;
+        self.release(mark);
+        self.run_method(read, &args, result)?;
+        Ok(result)
+    }
+
+    /// Runs the call of `read`, whose arguments are at `args`, and puts what it gives in `result`.
+    fn run_method(
+        &mut self,
+        read: &MethodRead<'a>,
+        args: &[Registers<Address>],
+        result: Registers<Address>,
+    ) -> Lowered<()> {
+        let (instruction, copied) = match read.call.method {
+            Method::Change(change) => self.change_of(read.call, change, args)?,
+            Method::Size => {
+                let size = Instruction::ListSize {
+                    to: result.num,
+                    list: read.call.list.handle,
+                };
+                (size, Size::default())
+            }
+            Method::At => (read.item_at(args, result)?, read.size),
+        };
+        let units = prices::call(count(args)).saturating_add(prices::copying(copied.values()));
+        self.emit(units, read.call.at, instruction);
+        Ok(())
+    }
+
+    /// The instruction of `call`, which makes `change` with its arguments at `args`, and the size of the item it
+    /// copies.
+    fn change_of(
+        &mut self,
+        call: MethodCall<'a>,
         change: ListChange,
         args: &[Registers<Address>],
-    ) -> Lowered<()> {
+    ) -> Lowered<(Instruction<Address, Target>, Size)> {
         let nothing = all_at(Address::Local(0));
         let size = if change.has_item() {
             self.size_of(call.list.item, call.at)?
@@ -198,41 +293,7 @@ impl<'a> Lowerer<'a> {
             nums: narrow(size.nums, call.at)?,
             words: narrow(size.words, call.at)?,
         };
-        self.emit(price(args, size), call.at, instruction);
-        Ok(())
-    }
-
-    /// `xs.size()`, into `result`.
-    pub(super) fn list_size(&mut self, call: MethodCall, result: Registers<Address>) {
-        let size = Instruction::ListSize {
-            to: result.num,
-            list: call.list.handle,
-        };
-        self.emit(prices::call(0), call.at, size);
-    }
-
-    /// `xs.at(i)`, or the part of that item that has this `size` and comes after the values `skipped`, into
-    /// `result`. Only that part is copied, and paid for (ADR 0023).
-    pub(super) fn list_at(
-        &mut self,
-        call: MethodCall,
-        (skipped, size): (Size, Size),
-        args: &[Registers<Address>],
-        result: Registers<Address>,
-    ) -> Lowered<()> {
-        let at = Instruction::ListAt {
-            to: result,
-            list: call.list.handle,
-            place: args.first().ok_or(Stop::Bug(call.at))?.num,
-            first: (
-                narrow(skipped.nums, call.at)?,
-                narrow(skipped.words, call.at)?,
-            ),
-            nums: narrow(size.nums, call.at)?,
-            words: narrow(size.words, call.at)?,
-        };
-        self.emit(price(args, size), call.at, at);
-        Ok(())
+        Ok((instruction, size))
     }
 
     /// `for item in xs`, newest first. The list can't change in the loop, so it's read where it is.
@@ -288,9 +349,26 @@ impl<'a> Lowerer<'a> {
     }
 }
 
-/// What a call of a method with the arguments `args` costs when it copies an item of `size`.
-fn price(args: &[Registers<Address>], size: Size) -> u32 {
-    prices::call(count(args)).saturating_add(prices::copying(size.values()))
+impl MethodRead<'_> {
+    /// The instruction of an `at` whose arguments are at `args`, which puts the part of the item in `to`.
+    fn item_at(
+        &self,
+        args: &[Registers<Address>],
+        to: Registers<Address>,
+    ) -> Lowered<Instruction<Address, Target>> {
+        let at = self.call.at;
+        Ok(Instruction::ListAt {
+            to,
+            list: self.call.list.handle,
+            place: args.first().ok_or(Stop::Bug(at))?.num,
+            first: (
+                narrow(self.skipped.nums, at)?,
+                narrow(self.skipped.words, at)?,
+            ),
+            nums: narrow(self.size.nums, at)?,
+            words: narrow(self.size.words, at)?,
+        })
+    }
 }
 
 /// How many values of a file a record has. That's at most 64 (LANGUAGE.md §7), so it fits.
