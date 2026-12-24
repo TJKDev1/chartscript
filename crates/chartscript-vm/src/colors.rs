@@ -326,18 +326,8 @@ impl ColorSet {
 
     /// Its colours, in the order of the table.
     pub(crate) fn iter(self) -> impl Iterator<Item = ColorId> {
-        let [low, high] = self.0;
-        [(0, low), (u128::BITS, high)]
-            .into_iter()
-            .flat_map(|(first, half)| {
-                let mut left = half;
-                core::iter::from_fn(move || {
-                    let next = left.trailing_zeros();
-                    let bit = 1_u128.checked_shl(next)?;
-                    left ^= bit;
-                    Some(ColorId(first.saturating_add(next)))
-                })
-            })
+        let ids = (0..).take(MAX_COLORS).map(ColorId);
+        ids.filter(move |id| self.has(*id))
     }
 }
 
@@ -385,6 +375,44 @@ mod tests {
             assert_eq!(Role::named(name), Some(role), "{name}");
         }
         assert_eq!(Role::named("live"), None, "the host's own");
+    }
+
+    #[test]
+    fn the_mixes_of_two_sets_are_found() {
+        let mut table = ColorTable::default();
+        let [up, down, muted] = [Role::Up, Role::Down, Role::Muted].map(|role| {
+            table
+                .place(Color::Written(WrittenColor::role(role)))
+                .unwrap()
+        });
+        let mut mix = |a, b, share, opacity| {
+            let color = Color::Mix {
+                a,
+                b,
+                share,
+                opacity,
+            };
+            table.place(color).unwrap()
+        };
+        let first = mix(up, muted, 0.5, None);
+        let second = mix(down, muted, 0.5, None);
+        for (a, b, share, opacity) in [
+            (up, muted, 0.25, None),
+            (up, muted, 0.5, Some(0.5)),
+            (muted, up, 0.5, None),
+            (up, up, 0.5, None),
+        ] {
+            mix(a, b, share, opacity);
+        }
+        let set_of = |ids: &[ColorId]| {
+            let mut set = ColorSet::default();
+            for id in ids {
+                set.insert(*id);
+            }
+            set
+        };
+        let found = table.mixes_of(set_of(&[up, down]), set_of(&[muted]), 0.5);
+        assert_eq!(found, set_of(&[first, second]));
     }
 
     // ADR 0005: two colours are equal when they're built the same way.
