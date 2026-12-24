@@ -140,9 +140,6 @@ pub enum CheckErrorKind {
         /// What the name is.
         what: NameKind,
     },
-    /// A name in the header that isn't built in. The header comes before every declaration, and
-    /// its options take constants only (LANGUAGE.md §6).
-    NameInHeader,
     /// An error in the types of a script or in a call's arguments (LANGUAGE.md §5 to §7).
     Type(TypeError),
     /// An error in a read of history, of a `state` or of `na` (LANGUAGE.md §5 and §6).
@@ -230,11 +227,6 @@ impl fmt::Display for Message<'_> {
                 f,
                 "`{name}` is {}, so it can't be assigned; declare a `let` for the new value",
                 name_kind(*what)
-            ),
-            CheckErrorKind::NameInHeader => write!(
-                f,
-                "`{name}` isn't built in, and the header's options take constants only; write \
-                 the value itself, as in `capital: 10_000`"
             ),
             CheckErrorKind::Type(error) => error.write(f, name, self.source),
             CheckErrorKind::History(error) => error.write(f, name, self.source),

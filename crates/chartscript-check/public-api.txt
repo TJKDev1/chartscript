@@ -509,7 +509,6 @@ pub chartscript_check::CheckErrorKind::HidesBuiltin::builtin: &'static chartscri
 pub chartscript_check::CheckErrorKind::HidesName
 pub chartscript_check::CheckErrorKind::HidesName::outer: chartscript_syntax::span::Span
 pub chartscript_check::CheckErrorKind::History(chartscript_check::HistoryError)
-pub chartscript_check::CheckErrorKind::NameInHeader
 pub chartscript_check::CheckErrorKind::NotAssignable
 pub chartscript_check::CheckErrorKind::NotAssignable::what: chartscript_check::NameKind
 pub chartscript_check::CheckErrorKind::Placement(chartscript_check::PlacementError)
@@ -1241,6 +1240,11 @@ pub chartscript_check::TypeError::NzCalled::tested: core::option::Option<chartsc
 pub chartscript_check::TypeError::OperandType
 pub chartscript_check::TypeError::OperandType::found: chartscript_check::TypeName
 pub chartscript_check::TypeError::OperandType::operator: chartscript_check::Operator
+pub chartscript_check::TypeError::OptionNotWrittenOut
+pub chartscript_check::TypeError::OptionNotWrittenOut::param: &'static chartscript_check::builtins::Param
+pub chartscript_check::TypeError::OptionOutOfRange
+pub chartscript_check::TypeError::OptionOutOfRange::param: &'static chartscript_check::builtins::Param
+pub chartscript_check::TypeError::OptionOutOfRange::value: alloc::string::String
 pub chartscript_check::TypeError::ParameterTypeFixed
 pub chartscript_check::TypeError::ParameterTypeFixed::call: chartscript_syntax::span::Span
 pub chartscript_check::TypeError::ParameterTypeFixed::expected: chartscript_check::TypeName
@@ -1256,6 +1260,7 @@ pub chartscript_check::TypeError::ReturnTypeDiffers::found: chartscript_check::T
 pub chartscript_check::TypeError::ReturnTypeDiffers::returns: chartscript_check::TypeName
 pub chartscript_check::TypeError::RiskOutsideOrder
 pub chartscript_check::TypeError::RiskWithoutStop
+pub chartscript_check::TypeError::ScriptNameNotWrittenOut
 pub chartscript_check::TypeError::SidesDiffer
 pub chartscript_check::TypeError::SidesDiffer::left: chartscript_check::TypeName
 pub chartscript_check::TypeError::SidesDiffer::operator: chartscript_check::Operator

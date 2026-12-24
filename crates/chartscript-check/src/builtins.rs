@@ -405,7 +405,8 @@ pub enum Constancy {
     },
     /// A constant whole number of bars, either way: `offset:`.
     Offset,
-    /// A constant that isn't `na`: `hline`'s price.
+    /// A constant that isn't `na`: `hline`'s price, and how far `bbands`, `keltner` and `supertrend` put
+    /// their bands.
     Constant,
     /// A constant share from 0% to 100%, which isn't `na`: `mix`'s share and `fade`'s opacity.
     Share,
@@ -879,7 +880,7 @@ pub const BUILTINS: &[Builtin] = &[
         &[
             SRC,
             optional("length", NUMBER, "20").length(),
-            optional("mult", NUMBER, "2"),
+            optional("mult", NUMBER, "2").taking(Constancy::Constant),
         ],
         CHANNEL,
     )
@@ -890,7 +891,7 @@ pub const BUILTINS: &[Builtin] = &[
         &[
             SRC,
             optional("length", NUMBER, "20").length(),
-            optional("mult", NUMBER, "2"),
+            optional("mult", NUMBER, "2").taking(Constancy::Constant),
             optional("atr_length", NUMBER, "10").length(),
         ],
         CHANNEL,
@@ -917,7 +918,7 @@ pub const BUILTINS: &[Builtin] = &[
         "supertrend",
         8,
         &[
-            optional("factor", NUMBER, "3"),
+            optional("factor", NUMBER, "3").taking(Constancy::Constant),
             optional("atr_length", NUMBER, "10").length(),
         ],
         Returns::Record(&[("line", Number), ("side", Side)]),

@@ -78,7 +78,8 @@ the same constants (LANGUAGE.md §9).
 | `occurrence` and `linreg`'s `offset` | A whole number from 0 to 10,000 |
 | `hma`'s `length` | A whole number from 2 to 10,000 |
 | `offset` of `plot`, `marker` and `label` | A whole number |
-| `hline`'s `price` | A constant, not `na` |
+| `hline`'s `price` and `supertrend`'s `factor` | A constant, not `na` |
+| `mult` of `bbands` and `keltner` | A constant, not `na` |
 | `mix`'s `share` and `fade`'s `opacity` | A constant from 0% to 100% |
 | `opacity` of `fill`, `paint_background` and `box` | Any fraction; a constant one is from 0% to 100% (§13) |
 | `title` | A text written out, without a `{…}`, that no other output has (§13) |
@@ -324,6 +325,10 @@ volume so far in the period is 0, it's `na`.
   otherwise 0, and −DM the same the other way round. `plus = 100 × rma(+DM, length) / atr(length)`, and
   `minus` likewise. `adx = 100 × rma(abs(plus − minus) / (plus + minus), smoothing)`, counting the
   fraction as 0 while `plus + minus` is 0. All three are `na` on the first bar.
+- **`bbands` and `keltner`:** `mult` is one number for every bar. For a width that changes from bar to
+  bar, work out the bands yourself. The upper band of `bbands` is
+  `sma(src, length) + mult * stdev(src, length)`, and that of `keltner` is
+  `ema(src, length) + mult * atr(atr_length)`. The lower band has `-` in place of `+`.
 - **`supertrend`:** two bands `factor × atr(atr_length)` above and below `hl2`. The lower band only
   moves up and the upper band only moves down while `close` stays inside them. `side` turns `short`
   when `close` falls below the lower band and `long` when it rises above the upper one, and `line` is
@@ -568,7 +573,8 @@ turns it into an ordinary drawing ([ADR 0009](adr/0009-lines-and-boxes.md)).
   `take_price:` are prices. Each side takes a distance or a price, not both.
 - `limit:` makes it a limit order at that price. Without it, it's a market order.
 - `enter` on the side opposite the position closes the position first. `enter` on the same side is
-  ignored unless the header allows more entries with `pyramiding: n`.
+  ignored unless the header allows more entries with `pyramiding: n`: the most a position can have, the
+  first one included, so `pyramiding: 2` lets a position grow once.
 
 ## 15. Strategy values
 

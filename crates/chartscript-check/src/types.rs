@@ -20,6 +20,7 @@
 mod calls;
 mod checker;
 mod expressions;
+mod header;
 pub(crate) mod table;
 
 use alloc::sync::Arc;

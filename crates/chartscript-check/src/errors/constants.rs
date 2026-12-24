@@ -503,7 +503,8 @@ impl ConstantError {
 
 /// "`ema`'s `length` must be a constant: …; `x` isn't one", or, for a `let` assigned again on
 /// a line, "…, and `length` is assigned on line 6, so it isn't one; give the new value its own
-/// `let`".
+/// `let`". For the width of `bbands` or `keltner`, it goes on with how to write bands whose width
+/// changes.
 fn write_not_constant(
     f: &mut fmt::Formatter<'_>,
     builtin: &Builtin,
@@ -524,6 +525,23 @@ fn write_not_constant(
              arithmetic on them; `{}` isn't one",
             quoted(text)
         ),
+    }?;
+    match upper_band(builtin, param) {
+        Some(upper) if reassigned.is_none() => write!(
+            f,
+            "; for a width that changes from bar to bar, work out the bands yourself: the upper one is \
+             `{upper}`, and the lower one has `-` in place of `+`"
+        ),
+        Some(_) | None => Ok(()),
+    }
+}
+
+/// How a script writes the upper band of `builtin` itself, if `param` sets how wide its bands are.
+fn upper_band(builtin: &Builtin, param: &Param) -> Option<&'static str> {
+    match (builtin.name, param.name) {
+        ("bbands", "mult") => Some("sma(src, length) + mult * stdev(src, length)"),
+        ("keltner", "mult") => Some("ema(src, length) + mult * atr(atr_length)"),
+        _ => None,
     }
 }
 

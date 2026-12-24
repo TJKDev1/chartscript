@@ -5,17 +5,17 @@ use alloc::rc::Rc;
 use alloc::vec::Vec;
 
 use chartscript_syntax::ast::{
-    Arg, AssignOp, AssignStmt, AstNode, Block, Expr, FnBody, FnDecl, ForStmt, Header, IfStmt,
+    AssignOp, AssignStmt, AstNode, Block, Expr, FnBody, FnDecl, ForStmt, Header, IfStmt,
     InputChoices, InputDecl, InputDefault, InputFrom, InputStep, InputTo, Item, Placement,
     PostfixExpr, Script, Stmt, Suffix, TextPart, UnaryOp,
 };
 use chartscript_syntax::{LanguageVersion, NodeId, Span, SyntaxKind, SyntaxToken, SyntaxTree};
 
-use super::calls::{Callee, Values};
+use super::calls::Callee;
 use super::expressions::{BinaryOperator, Spanned};
 use super::table::{Mismatch, Slot, TypeTable};
 use super::{BuiltinParam, Type, Types};
-use crate::builtins::{Builtin, BuiltinKind, STRATEGY_OPTIONS, TYPE_KEYWORDS, ValueType, builtin};
+use crate::builtins::{Builtin, BuiltinKind, TYPE_KEYWORDS, ValueType, builtin};
 use crate::errors::{
     CheckError, CheckErrorKind, InputPart, KeptErrors, Keyword, TypeError, WrittenAs,
 };
@@ -165,11 +165,8 @@ impl<'a> Checker<'a> {
             self.in_pane = placement
                 .and_then(Placement::target)
                 .is_some_and(|target| target.text() == "pane");
-            if let Some(Header::Strategy(header)) = script.header()
-                && !self.is_broken(header.syntax().id())
-            {
-                let options: Vec<_> = header.options().counted().collect();
-                self.arguments_of_header(options);
+            if let Some(header) = script.header() {
+                self.header(header);
             }
             for item in script.items().counted() {
                 self.item(item);
@@ -197,7 +194,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn is_broken(&self, node: NodeId) -> bool {
+    pub(super) fn is_broken(&self, node: NodeId) -> bool {
         is_broken(self.tree, node)
     }
 
@@ -673,13 +670,6 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn arguments_of_header(&mut self, options: Vec<Arg<'a>>) {
-        let callee = Callee::options("strategy", &STRATEGY_OPTIONS);
-        let mut values = Values::options(callee, options);
-        self.check_values(&mut values);
-        self.suffix_result(values);
-    }
-
     /// Gives the declaration `node` makes its type.
     pub(super) fn declare(&mut self, node: NodeId, typed: Typed) {
         let Some(id) = self.names.declared_by(node) else {
@@ -870,9 +860,9 @@ fn is_written_out(default: Expr<'_>, version: LanguageVersion) -> bool {
     }
 }
 
-/// Whether an input's bound, step or choice is written out (LANGUAGE.md §6): a literal, a negative
-/// number, or text without a `{…}`.
-fn is_written_part(value: Expr<'_>) -> bool {
+/// Whether an input's bound, step or choice, or a header's option, is written out (LANGUAGE.md §2
+/// and §6): a literal, a negative number, or text without a `{…}`.
+pub(super) fn is_written_part(value: Expr<'_>) -> bool {
     match value {
         Expr::Text(text) => text
             .parts()
