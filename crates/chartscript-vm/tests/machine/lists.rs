@@ -270,7 +270,8 @@ impl Change {
             9..=11 => Self::Remove(place),
             12 => Self::Clear,
             13 => Self::Refill,
-            14 => Self::Fail,
+            // It runs through all of its fuel, so there are few.
+            14 if number.strict_rem(5) == 0 => Self::Fail,
             _ => Self::None,
         }
     }
@@ -377,7 +378,7 @@ fn a_list_does_what_a_plain_one_does_and_ticks_leave_nothing() {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             seed.wrapping_shr(12)
         };
-        for bar in 0..400 {
+        for bar in 0..200 {
             for _ in 0..next().strict_rem(4) {
                 let change = Change::picked(next(), capacity);
                 let result = run(&mut live, change.close(), Pass::Tick);

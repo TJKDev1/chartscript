@@ -4,8 +4,6 @@
 //! list takes it from the word. A change always works on a name that `let` or `state` declares, so it names the
 //! list itself.
 
-use alloc::vec::Vec;
-
 use chartscript_check::builtins::Builtin;
 use chartscript_check::{DeclarationId, Resolution, Type, TypeKind};
 use chartscript_syntax::Span;
@@ -36,10 +34,9 @@ pub(super) struct NamedList {
 
 /// A call of a list's method.
 #[derive(Clone, Copy)]
-pub(super) struct MethodCall<'a> {
+pub(super) struct MethodCall {
     pub(super) list: NamedList,
     pub(super) method: Method,
-    pub(super) arguments: CallSuffix<'a>,
     /// From the list to the end of the call.
     pub(super) at: Span,
 }
@@ -155,7 +152,7 @@ impl<'a> Lowerer<'a> {
     }
 
     /// The call of a list's method that `postfix` starts with, if it does.
-    pub(super) fn method_call(&self, postfix: PostfixExpr<'a>) -> Option<MethodCall<'a>> {
+    pub(super) fn method_call(&self, postfix: PostfixExpr<'a>) -> Option<MethodCall> {
         let mut suffixes = postfix.suffixes();
         let (Some(Suffix::Field(name)), Some(Suffix::Call(arguments))) =
             (suffixes.next(), suffixes.next())
@@ -166,27 +163,24 @@ impl<'a> Lowerer<'a> {
         Some(MethodCall {
             list: self.named_list(postfix.base()?)?,
             method: Method::named(name.name()?.text())?,
-            arguments,
             at: Span::new(start, arguments.syntax().span().end),
         })
     }
 
-    /// Runs a call that changes a list. It gives no value, so nothing reads one there.
+    /// Runs a call that changes a list, with its arguments at `args`.
     pub(super) fn change_list(
         &mut self,
-        call: MethodCall<'a>,
+        call: MethodCall,
         change: ListChange,
-    ) -> Lowered<Registers<Address>> {
+        args: &[Registers<Address>],
+    ) -> Lowered<()> {
         let nothing = all_at(Address::Local(0));
         let size = if change.has_item() {
             self.size_of(call.list.item, call.at)?
         } else {
             Size::default()
         };
-        let mark = self.mark();
-        let args = self.arguments(call.arguments)?;
-        self.release(mark);
-        let (place, item) = match (change, args.as_slice()) {
+        let (place, item) = match (change, args) {
             (ListChange::Push, [item]) => (nothing, *item),
             (ListChange::Set, [place, item]) => (*place, *item),
             (ListChange::Remove, [place]) => (*place, nothing),
@@ -195,61 +189,49 @@ impl<'a> Lowerer<'a> {
                 return Err(Stop::Bug(call.at));
             }
         };
-        let units = prices::call(count(&args)).saturating_add(prices::copying(size.values()));
         let instruction = Instruction::ChangeList {
             change,
             list: call.list.number,
             place: place.num,
             item,
-            nums: self.narrow(size.nums, call.at)?,
-            words: self.narrow(size.words, call.at)?,
+            nums: narrow(size.nums, call.at)?,
+            words: narrow(size.words, call.at)?,
         };
-        self.emit(units, call.at, instruction);
-        Ok(nothing)
+        self.emit(price(args, size), call.at, instruction);
+        Ok(())
     }
 
-    /// `xs.size()`
-    pub(super) fn list_size(
-        &mut self,
-        call: MethodCall<'a>,
-        hint: Option<Registers<Address>>,
-    ) -> Registers<Address> {
-        let result = self.hint_or_fresh(hint, Size::NUM);
+    /// `xs.size()`, into `result`.
+    pub(super) fn list_size(&mut self, call: MethodCall, result: Registers<Address>) {
         let size = Instruction::ListSize {
             to: result.num,
             list: call.list.handle,
         };
         self.emit(prices::call(0), call.at, size);
-        result
     }
 
-    /// `xs.at(i)`, or the part of that item that has this `size` and comes after the values `skipped`. Only that part
-    /// is copied, and paid for (ADR 0023).
+    /// `xs.at(i)`, or the part of that item that has this `size` and comes after the values `skipped`, into
+    /// `result`. Only that part is copied, and paid for (ADR 0023).
     pub(super) fn list_at(
         &mut self,
-        call: MethodCall<'a>,
+        call: MethodCall,
         (skipped, size): (Size, Size),
-        hint: Option<Registers<Address>>,
-    ) -> Lowered<Registers<Address>> {
-        let result = self.hint_or_fresh(hint, size);
-        let mark = self.mark();
-        let args: Vec<Registers<Address>> = self.arguments(call.arguments)?;
-        self.release(mark);
-        let place = args.first().ok_or(Stop::Bug(call.at))?.num;
-        let units = prices::call(count(&args)).saturating_add(prices::copying(size.values()));
+        args: &[Registers<Address>],
+        result: Registers<Address>,
+    ) -> Lowered<()> {
         let at = Instruction::ListAt {
             to: result,
             list: call.list.handle,
-            place,
+            place: args.first().ok_or(Stop::Bug(call.at))?.num,
             first: (
-                self.narrow(skipped.nums, call.at)?,
-                self.narrow(skipped.words, call.at)?,
+                narrow(skipped.nums, call.at)?,
+                narrow(skipped.words, call.at)?,
             ),
-            nums: self.narrow(size.nums, call.at)?,
-            words: self.narrow(size.words, call.at)?,
+            nums: narrow(size.nums, call.at)?,
+            words: narrow(size.words, call.at)?,
         };
-        self.emit(units, call.at, at);
-        Ok(result)
+        self.emit(price(args, size), call.at, at);
+        Ok(())
     }
 
     /// `for item in xs`, newest first. The list can't change in the loop, so it's read where it is.
@@ -287,8 +269,8 @@ impl<'a> Lowerer<'a> {
         let pass = Instruction::ListNext {
             counter,
             to: item,
-            nums: self.narrow(size.nums, span)?,
-            words: self.narrow(size.words, span)?,
+            nums: narrow(size.nums, span)?,
+            words: narrow(size.words, span)?,
             done: Target::Label(done),
         };
         self.emit(0, span, pass);
@@ -300,9 +282,14 @@ impl<'a> Lowerer<'a> {
         self.release(mark);
         Ok(())
     }
+}
 
-    /// `count`, of the values of a record. That's at most 64 (LANGUAGE.md §7), so it fits.
-    fn narrow(&self, values: u32, at: Span) -> Lowered<u8> {
-        u8::try_from(values).map_err(|_| Stop::Bug(at))
-    }
+/// What a call of a method with the arguments `args` costs when it copies an item of `size`.
+fn price(args: &[Registers<Address>], size: Size) -> u32 {
+    prices::call(count(args)).saturating_add(prices::copying(size.values()))
+}
+
+/// How many values of a file a record has. That's at most 64 (LANGUAGE.md §7), so it fits.
+fn narrow(values: u32, at: Span) -> Lowered<u8> {
+    u8::try_from(values).map_err(|_| Stop::Bug(at))
 }

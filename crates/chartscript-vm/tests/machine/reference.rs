@@ -40,6 +40,40 @@ pub(crate) enum Value {
     /// A constant such as `dashed`.
     Name(String),
     Record(BTreeMap<String, Value>),
+    List(List),
+}
+
+/// A list. The newest item comes first.
+#[derive(Clone, Debug)]
+pub(crate) struct List {
+    items: Vec<Value>,
+    capacity: usize,
+    /// What `at` gives past the end.
+    empty: Box<Value>,
+}
+
+impl List {
+    /// The item that `place` counts to, if there's one: `place` rounded down, found by trying each.
+    fn index(&self, place: f64) -> Option<usize> {
+        let mut numbered = (0_u32..).zip(&self.items);
+        let found = numbered.find(|(at, _)| same_number(f64::from(*at), place.floor()))?;
+        Some(usize::try_from(found.0).unwrap())
+    }
+}
+
+/// What a list called `name` gives past its end. The generator starts the name of a list with what it holds.
+fn empty_item(name: &str) -> Value {
+    let (number, color) = (Value::Num(f64::NAN), Value::Color(None));
+    match name.split_at(2).0 {
+        "ln" => number,
+        "lc" => color,
+        "lr" => {
+            let fields = [("x", number), ("y", Value::Bool(false)), ("z", color)];
+            let named = fields.map(|(field, value)| (field.to_owned(), value));
+            Value::Record(named.into_iter().collect())
+        }
+        _ => panic!("the generator doesn't call a list `{name}`"),
+    }
 }
 
 /// A colour as the script makes it.
@@ -134,6 +168,7 @@ impl Value {
         match self {
             Self::Num(_) | Self::Bool(_) | Self::Side(_) | Self::Color(_) | Self::Name(_) => 1,
             Self::Record(fields) => fields.values().map(Self::size).sum(),
+            Self::List(list) => list.items.iter().map(Self::size).sum(),
         }
     }
 
@@ -144,11 +179,24 @@ impl Value {
             Self::Bool(_) => Self::Bool(false),
             Self::Side(_) => Self::Side(Side::Flat),
             Self::Color(_) => Self::Color(None),
-            Self::Name(_) => panic!("the checker refuses the history of {self:?}"),
+            Self::Name(_) | Self::List(_) => {
+                panic!("the checker refuses the history of {self:?}")
+            }
             Self::Record(fields) => {
                 let empty = |(name, value): (&String, &Self)| (name.clone(), value.empty());
                 Self::Record(fields.iter().map(empty).collect())
             }
+        }
+    }
+
+    /// The same value under the name `name`, which says what a list holds.
+    fn named(self, name: &str) -> Self {
+        match self {
+            Self::List(list) => Self::List(List {
+                empty: Box::new(empty_item(name)),
+                ..list
+            }),
+            other => other,
         }
     }
 
@@ -165,6 +213,8 @@ impl Value {
             for (name, value) in fields {
                 value.add_paths(&format!("{path}.{name}"), paths);
             }
+        } else if matches!(self, Self::List(_)) {
+            // A `state` list costs something only when a run changes it.
         } else {
             paths.insert(path.to_owned());
         }
@@ -191,6 +241,10 @@ pub(crate) struct Reference<'a> {
     /// The arguments of each indicator on every closed bar, and on this one.
     arguments: BTreeMap<Path, Vec<Vec<Value>>>,
     arguments_now: BTreeMap<Path, Vec<Value>>,
+    /// The `state` lists that this run has changed.
+    changed: BTreeSet<Path>,
+    /// What the method called last pays for the items it copies, besides the one it's given.
+    moving: u32,
     /// The first value of each `state`.
     initial: BTreeMap<Path, Value>,
     /// What each run pays first, for what the script keeps.
@@ -289,6 +343,8 @@ impl<'a> Reference<'a> {
             now: BTreeMap::new(),
             arguments: BTreeMap::new(),
             arguments_now: BTreeMap::new(),
+            changed: BTreeSet::new(),
+            moving: 0,
             initial: BTreeMap::new(),
             keeping: 0,
             units: 0,
@@ -331,6 +387,7 @@ impl<'a> Reference<'a> {
         self.stopped = None;
         self.now.clear();
         self.arguments_now.clear();
+        self.changed.clear();
         self.drawn.clear();
         self.fired.clear();
         let names = self.script();
@@ -447,12 +504,14 @@ impl<'a> Reference<'a> {
                 let value = self.eval(declaration.value().unwrap(), frame);
                 self.pay_for(&value, at);
                 let name = declaration.name().unwrap().text().to_owned();
-                frame.names.insert(name, value);
+                let named = value.named(&name);
+                frame.names.insert(name, named);
             }
             Stmt::State(declaration) => {
                 let first = self.eval(declaration.value().unwrap(), frame);
                 self.pay_for(&first, at);
                 let name = declaration.name().unwrap().text().to_owned();
+                let first = first.named(&name);
                 let path = format!("{}/{name}", frame.path);
                 if let Some(paths) = &mut self.looking {
                     first.add_paths(&format!("state {path}"), paths);
@@ -502,7 +561,11 @@ impl<'a> Reference<'a> {
                 let Some(Expr::Postfix(postfix)) = call.expr() else {
                     panic!("the generator writes calls");
                 };
-                self.output(postfix, frame);
+                if holds_list(postfix, frame).is_some() {
+                    self.postfix(postfix, frame);
+                } else {
+                    self.output(postfix, frame);
+                }
             }
             _ => panic!(
                 "the generator doesn't write {:?}",
@@ -644,6 +707,10 @@ impl<'a> Reference<'a> {
 
     fn for_statement(&mut self, repeated: ForStmt<'a>, frame: &mut Frame) -> Flow {
         let at = repeated.syntax().span();
+        if let Some(Expr::Name(list)) = repeated.list() {
+            let name = list.name().unwrap().text();
+            return self.list_loop(repeated, name, frame);
+        }
         let from = self.eval(repeated.range_start().unwrap(), frame).num();
         let to = self.eval(repeated.range_end().unwrap(), frame).num();
         self.pay(1, at);
@@ -677,10 +744,35 @@ impl<'a> Reference<'a> {
         Flow::Next
     }
 
+    /// Goes over the items of the list `name`, which can't change meanwhile. Nothing in such a loop can keep
+    /// anything from bar to bar (LANGUAGE.md §9).
+    fn list_loop(&mut self, repeated: ForStmt<'a>, name: &str, frame: &mut Frame) -> Flow {
+        let at = repeated.syntax().span();
+        self.pay(1, at);
+        let Value::List(list) = frame.names[name].clone() else {
+            panic!("`{name}` is a list");
+        };
+        for item in list.items {
+            if self.stopped.is_some() {
+                break;
+            }
+            self.pay_for(&item, at);
+            let flow = self.pass_with(repeated, item, frame);
+            if matches!(flow, Flow::Return(_)) {
+                return flow;
+            }
+        }
+        Flow::Next
+    }
+
     /// Runs the body of `repeated` once, with its variable at `value`.
     fn loop_pass(&mut self, repeated: ForStmt<'a>, value: f64, frame: &mut Frame) -> Flow {
+        self.pass_with(repeated, Value::Num(value), frame)
+    }
+
+    fn pass_with(&mut self, repeated: ForStmt<'a>, value: Value, frame: &mut Frame) -> Flow {
         let name = repeated.variable().unwrap().text().to_owned();
-        frame.names.insert(name, Value::Num(value));
+        frame.names.insert(name, value);
         self.block(repeated.block().unwrap(), frame)
     }
 
@@ -821,7 +913,30 @@ impl<'a> Reference<'a> {
             Expr::Name(name) => Some(name.name().unwrap().text()),
             _ => None,
         };
-        let mut value = if let (Some(name), Some(Suffix::Call(_))) = (named, suffixes.peek()) {
+        let mut value = if let Some(name) = holds_list(postfix, frame) {
+            named = None;
+            let (Some(Suffix::Field(method)), Some(Suffix::Call(call))) =
+                (suffixes.next(), suffixes.next())
+            else {
+                panic!("the generator only calls methods of a list");
+            };
+            let mut args = Vec::new();
+            for arg in call.args() {
+                args.push(self.eval(arg.value().unwrap(), frame));
+            }
+            let mut found = self.method((name, method.name().unwrap().text()), &args, frame);
+            // `xs.at(i).x` copies only that field (ADR 0023).
+            while let Some(Suffix::Field(field)) = suffixes.peek() {
+                found = found.field(field.name().unwrap().text()).clone();
+                suffixes.next();
+            }
+            let copied = args.iter().chain([&found]).map(Value::size).max().unwrap();
+            let written = u32::try_from(args.len()).unwrap();
+            let moved = core::mem::take(&mut self.moving);
+            let units = written.strict_add(1).strict_add(copied.strict_div(8));
+            self.pay(units.strict_add(moved), up_to(postfix, call));
+            found
+        } else if let (Some(name), Some(Suffix::Call(_))) = (named, suffixes.peek()) {
             suffixes.next();
             named = None;
             self.call(name, postfix, frame)
@@ -861,6 +976,54 @@ impl<'a> Reference<'a> {
             place = place.strict_add(1);
         }
         value
+    }
+
+    /// Calls `method` of the list `name`, notes what it costs for the items it copies, and gives its value.
+    fn method(&mut self, (name, method): (&str, &str), args: &[Value], frame: &mut Frame) -> Value {
+        let path = format!("{}/{name}", frame.path);
+        let is_state = frame.states.iter().any(|state| state == name);
+        let Some(Value::List(list)) = frame.names.get_mut(name) else {
+            panic!("`{name}` is a list");
+        };
+        let place = args.first().filter(|_| method != "push");
+        let index = place.and_then(|counted| list.index(counted.num()));
+        let mut moved = 0;
+        match method {
+            "size" => return Value::Num(f64::from(u32::try_from(list.items.len()).unwrap())),
+            "at" => {
+                return index.map_or_else(|| (*list.empty).clone(), |at| list.items[at].clone());
+            }
+            "push" => {
+                list.items.insert(0, args[0].clone());
+                list.items.truncate(list.capacity);
+            }
+            "set" => {
+                if let Some(at) = index {
+                    list.items[at] = args[1].clone();
+                }
+            }
+            "remove" => {
+                if let Some(at) = index {
+                    moved = list
+                        .items
+                        .iter()
+                        .skip(at.strict_add(1))
+                        .map(Value::size)
+                        .sum();
+                    list.items.remove(at);
+                }
+            }
+            "clear" => list.items.clear(),
+            _ => panic!("the generator doesn't call `{method}`"),
+        }
+        self.moving = moved.strict_div(8);
+        // The first change of a run pays for the copy of a `state` list: what it held when the last bar closed.
+        if is_state && self.looking.is_none() && self.changed.insert(path.clone()) {
+            let before = self.kept.get(&path).and_then(|values| values.last());
+            let copied = before.map_or(0, Value::size).strict_div(8);
+            self.moving = self.moving.strict_add(copied);
+        }
+        Value::Bool(false)
     }
 
     /// The value `read` reads, where `now` is what it reads on this bar.
@@ -947,6 +1110,15 @@ impl<'a> Reference<'a> {
             given.iter().map(|(_, value)| value.num()).collect()
         };
         match name {
+            "list" => Value::List(List {
+                items: Vec::new(),
+                capacity: (0..=40)
+                    .zip(0_usize..)
+                    .find(|(count, _)| same_number(f64::from(*count), args[0].1.num()))
+                    .unwrap()
+                    .1,
+                empty: Box::new(Value::Num(f64::NAN)),
+            }),
             "record" => {
                 let fields = args
                     .into_iter()
@@ -1110,6 +1282,15 @@ impl<'a> Reference<'a> {
         self.keep_names(&frame);
         value
     }
+}
+
+/// The name that `postfix` starts with, if it holds a list in `frame`.
+fn holds_list<'a>(postfix: PostfixExpr<'a>, frame: &Frame) -> Option<&'a str> {
+    let Some(Expr::Name(name)) = postfix.base() else {
+        return None;
+    };
+    let text = name.name().unwrap().text();
+    matches!(frame.names.get(text), Some(Value::List(_))).then_some(text)
 }
 
 /// `number`, unless it's `na`.

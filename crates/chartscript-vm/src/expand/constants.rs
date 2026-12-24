@@ -214,8 +214,9 @@ impl Constants {
         span: Span,
     ) -> Option<CompileErrorKind> {
         let Some((value, from)) = self.at(register).and_then(Known::value) else {
-            // The checker lets nothing but a constant through to here.
-            return Some(CompileErrorKind::Internal);
+            // The checker lets nothing else that isn't a constant through to here. A function can pass its
+            // parameter on as a list's place, and a call can pass it any number.
+            return (!param.constancy.may_vary()).then_some(CompileErrorKind::Internal);
         };
         // The calls that led here say which argument it comes from, so the message doesn't.
         let error = check_argument_value(builtin, param, value, from, None)?;

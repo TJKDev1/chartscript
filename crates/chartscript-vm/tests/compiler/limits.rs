@@ -118,7 +118,7 @@ fn the_deepest_nesting_fits_the_plugin_stack() {
     let around = |before: &str, middle: &str, after: &str| {
         deepest(|depth| {
             format!(
-                "fn f(a) = a\nlet x = {}{middle}{}",
+                "fn f(a) = a\nlet xs = list(capacity: 2)\nxs.push(1)\nlet x = {}{middle}{}",
                 before.repeat(depth),
                 after.repeat(depth)
             )
@@ -135,6 +135,7 @@ fn the_deepest_nesting_fits_the_plugin_stack() {
             "values of `value_when`",
             around("value_when(true, ", "close", ")"),
         ),
+        ("places in a list", around("xs.at(", "close", ")")),
         ("fields of records", around("record(a: ", "close", ").a")),
         ("bools", around("not (true and ", "true", ")")),
         ("choices", around("if true then 1 else (", "close", ")")),

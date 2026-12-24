@@ -438,7 +438,8 @@ impl Constancy {
     }
 
     /// Whether the value may change from bar to bar, though a constant one has a range.
-    pub(crate) const fn may_vary(self) -> bool {
+    #[must_use]
+    pub const fn may_vary(self) -> bool {
         matches!(self, Self::Place | Self::Opacity)
     }
 }
