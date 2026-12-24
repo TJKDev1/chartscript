@@ -397,9 +397,11 @@ let next = value_when(close[1] > 4, close)";
         [
             "na 5 5 7 6 6",
             "na na na 5 7 7",
+            // `third`: the condition held on bars 1, 3 and 4.
             "na na na na 1 1",
+            // `late`: `last`, one bar later.
             "na na 5 5 7 6",
-            // The close of the bar after each of those.
+            // `next`: the close on the bar after each close above 4.
             "na na 2 2 6 3",
         ]
     );

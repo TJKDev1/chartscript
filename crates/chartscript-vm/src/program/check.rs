@@ -7,6 +7,7 @@
 //! - each `value_when` has rings that hold its values, and one instruction runs it;
 //! - each ring starts where the one before it ends, and the memory a machine allocates is within the
 //!   limits;
+//! - at most one instruction keeps values in each ring;
 //! - each charge is for something and is the sum of its operations' costs, and all of them add up to
 //!   the program's operations and what they cost extra;
 //! - everything an operation pays for stands after a charge in its own stretch, and every way back to
@@ -35,6 +36,8 @@ impl Program {
         self.fills_fit()
             && self.rings_fit(File::Num)
             && self.rings_fit(File::Word)
+            && self.rings_are_kept_once(File::Num)
+            && self.rings_are_kept_once(File::Word)
             && self.memory_fits()
             && self.names_exist()
             && self.outputs_fit()
@@ -139,6 +142,22 @@ impl Program {
             })
         });
         all_fit && run.next().is_none()
+    }
+
+    /// Whether at most one instruction keeps values in each ring of `file`. A second one would overwrite those of
+    /// the first.
+    fn rings_are_kept_once(&self, file: File) -> bool {
+        let of_calls = self.value_whens.iter().filter_map(|call| match file {
+            File::Num => call.nums,
+            File::Word => call.words,
+        });
+        let kept = self
+            .instructions
+            .iter()
+            .filter_map(|found| found.kept_ring());
+        let of_history = kept.filter_map(|(of, ring)| (of == file).then_some(ring));
+        let mut seen = BTreeSet::new();
+        of_calls.chain(of_history).all(|ring| seen.insert(ring))
     }
 
     /// Whether each colour that an output can have is in the table, and those of a `mix` come before it.
@@ -703,48 +722,162 @@ mod tests {
         }
     }
 
-    // Its rings hold `occurrence + 1` of what it keeps, and one instruction runs it.
-    #[test]
-    fn value_when_has_its_rings_and_runs_once() {
-        let ring = |bars, count, state| Ring {
-            start: 0,
-            bars,
-            count,
-            state,
-        };
-        let right = ring(3, 1, None);
-        let known = ValueWhenCall {
+    /// A `value_when` with the ring `nums` for its number and `words` for its word, which keeps 3 of each.
+    const fn keeping_3(nums: Option<u32>, words: Option<u32>) -> ValueWhenCall {
+        ValueWhenCall {
             occurrence: 2,
-            nums: Some(0),
-            words: Some(0),
-        };
-        let none = ValueWhenCall {
-            nums: None,
-            ..known
-        };
-        let far = ValueWhenCall {
-            words: Some(1),
-            ..known
-        };
+            nums,
+            words,
+        }
+    }
+
+    /// A ring from the place `start` on, as [`keeping_3`] needs it.
+    const fn ring_of_3(start: u32) -> Ring {
+        Ring {
+            start,
+            bars: 3,
+            count: 1,
+            state: None,
+        }
+    }
+
+    // A `value_when` that ran twice on a bar would count it as two.
+    #[test]
+    fn one_instruction_runs_each_value_when() {
         let run = |call| value_when(call, at(3, 0), at(3, 3));
-        for (what, call, of_nums, instructions, sound) in [
-            ("as it should be", known, right, vec![run(0)], true),
-            ("no run", known, right, vec![], false),
-            ("two runs", known, right, vec![run(0), run(0)], false),
-            ("another's run", known, right, vec![run(1)], false),
-            ("too short", known, ring(2, 1, None), vec![run(0)], false),
-            ("too wide", known, ring(3, 2, None), vec![run(0)], false),
-            ("a name's", known, ring(3, 1, Some(0)), vec![run(0)], false),
-            ("no ring", none, right, vec![run(0)], false),
-            ("a ring too far", far, right, vec![run(0)], false),
+        for (what, runs, sound) in [
+            ("one run", vec![run(0)], true),
+            ("no run", vec![], false),
+            ("two runs", vec![run(0), run(0)], false),
+            ("a run of another call", vec![run(1)], false),
         ] {
-            let mut paid = vec![charge(1, 0)];
-            paid.extend(&instructions);
+            let mut instructions = vec![charge(1, 0)];
+            instructions.extend(runs);
+            let found = Program {
+                value_whens: vec![keeping_3(Some(0), Some(0))],
+                num_rings: vec![ring_of_3(0)],
+                word_rings: vec![ring_of_3(0)],
+                ..program(instructions, &[1])
+            };
+            assert_eq!(found.is_sound(), sound, "{what}");
+        }
+    }
+
+    // Its rings hold `occurrence + 1` of what it keeps.
+    #[test]
+    fn value_when_has_rings_that_fit() {
+        let right = ring_of_3(0);
+        let short = Ring { bars: 2, ..right };
+        let wide = Ring { count: 2, ..right };
+        let of_state = Ring {
+            state: Some(0),
+            ..right
+        };
+        let both = keeping_3(Some(0), Some(0));
+        let no_num_ring = keeping_3(None, Some(0));
+        let missing_word_ring = keeping_3(Some(0), Some(1));
+        for (what, call, of_nums, sound) in [
+            ("as it should be", both, right, true),
+            ("a ring too short", both, short, false),
+            ("a ring too wide", both, wide, false),
+            ("the ring of a `state`", both, of_state, false),
+            ("no ring for its number", no_num_ring, right, false),
+            (
+                "a word ring that doesn't exist",
+                missing_word_ring,
+                right,
+                false,
+            ),
+        ] {
+            let run = value_when(0, at(3, 0), at(3, 3));
             let found = Program {
                 value_whens: vec![call],
                 num_rings: vec![of_nums],
                 word_rings: vec![right],
-                ..program(paid, &[1])
+                ..program(vec![charge(1, 0), run], &[1])
+            };
+            assert_eq!(found.is_sound(), sound, "{what}");
+        }
+    }
+
+    const fn keep_num(ring: u32) -> Final {
+        Final::KeepNums {
+            ring,
+            from: Num(0),
+            count: 1,
+        }
+    }
+
+    const fn keep_word(ring: u32) -> Final {
+        Final::KeepWords {
+            ring,
+            from: Word(0),
+            count: 1,
+        }
+    }
+
+    /// A read of the ring 2 of numbers, which keeps this bar's value too if `keep`.
+    const fn read_num(keep: bool) -> Final {
+        Final::NumHistory {
+            to: Num(3),
+            now: Num(0),
+            ring: 2,
+            value: 0,
+            count: 1,
+            back: Num(0),
+            keep,
+        }
+    }
+
+    /// The same for words.
+    const fn read_word(keep: bool) -> Final {
+        Final::WordHistory {
+            to: Word(3),
+            now: Word(0),
+            ring: 2,
+            value: 0,
+            count: 1,
+            back: Num(0),
+            keep,
+        }
+    }
+
+    // Two that kept the same ring would overwrite each other's values.
+    #[test]
+    fn one_instruction_keeps_each_ring() {
+        let first = keeping_3(Some(0), Some(0));
+        let runs = [0, 1].map(|call| value_when(call, at(3, 0), at(3, 3)));
+        let apart = keeping_3(Some(1), Some(1));
+        for (what, second, others, sound) in [
+            ("none shared", apart, vec![], true),
+            ("one num ring", keeping_3(Some(0), Some(1)), vec![], false),
+            ("one word ring", keeping_3(Some(1), Some(0)), vec![], false),
+            ("a num ring kept too", apart, vec![keep_num(1)], false),
+            ("a word ring kept too", apart, vec![keep_word(1)], false),
+            ("nums", apart, vec![keep_num(2), read_num(false)], true),
+            ("words", apart, vec![keep_word(2), read_word(false)], true),
+            (
+                "nums twice",
+                apart,
+                vec![keep_num(2), read_num(true)],
+                false,
+            ),
+            (
+                "words twice",
+                apart,
+                vec![keep_word(2), read_word(true)],
+                false,
+            ),
+        ] {
+            let mut instructions = vec![charge(1, 0)];
+            instructions.extend(runs);
+            instructions.extend(others);
+            let rings = vec![ring_of_3(0), ring_of_3(3), ring_of_3(6)];
+            let found = Program {
+                value_whens: vec![first, second],
+                num_rings: rings.clone(),
+                word_rings: rings,
+                ..program(instructions, &[1])
             };
             assert_eq!(found.is_sound(), sound, "{what}");
         }

@@ -176,8 +176,9 @@ fn indicators_count_towards_the_storage() {
     );
 }
 
-// The same for `value_when`, which keeps `occurrence + 1` values of 8 bytes for a number and 4 for anything else
-// (ADR 0014, "Memory").
+// The same for `value_when`, which keeps `occurrence + 1` values, of 8 bytes for a number and 4 for anything else
+// (ADR 0014, "Limits checked before the first bar"). Each call here keeps 10,001 × 12 bytes, so 279 fit in
+// 32 MiB.
 #[test]
 fn what_value_when_keeps_counts_towards_the_storage() {
     let calls = |count: usize| {

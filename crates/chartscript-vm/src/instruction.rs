@@ -698,6 +698,19 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
         None
     }
 
+    /// The ring that the instruction keeps this bar's values in, if it's one that keeps history.
+    pub(crate) fn kept_ring(self) -> Option<(File, u32)> {
+        let keeps = matches!(
+            self,
+            Self::KeepNums { .. }
+                | Self::KeepWords { .. }
+                | Self::NumHistory { keep: true, .. }
+                | Self::WordHistory { keep: true, .. }
+        );
+        let (file, ring, _, _) = self.ring().filter(|_| keeps)?;
+        Some((file, ring))
+    }
+
     /// The ring the instruction names, if it names one, and the values of it: the first and how
     /// many.
     pub(crate) fn ring(self) -> Option<(File, u32, u32, u32)> {

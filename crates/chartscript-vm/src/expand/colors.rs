@@ -311,8 +311,8 @@ impl Colors {
     }
 }
 
-/// The words that `instruction` copies: where to, where from and how many. A read of history gives what
-/// the value has now, because a value has the same colours on every bar.
+/// The words that `instruction` copies: where to, where from and how many. A read of history or a `value_when`
+/// gives what the value has now, because a value has the same colours on every bar.
 fn copied(instruction: Final) -> Option<(u32, u32, u32)> {
     if let Instruction::CopyWords { to, from, count } = instruction {
         return Some((to.0, from.0, count));
@@ -330,7 +330,7 @@ fn copied(instruction: Final) -> Option<(u32, u32, u32)> {
         to, args, words, ..
     } = instruction
     {
-        // The condition comes first. A value of an earlier bar came from the same code.
+        // The condition comes first.
         return Some((to.word.0, args.word.0.saturating_add(1), u32::from(words)));
     }
     None

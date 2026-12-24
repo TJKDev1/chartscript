@@ -407,9 +407,7 @@ impl Writer {
             1 => {
                 let out = self.kept_record(&name, back, functions);
                 self.known.records.push(name.clone());
-                self.historic.numbers.push(format!("{name}.x"));
-                self.historic.bools.push(format!("{name}.y"));
-                self.historic.colors.push(format!("{name}.z"));
+                self.add_record_fields(&name);
                 self.historic.records.push(name);
                 out
             }
@@ -422,22 +420,28 @@ impl Writer {
         }
     }
 
+    /// Adds the fields of the record `name` to what has a history.
+    fn add_record_fields(&mut self, name: &str) {
+        self.historic.numbers.push(format!("{name}.x"));
+        self.historic.bools.push(format!("{name}.y"));
+        self.historic.colors.push(format!("{name}.z"));
+    }
+
     /// The name `name` with what `value_when` gives, which can be of any type.
     fn value_when(&mut self, name: &str, functions: usize) -> String {
         let test = self.bool();
-        let kind = self.random.below(5);
-        let (names, src): (fn(&mut Names) -> &mut Vec<String>, String) = match kind {
+        let (names, src): (fn(&mut Names) -> &mut Vec<String>, String) = match self.random.below(5)
+        {
             0 => (|of| &mut of.numbers, self.number(functions)),
             1 => (|of| &mut of.bools, self.bool()),
             2 => (|of| &mut of.sides, self.side()),
             3 => (|of| &mut of.colors, self.color()),
-            _ => (|of| &mut of.records, self.record(functions)),
+            _ => {
+                let src = self.record(functions);
+                self.add_record_fields(name);
+                (|of| &mut of.records, src)
+            }
         };
-        if kind == 4 {
-            self.historic.numbers.push(format!("{name}.x"));
-            self.historic.bools.push(format!("{name}.y"));
-            self.historic.colors.push(format!("{name}.z"));
-        }
         names(&mut self.known).push(name.to_owned());
         names(&mut self.historic).push(name.to_owned());
         let occurrence = self
