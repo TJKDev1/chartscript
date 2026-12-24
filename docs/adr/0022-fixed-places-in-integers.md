@@ -1,6 +1,7 @@
 # 0022: Fixed places in integer arithmetic
 
-- Status: accepted
+- Status: accepted, changed on 2026-12-24: `chartscript-maths` doesn't use Rust's
+  `%` for `mod` any more (#157)
 - Date: 2026-12-23
 - Issue: #119
 
@@ -62,7 +63,10 @@ change.
 - `{x}` relies on `core` taking the even one of two equally near decimals in `{:.ke}`, which the
   `std::fmt` docs promise ("round half-to-even"). The tests pin it too, with 2^-25 and against exact
   arithmetic.
-- `mod` relies on `core` for more than it documents. ADR 0013 needs the exact remainder, and Rust's
-  `%` on `f64` gives it, but its docs describe `x - (x / y).trunc() * y`, which isn't exact: by that
-  formula `1 mod 0.1` would be 0, not 0.09999999999999995. A test compares `mod` with exact
-  arithmetic on every platform CI runs. If `%` ever changes, `libm`'s `fmod` is exact too.
+- `mod` works out the exact remainder in integers too (changed on 2026-12-24, #157). Rust's `%` on
+  `f64` gives the same, but its docs describe `x - (x / y).trunc() * y`, which isn't exact: by that
+  formula `1 mod 0.1` would be 0, not 0.09999999999999995. And its time depends on the library a
+  build links. On an M1 Max the slowest `mod` takes 0.3 µs with Rust's own function, which releases
+  have, 3 µs on macOS, and 6.5 µs on `wasm32-wasip1`, where it's `fmod` from the C library. Ours
+  takes at most 187 integer divisions, 1.1 µs there on every target, and half as long as `%` for
+  ordinary numbers.

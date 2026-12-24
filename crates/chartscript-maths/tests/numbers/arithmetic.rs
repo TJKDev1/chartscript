@@ -86,6 +86,34 @@ fn remainder_is_exact() {
     }
 }
 
+// Rust's `%` is exact as well, but far slower on WASM (#157).
+#[test]
+fn remainder_agrees_with_rusts() {
+    let mut random = Random::new(157);
+    for _ in 0..20_000 {
+        // Subnormal numbers have the field 0, and the largest ones 2,046.
+        let sizes = [(0, 0x7FF), (0, 3), (0x7FF - 3, 3), (1023, 60)];
+        for (first, count) in sizes {
+            let a = random.with_exponent_field(first, count);
+            for b in [
+                random.with_exponent_field(first, count),
+                random.with_exponent_field(0, 3),
+                random.with_exponent_field(1023, 4),
+                // A whole number divides evenly more often.
+                f64::from(random.below(1_000)),
+            ] {
+                for (left, right) in [(a, b), (-a, b), (b, a)] {
+                    assert_eq!(
+                        remainder(left, right).to_bits(),
+                        finite_or_na(left % right).to_bits(),
+                        "{left:e} mod {right:e}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 // LANGUAGE.md §7 and ADR 0013: `-7 mod 3` is `-1`, and `x mod 0` is `na`.
 #[test]
 fn remainder_has_the_sign_of_the_left_side() {
