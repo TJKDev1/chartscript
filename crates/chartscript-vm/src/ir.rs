@@ -278,7 +278,7 @@ pub(crate) struct ValueWhenStep {
     pub(crate) size: Size,
     /// Its `occurrence:`, a constant in each copy.
     pub(crate) occurrence: Num<Address>,
-    /// Where its `cond` is, and right after it its `src`.
+    /// Where its arguments are: the numbers of its `src`, and its `cond` followed by the words of its `src`.
     pub(crate) args: Registers<Address>,
     pub(crate) to: Registers<Address>,
 }

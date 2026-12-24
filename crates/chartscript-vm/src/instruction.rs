@@ -201,8 +201,10 @@ pub(crate) enum Instruction<P, T> {
         to: Registers<P>,
         args: Registers<P>,
     },
-    /// Runs the call `call` of `value_when` among the program's. Its condition is the first word at `args`, and its
-    /// `src`, with this many numbers and words, comes after that. What it gives goes to `to`.
+    /// Runs the `value_when` at the index `call` among the program's. Its condition is the first word at `args`,
+    /// and the `words` words of its `src` come right after it. The `nums` numbers of its `src` start at the first
+    /// number of `args`. What it gives goes to `to`. It keeps something only if the condition holds and this run
+    /// closes the bar.
     ValueWhen {
         call: u32,
         nums: u8,

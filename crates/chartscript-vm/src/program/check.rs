@@ -4,6 +4,7 @@
 //!   filled register has a value of its file, and no instruction writes one;
 //! - each of the outputs' values is drawn, and each colour they can have is in the table;
 //! - each kernel takes its lengths, and one instruction runs it;
+//! - each `value_when` has rings that hold its values, and one instruction runs it;
 //! - each ring starts where the one before it ends, and the memory a machine allocates is within the
 //!   limits;
 //! - each charge is for something and is the sum of its operations' costs, and all of them add up to

@@ -241,9 +241,10 @@ gives each name's furthest read, which sizes its ring. A literal index past `u32
 assigns may be read bare (ADR 0003), and the VM keeps it in a plain slot, with no ring unless a
 read of its history needs one.
 
-The few stateful built-ins that ChartScript keeps, `value_when` among them (ADR 0012), compile to
-`state` slots and rings, as a library function would. `value_when` keeps a ring of `occurrence + 1`
-values and counts the bars where its condition held.
+The few stateful built-ins that ChartScript keeps (ADR 0012) compile to `state` slots and rings, as a
+library function would, except `value_when`. It has a ring of `occurrence + 1` values in each file that
+its `src` has values in, and a count of the closed bars where its condition held, which gives the place
+in the ring.
 
 Nothing allocates after the node is built except text: each join or interpolation makes a new one. A
 machine that starts over makes its kernels again, and frees the old ones first.
@@ -253,7 +254,7 @@ bytes, so the limits below bound it.
 **Slots are numbered** in the order the copies of the functions are made, and within a copy in
 source order: each `state`, each stateful built-in call and each `when` takes the next free slots or
 kernel. A ring is numbered where its series is kept: at the end of its copy, at the read for a computed
-value, and at the end of the script for an input. Numbering only has to be stable within one compiled
+value, at the call for a `value_when`, and at the end of the script for an input. Numbering only has to be stable within one compiled
 script, because an edited script starts from the first bar again.
 
 **History reads.** On bar `t`, `x[n]` with `n` of 1 or more reads the ring at `(t - n) mod D`, a

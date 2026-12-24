@@ -14,8 +14,8 @@ pub(crate) struct ValueWhenCall {
 }
 
 impl ValueWhenCall {
-    /// How far back the value is, counted in bars where the condition held from this bar on. `holds` says
-    /// whether it holds on this one.
+    /// How many places before the next free one in its rings the value is. If the condition `holds` on this bar,
+    /// the bar takes that place, so 0 is its own `src`. If not, the most recent value is 1 back.
     pub(crate) const fn back(self, holds: bool) -> u32 {
         if holds {
             self.occurrence

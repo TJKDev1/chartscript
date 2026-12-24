@@ -97,7 +97,8 @@ pub(crate) enum NameKind {
 
 /// Where values that are read and kept together have those of earlier bars. All the rings of a file
 /// share one array, one after another. In it, the ring's value `v` of the bar `t` is at
-/// `start + v * bars + t mod bars`.
+/// `start + v * bars + t mod bars`. The ring of a `value_when` counts only the closed bars where its condition
+/// held, so `t` and `bars` are in those.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Ring {
     /// Its first place in that array.
@@ -314,9 +315,11 @@ impl Program {
     }
 
     /// The program as text, for tests and for reading: a line for each register that's filled
-    /// before a run, one for each ring with the bars it keeps, one for each kernel with its lengths and its `mult` or `factor` (`k0: bbands 20 x2`), and then
-    /// one for each instruction, with its index. `n0` is a register of the `num` file, `sn0` a slot of `state` in
-    /// it and `hn0` a ring, and `w0`, `sw0` and `hw0` are those of the `word` file.
+    /// before a run, one for each ring with the bars it keeps, one for each kernel with its lengths and its `mult`
+    /// or `factor` (`k0: bbands 20 x2`), one for each `value_when` with its `occurrence` and its rings
+    /// (`m0: value_when 3 hn0 hw0`), and then one for each instruction, with its index. `n0` is a register of the
+    /// `num` file, `sn0` a slot of `state` in it and `hn0` a ring, and `w0`, `sw0` and `hw0` are those of the
+    /// `word` file.
     #[must_use]
     pub fn listing(&self) -> impl fmt::Display + '_ {
         fmt::from_fn(move |f| {

@@ -347,8 +347,8 @@ impl Machine {
         }
     }
 
-    /// Runs the call `call` of `value_when`, for a `src` with `size` numbers and words after its condition at `args`,
-    /// and puts what it gives at `to`.
+    /// Runs the `value_when` at the index `call`, whose `src` has `size` numbers and words, on the arguments at
+    /// `args`. What it gives goes to `to`.
     fn value_when(&mut self, call: u32, size: (u8, u8), to: Registers<u32>, args: Registers<u32>) {
         let index = usize::try_from(call).unwrap_or(usize::MAX);
         let found_call = self.program.value_whens.get(index).copied();
