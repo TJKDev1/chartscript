@@ -1,11 +1,12 @@
 //! Types: what each value in a script is, and the errors for values of the wrong type
 //! (LANGUAGE.md §5 to §7).
 //!
-//! [`check_types`] walks the tree once, in source order, after [`resolve_names`]. Types are
+//! [`check_types`] walks the tree in source order, after [`resolve_names`]. Types are
 //! inferred: a `let` takes the type of its value, an input that of its default, and a function's
 //! parameter that of what its body does with it and what its calls pass. A type the walk doesn't
 //! know yet is a variable, which the first use that says more fixes: the items of a list are what
-//! is pushed to it, even when the push comes below a loop over the list. The result is [`Types`]:
+//! is pushed to it, even when the push comes below a loop over the list. A second walk checks how
+//! long each text is (`types/texts.rs`). The result is [`Types`]:
 //! the type of every expression and declaration, which constant each name means where ADR 0004
 //! picks the constant over the script's own name, and the errors.
 //!
@@ -22,6 +23,7 @@ mod checker;
 mod expressions;
 mod header;
 pub(crate) mod table;
+mod texts;
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;

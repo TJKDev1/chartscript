@@ -1,6 +1,6 @@
 //! The walk over a tree that the passes share, and which nodes they skip. The type checker follows
-//! the typed views with recursion instead, because it needs each value's type before what's around
-//! it.
+//! the typed views with recursion for types, because it needs each value's type before what's around
+//! it, and uses this walk only for the lengths of texts.
 
 use alloc::vec::Vec;
 
@@ -54,7 +54,8 @@ pub(crate) fn is_skipped(tree: &SyntaxTree, node: SyntaxNode<'_>) -> bool {
 }
 
 /// Whether a node of `kind` is written out: a header, or a part of an input (LANGUAGE.md §2 and §6). The
-/// type checker gives the one error of what isn't, so no other pass looks inside.
+/// type checker gives the error of what isn't, so no other pass looks inside. Only the check of text lengths
+/// does.
 pub(crate) const fn is_written_out(kind: SyntaxKind) -> bool {
     matches!(
         kind,

@@ -403,22 +403,29 @@ impl<'a> Text<'a> {
     /// `"a\qb"`. So check the tree for errors first.
     #[must_use]
     pub fn value(self) -> Option<String> {
+        self.parts().map(TextPart::value).collect()
+    }
+}
+
+impl TextPart<'_> {
+    /// The characters a chunk holds, with its escapes, `{{` and `}}` read (GRAMMAR.md §2, "Text"), or `None` for
+    /// a `{…}`.
+    #[must_use]
+    pub fn value(self) -> Option<String> {
+        let Self::Chunk(chunk) = self else {
+            return None;
+        };
         let mut value = String::new();
-        for part in self.parts() {
-            let TextPart::Chunk(chunk) = part else {
-                return None;
-            };
-            let mut rest = chunk.text().chars();
-            while let Some(character) = rest.next() {
-                match character {
-                    '\\' => value.push(escaped(&mut rest)?),
-                    // The lexer takes a brace in a text only when it's doubled.
-                    '{' | '}' => {
-                        value.push(character);
-                        rest.next();
-                    }
-                    _ => value.push(character),
+        let mut rest = chunk.text().chars();
+        while let Some(character) = rest.next() {
+            match character {
+                '\\' => value.push(escaped(&mut rest)?),
+                // The lexer takes a brace in a text only when it's doubled.
+                '{' | '}' => {
+                    value.push(character);
+                    rest.next();
                 }
+                _ => value.push(character),
             }
         }
         Some(value)
@@ -799,6 +806,20 @@ mod tests {
         for code in [r#""a {r}""#, r#""{r:2}""#] {
             assert_eq!(value(code), None, "{code}");
         }
+    }
+
+    // GRAMMAR.md §2, "Text": a chunk's characters, and none for a `{…}`, whose value a run works out.
+    #[test]
+    fn the_parts_of_a_text_have_values_of_their_own() {
+        let built = let_tree(
+            r#""a\n{{b}} {r:1}\u{e9}""#,
+            r#"(Text " _ (Interpolation { (NameExpr r) :1 }) _ ")"#,
+        );
+        let text_view: Text<'_> = value_as(&built);
+        let values: Vec<_> = text_view.parts().map(TextPart::value).collect();
+        let held: Vec<_> = values.iter().map(Option::as_deref).collect();
+        assert_eq!(held, [Some("a\n{b} "), None, Some("é")]);
+        assert_eq!(text_view.value(), None);
     }
 
     // GRAMMAR.md §2, "Text": chunks and interpolations, with their decimals.

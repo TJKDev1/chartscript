@@ -172,6 +172,7 @@ impl<'a> Checker<'a> {
                 self.item(item);
             }
         }
+        self.check_text_lengths();
         self.finish()
     }
 

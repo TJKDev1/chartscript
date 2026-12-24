@@ -1273,6 +1273,8 @@ pub chartscript_check::TypeError::SidesDiffer::left: chartscript_check::TypeName
 pub chartscript_check::TypeError::SidesDiffer::operator: chartscript_check::Operator
 pub chartscript_check::TypeError::SidesDiffer::right: chartscript_check::TypeName
 pub chartscript_check::TypeError::TextJoin
+pub chartscript_check::TypeError::TextTooLong
+pub chartscript_check::TypeError::TextTooLong::bytes: u32
 pub chartscript_check::TypeError::UnknownArgument
 pub chartscript_check::TypeError::UnknownArgument::function: chartscript_check::ScriptText
 pub chartscript_check::TypeError::UnknownArgument::signature: chartscript_check::ScriptText
