@@ -1,8 +1,8 @@
 //! Lists: their declarations, their methods, and `for item in xs` (LANGUAGE.md §5, BUILTINS.md §12).
 //!
-//! A list never goes through registers. A word says which list it is, and its name has that word. What only reads a
-//! list takes it from the word. A change always works on a name that `let` or `state` declares, so it names the
-//! list itself.
+//! The items of a list never go through registers as a whole. A word says which list it is, and a name that holds a
+//! list keeps that word. What only reads a list takes it from the word. A change always works on a name that `let`
+//! or `state` declares, so it names the list itself.
 
 use chartscript_check::builtins::Builtin;
 use chartscript_check::{DeclarationId, Resolution, Type, TypeKind};

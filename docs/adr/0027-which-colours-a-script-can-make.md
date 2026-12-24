@@ -128,16 +128,17 @@ the nearest of 0% and 100% counts, and `na` draws nothing. The VM does this, so 
 opacities from 0 to 1.
 
 **The work.** The compiler keeps one value for each name and field in each copy, one for each choice and
-each colour that's made, and one link for each assignment. A list counts as a name for each field of its items
-that something reads or writes, and a `push` or a `set` as an assignment. It visits each a fixed number of times. The
-250,000 operations bound them, because copying 8 values costs 1 more
-([ADR 0023](0023-what-an-operation-costs.md)). The worst is a copy of 63 colours for 8 operations, so
-there are fewer than 8 values and 8 links for each operation, and fewer than 2,000,000 of each. The sets
-take at most 64 MB. A value takes 84 bytes with its set, a link, and its places in the lists of the search
-and in those that follow the registers, so everything the compiler keeps to work the colours out takes at
-most 170 MB. So they need no limit of their own. Tests count the values, links and visits on the worst
-scripts we know. One of them has almost 1,900,000 values that all lead back to each other, and its lists take
-148 MB.
+each colour that's made, and one link for each assignment. A list counts as a name for each field of its
+items that something reads or writes, and a `push` or a `set` as an assignment. It visits each a fixed
+number of times. The 250,000 operations bound them, because copying 8 values costs 1 more
+([ADR 0023](0023-what-an-operation-costs.md)). The worst is a copy of 63 colours for 8 operations, so there are
+fewer than 8 values and 8 links for each operation, and fewer than 2,000,000 of each. The sets take at
+most 64 MB. A value takes 84 bytes with its set, a link, and its places in the lists of the search and in
+those that follow the registers, so everything the compiler keeps to work the colours out takes at most
+170 MB. A list takes 4 bytes more for each word of its items, whether or not anything reads it, which is
+at most 22 MB for as many lists as the operations allow. So they need no limit of their own. Tests count
+the values, links and visits on the worst scripts we know. One of them has almost 1,900,000 values that
+all lead back to each other, and the compiler keeps 148 MB for it.
 
 ## Consequences
 

@@ -46,8 +46,12 @@ struct Filled {
 impl Filled {
     /// The row of the item `place` places back from the newest, if there's one, in a list that holds `capacity`.
     fn row(self, place: u32, capacity: u32) -> Option<u32> {
-        let from_oldest = (place < self.length).then(|| capacity.checked_sub(place))??;
-        self.newest.checked_add(from_oldest)?.checked_rem(capacity)
+        if place >= self.length {
+            return None;
+        }
+        // Going `capacity` rows on comes back to the same row, so this goes `place` rows back.
+        let rows_on = capacity.checked_sub(place)?;
+        self.newest.checked_add(rows_on)?.checked_rem(capacity)
     }
 }
 
