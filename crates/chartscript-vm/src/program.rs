@@ -8,8 +8,10 @@ use core::{fmt, iter};
 use chartscript_maths::Shortest;
 use chartscript_syntax::{LineIndex, Span};
 
+use crate::colors::{Color, ColorTable};
 use crate::error::{Caller, write_position};
 use crate::instruction::Final;
+use crate::outputs::Output;
 use crate::registers::Size;
 
 /// A script compiled for one set of settings. It doesn't change once it's made.
@@ -31,6 +33,12 @@ pub struct Program {
     pub(crate) words: Vec<Fill<u32>>,
     /// The script's own names that hold one value, in source order.
     pub(crate) names: Vec<Name>,
+    /// The outputs, in source order.
+    pub(crate) outputs: Vec<Output>,
+    /// How many values of each file a run gives the outputs.
+    pub(crate) draws: Size,
+    /// Every colour the script can make.
+    pub(crate) colors: ColorTable,
     /// The registers of each file, those filled included.
     pub(crate) registers: Size,
     /// The slots of each file, which hold what the last closed bar left of each `state`. A run works
@@ -69,6 +77,7 @@ pub(crate) enum NameKind {
     Number,
     Bool,
     Side,
+    Color,
 }
 
 /// Where values that are read and kept together have those of earlier bars. All the rings of a file
@@ -208,6 +217,19 @@ impl Program {
         self.operations
     }
 
+    /// What the script draws, in source order (BUILTINS.md §13).
+    #[must_use]
+    pub fn outputs(&self) -> &[Output] {
+        &self.outputs
+    }
+
+    /// Every colour the script can make, each once (ADR 0027). A [`ColorId`](crate::ColorId) is a place
+    /// in this list.
+    #[must_use]
+    pub fn colors(&self) -> &[Color] {
+        self.colors.colors()
+    }
+
     /// The units each run pays before its first instruction, for the `state` and the history the
     /// script keeps from bar to bar (LANGUAGE.md §8).
     #[must_use]
@@ -234,6 +256,7 @@ impl Program {
             size_of_val(self.nums.as_slice()),
             size_of_val(self.words.as_slice()),
             size_of_val(self.names.as_slice()),
+            size_of_val(self.outputs.as_slice()),
             size_of_val(self.num_rings.as_slice()),
             size_of_val(self.word_rings.as_slice()),
         ]

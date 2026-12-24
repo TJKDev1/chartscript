@@ -237,6 +237,25 @@ slightly below it. A `digits` that isn't a whole number from 0 to 20 gives `na`.
 | `fade(color, opacity)` | Colour: `color` at that opacity, a constant fraction: `fade(up, 40%)`. A theme role stays a role, so a restyled theme carries through |
 | `mix(a, b, share)` | Colour: `share` of the way from colour `a` to `b`, mixed in OKLCH: `mix(down, up, 50%)`. `share` is a constant fraction from 0% to 100%, so each mix is one settings entry |
 
+`fade` replaces the opacity a colour has, so `fade(fade(up, 50%), 40%)` is `fade(up, 40%)`, and
+`fade(up, 100%)` is `up`. A colour can fade its own history, and the script then has two colours:
+
+```chartscript
+let tint = up
+tint = if flip then up else fade(tint[1], 40%)
+```
+
+A `mix` can't take a colour made from its own history, because each bar would make a new one, nor one
+that an earlier pass of a loop made with it. Each is an error at the `mix`:
+
+```
+Line 6, column 9: this `mix` takes a colour made from its own history, so it would make a new colour on every bar; mix colours that don't depend on it
+Line 8, column 13: this `mix` takes a colour that an earlier pass of the loop on line 7 made with it, so every pass would make a new colour; work out the mix before the loop, or take the colour from a name the loop doesn't assign
+```
+
+A script can make at most 256 colours, those it writes included
+([ADR 0027](adr/0027-which-colours-a-script-can-make.md)).
+
 ## 6. Averages
 
 Each gives a number.

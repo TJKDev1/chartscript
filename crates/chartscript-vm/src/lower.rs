@@ -19,10 +19,12 @@
 //! same body can't run, so the walk leaves it out.
 
 mod calls;
+mod colors;
 mod expressions;
 mod globals;
 mod history;
 mod inputs;
+mod outputs;
 mod statements;
 
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -40,8 +42,10 @@ use crate::error::{CompileError, CompileErrorKind};
 use crate::instruction::Instruction;
 use crate::ir::{Address, Body, History, Lasting, Named, Op, Script, State, Step, Target};
 use crate::missing::Missing;
+use crate::outputs::Output;
 use crate::program::NameKind;
 use crate::registers::{Num, Registers, Size, Word};
+use colors::{BodyColors, NameColors};
 use globals::Globals;
 
 /// Writes `checked`, a script without errors, as flat code.
@@ -68,6 +72,9 @@ pub(crate) fn lower_unrolling(
         names: Vec::new(),
         input_histories: Vec::new(),
         input_history_at: BTreeMap::new(),
+        outputs: Vec::new(),
+        draws: Size::default(),
+        names_colors: NameColors::new(checked, unrolled),
         body: BodyWriter::default(),
     };
     lowerer.run()?;
@@ -78,6 +85,8 @@ pub(crate) fn lower_unrolling(
         words: lowerer.globals.words,
         names: lowerer.names,
         input_histories: lowerer.input_histories,
+        outputs: lowerer.outputs,
+        draws: lowerer.draws,
     })
 }
 
@@ -112,6 +121,10 @@ struct Lowerer<'a> {
     /// The inputs whose history something reads, and where each is among them.
     input_histories: Vec<History>,
     input_history_at: BTreeMap<DeclarationId, usize>,
+    outputs: Vec<Output>,
+    /// How many values of each file the outputs so far draw.
+    draws: Size,
+    names_colors: NameColors,
     body: BodyWriter,
 }
 
@@ -134,6 +147,7 @@ struct BodyWriter {
     used: Size,
     /// The labels made so far, in the body or in the unrolled loop the walk is in.
     labels: u32,
+    colors: BodyColors,
 }
 
 impl Lowerer<'_> {
@@ -228,6 +242,7 @@ impl Lowerer<'_> {
             | TypeKind::Unknown => NameKind::Number,
             TypeKind::Value(ValueType::Bool) => NameKind::Bool,
             TypeKind::Value(ValueType::Side) => NameKind::Side,
+            TypeKind::Value(ValueType::Color) => NameKind::Color,
             TypeKind::Value(_)
             | TypeKind::Record(_)
             | TypeKind::List(_)
@@ -257,7 +272,9 @@ impl Lowerer<'_> {
             self.body.current.steps.pop();
         }
         let end = Span::new(0, 0);
+        self.end_colors(end);
         self.step(0, end, Op::Exit);
+        self.recall_ends(end);
         // The histories before the slots: on the first bar, a `state`'s ring gets the initial value,
         // which is in its slot until the save.
         for index in 0..self.body.current.histories.len() {
@@ -363,15 +380,17 @@ impl Lowerer<'_> {
             // Nothing fixes the type of a bare `na` that's never used as a colour, so it's a
             // number (LANGUAGE.md §5).
             | TypeKind::Unknown => Ok(Size::NUM),
-            TypeKind::Value(ValueType::Bool | ValueType::Side | ValueType::Color) => Ok(Size::WORD),
             TypeKind::Value(
-                other @ (ValueType::Text
+                ValueType::Bool
+                | ValueType::Side
+                | ValueType::Color
                 | ValueType::Dash
                 | ValueType::PlotKind
                 | ValueType::Shape
-                | ValueType::Place
-                | ValueType::Timeframe
-                | ValueType::Symbol),
+                | ValueType::Place,
+            ) => Ok(Size::WORD),
+            TypeKind::Value(
+                other @ (ValueType::Text | ValueType::Timeframe | ValueType::Symbol),
             ) => self.missing(Missing::Values(other), at),
             TypeKind::Record(fields) => fields.iter().try_fold(Size::default(), |size, field| {
                 Ok(size.plus(self.size_of(field.ty(), at)?))

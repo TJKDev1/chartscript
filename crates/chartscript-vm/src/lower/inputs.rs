@@ -13,10 +13,13 @@ use chartscript_syntax::ast::{
 };
 
 use super::{Lowered, Lowerer, Stop, all_at};
+use crate::colors::{Role, WrittenColor};
 use crate::ir::{Address, Global, Input, InputKind};
 use crate::missing::Missing;
+use crate::outputs::Named;
 use crate::program::BarField;
 use crate::registers::Registers;
+use crate::settings::{InputValue, Side};
 
 impl<'a> Lowerer<'a> {
     /// Notes the input `input`.
@@ -67,44 +70,45 @@ impl<'a> Lowerer<'a> {
                     choices,
                 }
             }
-            ValueType::Bool => InputKind::Bool {
-                default: written_bool(default)?,
-            },
-            ValueType::Side => InputKind::Side {
-                default: self.written_side(default)?,
-            },
-            ValueType::Text
-            | ValueType::Color
-            | ValueType::Dash
-            | ValueType::PlotKind
-            | ValueType::Shape
-            | ValueType::Place
-            | ValueType::Timeframe
-            | ValueType::Symbol => InputKind::Missing(ty),
+            ValueType::Bool => word(InputValue::Bool(written_bool(default)?)),
+            ValueType::Side => word(InputValue::Side(side(self.written_name(default)?)?)),
+            ValueType::Color => word(InputValue::Color(self.written_color(default)?)),
+            ValueType::Dash => word(InputValue::Dash(self.written_as(default)?)),
+            ValueType::PlotKind => word(InputValue::PlotKind(self.written_as(default)?)),
+            ValueType::Shape => word(InputValue::Shape(self.written_as(default)?)),
+            ValueType::Place => word(InputValue::Place(self.written_as(default)?)),
+            ValueType::Text | ValueType::Timeframe | ValueType::Symbol => InputKind::Missing(ty),
             _ => return None,
         })
     }
 
-    /// The word of the side `expr` names, if it names one.
-    fn written_side(&self, expr: Expr<'a>) -> Option<u32> {
+    /// The built-in that `expr` names, if it names one.
+    fn written_name(&self, expr: Expr<'a>) -> Option<&'static str> {
         let Expr::Name(name) = without_brackets(expr)? else {
             return None;
         };
         match self.checked.meaning(name.syntax().id())? {
-            Resolution::Builtin(builtin) => side(builtin.name),
+            Resolution::Builtin(builtin) => Some(builtin.name),
             Resolution::Declared(_) | Resolution::Unresolved | _ => None,
         }
     }
 
     /// The bar field `expr` names, if it names one.
     fn bar_field(&self, expr: Expr<'a>) -> Option<BarField> {
-        let Expr::Name(name) = without_brackets(expr)? else {
-            return None;
-        };
-        match self.checked.meaning(name.syntax().id())? {
-            Resolution::Builtin(builtin) => BarField::named(builtin.name),
-            Resolution::Declared(_) | Resolution::Unresolved | _ => None,
+        BarField::named(self.written_name(expr)?)
+    }
+
+    /// The constant `expr` names, such as `dashed`.
+    fn written_as<N: Named>(&self, expr: Expr<'a>) -> Option<N> {
+        N::named(self.written_name(expr)?)
+    }
+
+    /// The colour `expr` is: a theme role or a literal.
+    fn written_color(&self, expr: Expr<'a>) -> Option<WrittenColor> {
+        if let Expr::Literal(literal) = without_brackets(expr)? {
+            return WrittenColor::literal(literal.token()?.text());
         }
+        Role::named(self.written_name(expr)?).map(WrittenColor::role)
     }
 
     /// Where the value of the input `id`, read at `at`, is.
@@ -119,20 +123,22 @@ impl<'a> Lowerer<'a> {
             InputKind::Number { .. } | InputKind::Column { .. } => {
                 Ok(all_at(self.globals.num(Global::Input(index)).0))
             }
-            InputKind::Bool { .. } | InputKind::Side { .. } => {
-                Ok(all_at(self.globals.word(Global::Input(index)).0))
-            }
+            InputKind::Word { .. } => Ok(all_at(self.globals.word(Global::Input(index)).0)),
             InputKind::Missing(ty) => self.missing(Missing::Values(ty), at),
         }
     }
 }
 
-/// The word of `long`, `short` or `flat` (ADR 0014, "Values").
-pub(super) fn side(name: &str) -> Option<u32> {
+const fn word(default: InputValue) -> InputKind {
+    InputKind::Word { default }
+}
+
+/// The side a script calls `name`.
+pub(super) fn side(name: &str) -> Option<Side> {
     match name {
-        "flat" => Some(0),
-        "long" => Some(1),
-        "short" => Some(2),
+        "flat" => Some(Side::Flat),
+        "long" => Some(Side::Long),
+        "short" => Some(Side::Short),
         _ => None,
     }
 }

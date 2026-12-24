@@ -77,6 +77,12 @@ impl<'a> Lowerer<'a> {
         if matches!(folded, Some(Folded::Settings | Folded::Parameters)) {
             self.step(0, span, Op::CheckIndex(back));
         }
+        let end = match read.of {
+            HistoryOf::Name(id) => self.end_places(id),
+            HistoryOf::Input(_) | HistoryOf::Bar(_) | HistoryOf::Constant | HistoryOf::Computed => {
+                None
+            }
+        };
         let of = match read.of {
             HistoryOf::Name(id) => ReadOf::Name(self.history_of(id, at)?),
             HistoryOf::Input(id) => self.input_read(id, at)?,
@@ -96,6 +102,7 @@ impl<'a> Lowerer<'a> {
             size: read.size,
             back,
             to,
+            end: end.map(|first| first.saturating_add(read.offset.words)),
         }));
         self.step(prices::giving(read.size.values()), at, step);
         Ok(to)
@@ -112,6 +119,7 @@ impl<'a> Lowerer<'a> {
             size: Size::NUM,
             back,
             to: number,
+            end: None,
         }));
         self.step(prices::giving(read.size.values()), at, step);
         let is_before = self.fresh(Size::WORD).word;
@@ -120,16 +128,17 @@ impl<'a> Lowerer<'a> {
             x: number.num,
         };
         self.emit(0, at, test);
-        self.copy(to, read.now, read.size, at);
+        // The value comes last, so its colours are the ones noted for `to`.
+        let empty = self.constant_word(0);
+        self.copy(to, empty, read.size, at);
         let done = self.new_label();
         let skip = Instruction::JumpIf {
             condition: is_before,
-            is: false,
+            is: true,
             target: Target::Label(done),
         };
         self.emit(0, at, skip);
-        let empty = self.constant_word(0);
-        self.copy(to, empty, read.size, at);
+        self.copy(to, read.now, read.size, at);
         self.step(0, at, Op::Label(done));
         self.release(mark);
     }

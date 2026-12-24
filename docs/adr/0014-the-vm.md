@@ -2,6 +2,7 @@
 
 - Status: accepted, amended by [ADR 0023](0023-what-an-operation-costs.md) (what each operation
   costs, what the 250,000 operations count, the bytes an operation takes and the colours of outputs)
+  and [ADR 0027](0027-which-colours-a-script-can-make.md) (which colours a script can make, at most 256)
 - Date: 2026-12-14
 - Issue: #7
 
@@ -122,13 +123,14 @@ role, a hex literal, an input, `fade` with a constant opacity or `mix` with a co
 look the result up in a table the compiler builds from every colour that can reach them. The colour
 table is also the list that gives a plot one settings entry per colour (LANGUAGE.md §8).
 
-The table holds at most 4,096 colours. A colour mixed from its own history, as in `state c = up`
-then `c = mix(c[1], down, 10%)`, would make a new one on every bar, so the compiler stops at the
-`fade` or `mix` that feeds back, and at the one that passes the cap otherwise:
+The table holds at most 256 colours. A colour mixed from its own history, as in `state c = up`
+then `c = mix(c[1], down, 10%)`, would make a new one on every bar, so the compiler stops at the `mix`
+that feeds back. A `fade` may feed back, because it replaces the opacity.
+[ADR 0027](0027-which-colours-a-script-can-make.md) says which colours count:
 
 ```
 Line 6, column 9: this `mix` takes a colour made from its own history, so it would make a new colour on every bar; mix colours that don't depend on it
-Line 9, column 13: the colours that reach this `mix` make more than 4,096 colours, and a script can have at most 4,096
+Line 9, column 13: this script can make more than 256 colours, the most it can have; it passes the limit here
 ```
 
 **Records** have at most 64 fields, counting the fields of the records inside them. Each field is a

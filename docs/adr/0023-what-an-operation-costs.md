@@ -1,6 +1,7 @@
 # 0023: What an operation costs
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0027](0027-which-colours-a-script-can-make.md) (at most 256 colours
+  in a script, not 4,096)
 - Date: 2026-12-23
 - Issue: #120
 
@@ -119,9 +120,10 @@ list, drawings taken back and the price of keeping state.
 **Colours.** `fade` and `mix` of a colour chosen at run time look the result up. The compiler keeps
 one table for the whole script, with one entry for each colour built from others, found by how that
 colour is built: for `fade`, the colour without its opacity and the new opacity, and for `mix`, the
-two colours and the share. So the cap of 4,096 colours bounds it. A table for each call, as ADR 0014
-can be read, could reach 2 GB, and one found by the colour given to `fade` could need 4,000,000
-entries for 2,000 colours.
+two colours and the share. So the cap of 256 colours bounds it
+([ADR 0027](0027-which-colours-a-script-can-make.md), which lowered it from 4,096). With 4,096, a table for each
+call, as ADR 0014 can be read, could reach 2 GB, and one found by the colour given to `fade` could need
+4,000,000 entries for 2,000 colours.
 
 A plot offers a settings entry for each colour it can have, and a script can have thousands of plots.
 So each output counts the different colours its colour argument can give, a default included and `na`

@@ -1,7 +1,7 @@
 //! The check of a finished program. The VM relies on what it proves, and never panics even so:
 //!
-//! - every register, slot, ring, jump target, cost and call that's named exists, each filled register
-//!   has a value of its file, and no instruction writes one;
+//! - every register, slot, ring, output's value, jump target, cost and call that's named exists, each
+//!   filled register has a value of its file, and no instruction writes one;
 //! - each ring starts where the one before it ends, and the memory a machine allocates is within the
 //!   limits;
 //! - each charge is for something and is the sum of its operations' costs, and all of them add up to
@@ -28,6 +28,7 @@ impl Program {
             && self.rings_fit(File::Word)
             && self.memory_fits()
             && self.names_exist()
+            && self.outputs_fit()
             && self.calls_end()
             && self.costs_add_up()
             && self.stretches_are_paid_for()
@@ -67,12 +68,23 @@ impl Program {
         self.registers.bytes() <= most && kept <= MAX_STORAGE
     }
 
+    /// Whether the outputs' values follow each other, and are all that's drawn.
+    fn outputs_fit(&self) -> bool {
+        let end = self
+            .outputs
+            .iter()
+            .try_fold(Size::default(), |next, output| {
+                (output.first == next).then(|| next.plus(output.size()))
+            });
+        end == Some(self.draws)
+    }
+
     /// Whether each of the script's own names has a register.
     fn names_exist(&self) -> bool {
         self.names.iter().all(|name| {
             let registers = match name.kind {
                 NameKind::Number => self.registers.nums,
-                NameKind::Bool | NameKind::Side => self.registers.words,
+                NameKind::Bool | NameKind::Side | NameKind::Color => self.registers.words,
             };
             name.register < registers
         })
@@ -205,7 +217,11 @@ impl Program {
                 .zip(end)
                 .is_some_and(|(kept, past)| past <= kept.count)
         });
-        registers_exist && target_exists && slots_exist && ring_exists
+        let place_exists = instruction.drawn().is_none_or(|(file, place)| match file {
+            File::Num => place < self.draws.nums,
+            File::Word => place < self.draws.words,
+        });
+        registers_exist && target_exists && slots_exist && ring_exists && place_exists
     }
 
     const fn slots_of(&self, file: File) -> u32 {
@@ -253,7 +269,9 @@ mod tests {
     use chartscript_maths::RangeEnd;
     use chartscript_syntax::Span;
 
+    use crate::colors::ColorTable;
     use crate::instruction::{Final, UnaryOp};
+    use crate::outputs::{Output, OutputKind, Texts};
     use crate::program::{BarField, CallSite, Cost, Fill, Name, NameKind, Origin, Program, Ring};
     use crate::registers::{Num, Size, Word};
 
@@ -271,6 +289,16 @@ mod tests {
         }
     }
 
+    const fn output(kind: OutputKind, first: Size) -> Output {
+        Output {
+            span: Span::new(0, 0),
+            kind,
+            colors: vec![],
+            texts: Texts::None,
+            first,
+        }
+    }
+
     /// A program with one filled register and three others in each file, whose operations cost
     /// `units`.
     fn program(instructions: Vec<Final>, units: &[u32]) -> Program {
@@ -282,6 +310,12 @@ mod tests {
             words: vec![Fill::Constant(1)],
             registers: Size { nums: 4, words: 4 },
             names: vec![],
+            outputs: vec![
+                output(OutputKind::PaintBackground, Size::default()),
+                output(OutputKind::PaintCandles, Size { nums: 1, words: 1 }),
+            ],
+            draws: Size { nums: 1, words: 2 },
+            colors: ColorTable::default(),
             slots: Size { nums: 1, words: 0 },
             num_rings: vec![],
             word_rings: vec![Ring {
@@ -322,6 +356,20 @@ mod tests {
         }
     }
 
+    const fn draw_num(place: u32) -> Final {
+        Final::DrawNum {
+            place,
+            from: Num(0),
+        }
+    }
+
+    const fn draw_word(place: u32) -> Final {
+        Final::DrawWord {
+            place,
+            from: Word(0),
+        }
+    }
+
     #[test]
     fn a_program_names_only_registers_it_has() {
         for (instruction, sound) in [
@@ -336,9 +384,31 @@ mod tests {
             (not(1, 0), true),
             (not(0, 1), false),
             (not(4, 0), false),
+            (draw_num(0), true),
+            (draw_num(1), false),
+            (draw_word(1), true),
+            (draw_word(2), false),
         ] {
             let found = program(vec![charge(1, 0), instruction], &[1]);
             assert_eq!(found.is_sound(), sound, "{instruction}");
+        }
+    }
+
+    #[test]
+    fn the_outputs_values_follow_each_other() {
+        let first = output(OutputKind::PaintBackground, Size::default());
+        let after = |nums, words| output(OutputKind::PaintCandles, Size { nums, words });
+        for (outputs, sound) in [
+            (vec![first.clone(), after(1, 1)], true),
+            (vec![first.clone(), after(1, 0)], false),
+            (vec![first.clone(), after(0, 1)], false),
+            (vec![first], false),
+        ] {
+            let found = Program {
+                outputs,
+                ..program(vec![], &[])
+            };
+            assert_eq!(found.is_sound(), sound, "{:?}", found.outputs);
         }
     }
 

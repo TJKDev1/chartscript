@@ -3,19 +3,13 @@
 use super::storage::Run;
 use super::{Expander, Frame};
 use crate::FALLBACK_BARS;
-use crate::instruction::{Final, Instruction};
+use crate::instruction::Instruction;
 use crate::ir::{Address, History, HistoryRead, Lasting, ReadOf, State};
 use crate::program::{BarField, Origin};
 use crate::registers::{Num, Registers, Size, Word};
 use crate::settings::InputValue;
 
 impl<'a> Expander<'a> {
-    /// Writes `instruction` and notes what it leaves in its registers.
-    fn write(&mut self, instruction: Final) {
-        self.constants.note(instruction);
-        self.writer.push(instruction);
-    }
-
     /// Expands `lasting`. `None` if it's about something that isn't there, which is a bug.
     pub(super) fn lasting(
         &mut self,
@@ -25,12 +19,12 @@ impl<'a> Expander<'a> {
     ) -> Option<()> {
         match lasting {
             Lasting::Start(state, first) => self.start_state(frame, state, first, origin),
-            Lasting::Save(state) => self.save_state(frame, state),
+            Lasting::Save(state) => self.save_state(frame, state, origin),
             Lasting::Read(read) => return self.read_history(frame, read, origin),
             Lasting::Keep(index) => {
                 let history = frame.body.histories.get(index)?;
                 let kept = frame.start.first_history.checked_add(index)?;
-                return self.keep_history(frame, history, kept);
+                return self.keep_history(frame, history, kept, origin);
             }
         }
         Some(())
@@ -49,40 +43,52 @@ impl<'a> Expander<'a> {
         let to = self.registers_of(frame, state.variable);
         let from = self.registers_of(frame, first);
         if state.size.nums > 0 {
-            self.write(Instruction::StartNums {
-                to: to.num,
-                first: from.num,
-                slot: slot.nums,
-                count: state.size.nums,
-            });
+            self.write(
+                Instruction::StartNums {
+                    to: to.num,
+                    first: from.num,
+                    slot: slot.nums,
+                    count: state.size.nums,
+                },
+                origin,
+            );
         }
         if state.size.words > 0 {
-            self.write(Instruction::StartWords {
-                to: to.word,
-                first: from.word,
-                slot: slot.words,
-                count: state.size.words,
-            });
+            self.write(
+                Instruction::StartWords {
+                    to: to.word,
+                    first: from.word,
+                    slot: slot.words,
+                    count: state.size.words,
+                },
+                origin,
+            );
         }
     }
 
     /// Leaves the value of `state` for the next bar.
-    fn save_state(&mut self, frame: &Frame<'a>, state: State) {
+    fn save_state(&mut self, frame: &Frame<'a>, state: State, origin: Origin) {
         let slot = frame.start.slots.plus(state.slot);
         let from = self.registers_of(frame, state.variable);
         if state.size.nums > 0 {
-            self.write(Instruction::SaveNums {
-                slot: slot.nums,
-                from: from.num,
-                count: state.size.nums,
-            });
+            self.write(
+                Instruction::SaveNums {
+                    slot: slot.nums,
+                    from: from.num,
+                    count: state.size.nums,
+                },
+                origin,
+            );
         }
         if state.size.words > 0 {
-            self.write(Instruction::SaveWords {
-                slot: slot.words,
-                from: from.word,
-                count: state.size.words,
-            });
+            self.write(
+                Instruction::SaveWords {
+                    slot: slot.words,
+                    from: from.word,
+                    count: state.size.words,
+                },
+                origin,
+            );
         }
     }
 
@@ -119,7 +125,7 @@ impl<'a> Expander<'a> {
         };
         let to = self.registers_of(frame, read.to);
         let back = self.num(frame, read.back);
-        self.read_bar(to, field, back);
+        self.read_bar(to, field, back, origin);
         Some(())
     }
 
@@ -141,40 +147,57 @@ impl<'a> Expander<'a> {
             .note_read(history, (read.offset, read.size), bars, origin);
         let ring = u32::try_from(history).ok()?;
         if read.size.nums > 0 {
-            self.write(Instruction::NumHistory {
-                to: to.num,
-                now: now.num,
-                ring,
-                value: u8::try_from(read.offset.nums).ok()?,
-                count: u8::try_from(read.size.nums).ok()?,
-                back,
-                keep,
-            });
+            self.write(
+                Instruction::NumHistory {
+                    to: to.num,
+                    now: now.num,
+                    ring,
+                    value: u8::try_from(read.offset.nums).ok()?,
+                    count: u8::try_from(read.size.nums).ok()?,
+                    back,
+                    keep,
+                },
+                origin,
+            );
         }
         if read.size.words > 0 {
-            self.write(Instruction::WordHistory {
-                to: to.word,
-                now: now.word,
-                ring,
-                value: u8::try_from(read.offset.words).ok()?,
-                count: u8::try_from(read.size.words).ok()?,
-                back,
-                keep,
-            });
+            self.write(
+                Instruction::WordHistory {
+                    to: to.word,
+                    now: now.word,
+                    ring,
+                    value: u8::try_from(read.offset.words).ok()?,
+                    count: u8::try_from(read.size.words).ok()?,
+                    back,
+                    keep,
+                },
+                origin,
+            );
+            let end = read
+                .end
+                .map(|place| frame.first_place.saturating_add(place));
+            self.colors.note_history(
+                (to.word.0, now.word.0, read.size.words),
+                end,
+                self.constants.value(back.0),
+            );
         }
         Some(())
     }
 
-    fn read_bar(&mut self, to: Registers<u32>, field: BarField, back: Num<u32>) {
-        self.write(if field == BarField::IsClosed {
-            Instruction::IsClosed { to: to.word, back }
-        } else {
-            Instruction::BarNum {
-                to: to.num,
-                field,
-                back,
-            }
-        });
+    fn read_bar(&mut self, to: Registers<u32>, field: BarField, back: Num<u32>, origin: Origin) {
+        self.write(
+            if field == BarField::IsClosed {
+                Instruction::IsClosed { to: to.word, back }
+            } else {
+                Instruction::BarNum {
+                    to: to.num,
+                    field,
+                    back,
+                }
+            },
+            origin,
+        );
     }
 
     /// Keeps this bar's value of `history`, the one at `kept` among all of them, at the end of the
@@ -184,22 +207,29 @@ impl<'a> Expander<'a> {
         frame: &Frame<'a>,
         history: &History,
         kept: usize,
+        origin: Origin,
     ) -> Option<()> {
         let (nums, words) = self.storage.close(kept)?;
         let now = self.registers_of(frame, history.now);
         for Run { ring, first, count } in nums {
-            self.write(Instruction::KeepNums {
-                ring,
-                from: Num(now.num.0.saturating_add(first)),
-                count,
-            });
+            self.write(
+                Instruction::KeepNums {
+                    ring,
+                    from: Num(now.num.0.saturating_add(first)),
+                    count,
+                },
+                origin,
+            );
         }
         for Run { ring, first, count } in words {
-            self.write(Instruction::KeepWords {
-                ring,
-                from: Word(now.word.0.saturating_add(first)),
-                count,
-            });
+            self.write(
+                Instruction::KeepWords {
+                    ring,
+                    from: Word(now.word.0.saturating_add(first)),
+                    count,
+                },
+                origin,
+            );
         }
         Some(())
     }

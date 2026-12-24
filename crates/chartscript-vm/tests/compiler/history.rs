@@ -371,9 +371,9 @@ w2 = 1
 5: charge 1
 6: bar_field n1, bar_index, n0
 7: is_na w5, n1
-8: copy w4, w2
-9: jump_if_false w5, 11
-10: copy w4, w1
+8: copy w4, w1
+9: jump_if_true w5, 11
+10: copy w4, w2
 11: charge 1
 12: copy w3, w4
 13: charge 1

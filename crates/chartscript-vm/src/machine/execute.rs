@@ -211,6 +211,38 @@ impl Machine {
                 };
                 self.words.set(to.0, u32::from(was_closed));
             }
+            Instruction::CompareColors { op, to, a, b } => {
+                let (left, right) = (self.words.get(a.0), self.words.get(b.0));
+                let same = left == right && left != 0;
+                let holds = same == (op == Equality::Equal);
+                self.words.set(to.0, u32::from(holds));
+            }
+            Instruction::CoalesceColors { to, a, b } => {
+                let found = match self.words.get(a.0) {
+                    0 => self.words.get(b.0),
+                    color => color,
+                };
+                self.words.set(to.0, found);
+            }
+            Instruction::Fade { to, x, opacity } => {
+                let table = &self.program.colors;
+                let faded = table.fade(self.words.get(x.0), self.nums.get(opacity.0));
+                self.words.set(to.0, faded);
+            }
+            Instruction::Mix { to, a, b, share } => {
+                let (first, second) = (self.words.get(a.0), self.words.get(b.0));
+                let mixed = self
+                    .program
+                    .colors
+                    .mix(first, second, self.nums.get(share.0));
+                self.words.set(to.0, mixed);
+            }
+            Instruction::DrawNum { place, from } => {
+                put(&mut self.drawing.nums, place, self.nums.get(from.0));
+            }
+            Instruction::DrawWord { place, from } => {
+                put(&mut self.drawing.words, place, self.words.get(from.0));
+            }
         }
         Next::Onward
     }
@@ -222,6 +254,14 @@ impl Machine {
     /// The row `back` bars ago, if there's one.
     fn row_back(&self, back: Option<u32>) -> Option<usize> {
         self.closed.checked_sub(usize::try_from(back?).ok()?)
+    }
+}
+
+/// Puts `value` at `place`, if it's there.
+fn put<V>(values: &mut [V], place: u32, value: V) {
+    let index = usize::try_from(place).unwrap_or(usize::MAX);
+    if let Some(found) = values.get_mut(index) {
+        *found = value;
     }
 }
 

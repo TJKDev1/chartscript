@@ -1,11 +1,15 @@
 //! Every error of the compiler, with its place and its full text.
 
 use core::fmt::Write as _;
+use core::mem::discriminant;
 
 use chartscript_check::builtins::ValueType;
 use chartscript_check::check;
 use chartscript_syntax::parse;
-use chartscript_vm::{BarField, CompileErrorKind, InputValue, Missing, Settings, Side, compile};
+use chartscript_vm::{
+    BarField, CompileErrorKind, Dash, InputValue, Missing, Paint, Place, PlotKind, Role, Settings,
+    Shape, Side, WrittenColor, compile,
+};
 
 use crate::scripts::{compile_source, error_of, error_with, script};
 
@@ -256,20 +260,16 @@ fn what_is_missing_says_so() {
             "Line 3, column 9: ChartScript can't run `ema` yet",
         ),
         (
-            "plot(close, \"C\")",
-            "Line 3, column 1: ChartScript can't run `plot` yet",
+            "plot(close, \"C {close}\")",
+            "Line 3, column 13: ChartScript can't run text yet",
+        ),
+        (
+            "let row = \"r\"\nshow(row, \"c\", 1)",
+            "Line 3, column 11: ChartScript can't run text yet",
         ),
         (
             "let x = pow(close, 2)",
             "Line 3, column 9: ChartScript can't run `pow` yet",
-        ),
-        (
-            "let x = up",
-            "Line 3, column 9: ChartScript can't run colours yet",
-        ),
-        (
-            "let x = #7c5cff",
-            "Line 3, column 9: ChartScript can't run colours yet",
         ),
         (
             "let x = list(capacity: 5)\nx.push(1)",
@@ -305,10 +305,6 @@ fn what_is_missing_is_found_where_it_is_read() {
             "Line 4, column 9: ChartScript can't run text yet",
         ),
         (
-            "input tint = up \"T\"\nlet x = tint",
-            "Line 4, column 9: ChartScript can't run colours yet",
-        ),
-        (
             "fn f(a) = exp(a)\nlet x = f(close)",
             "Line 3, column 11 (in f, called on line 4): ChartScript can't run `exp` yet",
         ),
@@ -317,22 +313,71 @@ fn what_is_missing_is_found_where_it_is_read() {
     }
 }
 
-// LANGUAGE.md §5: each type that's missing has its name.
+// BUILTINS.md §3: a setting for an input that's a colour or a name such as `dashed`.
 #[test]
-fn a_missing_type_says_which() {
-    for (value, what) in [
-        ("dashed", "line styles"),
-        ("histogram", "plot kinds"),
-        ("circle", "marker shapes"),
-        ("above", "marker places"),
-        ("up", "colours"),
+fn a_setting_of_a_named_type_suits_only_its_input() {
+    let color = |opacity| {
+        InputValue::Color(WrittenColor {
+            paint: Paint::Role(Role::Up),
+            opacity,
+        })
+    };
+    for (default, suits, takes) in [
+        ("up", color(0.0), "a colour such as `up` or `#7c5cff`"),
+        (
+            "dotted",
+            InputValue::Dash(Dash::Solid),
+            "a dash such as `dashed`",
+        ),
+        (
+            "area",
+            InputValue::PlotKind(PlotKind::Dots),
+            "a plot kind such as `line`",
+        ),
+        (
+            "plus",
+            InputValue::Shape(Shape::Plus),
+            "a marker shape such as `circle`",
+        ),
+        (
+            "below",
+            InputValue::Place(Place::Above),
+            "`above` or `below`",
+        ),
     ] {
-        let code = format!("let x = {value}");
-        let expected = format!("Line 3, column 9: ChartScript can't run {what} yet");
-        assert_eq!(error_of(&code), expected, "{code}");
-        let input = format!("input i = {value} \"I\"\nlet x = i");
-        let read = format!("Line 4, column 9: ChartScript can't run {what} yet");
-        assert_eq!(error_of(&input), read, "{input}");
+        let code = format!("input i = {default} \"I\"\nlet x = i");
+        assert!(compile_source(&script(&code), &[]).is_ok(), "{code}");
+        assert!(
+            compile_source(&script(&code), &[("i", suits)]).is_ok(),
+            "{suits:?}"
+        );
+        for (other, is) in [
+            (color(1.0), "a colour"),
+            (InputValue::Dash(Dash::Dashed), "a dash"),
+            (InputValue::PlotKind(PlotKind::Line), "a plot kind"),
+            (InputValue::Shape(Shape::Circle), "a marker shape"),
+            (InputValue::Place(Place::Below), "a place"),
+            (InputValue::Number(1.0), "a number"),
+        ] {
+            if discriminant(&other) == discriminant(&suits) {
+                continue;
+            }
+            assert_eq!(
+                error_with(&code, &[("i", other)]),
+                format!("Line 3, column 7: the setting for `i` is {is}, and it takes {takes}")
+            );
+        }
+    }
+    let tint = "input i = up \"I\"\nlet x = i";
+    for (opacity, expected) in [
+        (1.5, "is 150%, and it goes from 0% to 100%"),
+        (-0.5, "is -50%, and it goes from 0% to 100%"),
+        (f64::NAN, "is `na`, and an input always has a value"),
+    ] {
+        assert_eq!(
+            error_with(tint, &[("i", color(opacity))]),
+            format!("Line 3, column 7: the setting for `i` {expected}")
+        );
     }
 }
 

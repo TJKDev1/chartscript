@@ -11,7 +11,7 @@ use chartscript_syntax::{LineIndex, Span};
 
 use crate::missing::Missing;
 use crate::settings::{InputType, InputValue};
-use crate::{MAX_CALL_DEPTH, MAX_STORAGE};
+use crate::{MAX_CALL_DEPTH, MAX_COLORS, MAX_STORAGE};
 
 /// The bytes in 1 MiB.
 const MEBIBYTE: u64 = 1_048_576;
@@ -63,6 +63,18 @@ pub enum CompileErrorKind {
         bytes: u64,
         /// What the error points at, the largest part of it.
         largest: StoragePart,
+    },
+    /// The script can make more than [`MAX_COLORS`](crate::MAX_COLORS) colours.
+    TooManyColors,
+    /// The colours of the script take more ways through the code than the compiler follows (ADR 0027).
+    TooManyColorValues,
+    /// The outputs' colours, added up, are more than
+    /// [`MAX_OUTPUT_COLORS`](crate::MAX_OUTPUT_COLORS).
+    TooManyOutputColors,
+    /// A `mix` takes a colour that it made itself (ADR 0027).
+    MixFeedsBack {
+        /// The loop an earlier pass of which made the colour, or `None` if an earlier bar did.
+        repeated_by: Option<Span>,
     },
     /// The compiler can't translate this yet.
     Missing(Missing),
@@ -186,6 +198,22 @@ impl CompileError {
                     StoragePart::History => "history",
                 }
             ),
+            CompileErrorKind::TooManyColors => write!(
+                f,
+                "this script can make more than {MAX_COLORS} colours, the most it can have; it \
+                 passes the limit here"
+            ),
+            CompileErrorKind::TooManyColorValues => f.write_str(
+                "this script's colours take more ways through its code than the compiler can follow; it \
+                 passes the limit here; choose colours in fewer places",
+            ),
+            CompileErrorKind::TooManyOutputColors => f.write_str(
+                "the outputs of this script can have more than 4,096 colours in all; they pass the \
+                 limit here",
+            ),
+            CompileErrorKind::MixFeedsBack { repeated_by } => {
+                write_feeding_back(f, source, *repeated_by)
+            }
             CompileErrorKind::Missing(missing) => {
                 write!(f, "ChartScript can't run {missing} yet")
             }
@@ -195,6 +223,30 @@ impl CompileError {
             ),
         }
     }
+}
+
+/// Writes that a `mix` takes its own colour, which an earlier pass of the loop at `repeated_by` made, or
+/// an earlier bar.
+fn write_feeding_back(
+    f: &mut fmt::Formatter<'_>,
+    source: &str,
+    repeated_by: Option<Span>,
+) -> fmt::Result {
+    let Some(repeated) = repeated_by else {
+        return f.write_str(
+            "this `mix` takes a colour made from its own history, so it would make a new colour on \
+             every bar; mix colours that don't depend on it",
+        );
+    };
+    write!(
+        f,
+        "this `mix` takes a colour that an earlier pass of the loop on line {} made with it, so every \
+         pass would make a new colour; work out the mix before the loop, or take the colour from a name \
+         the loop doesn't assign",
+        LineIndex::new(source)
+            .line_column(source, repeated.start)
+            .line
+    )
 }
 
 /// `number` with a comma between each group of three digits: `32,768`.
@@ -247,6 +299,11 @@ impl fmt::Display for SettingError {
                     InputValue::Bool(_) => f.write_str("is a bool")?,
                     InputValue::Side(_) => f.write_str("is a side")?,
                     InputValue::Column(field) => write!(f, "is the bar's `{}`", field.name())?,
+                    InputValue::Color(_) => f.write_str("is a colour")?,
+                    InputValue::Dash(_) => f.write_str("is a dash")?,
+                    InputValue::PlotKind(_) => f.write_str("is a plot kind")?,
+                    InputValue::Shape(_) => f.write_str("is a marker shape")?,
+                    InputValue::Place(_) => f.write_str("is a place")?,
                 }
                 f.write_str(", and it takes ")?;
                 f.write_str(match takes {
@@ -256,6 +313,11 @@ impl fmt::Display for SettingError {
                     InputType::Bool => "`true` or `false`",
                     InputType::Side => "`long`, `short` or `flat`",
                     InputType::Column => "a bar value such as `close`",
+                    InputType::Color => "a colour such as `up` or `#7c5cff`",
+                    InputType::Dash => "a dash such as `dashed`",
+                    InputType::PlotKind => "a plot kind such as `line`",
+                    InputType::Shape => "a marker shape such as `circle`",
+                    InputType::Place => "`above` or `below`",
                 })
             }
             Self::NotFinite => f.write_str("is `na`, and an input always has a value"),

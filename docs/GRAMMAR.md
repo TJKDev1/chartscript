@@ -380,10 +380,17 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
   lists and indicators, and a script may use 32 MiB; this history is the largest part`. For
   another part it ends ``this `state` ``, `this list` or `this indicator`.
 - A record has at most 64 fields, counting those of the records inside it.
-- The colours a script can make, through `fade` and `mix`, number at most 4,096, and a colour can't
-  be mixed from its own history. Each output counts the different
-  colours its colour argument can give, a default included and `na` left out, and added up over all
-  outputs they number at most 4,096 too, which keeps the settings window bounded.
+- The colours a script can make, those it writes and those `fade` and `mix` give, number at most 256:
+  `this script can make more than 256 colours, the most it can have; it passes the limit here`. A
+  colour can't be mixed from its own history, or from what an earlier pass of a loop made with the same
+  `mix`. A `fade` of its own history is fine.
+  [ADR 0027](adr/0027-which-colours-a-script-can-make.md) says which colours count.
+- The places where a colour can come from more than one part of the code are limited too, far above what
+  a chart needs: `this script's colours take more ways through its code than the compiler can follow; it
+  passes the limit here; choose colours in fewer places`.
+- Each output counts the different colours its colour argument can give, a default included and `na`
+  left out. Added up over all outputs they number at most 4,096, which keeps the settings window
+  bounded ([ADR 0023](adr/0023-what-an-operation-costs.md)).
 
 **Units (§4)**
 - `RISK` is only allowed as the value of `take:` or `trail:`, and as the default, bounds, step and

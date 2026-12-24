@@ -41,6 +41,9 @@ fn written(value: Value) -> String {
         Value::Number(number) => number.to_string(),
         Value::Bool(holds) => holds.to_string(),
         Value::Side(side) => format!("{side:?}"),
+        Value::Color(color) => {
+            color.map_or_else(|| String::from("na"), |id| id.index().to_string())
+        }
         _ => panic!("a value the tests don't know"),
     }
 }

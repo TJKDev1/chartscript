@@ -14,12 +14,14 @@ mod execute;
 mod memory;
 
 use alloc::vec::Vec;
+use core::{fmt, mem};
 
 use chartscript_syntax::{LineIndex, Span};
-use core::fmt;
 
 use crate::bars::Bars;
+use crate::colors::ColorId;
 use crate::error::{Caller, write_position};
+use crate::outputs::{Drawn, Values};
 use crate::program::{BarField, Fill, NameKind, Program, callers};
 use crate::settings::Side;
 use memory::Memory;
@@ -97,6 +99,11 @@ pub struct Machine {
     words: Memory<u32>,
     /// The registers that hold a value of the bar, at most one for each field, and which it is.
     bar_values: Vec<(u32, BarField)>,
+    /// What the outputs draw: in the run in progress, and in the last one that finished.
+    drawing: Values,
+    drawn: Values,
+    /// Whether a run has finished since the start.
+    has_drawn: bool,
     /// How many bars have closed, which is the row of the bar a run is for.
     closed: usize,
     /// The pass of the run in progress, or of the most recent one.
@@ -153,6 +160,8 @@ pub enum Value {
     Bool(bool),
     /// A side.
     Side(Side),
+    /// A colour, or `None` for `na`.
+    Color(Option<ColorId>),
 }
 
 impl Machine {
@@ -165,11 +174,15 @@ impl Machine {
         let bar_values = bar_values(&program.nums)
             .chain(bar_values(&program.words))
             .collect();
+        let values = Values::new(program.draws);
         let mut machine = Self {
             program,
             nums,
             words,
             bar_values,
+            drawing: values.clone(),
+            drawn: values,
+            has_drawn: false,
             closed: 0,
             pass: Pass::Tick,
             spent: 0,
@@ -185,6 +198,7 @@ impl Machine {
         self.nums.clear();
         self.words.clear();
         self.set_constants();
+        self.has_drawn = false;
         self.closed = 0;
         self.pass = Pass::Tick;
         self.spent = 0;
@@ -203,6 +217,12 @@ impl Machine {
                 self.words.set(register, *value);
             }
         }
+    }
+
+    /// The program it runs.
+    #[must_use]
+    pub const fn program(&self) -> &Program {
+        &self.program
     }
 
     /// How many bars have closed. The next run is for the bar at this row, counted from 0.
@@ -250,6 +270,11 @@ impl Machine {
         self.pass = pass;
         self.fill_from(bars);
         let result = self.execute(bars);
+        if result.is_ok() {
+            // Every run gives every output its values, so what the other set holds doesn't matter.
+            mem::swap(&mut self.drawing, &mut self.drawn);
+            self.has_drawn = true;
+        }
         if pass == Pass::Close {
             if let Err(error) = &result {
                 self.stopped = Some(error.clone());
@@ -292,7 +317,7 @@ impl Machine {
         }
     }
 
-    /// Each number, bool and side the script declares outside its blocks and functions, with its
+    /// Each number, bool, side and colour the script declares outside its blocks and functions, with its
     /// name, as the most recent run left it. `source` is the script that was compiled. For tests and
     /// debuggers: what a script draws comes from its outputs.
     pub fn values<'a>(&'a self, source: &'a str) -> impl Iterator<Item = (&'a str, Value)> + 'a {
@@ -301,9 +326,18 @@ impl Machine {
                 NameKind::Number => Value::Number(self.nums.get(name.register)),
                 NameKind::Bool => Value::Bool(self.words.get(name.register) != 0),
                 NameKind::Side => Value::Side(Side::of_word(self.words.get(name.register))),
+                NameKind::Color => Value::Color(ColorId::of_word(self.words.get(name.register))),
             };
             (name.at.text(source), value)
         })
+    }
+
+    /// What each of the program's [`outputs`](Program::outputs) draws, in the same order, on the bar of
+    /// the last run that finished. A run that fails leaves it as it was, so a host can always show it.
+    /// It's empty until the first run has finished, and after a [`restart`](Self::restart).
+    pub fn drawn(&self) -> impl Iterator<Item = Drawn<'_>> + '_ {
+        let outputs = self.program.outputs.iter().filter(|_| self.has_drawn);
+        outputs.map(|output| output.drawn(&self.drawn))
     }
 }
 

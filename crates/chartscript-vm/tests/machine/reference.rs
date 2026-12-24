@@ -30,8 +30,42 @@ pub(crate) enum Value {
     Num(f64),
     Bool(bool),
     Side(Side),
+    /// `None` is `na`.
+    Color(Option<Color>),
+    /// A constant such as `dashed`.
+    Name(String),
     Record(BTreeMap<String, Value>),
 }
+
+/// A colour as the script makes it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Color {
+    /// `up`, or a literal without its opacity.
+    Written(String, f64),
+    /// The opacity is the one a `fade` gives.
+    Mix(Box<Self>, Box<Self>, f64, Option<f64>),
+}
+
+impl Color {
+    fn faded(self, to: f64) -> Self {
+        match self {
+            Self::Written(name, _) => Self::Written(name, to),
+            Self::Mix(a, b, share, _) => Self::Mix(a, b, share, Some(to)),
+        }
+    }
+
+    /// The colour of `#rrggbb` or `#rrggbbaa`.
+    fn literal(text: &str) -> Self {
+        let (color, opacity) = text.split_at(7);
+        let opaque = if opacity.is_empty() { "ff" } else { opacity };
+        let alpha = u8::from_str_radix(opaque, 16).unwrap();
+        Self::Written(color.to_owned(), f64::from(alpha) / 255.0)
+    }
+}
+
+/// What an output draws: its name, and each argument that changes from bar to bar with its value, in
+/// the order of BUILTINS.md §13.
+pub(crate) type Drawn = (String, Vec<(String, Value)>);
 
 impl Value {
     fn num(&self) -> f64 {
@@ -48,10 +82,17 @@ impl Value {
         }
     }
 
+    fn color(&self) -> Option<Color> {
+        match self {
+            Self::Color(color) => color.clone(),
+            _ => panic!("{self:?} isn't a colour"),
+        }
+    }
+
     /// How many values it holds, for the price of a copy.
     fn size(&self) -> u32 {
         match self {
-            Self::Num(_) | Self::Bool(_) | Self::Side(_) => 1,
+            Self::Num(_) | Self::Bool(_) | Self::Side(_) | Self::Color(_) | Self::Name(_) => 1,
             Self::Record(fields) => fields.values().map(Self::size).sum(),
         }
     }
@@ -62,6 +103,8 @@ impl Value {
             Self::Num(_) => Self::Num(f64::NAN),
             Self::Bool(_) => Self::Bool(false),
             Self::Side(_) => Self::Side(Side::Flat),
+            Self::Color(_) => Self::Color(None),
+            Self::Name(_) => panic!("the generator reads no history of {self:?}"),
             Self::Record(fields) => {
                 let empty = |(name, value): (&String, &Self)| (name.clone(), value.empty());
                 Self::Record(fields.iter().map(empty).collect())
@@ -111,6 +154,8 @@ pub(crate) struct Reference<'a> {
     /// The calls that led to what's worked out now, the outermost first.
     calls: Vec<Caller>,
     stopped: Option<Stop>,
+    /// What this run has drawn.
+    drawn: Vec<Drawn>,
     /// The paths of the values the script keeps, while [`Reference::price_of_keeping`] looks for them.
     looking: Option<BTreeSet<Path>>,
 }
@@ -131,6 +176,7 @@ pub(crate) struct Stop {
 pub(crate) struct Outcome {
     /// The values of all the script's names.
     pub(crate) names: BTreeMap<String, Value>,
+    pub(crate) drawn: Vec<Drawn>,
     pub(crate) units: u32,
     pub(crate) stopped: Option<Stop>,
 }
@@ -194,6 +240,7 @@ impl<'a> Reference<'a> {
             units: 0,
             calls: Vec::new(),
             stopped: None,
+            drawn: Vec::new(),
             looking: None,
         };
         made.keeping = made.price_of_keeping();
@@ -225,6 +272,7 @@ impl<'a> Reference<'a> {
         self.units = self.keeping;
         self.stopped = None;
         self.now.clear();
+        self.drawn.clear();
         let names = self.script();
         if pass == Pass::Close {
             for (path, value) in core::mem::take(&mut self.now) {
@@ -234,6 +282,7 @@ impl<'a> Reference<'a> {
         }
         Outcome {
             names,
+            drawn: core::mem::take(&mut self.drawn),
             units: self.units,
             stopped: self.stopped.take(),
         }
@@ -273,7 +322,8 @@ impl<'a> Reference<'a> {
         script.items().find_map(|item| match item {
             Item::Input(input) if input.name().unwrap().text() == name => {
                 let default = input.default().unwrap().value().unwrap();
-                Some(matches!(default, Expr::Name(_)))
+                let is_field = |found: Expr<'_>| found.syntax().text() == "close";
+                Some(is_field(default))
             }
             _ => None,
         })
@@ -377,6 +427,12 @@ impl<'a> Reference<'a> {
                 self.pay_for(&value, at);
                 return Flow::Return(value);
             }
+            Stmt::Expr(call) => {
+                let Some(Expr::Postfix(postfix)) = call.expr() else {
+                    panic!("the generator writes calls");
+                };
+                self.output(postfix, frame);
+            }
             _ => panic!(
                 "the generator doesn't write {:?}",
                 statement.syntax().text()
@@ -450,6 +506,7 @@ impl<'a> Reference<'a> {
                 "true" => Value::Bool(true),
                 "false" => Value::Bool(false),
                 "na" => Value::Num(f64::NAN),
+                text if text.starts_with('#') => Value::Color(Some(Color::literal(text))),
                 _ => Value::Num(literal.number().unwrap()),
             },
             Expr::Name(name) => self.name(name.name().unwrap().text(), frame),
@@ -463,9 +520,13 @@ impl<'a> Reference<'a> {
                 }
             }
             Expr::IsNa(test) => {
-                let value = self.eval(test.operand().unwrap(), frame).num();
+                let value = self.eval(test.operand().unwrap(), frame);
                 self.pay(1, at);
-                Value::Bool(value.is_nan() != test.is_negated())
+                let is_na = match value {
+                    Value::Color(color) => color.is_none(),
+                    other => other.num().is_nan(),
+                };
+                Value::Bool(is_na != test.is_negated())
             }
             Expr::Binary(chain) => self.chain(chain, frame),
             Expr::If(choice) => {
@@ -479,8 +540,13 @@ impl<'a> Reference<'a> {
                         return self.eval(branch.value().unwrap(), frame);
                     }
                 }
-                let otherwise = choice.else_branch().unwrap();
-                self.eval(otherwise.value().unwrap(), frame)
+                let otherwise = choice.else_branch().unwrap().value().unwrap();
+                let first = choice.branches().next().unwrap().value().unwrap();
+                // The one place where the generator writes the `na` of a colour.
+                if first.syntax().text() == "up" && otherwise.syntax().text() == "na" {
+                    return Value::Color(None);
+                }
+                self.eval(otherwise, frame)
             }
             Expr::Postfix(postfix) => self.postfix(postfix, frame),
             _ => panic!("the generator doesn't write {:?}", expr.syntax().text()),
@@ -533,6 +599,11 @@ impl<'a> Reference<'a> {
             "low" => price(bars.low),
             "hl2" => finite(price(bars.high) + price(bars.low)) / 2.0,
             "bar_index" => f64::from(u32::try_from(row).unwrap()),
+            "up" | "down" | "accent" | "muted" | "warning" | "paper" => {
+                return Value::Color(Some(Color::Written(name.to_owned(), 1.0)));
+            }
+            "solid" | "dashed" | "dotted" | "line" | "steps" | "circle" | "square" | "above"
+            | "below" => return Value::Name(name.to_owned()),
             _ => panic!("the generator doesn't read `{name}`"),
         })
     }
@@ -666,6 +737,16 @@ impl<'a> Reference<'a> {
                     .map(|(field, value)| (field.unwrap(), value));
                 Value::Record(fields.collect())
             }
+            "fade" => {
+                let color = args[0].1.color();
+                Value::Color(color.map(|found| found.faded(args[1].1.num())))
+            }
+            "mix" => {
+                let pair = args[0].1.color().zip(args[1].1.color());
+                Value::Color(
+                    pair.map(|(a, b)| Color::Mix(Box::new(a), Box::new(b), args[2].1.num(), None)),
+                )
+            }
             "min" | "max" => Value::Num(least_or_most(name, &nums(&args))),
             "round" => {
                 let given = nums(&args);
@@ -684,6 +765,74 @@ impl<'a> Reference<'a> {
                 value
             }
         }
+    }
+
+    /// Draws the output `postfix` calls.
+    fn output(&mut self, postfix: PostfixExpr<'a>, frame: &mut Frame) {
+        let (Some(Expr::Name(called)), Some(Suffix::Call(call))) =
+            (postfix.base(), postfix.suffixes().next())
+        else {
+            panic!("a call");
+        };
+        let name = called.name().unwrap().text();
+        let mut in_order = Vec::new();
+        let mut named = BTreeMap::new();
+        for arg in call.args() {
+            let written = arg.value().unwrap();
+            if arg.name().is_some_and(|found| found.text() == "text")
+                || matches!(written, Expr::Text(_))
+            {
+                continue;
+            }
+            let value = self.eval(written, frame);
+            match arg.name() {
+                Some(found) => drop(named.insert(found.text(), value)),
+                None => in_order.push(value),
+            }
+        }
+        let written = u32::try_from(call.args().count()).unwrap();
+        self.pay(written.strict_add(1), up_to(postfix, call));
+        let defaults: &[(&str, &str)] = match name {
+            "plot" => &[
+                ("value", ""),
+                ("color", "accent"),
+                ("width", "1"),
+                ("kind", "line"),
+                ("dash", "solid"),
+            ],
+            "hline" => &[("price", ""), ("color", "muted"), ("dash", "dashed")],
+            "marker" => &[
+                ("cond", ""),
+                ("shape", "circle"),
+                ("place", "above"),
+                ("at", "na"),
+                ("color", "accent"),
+            ],
+            "fill" => &[
+                ("a", ""),
+                ("b", ""),
+                ("color", "accent"),
+                ("opacity", "0.1"),
+            ],
+            "paint_candles" => &[("color", "")],
+            "paint_background" => &[("color", ""), ("opacity", "0.08")],
+            "show" => &[("value", ""), ("color", "none")],
+            _ => panic!("the generator doesn't call `{name}`"),
+        };
+        let mut given = in_order.into_iter();
+        let values = defaults.iter().map(|(param, default)| {
+            let value = match *default {
+                "" => given.next().unwrap(),
+                _ if named.contains_key(param) => named[param].clone(),
+                "none" => Value::Color(None),
+                "na" => Value::Num(f64::NAN),
+                number if number.parse::<f64>().is_ok() => Value::Num(number.parse().unwrap()),
+                constant => self.builtin(constant, 0),
+            };
+            ((*param).to_owned(), value)
+        });
+        let drawn = (name.to_owned(), values.collect());
+        self.drawn.push(drawn);
     }
 
     /// Runs the function `name`, called at `path`.
@@ -758,6 +907,14 @@ fn arithmetic(op: BinaryOp, a: f64, b: f64) -> f64 {
 }
 
 fn operator(op: BinaryOp, a: &Value, b: &Value) -> Value {
+    if let (Value::Color(left), Value::Color(right)) = (a, b) {
+        // `na` equals nothing.
+        let are_same = left.is_some() && left == right;
+        return match op {
+            BinaryOp::Coalesce => Value::Color(left.clone().or_else(|| right.clone())),
+            _ => Value::Bool(are_same == (op == BinaryOp::Equal)),
+        };
+    }
     let same = match (a, b) {
         (Value::Bool(left), Value::Bool(right)) => Some(left == right),
         (Value::Side(left), Value::Side(right)) => Some(left == right),

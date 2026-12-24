@@ -9,9 +9,12 @@
 //! operation makes a few steps at most, so the work ends soon after the count passes
 //! [`MAX_OPERATIONS`].
 
+mod colors;
 mod constants;
 mod filled;
 mod history;
+mod outputs;
+mod solve;
 mod storage;
 mod writer;
 
@@ -20,15 +23,19 @@ use alloc::vec::Vec;
 use chartscript_maths::{range_passes, range_value};
 use chartscript_syntax::Span;
 
+use crate::colors::Color;
 use crate::error::{CompileError, CompileErrorKind, LimitPassed};
-use crate::instruction::{File, Instruction};
-use crate::ir::{Address, Body, Call, Named, Op, Script, Step, Target, UnrolledLoop};
+use crate::instruction::{File, Final, Instruction};
+use crate::ir::{Address, Body, Call, ColorStep, Named, Op, Script, Step, Target, UnrolledLoop};
+use crate::outputs::Output;
 use crate::program::{CallSite, Name, NameKind, Origin, Program, callers};
 use crate::registers::{Num, Registers, Size, Word};
 use crate::settings::{InputValue, Settings};
 use crate::{MAX_CALL_DEPTH, MAX_OPERATIONS, prices};
+use colors::Colors;
 use constants::Constants;
 use filled::Filled;
+use outputs::Drawing;
 use storage::{CopyStart, Layout, Storage};
 use writer::Writer;
 
@@ -42,8 +49,9 @@ pub(crate) fn expand(script: &Script, settings: &Settings) -> Result<Program, Co
     let mut expander = Expander::new(script, &inputs)?;
     expander.run()?;
     let layout = expander.storage.finish(&expander.writer.calls)?;
+    let drawing = expander.drawing()?;
     expander
-        .into_program(layout)
+        .into_program(layout, drawing)
         .filter(Program::is_sound)
         .ok_or_else(|| internal(Span::new(0, 0)))
 }
@@ -66,6 +74,9 @@ struct Expander<'a> {
     /// The arguments of every call being expanded, one call after another.
     args: Vec<Registers<u32>>,
     constants: Constants,
+    colors: Colors,
+    /// The outputs expanded so far, each with the value of its colour.
+    outputs: Vec<(Output, u32)>,
     /// The call or unrolled loop in the script's own code that's being expanded.
     outermost: Option<(Span, LimitPassed)>,
     operations: u32,
@@ -87,6 +98,8 @@ struct Frame<'a> {
     call: Option<u32>,
     /// Where what it keeps from bar to bar starts.
     start: CopyStart,
+    /// The place of its first colours in [`Colors`].
+    first_place: u32,
     /// Its label 0 among all labels.
     first_label: u32,
     /// The label at its end.
@@ -133,6 +146,7 @@ impl<'a> Expander<'a> {
             result: registers_at(globals),
             call: None,
             start,
+            first_place: 0,
             first_label,
             exit,
         };
@@ -145,6 +159,8 @@ impl<'a> Expander<'a> {
             loops: Vec::new(),
             args: Vec::new(),
             constants: Constants::new(&script.nums, inputs),
+            colors: Colors::new(&script.words, inputs),
+            outputs: Vec::new(),
             outermost: None,
             operations: 0,
         })
@@ -157,6 +173,7 @@ impl<'a> Expander<'a> {
             };
             let Some(step) = frame.body.steps.get(frame.next).copied() else {
                 self.args.truncate(frame.first_arg);
+                self.colors.close(frame.first_place);
                 self.frames.pop();
                 self.forget_outermost();
                 continue;
@@ -180,8 +197,7 @@ impl<'a> Expander<'a> {
             Op::Pay => {}
             Op::Run(instruction) => {
                 let relocated = self.relocated(frame, instruction);
-                self.constants.note(relocated);
-                self.writer.push(relocated);
+                self.write(relocated, origin);
             }
             Op::LoopStart(label) => {
                 self.writer
@@ -206,23 +222,23 @@ impl<'a> Expander<'a> {
                 let refused = self.constants.refusal(register, builtin, param, step.at);
                 self.accept(frame, step.at, refused)?;
             }
-            Op::CheckIndex(back) => {
-                let register = self.num(frame, back).0;
-                let refused = self.constants.index_refusal(register, step.at);
-                self.accept(frame, step.at, refused)?;
-            }
+            Op::CheckIndex(back) => self.check_index(frame, back, step.at)?,
             Op::Forget(first, count) => {
                 self.constants.forget(self.num(frame, first).0, count);
             }
-            Op::Lasting(lasting) => {
-                let done = self.lasting(frame, lasting, origin);
-                done.ok_or_else(|| internal(step.at))?;
-            }
+            Op::Lasting(lasting) => self
+                .lasting(frame, lasting, origin)
+                .ok_or_else(|| internal(step.at))?,
+            Op::Colors(colors) => self.color_step(frame, colors, origin),
+            Op::Output(output) => self
+                .output(frame, output)
+                .ok_or_else(|| internal(step.at))?,
             Op::Exit => self.exit(frame, step.at)?,
             Op::Missing(missing) => {
                 return Err(self.error(frame, step.at, CompileErrorKind::Missing(missing)));
             }
         }
+        self.check_colors(frame, step.at)?;
         if let Some(current) = self.frames.last_mut() {
             *current = *frame;
         }
@@ -235,7 +251,12 @@ impl<'a> Expander<'a> {
     fn exit(&mut self, frame: &Frame<'a>, at: Span) -> Result<(), CompileError> {
         self.writer.place_label(frame.exit);
         if frame.call.is_none() {
-            self.keep_inputs(frame).ok_or_else(|| internal(at))?;
+            let origin = Origin {
+                span: at,
+                call: None,
+            };
+            self.keep_inputs(frame, origin)
+                .ok_or_else(|| internal(at))?;
         }
         Ok(())
     }
@@ -261,6 +282,8 @@ impl<'a> Expander<'a> {
                     | Op::CheckIndex(_)
                     | Op::Forget(..)
                     | Op::Lasting(_)
+                    | Op::Colors(_)
+                    | Op::Output(_)
                     | Op::Exit
                     | Op::Missing(_) => LimitPassed::Here,
                 },
@@ -310,6 +333,7 @@ impl<'a> Expander<'a> {
             result: self.registers_of(caller, call.result),
             call: Some(self.writer.add_call(CallSite { function, origin })),
             start: self.storage.open(body),
+            first_place: caller.first_place.saturating_add(caller.body.color_places),
             first_label: self.writer.new_labels(body.labels),
             exit: self.writer.new_labels(1),
         })
@@ -362,8 +386,11 @@ impl<'a> Expander<'a> {
             to: Num(unrolled.variable),
             value: range_value(unrolled.from, unrolled.pass),
         };
-        self.constants.note(set);
-        self.writer.push(set);
+        let origin = Origin {
+            span: at,
+            call: frame.call,
+        };
+        self.write(set, origin);
         frame.next = unrolled.start;
         frame.first_label = self.writer.new_labels(unrolled.labels);
         unrolled.pass = unrolled.pass.saturating_add(1);
@@ -379,11 +406,36 @@ impl<'a> Expander<'a> {
     }
 
     /// Keeps the inputs whose history something reads, at the end of the script's own code.
-    fn keep_inputs(&mut self, frame: &Frame<'a>) -> Option<()> {
+    fn keep_inputs(&mut self, frame: &Frame<'a>, origin: Origin) -> Option<()> {
         for (index, history) in self.script.input_histories.iter().enumerate() {
-            self.keep_history(frame, history, index)?;
+            self.keep_history(frame, history, index, origin)?;
         }
         Some(())
+    }
+
+    /// Notes what `step` says about the colours of `frame`'s names.
+    fn color_step(&mut self, frame: &Frame<'a>, step: ColorStep, origin: Origin) {
+        let register = step.registers();
+        let first = register.map_or(0, |place| self.word(frame, place).0);
+        self.colors.step(step, frame.first_place, first, origin);
+    }
+
+    /// Stops at `at` if there are more colour values than the compiler keeps.
+    fn check_colors(&self, frame: &Frame<'a>, at: Span) -> Result<(), CompileError> {
+        let is_full = self.colors.is_full();
+        let refused = is_full.then_some(CompileErrorKind::TooManyColorValues);
+        self.accept(frame, at, refused)
+    }
+
+    /// Checks the index in `back`, written at `at`.
+    fn check_index(
+        &self,
+        frame: &Frame<'a>,
+        back: Num<Address>,
+        at: Span,
+    ) -> Result<(), CompileError> {
+        let register = self.num(frame, back).0;
+        self.accept(frame, at, self.constants.index_refusal(register, at))
     }
 
     /// Goes on unless a check at `at` found something to refuse.
@@ -460,29 +512,29 @@ impl<'a> Expander<'a> {
         }
     }
 
+    /// Writes `instruction`, of the operation at `origin`, and notes what it leaves in its registers.
+    fn write(&mut self, instruction: Final, origin: Origin) {
+        self.colors.note(instruction, &self.constants, origin);
+        self.constants.note(instruction);
+        self.writer.push(instruction);
+    }
+
     /// The program, once every step is expanded. `None` if something in it doesn't add up, which
     /// is a bug.
-    fn into_program(mut self, layout: Layout) -> Option<Program> {
+    fn into_program(mut self, layout: Layout, drawing: Drawing) -> Option<Program> {
         let code = self.writer.instructions.as_slice();
-        let nums =
-            Filled::new(
-                &self.script.nums,
-                (File::Num, code),
-                self.inputs,
-                |value| match value {
-                    InputValue::Number(number) => Some(number),
-                    InputValue::Bool(_) | InputValue::Side(_) | InputValue::Column(_) => None,
-                },
-            )?;
+        let nums = Filled::new(
+            &self.script.nums,
+            (File::Num, code),
+            self.inputs,
+            InputValue::number,
+        )?;
+        let table = drawing.colors;
         let words = Filled::new(
             &self.script.words,
             (File::Word, code),
             self.inputs,
-            |value| match value {
-                InputValue::Bool(on) => Some(u32::from(on)),
-                InputValue::Side(side) => Some(side.word()),
-                InputValue::Number(_) | InputValue::Column(_) => None,
-            },
+            |value| value.word(|color| table.word_of(Some(Color::Written(color)))),
         )?;
         let storage = self.storage;
         self.writer.finish(
@@ -497,6 +549,9 @@ impl<'a> Expander<'a> {
             costs: self.writer.costs,
             calls: self.writer.calls,
             names: names_of(self.script, globals, (&nums, &words)),
+            outputs: drawing.outputs,
+            draws: self.script.draws,
+            colors: table,
             registers: Size {
                 nums: nums.register(used.nums),
                 words: words.register(used.words),
@@ -535,7 +590,7 @@ fn names_of(script: &Script, globals: Size, filled: (&Filled<f64>, &Filled<u32>)
         kind: name.kind,
         register: match name.kind {
             NameKind::Number => nums.register(register(name.value.num.0, globals.nums)),
-            NameKind::Bool | NameKind::Side => {
+            NameKind::Bool | NameKind::Side | NameKind::Color => {
                 words.register(register(name.value.word.0, globals.words))
             }
         },
