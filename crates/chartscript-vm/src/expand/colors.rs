@@ -248,7 +248,7 @@ impl Colors {
     }
 
     /// A value with the colours of both `a` and `b`.
-    fn either(&mut self, a: u32, b: u32) -> u32 {
+    pub(super) fn either(&mut self, a: u32, b: u32) -> u32 {
         if a == b || b == NOTHING {
             return a;
         }
