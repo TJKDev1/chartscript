@@ -34,3 +34,7 @@ when crossover(r, 30) {
 
 Licensed under either of [Apache License 2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT), at your
 option.
+
+Some of the maths in `chartscript-maths` is ported from [CORE-MATH](https://core-math.gitlabpages.inria.fr/),
+which is under the MIT licence only, with
+[its own copyright](crates/chartscript-maths/LICENSE-CORE-MATH).
