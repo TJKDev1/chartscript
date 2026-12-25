@@ -243,7 +243,7 @@ impl<'a> Expander<'a> {
 }
 
 /// `value`, from the registers `by` further in each file on.
-const fn moved(value: Registers<Address>, by: Size) -> Registers<Address> {
+fn moved(value: Registers<Address>, by: Size) -> Registers<Address> {
     Registers {
         num: Num(value.num.0.after(by.nums)),
         word: Word(value.word.0.after(by.words)),

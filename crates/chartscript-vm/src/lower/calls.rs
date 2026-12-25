@@ -692,7 +692,7 @@ pub(super) fn count(args: &[Registers<Address>]) -> u32 {
 }
 
 /// `at`, moved `by` registers in each file.
-pub(super) const fn moved(at: Registers<Address>, by: Size) -> Registers<Address> {
+pub(super) fn moved(at: Registers<Address>, by: Size) -> Registers<Address> {
     Registers {
         num: Num(at.num.0.after(by.nums)),
         word: Word(at.word.0.after(by.words)),

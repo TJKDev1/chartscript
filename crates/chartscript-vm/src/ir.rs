@@ -386,6 +386,9 @@ pub(crate) struct UnrolledLoop {
 }
 
 /// A register, as a body's own code addresses it.
+///
+/// The walk through nested expressions passes a value's three addresses along at every level, and has little native
+/// stack. So an address takes no more than 8 bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Address {
     /// A register that holds the same value for the whole run: a constant, an input or a value of
@@ -395,7 +398,12 @@ pub(crate) enum Address {
     Local(u32),
     /// A register of the argument passed for a parameter. A parameter can't be assigned, and the
     /// function can't assign the caller's name either, so it needs no copy.
-    Param { index: u32, offset: u32 },
+    Param {
+        index: u32,
+        /// The register's place in the argument, which has at most 64 values (LANGUAGE.md §7). [`TOO_FAR`] stands
+        /// for any place that doesn't fit.
+        offset: u8,
+    },
     /// A register of where the body's result goes.
     Result(u32),
     /// The list with this number among the body's own. It's no register. A [`Param`](Self::Param) or a
@@ -403,15 +411,24 @@ pub(crate) enum Address {
     List(u32),
 }
 
+/// The offset in an argument that no register has.
+const TOO_FAR: u8 = u8::MAX;
+
+/// The offset `offset` of an [`Address::Param`], or `None` if it didn't fit there. No program has a register for that
+/// one, so the check of the program refuses it.
+pub(crate) fn offset_in_argument(offset: u8) -> Option<u32> {
+    (offset != TOO_FAR).then(|| offset.into())
+}
+
 impl Address {
     /// The register `by` places after this one.
-    pub(crate) const fn after(self, by: u32) -> Self {
+    pub(crate) fn after(self, by: u32) -> Self {
         match self {
             Self::Global(index) => Self::Global(index.saturating_add(by)),
             Self::Local(index) => Self::Local(index.saturating_add(by)),
             Self::Param { index, offset } => Self::Param {
                 index,
-                offset: offset.saturating_add(by),
+                offset: offset.saturating_add(u8::try_from(by).unwrap_or(TOO_FAR)),
             },
             Self::Result(offset) => Self::Result(offset.saturating_add(by)),
             // A list has no parts.
@@ -471,4 +488,39 @@ pub(crate) enum InputKind {
     Word { default: InputValue },
     /// A type the compiler can't translate yet.
     Missing(ValueType),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Address, offset_in_argument};
+
+    // The nesting test of the compiler runs out of stack soon if this grows.
+    #[test]
+    fn an_address_takes_8_bytes() {
+        assert_eq!(size_of::<Address>(), 8);
+    }
+
+    // A place that doesn't fit is never cut off to one that does.
+    #[test]
+    fn an_offset_in_an_argument_is_whole_or_none() {
+        let first = Address::Param {
+            index: 70_000,
+            offset: 0,
+        };
+        for (by, more, expected) in [
+            (60, 3, Some(63)),
+            (254, 0, Some(254)),
+            (200, 54, Some(254)),
+            (255, 0, None),
+            (200, 55, None),
+            (256, 0, None),
+            (u32::MAX, u32::MAX, None),
+        ] {
+            let Address::Param { index, offset } = first.after(by).after(more) else {
+                panic!("a parameter's");
+            };
+            assert_eq!(index, 70_000, "the same argument");
+            assert_eq!(offset_in_argument(offset), expected, "{by} and {more}");
+        }
+    }
 }
