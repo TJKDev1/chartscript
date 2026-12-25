@@ -113,6 +113,10 @@ fn a_record_that_only_its_reads_say() {
             ]),
         ),
         (
+            "many records that would hold themselves",
+            Vec::from([up("fn fN(p) = p.next == p\n")]),
+        ),
+        (
             "many records around one that only the reads of its fields say",
             Vec::from([
                 once("fn f(p) {\n"),

@@ -632,7 +632,7 @@ impl TypeTable {
 
     /// Settles every type that nothing in the script says: a record of the fields read from it, or a number if none is
     /// (LANGUAGE.md §5). Gives the place of the first read from such a record that is too large, as one that would
-    /// hold itself is.
+    /// hold itself is. Each that's too large is unknown from then on, so what uses it or holds it gets no second error.
     pub(super) fn settle(&mut self) -> Option<Span> {
         let open: Vec<usize> = (0..self.reads.len())
             .counted()
@@ -646,16 +646,24 @@ impl TypeTable {
                 *slot = settled(fields);
             }
         }
-        let mut fitting = BTreeSet::new();
-        open.into_iter().counted().find_map(|index| {
-            let read = self.reads.get(index)?;
+        let mut looked_at = BTreeSet::new();
+        let mut first = None;
+        for index in open.into_iter().counted() {
+            let Some(read) = self.reads.get(index) else {
+                continue;
+            };
+            let record = self.find(read.of);
             // Past 64 names, a read isn't among the fields.
-            if self.field_shared(read.of, &read.name).is_none() {
-                return Some(read.span);
+            let fits = self.field_shared(record, &read.name).is_some()
+                && (!looked_at.insert(record) || self.field_count(record).is_some());
+            if !fits {
+                first = first.or(Some(read.span));
+                if let Some(slot) = self.slots.get_mut(record.index()) {
+                    *slot = Slot::Unknown;
+                }
             }
-            let is_new = fitting.insert(self.find(read.of));
-            (is_new && self.field_count(read.of).is_none()).then_some(read.span)
-        })
+        }
+        first
     }
 }
 

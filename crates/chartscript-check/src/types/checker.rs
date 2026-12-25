@@ -74,8 +74,8 @@ struct Body {
 }
 
 /// A rule that only a value's type decides. A type that isn't known yet follows it, because an assignment or a call
-/// further down can still make it anything. So `finish` checks the rule again once every type is known, and once more
-/// after settling those that nothing says.
+/// further down can still make it anything. So `finish` checks the rule again once the whole script is read, and once
+/// more after [`settle`](Checker::settle).
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Rule {
     /// A record's field holds no list.
@@ -138,7 +138,8 @@ pub(super) struct Checker<'a> {
     /// Each record the script builds, and the call that builds it. A variable in one, bound or
     /// settled later, can make it larger, so `finish` checks each again.
     pub(super) records: Vec<(Type, Span)>,
-    /// The rules to check again once every type is known, each with a value's type and place.
+    /// The rules to check again once the whole script is read, and once more after [`settle`](Self::settle), each with a
+    /// value's type and place.
     undecided: Vec<(Rule, Type, Span)>,
     /// The type of the items of each `list(…)`, and the call.
     pub(super) new_lists: Vec<(Type, Span)>,
@@ -594,11 +595,20 @@ impl<'a> Checker<'a> {
             .collect();
         for (rule, ty, span) in core::mem::take(&mut self.undecided).into_iter().counted() {
             if self.verdict(rule, ty) == Verdict::Open {
-                if matches!(rule, Rule::Called) {
+                match rule {
                     // No type makes this right, so it needn't be known.
-                    self.report_broken(rule, ty, span);
-                } else {
-                    self.undecided.push((rule, ty, span));
+                    Rule::Called => self.report_broken(rule, ty, span),
+                    Rule::Prints | Rule::Compares(_) | Rule::OneOf { .. } => {
+                        self.undecided.push((rule, ty, span));
+                    }
+                    // Settling makes no list and no setting. A setting read from an item is an error of its new list,
+                    // below.
+                    Rule::NoListInRecord
+                    | Rule::NoListInList { .. }
+                    | Rule::NoSettingAsItem { .. }
+                    | Rule::NoSettingInList
+                    | Rule::NoListAsSeries { .. }
+                    | Rule::NoListAssigned => {}
                 }
             } else if self.breaks_now(rule, ty, span)
                 && let Rule::NoListInList { items } | Rule::NoSettingAsItem { items, .. } = rule
@@ -636,11 +646,10 @@ impl<'a> Checker<'a> {
     /// Settles the types that nothing in the script says, each as a number or a record of numbers and records, and
     /// checks what depends on them: the rules still undecided, and the size of the records that hold one.
     fn settle(&mut self) {
-        match self.table.settle() {
-            // Then one that holds it is too large for the same reason.
-            Some(span) => self.type_error(span, TypeError::RecordTooLarge),
-            None => self.check_record_sizes(),
+        if let Some(span) = self.table.settle() {
+            self.type_error(span, TypeError::RecordTooLarge);
         }
+        self.check_record_sizes();
         for (rule, ty, span) in core::mem::take(&mut self.undecided).into_iter().counted() {
             self.breaks_now(rule, ty, span);
         }
@@ -1017,9 +1026,9 @@ impl<'a> Checker<'a> {
         false
     }
 
-    /// The checks that need every type: constants' names, the size of records, the rules that a value
-    /// whose type wasn't known yet may break, and fields read before their record was known. Then the
-    /// types that nothing says, and the errors in source order.
+    /// The checks that need the whole script: constants' names, the size of records, the rules that a
+    /// value whose type wasn't known yet may break, and fields read before their record was known. Then
+    /// it settles the types that nothing says, and sorts the errors.
     fn finish(mut self) -> Types {
         self.check_constant_names();
         self.check_record_sizes();

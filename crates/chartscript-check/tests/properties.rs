@@ -656,6 +656,18 @@ mod tests {
         ty.is_some_and(|found| matches!(types.kind(found), TypeKind::Record(_) | TypeKind::List(_)))
     }
 
+    /// Whether an error says that a value's type can't be printed or compared.
+    fn is_about_the_type(kind: &CheckErrorKind) -> bool {
+        matches!(
+            kind,
+            CheckErrorKind::Type(
+                TypeError::NotPrintable { .. }
+                    | TypeError::NotComparable { .. }
+                    | TypeError::SidesDiffer { .. }
+            )
+        )
+    }
+
     // LANGUAGE.md §5: a value that's a record or a list in the end has an error where a script prints or compares it.
     #[test]
     fn no_record_is_printed_or_compared() {
@@ -674,10 +686,10 @@ mod tests {
             for node in wrong {
                 found = found.saturating_add(1);
                 let span = node.span();
-                let has_error = types
-                    .errors()
-                    .iter()
-                    .any(|error| span.start <= error.span.start && error.span.end <= span.end);
+                let has_error = types.errors().iter().any(|error| {
+                    let is_inside = span.start <= error.span.start && error.span.end <= span.end;
+                    is_inside && is_about_the_type(&error.kind)
+                });
                 assert!(has_error, "no error for {:?} in {source:?}", node.text());
             }
         }

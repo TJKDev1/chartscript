@@ -759,11 +759,28 @@ mod tests {
             built,
             message,
         );
-        // An item that's too large by itself is the one mistake.
-        fails(
-            &format!("{list}\nlet r = {built}{}", reads("r.b", 65)),
-            "f64",
-            message,
+        // An item that's too large by itself is the one mistake, whatever holds it or uses it.
+        for code in [
+            format!("let r = {built}{}", reads("r.b", 65)),
+            format!("let r = xs.at(0){}\nlet t = \"{{r}}\"", reads("r", 65)),
+            format!("let r = xs.at(0){}\nlet e = r == xs.at(1)", reads("r", 65)),
+            format!("let r = xs.at(0){}\nplot(r.b, \"B\")", reads("r.b", 65)),
+        ] {
+            let found = errors(&format!("{list}\n{code}"));
+            assert_eq!(found.len(), 1, "one error for {code}: {found:?}");
+            assert_eq!(found[0].1, message, "the error for {code}");
+        }
+        fails("fn f(p) = p.next == p", "next", message);
+        // Another record that's too large is another mistake.
+        let first = reads("xs.at(0)", 65);
+        let second = reads("r.b", 63).replace("let v", "let w");
+        let two = format!(
+            "{list}\nlet ys = list(capacity: 2)\nlet r = record(a: 1, b: ys.at(0)){first}{second}"
+        );
+        assert_eq!(
+            errors(&two),
+            [("record(a: 1, b: ys.at(0))", message), ("f64", message)]
+                .map(|(text, says)| (text.to_owned(), says.to_owned())),
         );
     }
 
@@ -1516,6 +1533,23 @@ mod tests {
         );
     }
 
+    // ADR 0005: an item that's pushed again says no more about the list, so the one error is at the list.
+    #[test]
+    fn a_list_of_settings_that_gets_its_own_item() {
+        let push = "xs.push(xs.at(0))";
+        let read = "plot(close, \"C\", dash: xs.at(0).style)";
+        for code in [
+            format!("{push}\n{read}"),
+            format!("{read}\n{push}\nxs.push(xs.at(1))"),
+        ] {
+            fails(
+                &format!("let xs = list(capacity: 2)\n{code}"),
+                "list(capacity: 2)",
+                "a list can't hold a record whose `style` is a dash, which is a setting without history",
+            );
+        }
+    }
+
     // LANGUAGE.md §7: a comparison with a record gives one error, also when the other side is known later.
     #[test]
     fn a_comparison_of_records_gives_one_error() {
@@ -1615,7 +1649,7 @@ mod tests {
 
     // LANGUAGE.md §5: a value of which the script only reads a field is a record, and gets the errors of one.
     #[test]
-    fn a_record_that_only_the_reads_of_its_fields_say() {
+    fn a_record_known_only_by_its_field_reads() {
         let prints = "`{…}` in text prints a number, text, a bool or a timeframe; this is a record with `up`";
         let equal =
             "`==` doesn't compare records; compare their fields, as in `a.price == b.price`";
@@ -1680,7 +1714,7 @@ mod tests {
 
     // LANGUAGE.md §5: without a read of a field it's a number, and with a `push` it's what that gives.
     #[test]
-    fn an_item_that_is_a_number_after_all() {
+    fn an_unpushed_item_is_what_its_uses_say() {
         for code in [
             "plot(r, \"R\")\nlet t = \"{r}\"\nlet e = r == xs.at(1)",
             "let y = r.price\nplot(y, \"Y\")\nlet t = \"{r.price}\"\nlet e = y != r.price",
