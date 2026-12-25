@@ -1,0 +1,22 @@
+plot "Highest": up, down
+  bar 0: 104 up
+  bar 1: 106 up
+  bar 2 to bar 4: 107 down
+  bar 5: 108 up
+  bar 6: 109 down
+  bar 7: 110 up
+plot "Bars ago": accent
+  bar 0 to bar 2: 0 accent
+  bar 3: 1 accent
+  bar 4: 2 accent
+  bar 5 to bar 7: 0 accent
+plot "One before": accent
+  bar 0 to bar 2: na accent
+  bar 3: 107 accent
+  bar 4: 103 accent
+  bar 5 to bar 7: na accent
+plot "Standing": accent
+  bar 0 to bar 2: 1 accent
+  bar 3: 2 accent
+  bar 4: 3 accent
+  bar 5 to bar 7: 1 accent

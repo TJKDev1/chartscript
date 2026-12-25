@@ -14,6 +14,7 @@ use crate::effects::Signal;
 use crate::error::{Caller, write_position};
 use crate::instruction::Final;
 use crate::kernels::{Kernel, KernelCall};
+use crate::lists::List;
 use crate::outputs::Output;
 use crate::registers::Size;
 use crate::strategy::{AccountField, StrategyOptions};
@@ -63,6 +64,8 @@ pub struct Program {
     pub(crate) num_rings: Vec<Ring>,
     /// The rings of words.
     pub(crate) word_rings: Vec<Ring>,
+    /// The lists.
+    pub(crate) lists: Vec<List>,
     /// What each run pays first, for what the script keeps from bar to bar.
     pub(crate) keeping: u32,
     pub(crate) operations: u32,
@@ -314,6 +317,12 @@ impl Program {
             self.templates.iter().fold(0, |total, template| {
                 total.saturating_add(size_of_val(template.pieces.as_slice()))
             }),
+            size_of_val(self.lists.as_slice()),
+            // The machine has each once more, with two numbers for the items it has now, two for those saved, its
+            // flag, and its place among those changed.
+            self.lists
+                .len()
+                .saturating_mul(size_of::<(List, [u32; 6])>()),
             size_of_val(self.num_rings.as_slice()),
             size_of_val(self.word_rings.as_slice()),
         ]
@@ -325,7 +334,8 @@ impl Program {
     /// The program as text, for tests and for reading: a line for each register that's filled
     /// before a run, one for each ring with the bars it keeps, one for each kernel with its lengths and its `mult`
     /// or `factor` (`k0: bbands 20 x2`), one for each `value_when` with its `occurrence` and its rings
-    /// (`m0: value_when 3 hn0 hw0`), one for each text that a run prints, with what it prints in it
+    /// (`m0: value_when 3 hn0 hw0`), one for each list with its capacity and how many numbers and words an item has
+    /// (`l0: state 50 of 2n 1w`), one for each text that a run prints, with what it prints in it
     /// (`t0: "C {num:2} {bool}"`), and then one for each instruction, with its index. `n0` is a register of the
     /// `num` file, `sn0` a slot of `state` in it and `hn0` a ring, and `w0`, `sw0` and `hw0` are those of the
     /// `word` file.
@@ -367,6 +377,9 @@ impl Program {
                     write!(f, " hw{ring}")?;
                 }
                 writeln!(f)?;
+            }
+            for (index, list) in self.lists.iter().enumerate() {
+                writeln!(f, "l{index}: {list}")?;
             }
             for (index, template) in self.templates.iter().enumerate() {
                 writeln!(f, "t{index}: {template}")?;

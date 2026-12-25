@@ -19,6 +19,7 @@
 //! same body can't run, so the walk leaves it out.
 
 mod calls;
+mod chain;
 mod colors;
 mod effects;
 mod expressions;
@@ -26,6 +27,7 @@ mod globals;
 mod history;
 mod inputs;
 mod kernels;
+mod lists;
 mod outputs;
 mod statements;
 mod strategies;
@@ -58,6 +60,7 @@ use crate::strategy::{AccountField, StrategyOptions};
 use crate::texts::Template;
 use colors::BodyColors;
 use globals::Globals;
+use lists::NamedList;
 
 /// Writes `checked`, a script without errors, as flat code.
 pub(crate) fn lower(checked: &Checked<'_>) -> Result<Script, CompileError> {
@@ -169,6 +172,8 @@ struct BodyWriter {
     current: Body,
     /// Where each `let`, parameter and loop variable is.
     names: BTreeMap<DeclarationId, Registers<Address>>,
+    /// The names that hold a list. They aren't among `names`.
+    lists: BTreeMap<DeclarationId, NamedList>,
     /// The `state`s declared so far, and the slots of each.
     states: Vec<State>,
     slots: BTreeMap<DeclarationId, Size>,

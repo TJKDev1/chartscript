@@ -87,6 +87,8 @@ pub(crate) struct Body {
     pub(crate) histories: Vec<History>,
     /// How many places its [`ColorStep`]s use.
     pub(crate) color_places: u32,
+    /// How many lists it declares. Its instructions number them from 0, and each copy has its own.
+    pub(crate) lists: u32,
 }
 
 /// A name or an input whose history is read.
@@ -252,6 +254,8 @@ pub(crate) enum Op {
     /// Runs a call of `value_when`, the one at this index in [`Script::value_when_steps`]. Each copy of the call
     /// keeps its own values.
     ValueWhen(usize),
+    /// Declares a list.
+    DeclareList(ListStep),
     /// Notes which colours a value can have.
     Colors(ColorStep),
     /// An output, whose values the instructions before it have drawn.
@@ -285,6 +289,22 @@ pub(crate) struct ValueWhenStep {
     /// Where its arguments are: the numbers of its `src`, and its `cond` followed by the words of its `src`.
     pub(crate) args: Registers<Address>,
     pub(crate) to: Registers<Address>,
+}
+
+/// A `let` or a `state` of a new list.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ListStep {
+    /// Its number among the body's lists.
+    pub(crate) list: u32,
+    /// Where its handle goes.
+    pub(crate) handle: Word<Address>,
+    /// Its `capacity:`, a constant in each copy.
+    pub(crate) capacity: Num<Address>,
+    /// The size of an item.
+    pub(crate) item: Size,
+    pub(crate) is_state: bool,
+    /// The call that makes it.
+    pub(crate) made_at: Span,
 }
 
 /// What an output's step adds to the [`Output`].

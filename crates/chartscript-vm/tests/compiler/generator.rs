@@ -35,6 +35,9 @@ struct Names {
     colors: Vec<String>,
     /// Records of a number `x`, a bool `y` and a colour `z`.
     records: Vec<String>,
+    /// Lists. A name starts with `ln` for one of numbers, `lb` for bools, `ls` for sides, `lc` for colours and `lr`
+    /// for such records.
+    lists: Vec<String>,
 }
 
 impl Names {
@@ -46,6 +49,7 @@ impl Names {
             sides: owned(&SIDES),
             colors: owned(colors),
             records: owned(records),
+            lists: Vec::new(),
         }
     }
 }
@@ -66,6 +70,8 @@ pub(crate) struct Writer {
     known: Names,
     /// What can be read with history here: names outside every block, and the built-in values.
     historic: Names,
+    /// The lists that the `for`s around the code go over, which can't change there.
+    looped_over: Vec<String>,
     /// Names made so far.
     made: usize,
     /// Levels of nesting left.
@@ -95,6 +101,7 @@ impl Writer {
             random: Random(seed),
             known: Names::default(),
             historic: Names::default(),
+            looped_over: Vec::new(),
             made: 0,
             room: 3,
             in_function: false,
@@ -394,6 +401,11 @@ impl Writer {
         if self.random.below(4) == 0 {
             return self.indicator();
         }
+        match self.random.below(8) {
+            0 => return self.new_list("state", functions),
+            1 => return self.item_history(),
+            _ => {}
+        }
         self.made = self.made.strict_add(1);
         let name = format!("v{}", self.made);
         if self.random.below(6) == 0 {
@@ -433,6 +445,144 @@ impl Writer {
                 out
             }
         }
+    }
+
+    /// A `let` or a `state` of a list, and something for it to hold, which says what type its items have.
+    fn new_list(&mut self, keyword: &str, functions: usize) -> String {
+        self.made = self.made.strict_add(1);
+        let kind = self.random.pick(&["ln", "lb", "ls", "lc", "lr"]);
+        let name = format!("{kind}{}", self.made);
+        let capacity = self.random.pick(&["1", "2", "3", "n", "n * 2", "40"]);
+        let first = self.item(kind, functions);
+        let test = self.bool();
+        self.known.lists.push(name.clone());
+        format!(
+            "{keyword} {name} = list(capacity: {capacity})\nif {test} {{ {name}.push({first}) }}\n"
+        )
+    }
+
+    /// An item for a list of this kind.
+    fn item(&mut self, kind: &str, functions: usize) -> String {
+        match kind {
+            "ln" => format!("{} + 0", self.number(functions)),
+            "lb" => self.bool(),
+            "ls" => self.side(),
+            "lc" => self.color(),
+            _ => self.record(functions),
+        }
+    }
+
+    /// A list of this kind, if there's one that `suits`.
+    fn list_of(&mut self, kind: &str, suits: impl Fn(&Self, &String) -> bool) -> Option<String> {
+        let lists = self.known.lists.iter();
+        let found: Vec<String> = lists
+            .filter(|name| name.starts_with(kind) && suits(self, name))
+            .cloned()
+            .collect();
+        (!found.is_empty()).then(|| found[self.random.below(found.len())].clone())
+    }
+
+    /// A place in a list, which may be outside it.
+    fn place(&mut self) -> &'static str {
+        self.random.pick(&[
+            "0",
+            "0",
+            "1",
+            "2",
+            "n - 3",
+            "bar_index",
+            "close",
+            "-close",
+            "na + close",
+            "1e300",
+        ])
+    }
+
+    /// An item of a list of this kind, or `None` if there's no such list.
+    fn item_of_list(&mut self, kind: &str) -> Option<String> {
+        let list = self.list_of(kind, |_, _| true)?;
+        let place = if self.in_function {
+            "round(a)"
+        } else {
+            self.place()
+        };
+        Some(format!("{list}.at({place})"))
+    }
+
+    /// A statement that changes a list, or nothing if there's none that can change here.
+    fn list_change(&mut self, functions: usize) -> String {
+        let can_change = |writer: &Self, name: &String| !writer.looped_over.contains(name);
+        let Some(list) = self.list_of("l", can_change) else {
+            return String::new();
+        };
+        let kind = list.split_at(2).0.to_owned();
+        let place = if self.in_function {
+            "round(a)"
+        } else {
+            self.place()
+        };
+        let call = match self.random.below(8) {
+            0..=3 => format!("push({})", self.item(&kind, functions)),
+            4 | 5 => format!("set({place}, {})", self.item(&kind, functions)),
+            6 => format!("remove({place})"),
+            _ => String::from("clear()"),
+        };
+        format!("{list}.{call}\n")
+    }
+
+    /// A new list, a change to one or a loop over one, whose variable gets its name from `name`.
+    fn list_statement(&mut self, name: &str, functions: usize) -> String {
+        match self.random.below(6) {
+            0 => self.new_list("let", functions),
+            1 | 2 if self.room > 0 => {
+                self.room = self.room.strict_sub(1);
+                let out = self.list_loop(name, functions);
+                self.room = self.room.strict_add(1);
+                out
+            }
+            _ => self.list_change(functions),
+        }
+    }
+
+    /// A `for` over a list, or nothing if there's none.
+    fn list_loop(&mut self, name: &str, functions: usize) -> String {
+        let Some(list) = self.list_of("l", |_, _| true) else {
+            return String::new();
+        };
+        let kept = self.known.clone();
+        // Nothing assigns a name that starts with an `i`.
+        let variable = format!("i{name}");
+        match list.split_at(2).0 {
+            "ln" => self.known.numbers.push(variable.clone()),
+            "lb" => self.known.bools.push(variable.clone()),
+            "ls" => self.known.sides.push(variable.clone()),
+            "lc" => self.known.colors.push(variable.clone()),
+            _ => self.known.records.push(variable.clone()),
+        }
+        self.looped_over.push(list.clone());
+        let body = self.block(functions);
+        self.looped_over.pop();
+        self.known = kept;
+        format!("for {variable} in {list} {{\n{body}}}\n")
+    }
+
+    /// The history of an item of a list, which is a value worked out for the read.
+    fn item_history(&mut self) -> String {
+        self.made = self.made.strict_add(1);
+        let name = format!("v{}", self.made);
+        let back = self.index();
+        let Some(list) = self.list_of("l", |_, _| true) else {
+            return String::new();
+        };
+        let read = match list.split_at(2).0 {
+            "ln" => format!("{list}.at(0)[{back}]"),
+            "lr" if self.random.below(2) == 0 => format!("({list}.at(1)).x[{back}]"),
+            "lr" => format!("{list}.at(1).x[{back}]"),
+            _ => format!("{list}.size()[{back}]"),
+        };
+        self.known.numbers.push(name.clone());
+        self.historic.numbers.push(name.clone());
+        format!("let {name} = {read}\n")
     }
 
     /// Adds the fields of the record `name` to what has a history.
@@ -488,7 +638,12 @@ impl Writer {
                     "let {name} = 0\nfor i{name} in 0..{end} {{ {name} += {read}[i{name}] ?? {value} }}\n"
                 )
             }
-            _ => format!("let {name} = {read}[{back}] ?? {value}\n"),
+            _ => match self.historic.records.last().cloned() {
+                Some(record) if self.random.below(2) == 0 => {
+                    format!("let {name} = ({record}[{back}]).x ?? {value}\n")
+                }
+                _ => format!("let {name} = {read}[{back}] ?? {value}\n"),
+            },
         }
     }
 
@@ -623,6 +778,9 @@ impl Writer {
     fn statement(&mut self, functions: usize) -> String {
         self.made = self.made.strict_add(1);
         let name = format!("v{}", self.made);
+        if self.random.below(17) > 10 {
+            return self.list_statement(&name, functions);
+        }
         match self.random.below(11) {
             9 => {
                 let value = self.color();
@@ -645,17 +803,7 @@ impl Writer {
                 self.known.records.push(name.clone());
                 format!("let {name} = {value}\n")
             }
-            4 => {
-                let value = self.number(functions);
-                let op = self.random.pick(&["=", "+=", "-=", "*=", "/="]);
-                let target = self
-                    .known
-                    .numbers
-                    .last()
-                    .cloned()
-                    .filter(|last| last.starts_with('v'));
-                target.map_or_else(String::new, |found| format!("{found} {op} {value}\n"))
-            }
+            4 => self.number_assignment(functions),
             5 | 6 if self.room > 0 => {
                 self.room = self.room.strict_sub(1);
                 let (first, second) = (self.bool(), self.bool());
@@ -681,6 +829,15 @@ impl Writer {
             }
             _ => String::new(),
         }
+    }
+
+    /// Changes the last number declared, if the script has one of its own.
+    fn number_assignment(&mut self, functions: usize) -> String {
+        let value = self.number(functions);
+        let op = self.random.pick(&["=", "+=", "-=", "*=", "/="]);
+        let last = self.known.numbers.last();
+        last.filter(|name| name.starts_with('v'))
+            .map_or_else(String::new, |found| format!("{found} {op} {value}\n"))
     }
 
     /// Gives a new value to one of the last colours declared, if there's one.
@@ -717,7 +874,19 @@ impl Writer {
         }
         self.room = self.room.strict_sub(1);
         let (a, b) = (self.number(functions), self.number(functions));
-        let out = match self.random.below(11) {
+        let out = match self.random.below(13) {
+            11 => match self.list_of("l", |_, _| true) {
+                Some(list) => format!("{list}.size()"),
+                None => a,
+            },
+            12 => {
+                let item = self.item_of_list("ln");
+                // Brackets around the item change nothing.
+                let (open, close) = [("", ""), ("(", ")")][self.random.below(2)];
+                let record = self.item_of_list("lr");
+                let field = record.map(|found| format!("{open}{found}{close}.x"));
+                item.or(field).unwrap_or(a)
+            }
             0..=2 => {
                 let op = self.random.pick(&["+", "-", "*", "/", "mod", "??"]);
                 format!("({a} {op} {b})")
@@ -755,7 +924,12 @@ impl Writer {
             return self.bool_name();
         }
         self.room = self.room.strict_sub(1);
-        let out = match self.random.below(11) {
+        let out = match self.random.below(12) {
+            11 => {
+                let field = self.item_of_list("lr").map(|record| format!("{record}.y"));
+                let item = self.item_of_list("lb").or(field);
+                item.unwrap_or_else(|| self.bool_name())
+            }
             9 => format!(
                 "(({}) is {}na)",
                 self.color(),
@@ -804,6 +978,11 @@ impl Writer {
         let (a, b) = [(); 2]
             .map(|()| self.choose(|writer| &writer.known.sides))
             .into();
+        if self.random.below(4) == 0
+            && let Some(item) = self.item_of_list("ls")
+        {
+            return item;
+        }
         if self.room > 0 && self.random.below(3) == 0 {
             format!("(if {} then {a} else {b})", self.bool_name())
         } else {
@@ -817,7 +996,11 @@ impl Writer {
             return name;
         }
         self.room = self.room.strict_sub(1);
-        let out = match self.random.below(9) {
+        let out = match self.random.below(10) {
+            9 => {
+                let field = self.item_of_list("lr").map(|record| format!("{record}.z"));
+                self.item_of_list("lc").or(field).unwrap_or(name)
+            }
             8 if !self.in_function => {
                 let (a, b) = (self.number_name(), self.bool_name());
                 format!("c0({a}, {b}, {})", self.record(0))
@@ -884,6 +1067,11 @@ impl Writer {
             let call = format!("p0({a}, {b}, {})", self.record(0));
             self.room = self.room.strict_add(1);
             return call;
+        }
+        if self.random.below(4) == 0
+            && let Some(item) = self.item_of_list("lr")
+        {
+            return item;
         }
         let z = self.color();
         let (x, y) = if self.room == 0 {

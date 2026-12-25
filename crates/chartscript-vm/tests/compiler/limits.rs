@@ -118,7 +118,7 @@ fn the_deepest_nesting_fits_the_plugin_stack() {
     let around = |before: &str, middle: &str, after: &str| {
         deepest(|depth| {
             format!(
-                "fn f(a) = a\nlet x = {}{middle}{}",
+                "fn f(a) = a\nlet xs = list(capacity: 2)\nxs.push(1)\nlet x = {}{middle}{}",
                 before.repeat(depth),
                 after.repeat(depth)
             )
@@ -135,6 +135,7 @@ fn the_deepest_nesting_fits_the_plugin_stack() {
             "values of `value_when`",
             around("value_when(true, ", "close", ")"),
         ),
+        ("places in a list", around("xs.at(", "close", ")")),
         ("fields of records", around("record(a: ", "close", ").a")),
         ("bools", around("not (true and ", "true", ")")),
         ("choices", around("if true then 1 else (", "close", ")")),
@@ -340,6 +341,27 @@ fn indicators_take_at_most_192_bytes_an_operation() {
     ] {
         check_bytes("", &format!("let x# = {call}"));
     }
+}
+
+#[test]
+fn lists_take_at_most_192_bytes_an_operation() {
+    let declared = "let x# = list(capacity: 1)";
+    check_bytes("", &format!("{declared}\nx#.push(a)"));
+    check_bytes("", &format!("{declared}\nx#.push(r)"));
+    check_bytes("", &format!("{declared}\nif b {{ x#.push(m) }}"));
+    check_bytes("", "state x# = list(capacity: 1)\nx#.push(m)\nx#.clear()");
+    check_bytes(
+        "",
+        &format!("{declared}\nx#.push(m)\nx#.set(0, m)\nx#.remove(0)"),
+    );
+    check_bytes(
+        "",
+        &format!("{declared}\nx#.push(m)\nfor i# in x# {{ }}\nfor j# in x# {{ }}"),
+    );
+    check_bytes(
+        "",
+        &format!("{declared}\nx#.push(m)\nlet y# = x#.at(0).g\nlet z# = x#.size()"),
+    );
 }
 
 #[test]

@@ -14,7 +14,6 @@ use super::expressions::Goal;
 use super::{Lowered, Lowerer, Stop, all_at};
 use crate::instruction::{BinaryOp, Instruction, RANGE_COUNTER_WORDS};
 use crate::ir::{Address, Lasting, Op, State, Target, UnrolledLoop};
-use crate::missing::Missing;
 use crate::prices;
 use crate::registers::{Num, Registers, Size};
 
@@ -60,6 +59,9 @@ impl<'a> Lowerer<'a> {
         let id = checked.names().declared_by(node.id()).ok_or(bug)?;
         let ty = checked.types().of_declaration(id).ok_or(bug)?;
         let value = declaration.value().ok_or(bug)?;
+        if let Some(item) = self.item_type(ty) {
+            return self.list_declaration(id, item, value, node.span());
+        }
         let size = self.size_of(ty, value.syntax().span())?;
         let variable = self.fresh(size);
         let mark = self.mark();
@@ -85,6 +87,9 @@ impl<'a> Lowerer<'a> {
         let id = checked.names().declared_by(node.id()).ok_or(bug)?;
         let ty = checked.types().of_declaration(id).ok_or(bug)?;
         let value = declaration.value().ok_or(bug)?;
+        if let Some(item) = self.item_type(ty) {
+            return self.list_declaration(id, item, value, span);
+        }
         let size = self.size_of(ty, value.syntax().span())?;
         let variable = self.fresh(size);
         let mark = self.mark();
@@ -213,8 +218,9 @@ impl<'a> Lowerer<'a> {
         let node = repeated.syntax();
         let span = node.span();
         let bug = Stop::Bug(span);
+        let block = repeated.block().ok_or(bug)?;
         let Some(operator) = repeated.range_operator() else {
-            return self.missing(Missing::Lists, span);
+            return self.list_loop(repeated, block);
         };
         let range_end = if operator.kind() == SyntaxKind::DotDotEquals {
             RangeEnd::Included
@@ -222,7 +228,6 @@ impl<'a> Lowerer<'a> {
             RangeEnd::Excluded
         };
         let id = self.checked.names().declared_by(node.id());
-        let block = repeated.block().ok_or(bug)?;
         let mark = self.mark();
         let variable = self.fresh(Size::NUM);
         self.body.names.insert(id.ok_or(bug)?, variable);

@@ -4,6 +4,7 @@
 //! line. One that a kernel works out goes in the table in
 //! `crate::kernels`.
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use chartscript_check::builtins::{Builtin, Constancy, Param, Returns, ValueType};
@@ -11,10 +12,11 @@ use chartscript_check::{BuiltinParam, DeclarationId, Folded, Resolution, Type, T
 use chartscript_syntax::ast::{Arg, AstNode, CallSuffix, Expr, FieldSuffix, PostfixExpr, Suffix};
 use chartscript_syntax::{Span, SyntaxToken};
 
+use super::chain::{Chain, Link};
 use super::effects::is_effect;
 use super::expressions::Goal;
 use super::history::{HistoryOf, Read};
-use super::inputs::without_brackets;
+use super::lists::MethodRead;
 use super::outputs::is_output;
 use super::{Lowered, Lowerer, Stop, all_at};
 use crate::instruction::{BinaryOp, Instruction, UnaryOp};
@@ -31,6 +33,18 @@ enum Start<'a> {
     /// A field of `position`, which is read without the others.
     Account(AccountField),
     Call(Callee, Called<'a>),
+    /// The call of a list's method, with the fields right after it.
+    Method(MethodRead<'a>),
+}
+
+/// How a chain is worked out: what it starts with, and the chain.
+///
+/// [`Lowerer::postfix`] keeps it while the walk goes deeper, so it's in a box and takes no stack there.
+struct Started<'a> {
+    start: Start<'a>,
+    /// How many suffixes come after the start.
+    others: usize,
+    chain: Chain<'a>,
 }
 
 /// What a call calls.
@@ -69,7 +83,7 @@ pub(super) struct Called<'a> {
 
 /// What a value is, for the field after it.
 #[derive(Clone, Copy)]
-enum Shape<'a> {
+pub(super) enum Shape<'a> {
     Type(Type),
     /// A record that `record(…)` just made, which the checker keeps no type for on its own.
     Made(CallSuffix<'a>),
@@ -111,12 +125,13 @@ impl<'a> Lowerer<'a> {
         postfix: PostfixExpr<'a>,
         hint: Option<Registers<Address>>,
     ) -> Lowered<Registers<Address>> {
-        let (start, others) = self.start(postfix)?;
+        let started = self.start(postfix)?;
         // Only the last value may use the hint. One that a field is read of is larger.
-        let for_call = if others == 0 { hint } else { None };
-        let found = match &start {
+        let for_call = if started.others == 0 { hint } else { None };
+        let found = match &started.start {
             Start::Value(base) => self.value(Some(*base), base.syntax().span()),
             Start::Account(field) => Ok(self.account_value(*field)),
+            Start::Method(read) => self.method(read, for_call),
             Start::Call(callee, call) => match callee {
                 Callee::Function(id) => self.function_call(*id, call, for_call),
                 Callee::Record => self.record(call, for_call),
@@ -131,10 +146,20 @@ impl<'a> Lowerer<'a> {
             },
         };
         let value = found?;
-        if others == 0 {
+        if started.others == 0 {
             return Ok(value);
         }
-        self.suffixes(value, &start, postfix)
+        self.suffixes(value, &started)
+    }
+
+    /// The size of a value of `shape`, at `at`.
+    pub(super) fn size_of_shape(&mut self, shape: Shape<'a>, at: Span) -> Lowered<Size> {
+        match shape {
+            Shape::Type(ty) => self.size_of(ty, at),
+            Shape::Made(call) => self.size_made(call),
+            Shape::BuiltinRecord(fields) => Ok(size_before(fields, None)),
+            Shape::Scalar(size) => Ok(size),
+        }
     }
 
     /// `tr()`, called at `at`.
@@ -168,58 +193,77 @@ impl<'a> Lowerer<'a> {
         Ok(all_at(Address::Local(0)))
     }
 
-    /// What `postfix` starts with, and how many suffixes come after that.
-    fn start(&self, postfix: PostfixExpr<'a>) -> Lowered<(Start<'a>, usize)> {
-        let span = postfix.syntax().span();
-        let base = postfix.base().ok_or(Stop::Bug(span))?;
-        let count = postfix.suffixes().count();
-        if let Some(field) = self.position_field(base, postfix) {
-            return Ok((Start::Account(field), count.saturating_sub(1)));
+    /// What `postfix` starts with.
+    fn start(&mut self, postfix: PostfixExpr<'a>) -> Lowered<Box<Started<'a>>> {
+        let bug = Stop::Bug(postfix.syntax().span());
+        let chain = Chain::of(postfix).ok_or(bug)?;
+        let (start, own) = self.start_of(&chain, bug)?;
+        Ok(Box::new(Started {
+            start,
+            others: chain.links.len().saturating_sub(own),
+            chain,
+        }))
+    }
+
+    /// What `chain` starts with, and how many of its suffixes belong to that.
+    fn start_of(&mut self, chain: &Chain<'a>, bug: Stop) -> Lowered<(Start<'a>, usize)> {
+        if let Some(call) = self.method_call(chain) {
+            let read = self.method_read(call, chain)?;
+            return Ok((Start::Method(read), read.links));
         }
-        let Some(Suffix::Call(arguments)) = postfix.suffixes().next() else {
-            return Ok((Start::Value(base), count));
+        let base = chain.base;
+        if let Some(field) = self.position_field(chain) {
+            return Ok((Start::Account(field), 1));
+        }
+        let Some(Link {
+            suffix: Suffix::Call(arguments),
+            span: at,
+        }) = chain.links.first().copied()
+        else {
+            return Ok((Start::Value(base), 0));
         };
-        let name = base.syntax().span();
         let call = Called {
             arguments,
-            name,
-            at: Span::new(name.start, arguments.syntax().span().end),
+            name: base.syntax().span(),
+            at,
         };
-        let meaning = match without_brackets(base) {
-            Some(Expr::Name(called)) => self.checked.meaning(called.syntax().id()),
-            _ => None,
+        let meaning = if let Expr::Name(called) = base {
+            self.checked.meaning(called.syntax().id())
+        } else {
+            None
         };
         let callee = match meaning {
             Some(Resolution::Declared(id)) => Callee::Function(id),
             Some(Resolution::Builtin(builtin)) => callee_of(builtin),
-            Some(Resolution::Unresolved | _) | None => return Err(Stop::Bug(span)),
+            Some(Resolution::Unresolved | _) | None => return Err(bug),
         };
-        Ok((Start::Call(callee, call), count.saturating_sub(1)))
+        Ok((Start::Call(callee, call), 1))
     }
 
-    /// The field that `postfix`, which starts with `base`, reads of `position`, if it's `position.field`.
-    fn position_field(&self, base: Expr<'a>, postfix: PostfixExpr<'a>) -> Option<AccountField> {
-        let Some(Suffix::Field(field)) = postfix.suffixes().next() else {
+    /// The field that `chain` reads of `position`, if it's `position.field`.
+    fn position_field(&self, chain: &Chain<'a>) -> Option<AccountField> {
+        let Some(Suffix::Field(field)) = chain.first() else {
             return None;
         };
-        let is_position = self.written_name(base) == Some("position");
+        let is_position = self.written_name(chain.base) == Some("position");
         let name = field.name().filter(|_| is_position)?;
         AccountField::named(name.text())
     }
 
-    /// What `start` gives, and how many suffixes belong to it.
-    fn start_shape(&self, start: &Start<'a>) -> (Shape<'a>, usize) {
+    /// What `start` gives.
+    fn start_shape(&self, start: &Start<'a>) -> Shape<'a> {
         let types = self.checked.types();
         let of_type = |ty: Option<Type>| ty.map_or(Shape::Scalar(Size::NUM), Shape::Type);
         match start {
-            Start::Value(base) => (of_type(types.of_expression(base.syntax().id())), 0),
-            Start::Account(field) => (Shape::Scalar(field.size()), 1),
-            Start::Call(Callee::Function(id), _) => (of_type(types.of_declaration(*id)), 1),
-            Start::Call(Callee::Record, call) => (Shape::Made(call.arguments), 1),
-            Start::Call(Callee::Fade | Callee::Mix, _) => (Shape::Scalar(Size::WORD), 1),
-            Start::Call(Callee::Kernel(kind, builtin), _) => (kernel_shape(*kind, builtin), 1),
+            Start::Value(base) => of_type(types.of_expression(base.syntax().id())),
+            Start::Account(field) => Shape::Scalar(field.size()),
+            Start::Method(read) => read.shape,
+            Start::Call(Callee::Function(id), _) => of_type(types.of_declaration(*id)),
+            Start::Call(Callee::Record, call) => Shape::Made(call.arguments),
+            Start::Call(Callee::Fade | Callee::Mix, _) => Shape::Scalar(Size::WORD),
+            Start::Call(Callee::Kernel(kind, builtin), _) => kernel_shape(*kind, builtin),
             Start::Call(Callee::ValueWhen(_), call) => {
-                (of_type(self.value_when_type(call.arguments)), 1)
+                of_type(self.value_when_type(call.arguments))
             }
             Start::Call(
                 Callee::Maths(_)
@@ -228,27 +272,29 @@ impl<'a> Lowerer<'a> {
                 | Callee::Effect(_)
                 | Callee::Missing(_),
                 _,
-            ) => (Shape::Scalar(Size::NUM), 1),
+            ) => Shape::Scalar(Size::NUM),
         }
     }
 
-    /// What the suffixes of `postfix` give after `value`, which is what it starts with.
+    /// What the suffixes after the start of `started` give after `value`, which the start gave.
     fn suffixes(
         &mut self,
         value: Registers<Address>,
-        start: &Start<'a>,
-        postfix: PostfixExpr<'a>,
+        started: &Started<'a>,
     ) -> Lowered<Registers<Address>> {
-        let (mut shape, done) = self.start_shape(start);
-        let mut place = value;
-        let mut of = match start {
+        let mut shape = self.start_shape(&started.start);
+        // The name whose history an index reads.
+        let mut of = match &started.start {
             Start::Value(base) => self.name_read(*base),
             Start::Account(field) => Some(HistoryOf::Account(*field)),
-            Start::Call(..) => None,
+            Start::Call(..) | Start::Method(_) => None,
         };
+        let mut place = value;
         let mut offset = Size::default();
-        let mut suffixes = postfix.suffixes().skip(done).peekable();
-        while let Some(suffix) = suffixes.next() {
+        let all = &started.chain.links;
+        let own = all.len().saturating_sub(started.others);
+        let mut links = all.iter().skip(own).copied().peekable();
+        while let Some(Link { suffix, span: at }) = links.next() {
             match suffix {
                 Suffix::Field(field) => {
                     let (by, field_shape) = self.field(shape, field)?;
@@ -257,32 +303,29 @@ impl<'a> Lowerer<'a> {
                     shape = field_shape;
                 }
                 Suffix::Index(index) => {
-                    let at = Span::new(postfix.syntax().span().start, index.syntax().span().end);
                     // `p[1].price` is `p.price[1]`, so only that field is read.
-                    while let Some(Suffix::Field(field)) = suffixes.peek().copied() {
-                        suffixes.next();
+                    while let Some(Link {
+                        suffix: Suffix::Field(field),
+                        ..
+                    }) = links.peek().copied()
+                    {
+                        links.next();
                         let (by, field_shape) = self.field(shape, field)?;
                         place = moved(place, by);
                         offset = offset.plus(by);
                         shape = field_shape;
                     }
-                    let size = match shape {
-                        Shape::Type(ty) => self.size_of(ty, at)?,
-                        Shape::Made(call) => self.size_made(call)?,
-                        Shape::BuiltinRecord(fields) => size_before(fields, None),
-                        Shape::Scalar(size) => size,
-                    };
                     let read = Read {
                         of: of.unwrap_or(HistoryOf::Computed),
                         now: place,
                         offset,
-                        size,
+                        size: self.size_of_shape(shape, at)?,
                     };
                     place = self.read_history(&read, index, at)?;
                     of = None;
                     offset = Size::default();
                 }
-                // Only a list's methods are called after a `.`: `xs.push(high)`.
+                // Only a list's methods are called after a `.`. This is one on a list without a name.
                 Suffix::Call(_) | _ => {
                     return self.missing(Missing::Lists, suffix.syntax().span());
                 }
@@ -297,7 +340,11 @@ impl<'a> Lowerer<'a> {
     }
 
     /// Where the field `field` is in a record of `shape`, and what it is. Reading it costs nothing.
-    fn field(&mut self, shape: Shape<'a>, field: FieldSuffix<'a>) -> Lowered<(Size, Shape<'a>)> {
+    pub(super) fn field(
+        &mut self,
+        shape: Shape<'a>,
+        field: FieldSuffix<'a>,
+    ) -> Lowered<(Size, Shape<'a>)> {
         let span = field.syntax().span();
         let name = field.name().ok_or(Stop::Bug(span))?.text();
         let layout = match shape {
@@ -637,6 +684,10 @@ impl<'a> Lowerer<'a> {
                 let value = self.value(arg.value(), arg.syntax().span())?;
                 self.check_constant(arg, value);
             }
+        }
+        if builtin.name == "list" {
+            // A new list that no name holds.
+            return self.missing(Missing::Lists, call.at);
         }
         self.missing(Missing::Builtin(builtin), call.name)
     }

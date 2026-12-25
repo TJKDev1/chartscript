@@ -18,11 +18,12 @@ when crossover(r, 30) {
 }
 ```
 
-> **Status:** in development. The `chartscript` crate compiles and runs indicators and strategies: what
-> they plot, and the alerts and orders of `when`. Lists, `+` on text, names that hold text, text with a
-> `{…}` anywhere but in an alert's message, other timeframes and markets, drawings such as `label`,
-> libraries and some of the built-in functions don't run yet: a script that uses one gets an error that
-> names it.
+> **Status:** in development. The `chartscript` crate compiles and runs indicators and strategies:
+> what they plot, and the alerts and orders of `when`. Some things don't run yet: a list that's
+> copied, chosen by an `if`, passed to a function or given by one, `+` on text, names and lists that
+> hold text, text with a `{…}` anywhere but in an alert's message, other timeframes and markets,
+> drawings such as `label`, libraries and some of the built-in functions. A script that uses one
+> gets an error that names it.
 
 - [docs/LANGUAGE.md](docs/LANGUAGE.md): the language, and why it works the way it does
 - [docs/GRAMMAR.md](docs/GRAMMAR.md): the syntax, token by token

@@ -630,22 +630,50 @@ impl TypeTable {
         }
     }
 
-    /// Settles every type left unknown: one from `na` is a number (ADR 0005), and any other, such
-    /// as a parameter of a function never called, stays unknown.
-    pub(super) fn settle(&mut self) {
-        for index in (0..self.slots.len()).counted() {
-            if let Some(slot) = self.slots.get_mut(index)
-                && let Slot::Var { na, .. } = slot
-            {
-                let to = if *na {
-                    Self::value(ValueType::Number)
-                } else {
-                    UNKNOWN
-                };
-                *slot = Slot::Link(to);
+    /// Settles every type that nothing in the script says: a record of the fields read from it, or a number if none is
+    /// (LANGUAGE.md §5). Gives the place of the first read from such a record that is too large, as one that would
+    /// hold itself is.
+    pub(super) fn settle(&mut self) -> Option<Span> {
+        let open: Vec<usize> = (0..self.reads.len())
+            .counted()
+            .filter(|index| {
+                let read = self.reads.get(*index);
+                read.is_some_and(|found| matches!(self.slot(found.of), Slot::Var { .. }))
+            })
+            .collect();
+        for slot in self.slots.iter_mut().counted() {
+            if let Slot::Var { fields, .. } = slot {
+                *slot = settled(fields);
             }
         }
+        let mut fitting = BTreeSet::new();
+        open.into_iter().counted().find_map(|index| {
+            let read = self.reads.get(index)?;
+            // Past 64 names, a read isn't among the fields.
+            if self.field_shared(read.of, &read.name).is_none() {
+                return Some(read.span);
+            }
+            let is_new = fitting.insert(self.find(read.of));
+            (is_new && self.field_count(read.of).is_none()).then_some(read.span)
+        })
     }
+}
+
+/// What a variable is when nothing but the reads of `fields` says it.
+fn settled(fields: &[PendingField]) -> Slot {
+    if fields.is_empty() {
+        return Slot::Link(TypeTable::value(ValueType::Number));
+    }
+    let mut sorted: Vec<Field> = fields
+        .iter()
+        .counted()
+        .map(|field| Field {
+            name: Arc::clone(&field.name),
+            ty: field.result,
+        })
+        .collect();
+    sorted.sort_by(|a, b| a.name.cmp(&b.name));
+    Slot::Record(sorted)
 }
 
 impl Type {
@@ -1173,14 +1201,30 @@ mod tests {
         );
     }
 
-    // ADR 0005: a variable left from `na` is a number, and any other stays unknown.
+    // LANGUAGE.md §5: what nothing says the type of is a number, or a record of the fields read from it.
     #[test]
     fn settling_what_is_left() {
         let mut table = TypeTable::new();
         let na = table.var(true);
         let var = table.var(false);
-        table.settle();
-        assert!(table.is(na, NUMBER), "a number");
-        assert!(table.is_unknown(var), "unknown");
+        let read = table.var(false);
+        let (b, a) = (
+            table.expect_field(read, "b", Span::new(0, 1)),
+            table.expect_field(read, "a", Span::new(1, 2)),
+        );
+        let inner = table.expect_field(a, "c", Span::new(2, 3));
+        let wrong = TypeTable::unknown();
+        assert_eq!(table.settle(), None, "nothing too large");
+        for (ty, what) in [
+            (na, "`na`"),
+            (var, "a value"),
+            (b, "a field"),
+            (inner, "a field in one"),
+        ] {
+            assert!(table.is(ty, NUMBER), "{what} is a number");
+        }
+        assert_eq!(table.known_fields(read), [("a", a), ("b", b)], "sorted");
+        assert_eq!(table.known_fields(a), [("c", inner)], "the record inside");
+        assert!(table.is_unknown(wrong), "what has an error stays unknown");
     }
 }

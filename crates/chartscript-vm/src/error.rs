@@ -97,8 +97,21 @@ pub enum StoragePart {
     State,
     /// The history of a value.
     History,
+    /// A list.
+    List,
     /// What an indicator such as `sma` looks back over.
     Indicator,
+}
+
+impl StoragePart {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::State => "`state`",
+            Self::History => "history",
+            Self::List => "list",
+            Self::Indicator => "indicator",
+        }
+    }
 }
 
 /// Why an input doesn't take the setting it was given.
@@ -190,11 +203,7 @@ impl CompileError {
                  script may use {} MiB; this {} is the largest part",
                 grouped(bytes.div_ceil(MEBIBYTE)),
                 MAX_STORAGE.div_ceil(MEBIBYTE),
-                match largest {
-                    StoragePart::State => "`state`",
-                    StoragePart::History => "history",
-                    StoragePart::Indicator => "indicator",
-                }
+                largest.name()
             ),
             CompileErrorKind::TooManyColors => write!(
                 f,
@@ -208,8 +217,8 @@ impl CompileError {
             ),
             CompileErrorKind::MixFeedsBack => f.write_str(
                 "this `mix` can take a colour it made itself, because its result goes back into a name \
-                 it reads; keep the result in a name of its own, as in `let mixed = mix(…)`, and don't \
-                 assign that back",
+                 or a list it reads; keep the result in a name of its own, as in `let mixed = mix(…)`, and \
+                 don't assign that back or put it in that list",
             ),
             CompileErrorKind::Missing(missing) => {
                 write!(f, "ChartScript can't run {missing} yet")

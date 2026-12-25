@@ -59,13 +59,13 @@ pub(crate) fn messages(machine: &Machine) -> Vec<&str> {
 }
 
 /// What the name `name` holds.
-fn value_of(machine: &Machine, source: &str, name: &str) -> Value {
+pub(crate) fn value_of(machine: &Machine, source: &str, name: &str) -> Value {
     let found = machine.values(source).find(|(known, _)| *known == name);
     found.unwrap().1
 }
 
 /// `value` as it's written in a script.
-fn written(value: Value) -> String {
+pub(crate) fn written(value: Value) -> String {
     match value {
         Value::Number(number) if number.is_nan() => String::from("na"),
         Value::Number(number) => number.to_string(),
@@ -80,7 +80,7 @@ fn written(value: Value) -> String {
 
 /// Runs `code` once on each of the bars that close at `closes`, and says what each of `names` holds
 /// after each, as in `1 2 na`.
-fn check_bars(code: &str, closes: &[f64], names: &[(&str, &str)]) {
+pub(crate) fn check_bars(code: &str, closes: &[f64], names: &[(&str, &str)]) {
     let source = script(code);
     let mut machine = Machine::new(program_of(&source));
     let bars = Bars {

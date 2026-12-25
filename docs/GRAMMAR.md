@@ -391,8 +391,8 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
   makes one for each pair of colours it can be given``. A
   name has the colours of everything that's assigned to it, wherever it's read, and `x[n]` those of `x`.
   A `mix` can't take a colour it made itself: ``this `mix` can take a colour it made itself, because its
-  result goes back into a name it reads; keep the result in a name of its own, as in
-  `let mixed = mix(…)`, and don't assign that back``. A
+  result goes back into a name or a list it reads; keep the result in a name of its own, as in
+  `let mixed = mix(…)`, and don't assign that back or put it in that list``. A
   `fade` can. [ADR 0027](adr/0027-which-colours-a-script-can-make.md) says which colours count.
 - Each output counts the different colours its colour argument can give, a default included and `na`
   left out. Added up over all outputs they number at most 4,096, which keeps the settings window

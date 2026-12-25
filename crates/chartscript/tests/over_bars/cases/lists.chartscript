@@ -1,0 +1,19 @@
+chartscript 1
+indicator "Highs that still stand"
+
+// Each bar's high, until a later bar trades above it.
+state levels = list(capacity: 3)
+
+let count = levels.size()
+for n in 0..count {
+    // From the oldest, so a removal moves none that's still to check.
+    let i = count - 1 - n
+    if high > levels.at(i).price { levels.remove(i) }
+}
+levels.push(record(price: high, bar: bar_index, tint: if close > open then up else down))
+
+let oldest = levels.at(levels.size() - 1)
+plot(oldest.price, "Highest", color: oldest.tint)
+plot(bar_index - oldest.bar, "Bars ago")
+plot(levels.at(1).price, "One before")
+plot(levels.size(), "Standing")

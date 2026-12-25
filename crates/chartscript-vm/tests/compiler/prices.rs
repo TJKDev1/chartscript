@@ -124,6 +124,9 @@ fn copying_a_record_costs_one_for_every_8_values() {
     for (fields, extra) in [(7, 0), (8, 1), (15, 1), (16, 2), (64, 8)] {
         let made = record(fields);
         let before = format!("let p = {made}\nlet q = p\nlet c = true\nfn same(r) = r");
+        // Brackets around a read of history change nothing either: it copies one field.
+        assert_eq!(units(&before, "let x = p[1].f0"), 2, "of {fields}");
+        assert_eq!(units(&before, "let x = (p[1]).f0"), 2, "of {fields}");
         for (code, base) in [
             ("let x = p", 1),
             ("q = p", 1),
@@ -150,6 +153,50 @@ fn copying_a_record_costs_one_for_every_8_values() {
     let before = format!("let p = {p}");
     let nested = units(&before, "let x = record(a: p, b: p, c: 1).c");
     assert_eq!(nested, 1 + 3 + 1 + 1, "10 values in two records");
+}
+
+// BUILTINS.md §12: a method costs what a call does, and 1 for every 8 values of the item it copies. What depends on
+// how many items there are is paid while the script runs.
+#[test]
+fn a_list_method_is_a_call_that_copies_one_item() {
+    for (fields, extra) in [(1, 0), (7, 0), (8, 1), (64, 8)] {
+        let item = record(fields);
+        let before = format!(
+            "let r = {item}\nlet x = 0\nlet xs = list(capacity: 5)\nxs.push(r)\nstate ys = list(capacity: 5)\nys.push(r)"
+        );
+        for (code, expected) in [
+            ("let a = list(capacity: 5)\na.push(1)", 2 + 1 + 2),
+            ("state a = list(capacity: 5)\na.push(1)", 2 + 1 + 2),
+            ("xs.push(r)", 2 + extra),
+            ("ys.push(r)", 2 + extra),
+            ("xs.set(0, r)", 3 + extra),
+            ("xs.remove(0)", 2),
+            ("xs.clear()", 1),
+            ("x = xs.size()", 1 + 1),
+            ("let a = xs.at(0)", 2 + extra + 1 + extra),
+            ("x = xs.at(0).f0", 2 + 1),
+            ("x = xs.at(1 + 1).f0", 2 + 1 + 1),
+            // Brackets change nothing.
+            ("x = (xs.at(0)).f0", 2 + 1),
+            ("x = ((xs).at((0))).f0", 2 + 1),
+            // Before the first bar, a loop that isn't unrolled counts one pass.
+            ("for i in xs { }", 1 + 1 + extra),
+            ("for i in xs { x += i.f0 }", 1 + 1 + extra + 1),
+            ("for i in ys { for j in xs { } }", 2 * (1 + 1 + extra)),
+        ] {
+            assert_eq!(units(&before, code), expected, "`{code}` of {fields}");
+        }
+    }
+}
+
+// LANGUAGE.md §8: a `state` list costs nothing as long as nothing changes it, so it isn't among what each run pays
+// to keep.
+#[test]
+fn a_state_list_is_not_kept_for_a_price() {
+    let lists: Vec<String> = (0..100)
+        .map(|index| format!("state xs{index} = list(capacity: 5)\nxs{index}.push(1)\n"))
+        .collect();
+    assert_eq!(compile_code(&lists.concat()).units_for_keeping(), 1);
 }
 
 // ADR 0014, "Fuel": each unit is for an operation at a place, in the order a run gets to them.

@@ -2,7 +2,8 @@
 
 - Status: accepted, amended by [ADR 0014](0014-the-vm.md) and
   [ADR 0023](0023-what-an-operation-costs.md) (what a list operation costs is now counted in the
-  VM's units: 1 for the call, 1 for each argument and 1 for every 8 values it copies)
+  VM's units: 1 for the call, 1 for each argument and 1 for every 8 values it copies, and a run that changes
+  a `state` list pays for the copy that rolls it back or saves it)
 - Date: 2026-12-14
 - Issue: #76
 

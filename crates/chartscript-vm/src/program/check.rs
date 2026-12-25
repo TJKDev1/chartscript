@@ -7,6 +7,8 @@
 //!   comes right after it, with no jump in between;
 //! - each kernel takes its lengths, and one instruction runs it;
 //! - each `value_when` has rings that hold its values, and one instruction runs it;
+//! - one instruction declares each list, one that changes a list gives it items of its size, and each list's items
+//!   start where those of the one before it end;
 //! - each ring starts where the one before it ends, and the memory a machine allocates is within the
 //!   limits;
 //! - at most one instruction keeps values in each ring;
@@ -18,6 +20,8 @@
 
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
+
+use chartscript_check::builtins::MAX_LENGTH;
 
 use super::{BarField, Cost, Fill, NameKind, Program, Ring};
 use crate::colors::{Color, ColorId};
@@ -49,6 +53,7 @@ impl Program {
             && self.alerts_follow_their_texts()
             && self.kernels_fit()
             && self.value_whens_fit()
+            && self.lists_fit()
             && self.colors_exist()
             && self.calls_end()
             && self.costs_add_up()
@@ -80,8 +85,8 @@ impl Program {
             && self.words.iter().all(word_fits)
     }
 
-    /// Whether the registers take no more than the most operations do, and the slots and rings no more
-    /// than a script may keep.
+    /// Whether the registers take no more than the most operations do, and the slots, rings, lists and kernels no
+    /// more than a script may keep.
     fn memory_fits(&self) -> bool {
         let places = |rings: &[Ring]| {
             rings.iter().fold(0_u32, |total, ring| {
@@ -93,7 +98,9 @@ impl Program {
             words: places(&self.word_rings),
         };
         let kernels = self.kernels.iter().map(|call| call.window_bytes());
+        let lists = self.lists.iter().map(|list| list.bytes());
         let kept = kernels
+            .chain(lists)
             .fold(self.slots.bytes(), u64::saturating_add)
             .saturating_add(rings.bytes());
         let most = BYTES_PER_OPERATION.saturating_mul(u64::from(MAX_OPERATIONS));
@@ -181,6 +188,38 @@ impl Program {
             })
         });
         all_fit && run.next().is_none()
+    }
+
+    /// Whether one instruction declares each list, each instruction that changes one gives it items of its size, and
+    /// their items follow each other. What only reads a list takes a handle, and this doesn't prove that the word has
+    /// one: a stray word could be another list's. No read through a word can go outside the lists' memory.
+    fn lists_fit(&self) -> bool {
+        let declared = self
+            .instructions
+            .iter()
+            .filter_map(|found| found.declared_list());
+        let mut changes = self
+            .instructions
+            .iter()
+            .filter_map(|found| found.changed_list());
+        let changes_fit = changes.all(|(index, item)| {
+            let list = usize::try_from(index)
+                .ok()
+                .and_then(|at| self.lists.get(at));
+            list.is_some_and(|found| item.is_none_or(|size| size == found.item))
+        });
+        let mut next = Some(Size::default());
+        let follow = self.lists.iter().all(|list| {
+            let is_next = next == Some(list.start);
+            next = list.places().and_then(|taken| {
+                Some(Size {
+                    nums: list.start.nums.checked_add(taken.nums)?,
+                    words: list.start.words.checked_add(taken.words)?,
+                })
+            });
+            is_next && next.is_some() && (1..=MAX_LENGTH).contains(&list.capacity)
+        });
+        changes_fit && follow && declared.eq((0..).zip(&self.lists).map(|(index, _)| index))
     }
 
     /// Whether at most one instruction keeps values in each ring of `file`. A second one would overwrite those of
@@ -436,6 +475,7 @@ mod tests {
     use crate::effects::{ExitSide, Message, Signal, SignalKind, Unit};
     use crate::instruction::{Final, UnaryOp};
     use crate::kernels::{KernelCall, KernelKind};
+    use crate::lists::{List, ListChange};
     use crate::outputs::{Output, OutputKind, Texts};
     use crate::program::{BarField, CallSite, Cost, Fill, Name, NameKind, Origin, Program, Ring};
     use crate::registers::{Num, Registers, Size, Word};
@@ -492,6 +532,7 @@ mod tests {
                 count: 2,
                 state: None,
             }],
+            lists: vec![],
             keeping: 1,
             operations: units.iter().sum(),
             kernels: vec![],
@@ -921,6 +962,133 @@ mod tests {
             let run = value_when(0, at(args.0, args.1), at(to.0, to.1));
             let found = program(vec![], &[]);
             assert_eq!(found.has_all_of(run), sound, "{args:?} {to:?}");
+        }
+    }
+
+    const fn list(capacity: u32, start: Size, is_state: bool) -> List {
+        List {
+            capacity,
+            item: Size { nums: 2, words: 1 },
+            start,
+            is_state,
+        }
+    }
+
+    const fn declare(index: u32) -> Final {
+        Final::DeclareList {
+            to: Word(1),
+            list: index,
+        }
+    }
+
+    /// A change of the list `index`, with an item of `nums` numbers and `words` words.
+    const fn change(change: ListChange, index: u32, (nums, words): (u8, u8)) -> Final {
+        Final::ChangeList {
+            change,
+            list: index,
+            place: Num(0),
+            item: at(1, 1),
+            nums,
+            words,
+        }
+    }
+
+    /// A program with two lists, which an instruction each declares, and then `changed`.
+    fn with_lists(lists: Vec<List>, changed: &[Final]) -> Program {
+        let mut instructions = vec![charge(1, 0), declare(0), declare(1)];
+        instructions.extend(changed);
+        Program {
+            lists,
+            ..program(instructions, &[1])
+        }
+    }
+
+    // ADR 0014, "Lists": the machine writes an item without a look at its size, so what it gives has to fit.
+    #[test]
+    fn a_change_gives_a_list_an_item_of_its_size() {
+        let lists = vec![
+            list(3, Size::default(), true),
+            list(2, Size { nums: 12, words: 6 }, false),
+        ];
+        for (changed, sound) in [
+            (vec![], true),
+            (vec![change(ListChange::Push, 0, (2, 1))], true),
+            (vec![change(ListChange::Set, 1, (2, 1))], true),
+            (vec![change(ListChange::Push, 0, (1, 1))], false),
+            (vec![change(ListChange::Set, 0, (2, 0))], false),
+            (vec![change(ListChange::Push, 2, (2, 1))], false),
+            (vec![change(ListChange::Remove, 1, (0, 0))], true),
+            (vec![change(ListChange::Clear, 0, (0, 0))], true),
+            (vec![change(ListChange::Clear, 2, (0, 0))], false),
+            (vec![declare(1)], false),
+        ] {
+            let found = with_lists(lists.clone(), &changed);
+            assert_eq!(found.is_sound(), sound, "{changed:?}");
+        }
+    }
+
+    #[test]
+    fn the_items_of_lists_follow_each_other() {
+        let first = list(3, Size::default(), false);
+        let after = |nums, words, capacity| list(capacity, Size { nums, words }, false);
+        for (what, lists, sound) in [
+            ("one after the other", vec![first, after(6, 3, 1)], true),
+            ("a gap in the numbers", vec![first, after(7, 3, 1)], false),
+            (
+                "an overlap of the words",
+                vec![first, after(6, 2, 1)],
+                false,
+            ),
+            ("one that no instruction declares", vec![first], false),
+            ("the most items", vec![first, after(6, 3, 10_000)], true),
+            ("too many items", vec![first, after(6, 3, 10_001)], false),
+            ("no room for an item", vec![first, after(6, 3, 0)], false),
+            (
+                "a `state`, which takes twice as much",
+                vec![list(3, Size::default(), true), after(6, 3, 1)],
+                false,
+            ),
+        ] {
+            assert_eq!(with_lists(lists, &[]).is_sound(), sound, "{what}");
+        }
+    }
+
+    // A change pays for the items it moves, so nothing after it is paid for by the charge before it.
+    #[test]
+    fn a_change_of_a_list_ends_its_stretch() {
+        let lists = vec![list(1, Size::default(), false)];
+        let clear = change(ListChange::Clear, 0, (0, 0));
+        for (instructions, units, sound) in [
+            (vec![charge(1, 0), declare(0), clear], vec![1], true),
+            (
+                vec![charge(1, 0), declare(0), clear, charge(1, 1), clear],
+                vec![1, 1],
+                true,
+            ),
+            (vec![charge(1, 0), declare(0), clear, clear], vec![1], false),
+        ] {
+            let found = Program {
+                lists: lists.clone(),
+                ..program(instructions, &units)
+            };
+            assert_eq!(found.is_sound(), sound, "{}", found.listing());
+        }
+    }
+
+    // ADR 0014, "Limits checked before the first bar": lists count towards the 32 MiB.
+    #[test]
+    fn lists_that_take_too_much_do_not_fit() {
+        let wide = |capacity, nums| List {
+            item: Size { nums, words: 0 },
+            ..list(capacity, Size::default(), false)
+        };
+        for (nums, sound) in [(419, true), (420, false)] {
+            let instructions = vec![charge(1, 0), declare(0)];
+            let found = Program {
+                lists: vec![wide(10_000, nums)],
+                ..program(instructions, &[1])
+            };
+            assert_eq!(found.is_sound(), sound, "10,000 items of {nums} numbers");
         }
     }
 

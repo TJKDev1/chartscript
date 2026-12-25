@@ -49,7 +49,6 @@ pub(super) struct Read {
 impl<V: Stored> Memory<V> {
     /// Empty memory with this many registers and slots, and room for `rings`.
     pub(super) fn new(registers: u32, slots: u32, rings: &[Ring]) -> Self {
-        let empty = |count: usize| iter::repeat_n(V::EMPTY, count).collect::<Vec<V>>();
         let kept = rings
             .iter()
             .map(|ring| index(ring.bars).saturating_mul(index(ring.count)))
@@ -72,8 +71,22 @@ impl<V: Stored> Memory<V> {
         value_at(&self.registers, index(register))
     }
 
+    /// The `count` registers from `first` on, or none if one of them isn't there.
+    pub(super) fn slice(&self, first: u32, count: u32) -> &[V] {
+        let places = index(first)..index(first).saturating_add(index(count));
+        self.registers.get(places).unwrap_or_default()
+    }
+
     pub(super) fn set(&mut self, register: u32, value: V) {
         put(&mut self.registers, index(register), value);
+    }
+
+    /// Puts `values` in the `count` registers from `first` on, and the empty value in those left over.
+    pub(super) fn fill(&mut self, first: u32, count: u32, values: impl Iterator<Item = V>) {
+        let padded = values.chain(iter::repeat(V::EMPTY));
+        for (register, value) in (first..first.saturating_add(count)).zip(padded) {
+            self.set(register, value);
+        }
     }
 
     /// Copies `count` registers from `from` on to `to` on. The two don't overlap.
@@ -174,6 +187,11 @@ impl<V: Stored> Memory<V> {
     }
 }
 
+/// `count` empty values.
+pub(super) fn empty<V: Stored>(count: usize) -> Vec<V> {
+    iter::repeat_n(V::EMPTY, count).collect()
+}
+
 /// Where the part of `ring` for its column `column` starts.
 fn start_of(ring: Ring, column: u32) -> usize {
     let before = index(column).saturating_mul(index(ring.bars));
@@ -198,6 +216,6 @@ fn put<V>(values: &mut [V], place: usize, value: V) {
 }
 
 /// `number` as an index. A target whose `usize` is smaller has no memory for one that doesn't fit.
-fn index(number: u32) -> usize {
+pub(super) fn index(number: u32) -> usize {
     usize::try_from(number).unwrap_or(usize::MAX)
 }

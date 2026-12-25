@@ -1011,7 +1011,9 @@ impl<'a> Checker<'a> {
                 CheckError::new(span, CheckErrorKind::Type(error))
             });
         }
-        self.table.settle();
+        if let Some(span) = self.table.settle() {
+            self.type_error(span, TypeError::RecordTooLarge);
+        }
         let (errors, more_errors) = self.errors.into_sorted();
         count_steps(
             self.expressions

@@ -14,7 +14,7 @@ use super::{Machine, Pass, RunError, RunErrorKind, UNITS_PER_RUN};
 use crate::bars::Bars;
 use crate::instruction::{BinaryOp, Comparison, Equality, Final, Instruction, UnaryOp};
 use crate::kernels::{Given, KernelKind};
-use crate::program::Ring;
+use crate::program::{Origin, Ring};
 use crate::registers::{Num, Registers, Size, Word};
 use crate::texts::MAX_TEXT_BYTES;
 
@@ -41,14 +41,8 @@ impl Machine {
                 fuel = left;
                 continue;
             }
-            if let Instruction::Print {
-                template,
-                nums,
-                words,
-                ..
-            } = instruction
-            {
-                if let Err(error) = self.print(template, (nums, words), &mut fuel) {
+            if instruction.pays_as_it_runs() {
+                if let Err(error) = self.step_and_pay(instruction, next, &mut fuel) {
                     self.spent = UNITS_PER_RUN.saturating_sub(fuel);
                     return Err(error);
                 }
@@ -62,15 +56,130 @@ impl Machine {
         Ok(())
     }
 
-    /// Does what `instruction` says, unless it's a charge or a print.
+    /// Does what `instruction` says, and takes from `fuel` what depends on what it finds. It's one that
+    /// [`pays_as_it_runs`](Instruction::pays_as_it_runs), and stands right before the instruction `next`.
+    fn step_and_pay(
+        &mut self,
+        instruction: Final,
+        next: usize,
+        fuel: &mut u32,
+    ) -> Result<(), RunError> {
+        if let Instruction::Print {
+            template,
+            nums,
+            words,
+            ..
+        } = instruction
+        {
+            return self.print(template, (nums, words), fuel);
+        }
+        if let Instruction::ChangeList {
+            change,
+            list,
+            place,
+            item,
+            nums,
+            words,
+        } = instruction
+        {
+            // A `push` and a `clear` have no place, and don't look at this.
+            let about = whole_index(self.nums.get(place.0));
+            let units = self.lists.units_of(change, list, about);
+            let Some(left) = fuel.checked_sub(units) else {
+                *fuel = 0;
+                return Err(self.no_fuel_at(self.last_paid_for(next)));
+            };
+            *fuel = left;
+            let values = (
+                self.nums.slice(item.num.0, nums.into()),
+                self.words.slice(item.word.0, words.into()),
+            );
+            self.lists.change(change, list, about, values);
+        }
+        Ok(())
+    }
+
+    /// The operation of the instruction right before `next`, which pays as it runs and so ends its stretch: the last
+    /// that the stretch's charge pays for.
+    fn last_paid_for(&self, next: usize) -> Option<Origin> {
+        let before = self.program.instructions.get(..next)?;
+        let (units, first) = before.iter().rev().find_map(|instruction| {
+            if let Instruction::Charge { units, costs } = *instruction {
+                Some((units, usize::try_from(costs).ok()?))
+            } else {
+                None
+            }
+        })?;
+        let mut paid = 0_u32;
+        let mut costs = self.program.costs.iter().skip(first);
+        let last = costs.find(|cost| {
+            paid = paid.saturating_add(cost.units);
+            paid >= units
+        });
+        last.map(|cost| cost.origin)
+    }
+
+    /// Puts the item at `place` of `list` in the registers from `to` on, or empty values if there's none: the `size`
+    /// numbers and words that come after its first `skipped`.
+    fn read_item(
+        &mut self,
+        (list, place): (u32, Option<u32>),
+        to: Registers<u32>,
+        skipped: (u8, u8),
+        size: (u8, u8),
+    ) {
+        let (nums, words) = self.lists.at(list, place).unwrap_or_default();
+        let part = nums.iter().skip(skipped.0.into()).copied();
+        self.nums.fill(to.num.0, size.0.into(), part);
+        let word_part = words.iter().skip(skipped.1.into()).copied();
+        self.words.fill(to.word.0, size.1.into(), word_part);
+    }
+
+    /// Does what `instruction` says, unless it's a charge or it pays as it runs.
     #[expect(
         clippy::too_many_lines,
         reason = "one arm per instruction, which is the whole of the VM's instruction set"
     )]
     fn step(&mut self, instruction: Final, bars: &Bars<'_>) -> Next {
         match instruction {
-            // `execute` does these itself, because it holds the fuel.
-            Instruction::Charge { .. } | Instruction::Print { .. } => {}
+            // `execute` sees to these, because it holds the fuel.
+            Instruction::Charge { .. }
+            | Instruction::Print { .. }
+            | Instruction::ChangeList { .. } => {}
+            Instruction::DeclareList { to, list } => {
+                self.lists.declare(list);
+                self.words.set(to.0, list);
+            }
+            Instruction::ListAt {
+                to,
+                list,
+                place,
+                first,
+                nums,
+                words,
+            } => {
+                let from = (self.words.get(list.0), whole_index(self.nums.get(place.0)));
+                self.read_item(from, to, first, (nums, words));
+            }
+            Instruction::ListSize { to, list } => {
+                let size = self.lists.size(self.words.get(list.0));
+                self.nums.set(to.0, f64::from(size));
+            }
+            Instruction::ListNext {
+                counter,
+                to,
+                nums,
+                words,
+                done,
+            } => {
+                let pass = self.words.get(counter.0);
+                let list = self.words.get(counter.0.saturating_add(1));
+                if pass >= self.lists.size(list) {
+                    return Next::At(done);
+                }
+                self.words.set(counter.0, pass.saturating_add(1));
+                self.read_item((list, Some(pass)), to, (0, 0), (nums, words));
+            }
             Instruction::Unary { op, to, x } => {
                 self.nums.set(to.0, unary(op, self.nums.get(x.0)));
             }

@@ -387,8 +387,8 @@ fn a_colour_can_fade_its_own_history() {
 }
 
 const FEEDS_BACK: &str = "this `mix` can take a colour it made itself, because its result goes back \
-                          into a name it reads; keep the result in a name of its own, as in `let \
-                          mixed = mix(…)`, and don't assign that back";
+                          into a name or a list it reads; keep the result in a name of its own, as in \
+                          `let mixed = mix(…)`, and don't assign that back or put it in that list";
 
 // ADR 0027, "A colour that feeds back": on the same bar, in a loop, or through history.
 #[test]
@@ -660,4 +660,88 @@ fn an_offset_past_every_bar_is_the_furthest() {
         })
         .collect();
     assert_eq!(offsets, [4_294_967_295, -4_294_967_295]);
+}
+
+// ADR 0027, "Which colours count": an item has the colours of everything that `push` and `set` put in the list, wherever that
+// stands, and each field its own. `remove` and `clear` take none away.
+#[test]
+fn an_item_has_the_colours_of_everything_put_in_its_list() {
+    let list = "let xs = list(capacity: 3)\n";
+    check_with_bools(&format!("{list}xs.push(up)\nlet c = xs.at(0)"), "up");
+    check_with_bools(
+        &format!("{list}let c = xs.at(5)\nif p {{ xs.push(up) }}\nif q {{ xs.set(1, down) }}"),
+        "down up",
+    );
+    check_with_bools(
+        &format!("{list}xs.push(up)\nxs.push(down)\nxs.clear()\nxs.remove(0)\nlet c = xs.at(0)"),
+        "down up",
+    );
+    check_with_bools(
+        &format!(
+            "{list}xs.push(if p then up else na)\nlet c = up\nfor x in xs {{ c = fade(x, 40%) }}"
+        ),
+        "up up*40%",
+    );
+    check_with_bools(
+        "state xs = list(capacity: 3)\nxs.push(record(a: up, by: p, b: record(c: down, d: 1)))\n\
+         xs.set(0, record(a: muted, by: q, b: record(c: accent, d: 1)))\nlet c = xs.at(0).b.c",
+        "accent down",
+    );
+    check_with_bools(
+        "let xs = list(capacity: 3)\nxs.push(record(n: 1, a: up, b: down))\nlet r = xs.at(0)\nlet c = r.b",
+        "down",
+    );
+    // What's never put in one has no colours.
+    check_with_bools(&format!("{list}let c = up\nif p {{ c = xs.at(0) }}"), "up");
+}
+
+// ADR 0027: each copy of the code has lists of its own.
+#[test]
+fn each_copy_has_lists_of_its_own() {
+    let code = "\
+fn last(x) {
+    state xs = list(capacity: 2)
+    xs.push(x)
+    return xs.at(1)
+}
+let a = last(up)
+let c = last(down)";
+    check(code, "down");
+    let passes = "\
+let c = na
+for i in 0..2 {
+    let n = ema(close, 3)
+    let xs = list(capacity: 2)
+    if i == 0 { xs.push(up) } else { xs.push(down) }
+    c = xs.at(0)
+}";
+    check(passes, "down up");
+}
+
+// ADR 0027, "A colour that feeds back": a way back through a list counts like one through a name.
+#[test]
+fn a_mix_that_goes_through_a_list_feeds_back() {
+    let list = "state xs = list(capacity: 3)\nxs.push(up)\n";
+    for (code, place) in [
+        ("xs.push(mix(xs.at(0), down, 50%))", "Line 5, column 9"),
+        (
+            "let mixed = mix(xs.at(0), down, 50%)\nxs.push(mixed)",
+            "Line 5, column 13",
+        ),
+        (
+            "let ys = list(capacity: 3)\nfor x in xs { ys.push(mix(x, down, 50%)) }\nxs.set(0, ys.at(1))",
+            "Line 6, column 23",
+        ),
+    ] {
+        let found = error_of(&format!("{list}{code}"));
+        assert_eq!(found, format!("{place}: {FEEDS_BACK}"), "{code}");
+    }
+    check(
+        &format!("{list}xs.push(fade(xs.at(0), 40%))\nlet c = xs.at(0)"),
+        "up up*40%",
+    );
+    check(
+        &format!("{list}let c = mix(xs.at(0), down, 50%)"),
+        "mix(up, down, 50%)",
+    );
 }

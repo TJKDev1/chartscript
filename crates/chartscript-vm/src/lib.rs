@@ -53,6 +53,7 @@ mod expand;
 mod instruction;
 mod ir;
 mod kernels;
+mod lists;
 mod lower;
 mod machine;
 mod missing;
@@ -86,8 +87,8 @@ pub const MAX_OPERATIONS: u32 = 250_000;
 /// The most functions deep a call goes (ADR 0014).
 pub const MAX_CALL_DEPTH: usize = 32;
 
-/// The most bytes a script keeps from bar to bar: 32 MiB (ADR 0014, "Limits checked before the first
-/// bar").
+/// The most bytes a script's state, history, lists and indicators take: 32 MiB (ADR 0014, "Limits checked
+/// before the first bar").
 pub const MAX_STORAGE: u64 = 33_554_432;
 
 /// The bars a script keeps of a value when nothing bounds how far back it's read (ADR 0006).
