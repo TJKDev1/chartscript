@@ -443,7 +443,7 @@ mod tests {
     use alloc::vec;
     use alloc::vec::Vec;
 
-    use super::{List, Lists};
+    use super::{List, Lists, copy};
     use crate::lists::{ListChange, ListKind};
     use crate::registers::Size;
 
@@ -534,5 +534,23 @@ mod tests {
         lists.clear(&known);
         lists.start_run(&known);
         assert_eq!(lists.size(&known, 1), 0, "in the first run after a restart");
+    }
+
+    // It leaves the values alone where `copy_within` would panic or write past the row. No sound program gets there.
+    #[test]
+    fn only_rows_that_fit_are_copied() {
+        for (from, to, expected) in [
+            (0..2, 2..4, [1, 2, 1, 2]),
+            // One row is longer than the other.
+            (0..2, 2..3, [1, 2, 3, 4]),
+            (0..1, 1..3, [1, 2, 3, 4]),
+            // One row isn't all there.
+            (3..5, 0..2, [1, 2, 3, 4]),
+            (0..2, 3..5, [1, 2, 3, 4]),
+        ] {
+            let mut values = [1_u32, 2, 3, 4];
+            copy(&mut values, Some(from.clone()), Some(to.clone()));
+            assert_eq!(values, expected, "{from:?} to {to:?}");
+        }
     }
 }
