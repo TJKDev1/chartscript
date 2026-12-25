@@ -694,7 +694,8 @@ free here.
 
 The first `push`, `set`, `remove` or `clear` that a run makes on a `state` list adds 1 for every 8 values the
 list held when the last bar closed, for the copy that lets the next run start from there. A `state` list that
-a run leaves alone costs nothing.
+a run leaves alone adds nothing here. But `state kept = xs` pays for the copy of `xs` on every run, though
+only the first bar uses it, because a `state`'s first value is worked out on every run.
 
 Inputs, names, literals, brackets and reading a field cost nothing. A one-line function's `= …` counts as
 its `return`. Code on a `bars(…)` timeframe pays again for each of that timeframe's bars that arrived

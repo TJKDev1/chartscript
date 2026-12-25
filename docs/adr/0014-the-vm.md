@@ -3,8 +3,8 @@
 - Status: accepted, amended by [ADR 0023](0023-what-an-operation-costs.md) (what each operation
   costs, what the 250,000 operations count, the bytes an operation takes and the colours of outputs)
   and [ADR 0027](0027-which-colours-a-script-can-make.md) (which colours a script can make, at most 256),
-  and on 2026-12-24 (#24: how lists are stored, changed, copied and
-  chosen)
+  and on 2026-12-24 and 2026-12-25 (#24: how lists are stored and changed, and then how they're copied
+  and chosen)
 - Date: 2026-12-14
 - Issue: #7
 
@@ -355,22 +355,25 @@ pass gives, and the next run throws away what else it did.
 
 Each expanded copy of the code that declares a list has one of its own, and so has each pass of an unrolled
 loop. The program has an *entry* for each: what kind of list it is, how many items it has room for, the size
-of an item and where its items are. An instruction names an entry, and no register ever holds one. So
+of an item and where its items are. The compiler adds the entries as it expands the code, and the machine makes
+its lists from them. An instruction names an entry, and no register ever holds one. So
 nothing a script works out can be taken for a list, and the check of the finished program proves that each
 item fits where it goes.
 
 A name and a parameter stand for the entry of the list they were given, so passing a list on takes no
 instruction. An `if` expression that gives a list, and a call of a function that does, can give one of
 several. Each has an entry of its own without items, and `list_choose` makes that entry stand for the list that
-was chosen. What only reads a list (`at`, `size`, `for` and a copy) takes either kind of entry. What
+was chosen. One that's a branch of another `if`, or that a `return` gives, uses the entry of the `if` or call
+around it. What only reads a list (`at`, `size`, `for` and a copy) takes either kind of entry. What
 changes one works on a name that `let` or `state` declares (ADR 0017), which is never a chosen one.
 
 The check proves which entries an instruction can stand for, and not that it runs after the choice. The
-compiler writes the choice first. A chosen entry also notes the run that chose it, and it's an empty list in
-any other, so what a run reads never depends on the runs before it.
+compiler writes the choice first. The machine notes which list each such entry stands for, and in which run that
+was chosen. In any other run the entry is an empty list, so what a run reads never depends on the runs before it.
 
 `let copy = xs` has an entry with items of its own, and `list_copy` fills it. The copy has the capacity of the
-list it copies, which can be one of several, so it gets room for the largest of them.
+list it copies, which can be one of several, so it gets room for the largest of them. An unnamed `list(…)`, and
+the copy that a `for` over an `if` expression or a call makes (ADR 0023), have entries as a `let` does.
 Until 2026-12-25 this section kept lists in `word` registers, as indices. Then each instruction that read a list
 would have relied on the compiler never to put another word there.
 
@@ -383,7 +386,7 @@ value (ADR 0017 says what `set` and `remove` do with it).
 
 A `let` list is emptied, or becomes a copy, where it's declared, each time that runs. A `state` list that starts as a
 copy, as in `state kept = xs`, copies the items on the first bar only. A `state` list keeps a second copy, the
-items as the last closed bar left them, and a flag that `push`, `set`, `remove` and `clear` set. A
+items as the last closed bar left them, and a flag that `push`, `set`, `remove`, `clear` and that copy set. A
 run starts by copying the saved items back over a list whose flag is set, and `close` copies a
 flagged list's items into the saved copy. So a run pays only for the `state` lists it changes, at
 its first change of each ([ADR 0023](0023-what-an-operation-costs.md)). A list
@@ -523,7 +526,9 @@ across the limit. A number counts 8 bytes, a `word` 4 and a text 1,024, and the 
 
 - each `state` and each `when`'s condition, twice, for the slot and the value a run works on;
 - each ring, its length times its value's size;
-- each list, its capacity times its item's size, twice for a `state` list;
+- each list, its capacity times its item's size, twice for a `state` list. That includes an unnamed
+  `list(…)` and the copy that a `for` over an `if` expression or a call makes, which the script's author can
+  see too (BUILTINS.md §12);
 - each kernel, the values that its docs say its windows hold, at 8 bytes each. One without a window, such
   as `ema`, holds a few numbers and counts nothing, because the operations bound how many there are;
 - each clock's block, and its carried state and kernels once more for the second copy;

@@ -376,7 +376,9 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
 - Once every function call is expanded in place, and every loop that holds a stateful call is
   unrolled, the script has at most 250,000 operations. Each counts its price in fuel (LANGUAGE.md
   §8), whether or not it runs, except what comes after a `return` in the same block. A loop that
-  isn't unrolled counts one pass. Window lengths, inner bars, bytes of text, the number of items in a
+  isn't unrolled counts one pass. An operation that gives a list, such as `list(…)`, `let copy = xs` or a
+  branch of an `if` expression, also counts the copy of one item: 1 for every 8 values of the item, rounded
+  down. A branch or a `return` that is itself an `if` expression or a call counts it only there. Window lengths, inner bars, bytes of text, the number of items in a
   list, drawings taken back and the price of keeping state add nothing
   ([ADR 0023](adr/0023-what-an-operation-costs.md)). The error is at the call or the unrolled loop
   in the script's own code that passes the limit, or at the operation when it's in neither: `once its functions and loops are expanded, this script has more than 250,000 operations;

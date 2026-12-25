@@ -132,9 +132,10 @@ opacities from 0 to 1.
 
 **The work.** The compiler keeps one value for each name and field in each copy, one for each choice and
 each colour that's made, and one link for each assignment. A list counts as a name for each field of its
-items that something reads or writes, and a `push`, a `set` or a copy as an assignment. So does an `if`
-expression that gives a list, and an operation that gives one counts the copy of an item among the 250,000 for it. It visits each a fixed
-number of times. The 250,000 operations bound them, because copying 8 values costs 1 more
+items that something reads or writes, and a `push`, a `set` or a copy as an assignment. An `if` expression or
+a call that gives a list counts as a choice for each of those fields. Each operation that gives a list also
+counts the copy of one item among the 250,000. The compiler visits each value and link a fixed number of
+times. The 250,000 operations bound them, because copying 8 values costs 1 more
 ([ADR 0023](0023-what-an-operation-costs.md)). The worst is a copy of 63 colours for 8 operations, so there are
 fewer than 8 values and 8 links for each operation, and fewer than 2,000,000 of each. The sets take at
 most 64 MB. A value takes 84 bytes with its set, a link, and its places in the lists of the search and in

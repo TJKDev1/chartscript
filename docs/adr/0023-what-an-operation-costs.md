@@ -133,7 +133,8 @@ compiled for it.
 The extra for copying a record counts.
 
 An operation that gives a list counts the copy of one item too: `list(…)`, a copy, and each branch of an `if`
-expression and each `return` that gives one. A run doesn't pay for that item. The compiler works out
+expression and each `return` that gives one. A branch or a `return` that is itself an `if` expression or a call
+counts it only there. A run doesn't pay for that item. The compiler works out
 which colours each field of a list's items can have, so it keeps as much for such a list as for a record, and
 [ADR 0027](0027-which-colours-a-script-can-make.md) promises fewer than 8 values and 8 links for each operation.
 Until 2026-12-25 these counted 1, and a script of `if` expressions over lists of 64 colours could have
