@@ -1654,12 +1654,12 @@ mod tests {
             registers: Size { nums, words, texts },
             ..program(vec![], &[])
         };
-        // A register for a text takes 32 bytes.
-        assert!(with(5_999_995, 2, 1).is_sound(), "48,000,000 bytes");
-        assert!(!with(5_999_995, 3, 1).is_sound(), "4 more");
-        assert!(!with(5_999_996, 1, 1).is_sound(), "4 more");
-        assert!(with(1, 1, 1_499_999).is_sound(), "47,999,980 bytes");
-        assert!(!with(1, 1, 1_500_000).is_sound(), "32 more");
+        // A register for a text counts 13 bytes.
+        assert!(with(5_999_993, 1, 4).is_sound(), "48,000,000 bytes");
+        assert!(!with(5_999_993, 2, 4).is_sound(), "4 more");
+        assert!(!with(5_999_993, 1, 5).is_sound(), "13 more");
+        assert!(with(1, 1, 3_692_306).is_sound(), "47,999,990 bytes");
+        assert!(!with(1, 1, 3_692_307).is_sound(), "13 more");
         assert!(with(1, 1, 1).is_sound(), "one for each that's filled");
         assert!(!with(0, 1, 1).is_sound(), "none for the number");
         assert!(!with(1, 0, 1).is_sound(), "none for the word");

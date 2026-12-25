@@ -288,7 +288,7 @@ impl Machine {
         self.nums.clear();
         self.words.clear();
         // The constants stay.
-        self.texts.start_run();
+        self.texts.drop_written();
         self.lists.clear(&self.program.lists);
         self.set_constants();
         self.has_drawn = false;
@@ -376,7 +376,7 @@ impl Machine {
         self.is_live = self.closed >= self.live_from;
         self.untouched = self.closed.saturating_add(1);
         self.fill_from(bars);
-        self.texts.start_run();
+        self.texts.drop_written();
         self.lists.start_run(&self.program.lists);
         let result = self.execute(bars);
         if result.is_ok() {

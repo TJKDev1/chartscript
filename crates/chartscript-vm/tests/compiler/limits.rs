@@ -445,6 +445,61 @@ fn texts_take_at_most_192_bytes_an_operation() {
     check_own_bytes_after("let t = \"a\"", "when true { alert(t) }");
 }
 
+/// `record(…)` with this many numbers, bools and texts, which names `c`, `b` and `t` hold.
+fn mixed_record(nums: usize, bools: usize, texts: usize) -> String {
+    let kinds = [("n", "c", nums), ("b", "b", bools), ("t", "t", texts)];
+    let fields: Vec<String> = kinds
+        .into_iter()
+        .flat_map(|(field, value, count)| {
+            (0..count).map(move |index| format!("{field}{index}: {value}"))
+        })
+        .collect();
+    format!("record({})", fields.join(", "))
+}
+
+// ADR 0023: also for records that a script copies to registers of their own, whatever they hold.
+#[test]
+fn copies_of_records_take_at_most_192_bytes_an_operation() {
+    for (nums, bools, texts) in [
+        (0, 0, 1),
+        (0, 0, 7),
+        (0, 0, 15),
+        (0, 0, 23),
+        (0, 0, 63),
+        (1, 1, 5),
+        (1, 0, 6),
+        (8, 8, 7),
+    ] {
+        let setup = format!(
+            "fn same(v) = v\nlet c = close\nlet b = c > open\nlet t = \"a\"\nlet q = {}",
+            mixed_record(nums, bools, texts)
+        );
+        for line in [
+            "let x# = q",
+            "let x# = if b then q else q",
+            "let x# = same(q)",
+        ] {
+            check_own_bytes_after(&setup, line);
+        }
+    }
+}
+
+// ADR 0023: a script of the most operations compiles, with as many registers for texts as one can have.
+#[test]
+fn a_script_full_of_copies_of_texts_compiles() {
+    // Each copy costs 1, and 1 for every 8 of its 63 values.
+    let copies: Vec<String> = (0..31_237)
+        .map(|index| format!("let a{index} = q"))
+        .collect();
+    let code = format!(
+        "let t = \"a\"\nlet q = {}\n{}",
+        mixed_record(0, 0, 63),
+        copies.join("\n")
+    );
+    let program = compile_code(&code);
+    assert!(program.operations() > 249_900, "{}", program.operations());
+}
+
 #[test]
 fn lists_as_values_take_at_most_192_bytes_an_operation() {
     let same = "fn same(l) = l";

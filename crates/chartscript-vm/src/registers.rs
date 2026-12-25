@@ -7,9 +7,12 @@ use core::fmt;
 
 use crate::texts::MAX_TEXT_BYTES;
 
-/// The bytes a register of the `text` file takes in a machine on a 64-bit target: where its characters are, and the
-/// note that a run wrote it.
-const BYTES_PER_TEXT_REGISTER: u64 = 32;
+/// The bytes a register of the `text` file takes in WASM, where the plugin runs, rounded up: 8 for where its characters
+/// are, 4 for the note that a run wrote it, and a bit that says whether there's a note.
+///
+/// It's the same number on every target, so that they all accept the same programs. A 64-bit machine takes more, and no
+/// limit is about that.
+pub(crate) const BYTES_PER_TEXT_REGISTER: u64 = 13;
 
 /// A register of the `num` file. `P` says how it's addressed: by a [`Address`](crate::ir::Address) in
 /// a function's own code, and by its index in the program.
@@ -217,6 +220,6 @@ mod tests {
         assert_eq!(size(0, 3, 0).bytes(), 12);
         assert_eq!(size(0, 0, 3).bytes(), 3_072);
         assert_eq!(size(1, 1, 1).bytes(), 1_036);
-        assert_eq!(size(1, 1, 1).register_bytes(), 44);
+        assert_eq!(size(1, 1, 1).register_bytes(), 25);
     }
 }
