@@ -141,7 +141,7 @@ register of its own, and a list of records copies every field on each `push` and
 have at most 64`.
 
 **Text** is immutable and shared, so copying it costs a reference count. The empty text is held as no text at all, so
-there's one way to hold it, and it takes no memory. Until 2026-12-25 this said `Rc<str>`. That would have made the
+there's one way to hold it, and it takes no memory. A join with it gives the other text back. Until 2026-12-25 this said `Rc<str>`. That would have made the
 machine neither `Send` nor `Sync`, which its public API promises. In WASM, `Arc<str>` costs the same. A join or interpolation
 whose result would pass 1,024 bytes is a run-time error (Running out, below):
 `Line 7, column 12: this text would be 1,300 bytes long; text can be at most 1,024 bytes`. The checker
@@ -222,8 +222,8 @@ when the node is built and nothing writes.
 `d` is the register written, `a` and `b` are registers read, and `t` is a jump target. `loop_next`
 and `list_next` move a loop to its next number or item, or jump to `t` when there is none. `l` and `m`
 are entries among the program's lists (Lists, below). `charge`
-takes the units of the source operations up to the next jump, jump target, `print`, or change or copy of a
-list (Fuel, below).
+takes the units of the source operations up to the next jump, jump target, `print`, join or comparison of
+texts, or change or copy of a list (Fuel, below).
 
 Every number result goes through the finiteness check of ADR 0013. `and` and `or` jump past their
 right side when the left decides, which is safe because a stateful call can't sit there (§9).
@@ -495,7 +495,8 @@ The extras:
 
 Copying the carried state, the ring writes, a clock's second copy and
 putting back its ring log cost nothing, because the layout fixes or bounds their size (Clocks).
-The VM charges each stretch of instructions between jumps, `print`s, and changes and copies of lists at once, and when the budget runs out it
+The VM charges each stretch of instructions between jumps, `print`s, joins and comparisons of texts, and changes
+and copies of lists at once, and when the budget runs out it
 reports the operation a run in source order would have stopped at.
 
 **Running out.** A final pass that runs out of fuel, or hits another run-time error, stops the

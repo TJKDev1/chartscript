@@ -19,8 +19,7 @@ when crossover(r, 30) {
 ```
 
 > **Status:** in development. The `chartscript` crate compiles and runs indicators and strategies:
-> what they plot, and the alerts and orders of `when`. Some things don't run yet: `+`, `==` and `!=`
-> on text, text that's kept from bar to bar or in a list, text inputs, text that isn't a literal in
+> what they plot, and the alerts and orders of `when`. Some things don't run yet: text that's kept from bar to bar or in a list, text inputs, text that isn't a literal in
 > what's drawn, other timeframes and markets, drawings such as `label`, libraries and some of the
 > built-in functions. A script that uses one gets an error that names it.
 

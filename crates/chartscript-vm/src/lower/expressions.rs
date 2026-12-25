@@ -28,6 +28,7 @@ use crate::strategy::AccountField;
 enum Compared {
     Nums,
     Words,
+    Texts,
     /// The word file too, where `na` is the same as nothing.
     Colors,
     Missing(Missing),
@@ -345,7 +346,7 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    /// `a + b - c`, `a * b` or `a ?? b`, on numbers, and `a ?? b` on colours.
+    /// `a + b - c`, `a * b` or `a ?? b`, on numbers, `a ?? b` on colours, and `a + b` on texts.
     fn arithmetic_chain(
         &mut self,
         binary: BinaryExpr<'a>,
@@ -353,12 +354,11 @@ impl<'a> Lowerer<'a> {
     ) -> Lowered<Registers<Address>> {
         let span = binary.syntax().span();
         let ty = self.type_of(Expr::Binary(binary));
-        if ty == Some(ValueType::Text) {
-            // `+` joins text too.
-            return self.missing(Missing::Values(ValueType::Text), span);
-        }
-        let is_color = ty == Some(ValueType::Color);
-        let size = if is_color { Size::WORD } else { Size::NUM };
+        let size = match ty {
+            Some(ValueType::Color) => Size::WORD,
+            Some(ValueType::Text) => Size::TEXT,
+            _ => Size::NUM,
+        };
         let result = self.hint_or_fresh(hint, size);
         let mark = self.mark();
         let mut left = self.value(binary.first(), span)?;
@@ -366,7 +366,13 @@ impl<'a> Lowerer<'a> {
             let right = self.value(step.operand, span)?;
             self.release(mark);
             let op = step.op().and_then(arithmetic).ok_or(Stop::Bug(span))?;
-            let instruction = if is_color {
+            let instruction = if size == Size::TEXT {
+                Instruction::JoinTexts {
+                    to: result.text,
+                    a: left.text,
+                    b: right.text,
+                }
+            } else if size == Size::WORD {
                 Instruction::CoalesceColors {
                     to: result.word,
                     a: left.word,
@@ -413,16 +419,9 @@ impl<'a> Lowerer<'a> {
         Ok(result)
     }
 
-    /// `a < b`, `a == b` and the like, which never chain (GRAMMAR.md §4).
-    fn comparison(
-        &mut self,
-        binary: BinaryExpr<'a>,
-        hint: Option<Registers<Address>>,
-    ) -> Lowered<Registers<Address>> {
-        let span = binary.syntax().span();
-        let first = binary.first();
-        let step = binary.steps().next().ok_or(Stop::Bug(span))?;
-        let file = match first.and_then(|operand| self.type_of(operand)) {
+    /// What a comparison at `span` whose first operand is `first` compares.
+    fn compared(&self, first: Option<Expr<'a>>, span: Span) -> Lowered<Compared> {
+        Ok(match first.and_then(|operand| self.type_of(operand)) {
             None | Some(ValueType::Number | ValueType::Fraction | ValueType::Risk) => {
                 Compared::Nums
             }
@@ -435,11 +434,24 @@ impl<'a> Lowerer<'a> {
                 | ValueType::Place,
             ) => Compared::Words,
             Some(ValueType::Color) => Compared::Colors,
-            Some(ty @ (ValueType::Text | ValueType::Timeframe | ValueType::Symbol)) => {
+            Some(ValueType::Text) => Compared::Texts,
+            Some(ty @ (ValueType::Timeframe | ValueType::Symbol)) => {
                 Compared::Missing(Missing::Values(ty))
             }
             Some(_) => return Err(Stop::Bug(span)),
-        };
+        })
+    }
+
+    /// `a < b`, `a == b` and the like, which never chain (GRAMMAR.md §4).
+    fn comparison(
+        &mut self,
+        binary: BinaryExpr<'a>,
+        hint: Option<Registers<Address>>,
+    ) -> Lowered<Registers<Address>> {
+        let span = binary.syntax().span();
+        let first = binary.first();
+        let step = binary.steps().next().ok_or(Stop::Bug(span))?;
+        let file = self.compared(first, span)?;
         if let Compared::Missing(what) = file {
             return self.missing(what, span);
         }
@@ -462,6 +474,12 @@ impl<'a> Lowerer<'a> {
                 to,
                 a: a.word,
                 b: b.word,
+            },
+            Compared::Texts => Instruction::CompareTexts {
+                op: equality,
+                to,
+                a: a.text,
+                b: b.text,
             },
             Compared::Colors => Instruction::CompareColors {
                 op: equality,

@@ -291,3 +291,124 @@ when close > 0 on every bar {
         assert_eq!(messages(&machine), expected);
     }
 }
+
+// LANGUAGE.md §7: `+` joins texts from the left, and so does `+=`. `==` and `!=` compare their characters, whichever
+// way they were made.
+#[test]
+fn texts_join_and_compare() {
+    check_bars(
+        "\
+let none = \"\"
+let a = \"é{close}\"
+let joined = a + \"-\" + a + none
+let both = none + a
+let added = a
+added += \"!\"
+added += added
+let still = a
+let same = joined == \"é{close}-é{close}\"
+let other = joined != \"é1-é1\"
+let empty = none + none == \"\"
+let part = \"ab\" == \"abc\"",
+        &[1.0, 2.0],
+        &[
+            ("joined", "\"é1-é1\" \"é2-é2\""),
+            ("both", "\"é1\" \"é2\""),
+            ("added", "\"é1!é1!\" \"é2!é2!\""),
+            ("still", "\"é1\" \"é2\""),
+            ("same", "true true"),
+            ("other", "false true"),
+            ("empty", "true true"),
+            ("part", "false false"),
+        ],
+    );
+}
+
+// ADR 0014, "Text": a join is at most 1,024 bytes too. The error is at its `+`, with the calls that led there, and at
+// the statement for a `+=`.
+#[test]
+fn a_join_that_is_too_long_says_where() {
+    for (code, expected) in [
+        (
+            format!(
+                "fn twice(a: text) = a + a\nlet x = twice(twice(twice(twice(\"{}\"))))",
+                "a".repeat(64)
+            ),
+            None,
+        ),
+        (
+            format!(
+                "fn twice(a: text) = a + a\nlet fits = twice(\"{0}\")\nlet x = twice(\"{0}{{close}}\")",
+                "a".repeat(512)
+            ),
+            Some(
+                "Line 3, column 23 (in twice, called on line 5): this text would be 1,026 bytes long; text can be at \
+                  most 1,024 bytes",
+            ),
+        ),
+        (
+            format!("let x = \"{}\"\nx += x + \"b\"", "a".repeat(512)),
+            Some(
+                "Line 4, column 1: this text would be 1,025 bytes long; text can be at most 1,024 bytes",
+            ),
+        ),
+    ] {
+        let source = script(&code);
+        let result = run(&mut machine_of(&source), 1.0, Pass::Close);
+        let found = result.err().map(|error| error.located(&source).to_string());
+        assert_eq!(found.as_deref(), expected, "{code}");
+    }
+}
+
+// LANGUAGE.md §8: a join costs its operator and 1 for every 16 bytes it makes, rounded up, for each `+` of a chain. A
+// comparison costs 1 for every 16 bytes of the shorter text, rounded down, also of a text with itself.
+#[test]
+fn joins_and_comparisons_cost_their_bytes() {
+    for (code, units) in [
+        ("let x = none + none", 1 + 1),
+        ("let x = short + none", 1 + 1 + 1),
+        ("let x = none + long", 1 + 1 + 3),
+        ("let x = long + long", 1 + 1 + 5),
+        // 40, 80 and 120 bytes.
+        ("let x = none + long + long + long", 1 + 3 + 3 + 5 + 8),
+        ("long += short", 1 + 3),
+        ("let x = long == long", 1 + 1 + 2),
+        ("let x = long == \"{long}\"", 1 + 1 + 1 + 3 + 2),
+        ("let x = long != other", 1 + 1 + 2),
+        ("let x = short == long", 1 + 1),
+        ("let x = none == none", 1 + 1),
+    ] {
+        let before = format!(
+            "let none = \"\"\nlet short = \"ab\"\nlet long = \"{}\"\nlet other = \"{}\"\n",
+            "a".repeat(40),
+            "b".repeat(47)
+        );
+        let units_of = |added: &str| {
+            let mut machine = machine_of(&script(&format!("{before}{added}")));
+            run(&mut machine, 1.0, Pass::Tick).unwrap();
+            machine.units_spent()
+        };
+        assert_eq!(units_of(code) - units_of(""), units, "`{code}`");
+    }
+}
+
+// ADR 0014, "Running out": a join and a comparison pay before they do anything, so a run stops at the operator.
+#[test]
+fn fuel_can_run_out_at_an_operator_on_texts() {
+    let long = "a".repeat(1_000);
+    for (operator, column) in [("+ none", 22), ("== long", 22)] {
+        let source = script(&format!(
+            "let none = \"\"\nlet long = \"{long}\"\nfor i in 0..20_000 {{\n    let made = (long {operator})\n}}"
+        ));
+        let mut machine = machine_of(&source);
+        let error = run(&mut machine, 1.0, Pass::Close).unwrap_err();
+        assert_eq!(
+            error.located(&source).to_string(),
+            format!(
+                "Line 6, column {column}: the script ran out of fuel on bar 0; each run of a bar gets 1,000,000 units"
+            ),
+            "{operator}"
+        );
+        assert_eq!(machine.units_spent(), UNITS_PER_RUN);
+    }
+}

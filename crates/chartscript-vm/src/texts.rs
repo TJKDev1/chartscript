@@ -28,6 +28,26 @@ impl SharedText {
         self.0.as_deref().unwrap_or_default()
     }
 
+    /// How many bytes it has, at most [`MAX_TEXT_BYTES`].
+    pub(crate) fn bytes(&self) -> u32 {
+        u32::try_from(self.as_str().len()).unwrap_or(u32::MAX)
+    }
+
+    /// `other` after this one. If one of them is empty, it's the other one and not a copy. `making` is emptied, and has
+    /// the characters while they're put together.
+    pub(crate) fn joined(self, other: Self, making: &mut String) -> Self {
+        if self.is_empty() {
+            return other;
+        }
+        if other.is_empty() {
+            return self;
+        }
+        making.clear();
+        making.push_str(self.as_str());
+        making.push_str(other.as_str());
+        Self::new(making)
+    }
+
     /// Whether it's the empty text.
     pub(crate) const fn is_empty(&self) -> bool {
         self.0.is_none()
@@ -129,5 +149,29 @@ impl Piece {
             Self::Bool => Size::WORD,
             Self::Text => Size::TEXT,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::string::String;
+    use alloc::sync::Arc;
+
+    use super::SharedText;
+
+    // ADR 0014, "Text": there's one way to hold the empty text, and joining it to another copies nothing.
+    #[test]
+    fn a_join_with_an_empty_text_shares_the_other() {
+        let (text, empty) = (SharedText::new("a text"), SharedText::new(""));
+        let mut making = String::new();
+        for (a, b) in [(&text, &empty), (&empty, &text)] {
+            let joined = a.clone().joined(b.clone(), &mut making);
+            let both = joined.0.as_ref().zip(text.0.as_ref());
+            assert!(both.is_some_and(|(made, given)| Arc::ptr_eq(made, given)));
+        }
+        let none = empty.clone().joined(empty, &mut making);
+        assert!(none.is_empty(), "two empty ones make an empty one");
+        let twice = text.clone().joined(text, &mut making);
+        assert_eq!((twice.as_str(), twice.bytes()), ("a texta text", 12));
     }
 }

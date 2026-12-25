@@ -686,6 +686,35 @@ p0: \"C {num:2} {bool} {num}\"
     check_listing(code, expected);
 }
 
+// ADR 0014, "Fuel": a join and a comparison pay for their bytes themselves, so what comes after each has a charge of its
+// own. A chain joins from the left.
+#[test]
+fn joins_and_comparisons_of_texts_end_their_stretch() {
+    let code = "\
+let t = \"a\"
+let u = t + \"b\" + t
+u += t
+let same = u == t
+let other = u != t";
+    let expected = "\
+t0 = \"a\"
+t1 = \"b\"
+0: charge 2
+1: copy t2, t0
+2: join t3, t2, t1
+3: charge 1
+4: join t3, t3, t2
+5: charge 2
+6: join t3, t3, t2
+7: charge 1
+8: equal w0, t3, t2
+9: charge 2
+10: not_equal w1, t3, t2
+11: charge 1
+";
+    check_listing(code, expected);
+}
+
 // ADR 0014: an order takes its values side by side, in the order of the parameters, and `na` for one that's
 // left out. Reading a field of `position` copies nothing, and `position` itself its four values.
 #[test]

@@ -2,7 +2,6 @@
 
 use core::mem;
 
-use chartscript_check::builtins::ValueType;
 use chartscript_check::{DeclarationId, Resolution};
 use chartscript_maths::RangeEnd;
 use chartscript_syntax::ast::{
@@ -15,7 +14,6 @@ use super::expressions::Goal;
 use super::{Lowered, Lowerer, Stop, all_at};
 use crate::instruction::{BinaryOp, Instruction, RANGE_COUNTER_WORDS};
 use crate::ir::{Address, Lasting, Op, State, Target, UnrolledLoop};
-use crate::missing::Missing;
 use crate::prices;
 use crate::registers::{Num, Registers, Size};
 
@@ -137,10 +135,6 @@ impl<'a> Lowerer<'a> {
         let variable = *self.body.names.get(&id).ok_or(bug)?;
         let ty = self.checked.types().of_expression(target.syntax().id());
         let size = self.size_of(ty.ok_or(bug)?, span)?;
-        if size.texts > 0 && assignment.op() == Some(AssignOp::Add) {
-            // `+=` joins texts too, which doesn't run yet (#25).
-            return self.missing(Missing::Values(ValueType::Text), span);
-        }
         // The value may read the variable, so it's worked out elsewhere and then copied.
         let value = self.value(assignment.value(), span)?;
         self.release(mark);
@@ -150,6 +144,16 @@ impl<'a> Lowerer<'a> {
                 self.copy(variable, value, size, span);
                 self.step(0, span, Op::Forget(variable.num, size.nums));
                 self.assign_colors(id, span);
+                return Ok(());
+            }
+            // The checker takes no other operator for a text.
+            AssignOp::Add if size == Size::TEXT => {
+                let join = Instruction::JoinTexts {
+                    to: variable.text,
+                    a: variable.text,
+                    b: value.text,
+                };
+                self.emit(prices::OPERATION, span, join);
                 return Ok(());
             }
             AssignOp::Add => BinaryOp::Add,

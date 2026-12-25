@@ -583,6 +583,13 @@ impl<'a> Reference<'a> {
                     panic!("a name is assigned");
                 };
                 let name = target.name().unwrap().text();
+                if let (Value::Text(before), Value::Text(added), Some(AssignOp::Add)) =
+                    (&frame.names[name], &value, assignment.op())
+                {
+                    let joined = self.text_operator(BinaryOp::Add, before, added, at);
+                    frame.names.insert(name.to_owned(), joined);
+                    return Flow::Next;
+                }
                 let place = frame.names.get_mut(name).unwrap();
                 let op = match assignment.op().unwrap() {
                     AssignOp::Assign => {
@@ -670,11 +677,7 @@ impl<'a> Reference<'a> {
         if values > 0 {
             let at = text.syntax().span();
             self.pay(values, at);
-            let bytes = u32::try_from(made.len()).unwrap();
-            self.pay(bytes.div_ceil(16), at);
-            if bytes > 1_024 && self.looking.is_none() && self.stopped.is_none() {
-                self.stop(at, Some(bytes));
-            }
+            self.pay_for_text(&made, at);
         }
         made
     }
@@ -916,10 +919,35 @@ impl<'a> Reference<'a> {
             } else {
                 let value = self.eval(right, frame);
                 self.pay(1, at);
-                left = operator(op, &left, &value);
+                left = if let (Value::Text(a), Value::Text(b)) = (&left, &value) {
+                    self.text_operator(op, a, b, at)
+                } else {
+                    operator(op, &left, &value)
+                };
             }
         }
         left
+    }
+
+    /// `a op b`, two texts, for the operator at `at`.
+    fn text_operator(&mut self, op: BinaryOp, a: &str, b: &str, at: Span) -> Value {
+        if op == BinaryOp::Add {
+            let joined = format!("{a}{b}");
+            self.pay_for_text(&joined, at);
+            return Value::Text(joined);
+        }
+        let shorter = u32::try_from(a.len().min(b.len())).unwrap();
+        self.pay(shorter.strict_div(16), at);
+        Value::Bool((a == b) == (op == BinaryOp::Equal))
+    }
+
+    /// Pays for the bytes of `made`, a text that the operation at `at` made, and stops if there are too many.
+    fn pay_for_text(&mut self, made: &str, at: Span) {
+        let bytes = u32::try_from(made.len()).unwrap();
+        self.pay(bytes.div_ceil(16), at);
+        if bytes > 1_024 && self.looking.is_none() && self.stopped.is_none() {
+            self.stop(at, Some(bytes));
+        }
     }
 
     fn name(&self, name: &str, frame: &Frame) -> Value {

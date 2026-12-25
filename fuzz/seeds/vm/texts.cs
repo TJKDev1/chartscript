@@ -15,6 +15,9 @@ for i in 0..n {
 }
 let last = bar
 last = row(trend, high - low)
+let ends = (trend + ", ") + last.name + empty
+ends += "!"
+if ends == trend or ends != told { ends += ends + "{ends == ends}" }
 if bar_index mod 2 == 0 { let odd = "{told}{told}" }
 when close > open on every bar {
     alert(told)

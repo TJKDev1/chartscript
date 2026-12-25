@@ -13,6 +13,7 @@ use crate::bars::Bars;
 use crate::instruction::{BinaryOp, Comparison, Equality, Final, Instruction, UnaryOp};
 use crate::kernels::{Given, KernelKind};
 use crate::lists::ListKind;
+use crate::prices;
 use crate::program::{Origin, Ring};
 use crate::registers::{Registers, Size, Textless, Word};
 use crate::texts::{MAX_TEXT_BYTES, SharedText};
@@ -66,6 +67,23 @@ impl Machine {
         if let Instruction::Print { template, from, .. } = instruction {
             return self.print(template, from, next, fuel);
         }
+        if let Instruction::JoinTexts { to, a, b } = instruction {
+            let (left, right) = (self.texts.shared(a.0), self.texts.shared(b.0));
+            let bytes = left.bytes().saturating_add(right.bytes());
+            self.pay_as_it_runs(prices::text_bytes(bytes), next, fuel)?;
+            if bytes > MAX_TEXT_BYTES {
+                let kind = RunErrorKind::TextTooLong { bytes };
+                return Err(self.error_at(self.last_paid_for(next), kind));
+            }
+            self.texts.set(to.0, left.joined(right, &mut self.making));
+        }
+        if let Instruction::CompareTexts { op, to, a, b } = instruction {
+            let (left, right) = (self.texts.shared(a.0), self.texts.shared(b.0));
+            let shorter = left.bytes().min(right.bytes());
+            self.pay_as_it_runs(prices::compared_bytes(shorter), next, fuel)?;
+            let holds = (left == right) == (op == Equality::Equal);
+            self.words.set(to.0, u32::from(holds));
+        }
         if let Instruction::ChangeList {
             change,
             list,
@@ -80,7 +98,7 @@ impl Machine {
             let units = self
                 .lists
                 .units_of_change(&self.program.lists, change, (list.0, about));
-            self.pay_for_items(units, next, fuel)?;
+            self.pay_as_it_runs(units, next, fuel)?;
             let values = (
                 self.nums.slice(item.num.0, nums.into()),
                 self.words.slice(item.word.0, words.into()),
@@ -90,7 +108,7 @@ impl Machine {
         }
         if let Instruction::CopyList { list, from } = instruction {
             let units = self.lists.units_of_copy(&self.program.lists, from.0);
-            self.pay_for_items(units, next, fuel)?;
+            self.pay_as_it_runs(units, next, fuel)?;
             let lists = &self.program.lists;
             let found = usize::try_from(list.0).ok().and_then(|at| lists.get(at));
             let is_state = found.is_some_and(|known| known.kind == ListKind::State);
@@ -101,8 +119,8 @@ impl Machine {
         Ok(())
     }
 
-    /// Takes `units` for the items that the instruction right before `next` moves or copies.
-    fn pay_for_items(&self, units: u32, next: usize, fuel: &mut u32) -> Result<(), RunError> {
+    /// Takes `units` from `fuel` for the instruction right before `next`, which knows only now what it costs.
+    fn pay_as_it_runs(&self, units: u32, next: usize, fuel: &mut u32) -> Result<(), RunError> {
         let Some(left) = fuel.checked_sub(units) else {
             *fuel = 0;
             return Err(self.no_fuel_at(self.last_paid_for(next)));
@@ -158,6 +176,8 @@ impl Machine {
             // `execute` sees to these, because it holds the fuel.
             Instruction::Charge { .. }
             | Instruction::Print { .. }
+            | Instruction::JoinTexts { .. }
+            | Instruction::CompareTexts { .. }
             | Instruction::CopyList { .. }
             | Instruction::ChangeList { .. } => {}
             Instruction::DeclareList { list } => self.lists.declare(&self.program.lists, list.0),
