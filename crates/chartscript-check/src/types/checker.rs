@@ -74,7 +74,8 @@ struct Body {
 }
 
 /// A rule that only a value's type decides. A type that isn't known yet follows it, because an assignment or a call
-/// further down can still make it anything. So `finish` checks the rule again once every type is known.
+/// further down can still make it anything. So `finish` checks the rule again once the whole script is read, and once
+/// more after [`settle`](Checker::settle).
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Rule {
     /// A record's field holds no list.
@@ -134,10 +135,11 @@ pub(super) struct Checker<'a> {
     pub(super) constants: Vec<(NodeId, &'static Builtin)>,
     /// Each argument matched to a built-in's parameter, by its `Arg` node.
     pub(super) parameters: Vec<(NodeId, BuiltinParam)>,
-    /// Each record the script builds, and the call that builds it. A variable in one, bound
-    /// later, can make it larger, so `finish` checks each again.
+    /// Each record the script builds, and the call that builds it. A variable in one, bound or
+    /// settled later, can make it larger, so `finish` checks each again.
     pub(super) records: Vec<(Type, Span)>,
-    /// The rules to check again once every type is known, each with a value's type and place.
+    /// The rules to check again once the whole script is read, and once more after [`settle`](Self::settle), each with a
+    /// value's type and place.
     undecided: Vec<(Rule, Type, Span)>,
     /// The type of the items of each `list(…)`, and the call.
     pub(super) new_lists: Vec<(Type, Span)>,
@@ -580,9 +582,9 @@ impl<'a> Checker<'a> {
         });
     }
 
-    /// Checks what [`breaks`](Self::breaks) couldn't decide, now that every type is known. Then the items of each new
-    /// list, which can turn out to be lists or settings without a `push` or a `set` that says so, as when an item that
-    /// was read is used as one.
+    /// Checks what [`breaks`](Self::breaks) couldn't decide, now that everything the script says is known. A rule on a
+    /// type that nothing says waits for [`settle`](Self::settle). Then the items of each new list, which can turn out
+    /// to be lists or settings without a `push` or a `set` that says so, as when an item that was read is used as one.
     fn check_undecided(&mut self) {
         let refused = core::mem::take(&mut self.refused_items);
         // Two lists that a script uses as one share the type of their items.
@@ -592,9 +594,22 @@ impl<'a> Checker<'a> {
             .counted()
             .collect();
         for (rule, ty, span) in core::mem::take(&mut self.undecided).into_iter().counted() {
-            if matches!(rule, Rule::Called) && self.verdict(rule, ty) == Verdict::Open {
-                // No type makes this right, so it needn't be known.
-                self.report_broken(rule, ty, span);
+            if self.verdict(rule, ty) == Verdict::Open {
+                match rule {
+                    // No type makes this right, so it needn't be known.
+                    Rule::Called => self.report_broken(rule, ty, span),
+                    Rule::Prints | Rule::Compares(_) | Rule::OneOf { .. } => {
+                        self.undecided.push((rule, ty, span));
+                    }
+                    // Settling makes no list and no setting. A setting read from an item is an error of its new list,
+                    // below.
+                    Rule::NoListInRecord
+                    | Rule::NoListInList { .. }
+                    | Rule::NoSettingAsItem { .. }
+                    | Rule::NoSettingInList
+                    | Rule::NoListAsSeries { .. }
+                    | Rule::NoListAssigned => {}
+                }
             } else if self.breaks_now(rule, ty, span)
                 && let Rule::NoListInList { items } | Rule::NoSettingAsItem { items, .. } = rule
             {
@@ -626,6 +641,31 @@ impl<'a> Checker<'a> {
         };
         self.report_broken(rule, items, span);
         true
+    }
+
+    /// Settles the types that nothing in the script says, each as a number or a record of numbers and records, and
+    /// checks what depends on them: the rules still undecided, and the size of the records that hold one.
+    fn settle(&mut self) {
+        if let Some(span) = self.table.settle() {
+            self.type_error(span, TypeError::RecordTooLarge);
+        }
+        self.check_record_sizes();
+        for (rule, ty, span) in core::mem::take(&mut self.undecided).into_iter().counted() {
+            self.breaks_now(rule, ty, span);
+        }
+    }
+
+    /// Reports each record that's too large, and keeps the others to check again.
+    fn check_record_sizes(&mut self) {
+        let mut fitting = Vec::new();
+        for (record, span) in core::mem::take(&mut self.records).into_iter().counted() {
+            if self.table.field_count(record).is_some() {
+                fitting.push((record, span));
+            } else {
+                self.type_error(span, TypeError::RecordTooLarge);
+            }
+        }
+        self.records = fitting;
     }
 
     /// What a value of type `ty` gives that had to have a history. A setting has none, which is an error of its own, so
@@ -986,16 +1026,12 @@ impl<'a> Checker<'a> {
         false
     }
 
-    /// The checks that need every type: constants' names, the size of records, the rules that a value
-    /// whose type wasn't known yet may break, and fields read before their record was known. Then the
-    /// errors in source order.
+    /// The checks that need the whole script: constants' names, the size of records, the rules that a
+    /// value whose type wasn't known yet may break, and fields read before their record was known. Then
+    /// it settles the types that nothing says, and sorts the errors.
     fn finish(mut self) -> Types {
         self.check_constant_names();
-        for (record, span) in core::mem::take(&mut self.records).into_iter().counted() {
-            if self.table.field_count(record).is_none() {
-                self.type_error(span, TypeError::RecordTooLarge);
-            }
-        }
+        self.check_record_sizes();
         self.check_undecided();
         for (span, field, ty) in self.table.missing_fields() {
             self.errors.push_with(span, |kept| {
@@ -1011,9 +1047,7 @@ impl<'a> Checker<'a> {
                 CheckError::new(span, CheckErrorKind::Type(error))
             });
         }
-        if let Some(span) = self.table.settle() {
-            self.type_error(span, TypeError::RecordTooLarge);
-        }
+        self.settle();
         let (errors, more_errors) = self.errors.into_sorted();
         count_steps(
             self.expressions

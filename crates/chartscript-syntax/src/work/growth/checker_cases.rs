@@ -99,6 +99,35 @@ fn a_list_that_many_share() {
     )]);
 }
 
+// A rule on a type that nothing says is looked at once more after settling, which makes it a record.
+#[test]
+fn a_record_that_only_its_reads_say() {
+    check_all([
+        (
+            "a record that only the reads of its many fields say, printed and compared",
+            Vec::from([
+                once("fn f(p) {\n"),
+                up("let xN = p.aN\n"),
+                up("let tN = \"{p}\"\nlet eN = p == p\n"),
+                once(END),
+            ]),
+        ),
+        (
+            "many records that would hold themselves",
+            Vec::from([up("fn fN(p) = p.next == p\n")]),
+        ),
+        (
+            "many records around one that only the reads of its fields say",
+            Vec::from([
+                once("fn f(p) {\n"),
+                Piece::Once(format!("let x = p{}\n", ".a".repeat(60))),
+                up("let rN = record(b: p)\n"),
+                once(END),
+            ]),
+        ),
+    ]);
+}
+
 #[test]
 fn a_record_that_is_pushed_many_times() {
     check_all([(

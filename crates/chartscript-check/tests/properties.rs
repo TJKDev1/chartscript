@@ -18,6 +18,7 @@ mod tests {
         CheckError, CheckErrorKind, History, Names, Resolution, TypeError, TypeKind, Types,
         check_constants, check_history, check_placement, check_types, resolve_names,
     };
+    use chartscript_syntax::ast::{AstNode, BinaryExpr, BinaryOp, BinaryStep, Expr, Interpolation};
     use chartscript_syntax::{MAX_ERRORS, SyntaxKind, SyntaxNode, SyntaxTree, parse};
 
     /// A small xorshift generator, so every run checks the same cases.
@@ -160,6 +161,8 @@ mod tests {
             if self.random.chance(30) {
                 out.push_str("use \"levels\" 1.x as lv\n");
             }
+            // Nothing is put in it, so only the reads say what its items are.
+            out.push_str("let xs = list(capacity: 2)\n");
             for _ in 0..self.random.below(8) {
                 let item = match self.random.below(6) {
                     0 => self.input(),
@@ -295,7 +298,7 @@ mod tests {
         }
 
         fn operand(&mut self) -> String {
-            let base = match self.random.below(10) {
+            let base = match self.random.below(12) {
                 0 => String::from("14"),
                 7 => String::from("-1.5"),
                 8 => String::from("na"),
@@ -305,6 +308,8 @@ mod tests {
                 4 => String::from("\"RSI {close:2}\""),
                 5 => String::from("#7c5cff"),
                 6 => format!("({})", self.expr()),
+                9 => String::from("xs.at(0)"),
+                10 => String::from("\"{xs.at(0)}\""),
                 _ => self.name(),
             };
             let mut out = base;
@@ -626,6 +631,69 @@ mod tests {
             uses += names.uses().len();
         }
         assert!(uses > 1_000, "{uses} names resolved");
+    }
+
+    /// The values that `node` prints or compares, which can't be records or lists (LANGUAGE.md §5 and §7).
+    fn printed_or_compared(node: SyntaxNode<'_>) -> Vec<Expr<'_>> {
+        if let Some(interpolation) = Interpolation::cast(node) {
+            return interpolation.expr().into_iter().collect();
+        }
+        let Some(binary) = BinaryExpr::cast(node) else {
+            return Vec::new();
+        };
+        let steps: Vec<BinaryStep<'_>> = binary.steps().collect();
+        match steps.as_slice() {
+            [step] if matches!(step.op(), Some(BinaryOp::Equal | BinaryOp::NotEqual)) => {
+                binary.first().into_iter().chain(step.operand).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Whether `value` is a record or a list.
+    fn is_record_or_list(types: &Types, value: Expr<'_>) -> bool {
+        let ty = types.of_expression(value.syntax().id());
+        ty.is_some_and(|found| matches!(types.kind(found), TypeKind::Record(_) | TypeKind::List(_)))
+    }
+
+    /// Whether an error says that a value's type can't be printed or compared.
+    fn is_about_the_type(kind: &CheckErrorKind) -> bool {
+        matches!(
+            kind,
+            CheckErrorKind::Type(
+                TypeError::NotPrintable { .. }
+                    | TypeError::NotComparable { .. }
+                    | TypeError::SidesDiffer { .. }
+            )
+        )
+    }
+
+    // LANGUAGE.md §5: a value that's a record or a list in the end has an error where a script prints or compares it.
+    #[test]
+    fn no_record_is_printed_or_compared() {
+        let mut found = 0_usize;
+        for source in valid_scripts() {
+            let tree = parse(&source).unwrap();
+            let types = check_types(&tree, &resolve_names(&tree));
+            if types.more_errors() > 0 {
+                // Its error can be one of those that aren't kept.
+                continue;
+            }
+            let wrong = nodes(&tree).into_iter().filter(|node| {
+                let mut values = printed_or_compared(*node).into_iter();
+                values.any(|value| is_record_or_list(&types, value))
+            });
+            for node in wrong {
+                found = found.saturating_add(1);
+                let span = node.span();
+                let has_error = types.errors().iter().any(|error| {
+                    let is_inside = span.start <= error.span.start && error.span.end <= span.end;
+                    is_inside && is_about_the_type(&error.kind)
+                });
+                assert!(has_error, "no error for {:?} in {source:?}", node.text());
+            }
+        }
+        assert!(found > 10, "{found} records and lists printed or compared");
     }
 
     // ADR 0015: a valid script broken anywhere never breaks the checker.
