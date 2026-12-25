@@ -21,7 +21,7 @@ impl<'a> Lowerer<'a> {
         let ty = self
             .value_when_type(call.arguments)
             .ok_or(Stop::Bug(call.at))?;
-        let size = self.size_of(ty, call.at)?;
+        let size = self.kept_size_of(ty, call.at)?;
         let to = self.hint_or_fresh(hint, size);
         let mark = self.mark();
         let places = self.arguments(call.arguments)?;

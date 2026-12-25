@@ -1,6 +1,6 @@
 //! Reads of history, `x[n]` (LANGUAGE.md §5, ADR 0006).
 
-use chartscript_check::builtins::BuiltinKind;
+use chartscript_check::builtins::{BuiltinKind, ValueType};
 use chartscript_check::{DeclarationId, DeclarationKind, Folded, Resolution};
 use chartscript_syntax::Span;
 use chartscript_syntax::ast::{AstNode, Expr, IndexSuffix};
@@ -9,6 +9,7 @@ use super::inputs::without_brackets;
 use super::{Lowered, Lowerer, Stop};
 use crate::instruction::Instruction;
 use crate::ir::{Address, History, HistoryRead, InputKind, Lasting, Op, ReadOf, Target};
+use crate::missing::Missing;
 use crate::prices;
 use crate::program::BarField;
 use crate::registers::{Num, Registers, Size};
@@ -94,6 +95,9 @@ impl<'a> Lowerer<'a> {
         at: Span,
         to: Registers<Address>,
     ) -> Lowered<()> {
+        if read.size.texts > 0 {
+            return self.missing(Missing::Values(ValueType::Text), at);
+        }
         let span = expr.syntax().span();
         let folded = self.checked.constants().value_of(expr.syntax().id());
         if matches!(folded, Some(Folded::Settings | Folded::Parameters)) {

@@ -59,13 +59,13 @@ pub(crate) fn messages(machine: &Machine) -> Vec<&str> {
 }
 
 /// What the name `name` holds.
-pub(crate) fn value_of(machine: &Machine, source: &str, name: &str) -> Value {
+pub(crate) fn value_of<'a>(machine: &'a Machine, source: &'a str, name: &str) -> Value<'a> {
     let found = machine.values(source).find(|(known, _)| *known == name);
     found.unwrap().1
 }
 
 /// `value` as it's written in a script.
-pub(crate) fn written(value: Value) -> String {
+pub(crate) fn written(value: Value<'_>) -> String {
     match value {
         Value::Number(number) if number.is_nan() => String::from("na"),
         Value::Number(number) => number.to_string(),
@@ -74,6 +74,7 @@ pub(crate) fn written(value: Value) -> String {
         Value::Color(color) => {
             color.map_or_else(|| String::from("na"), |id| id.index().to_string())
         }
+        Value::Text(text) => format!("{text:?}"),
         _ => panic!("a value the tests don't know"),
     }
 }
@@ -764,15 +765,14 @@ fn a_side_is_a_value() {
     let mut found = Vec::new();
     for _ in 0..3 {
         assert_eq!(machine.run(&bars, Pass::Close), Ok(()), "a run");
-        found.push(["a", "b", "c"].map(|name| value_of(&machine, &source, name)));
+        found.push(["a", "b", "c"].map(|name| written(value_of(&machine, &source, name))));
     }
-    let [long, short, flat] = [Side::Long, Side::Short, Side::Flat].map(Value::Side);
     assert_eq!(
         found,
         [
-            [long, long, flat],
-            [long, short, long],
-            [long, short, short]
+            ["Long", "Long", "Flat"],
+            ["Long", "Short", "Long"],
+            ["Long", "Short", "Short"]
         ]
     );
 }

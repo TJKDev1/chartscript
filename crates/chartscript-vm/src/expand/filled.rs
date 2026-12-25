@@ -10,10 +10,49 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
+use crate::colors::{Color, ColorTable};
 use crate::instruction::{File, Final};
-use crate::ir::Global;
+use crate::ir::{Global, Script};
 use crate::program::{BarField, Fill};
 use crate::settings::InputValue;
+use crate::texts::SharedText;
+
+/// The filled registers of all files.
+#[derive(Debug)]
+pub(super) struct FilledRegisters {
+    pub(super) nums: Filled<f64>,
+    pub(super) words: Filled<u32>,
+    pub(super) texts: Filled<SharedText>,
+}
+
+impl FilledRegisters {
+    /// Those that `code` reads of the globals of `script`, with the inputs at `inputs` and the script's colours in
+    /// `colors`. `None` if an input has another type, which is a bug.
+    pub(super) fn new(
+        script: &Script,
+        code: &[Final],
+        inputs: &[Option<InputValue>],
+        colors: &ColorTable,
+    ) -> Option<Self> {
+        let word_of =
+            |value: InputValue| value.word(|color| colors.word_of(Some(Color::Written(color))));
+        Some(Self {
+            nums: Filled::new(&script.nums, (File::Num, code), inputs, InputValue::number)?,
+            words: Filled::new(&script.words, (File::Word, code), inputs, word_of)?,
+            // No input is a text yet (#25).
+            texts: Filled::new(&script.texts, (File::Text, code), inputs, |_| None)?,
+        })
+    }
+
+    /// The register that `register` of `file` in the expanded code ends up as ([`Filled::register`]).
+    pub(super) fn register(&self, file: File, register: u32) -> u32 {
+        match file {
+            File::Num => self.nums.register(register),
+            File::Word => self.words.register(register),
+            File::Text => self.texts.register(register),
+        }
+    }
+}
 
 /// The filled registers of one file, and where each register of the expanded code ends up.
 #[derive(Debug)]
@@ -23,10 +62,10 @@ pub(super) struct Filled<V> {
     places: Vec<Option<u32>>,
 }
 
-impl<V: Copy> Filled<V> {
+impl<V: Clone> Filled<V> {
     /// Fills a register for each of `globals` that `instructions` read in `file`, with the inputs at
     /// `inputs`, whose values `value_of` reads. `None` if an input has another type, which is a bug.
-    pub(super) fn new(
+    fn new(
         globals: &[Global<V>],
         (file, instructions): (File, &[Final]),
         inputs: &[Option<InputValue>],
@@ -56,7 +95,7 @@ impl<V: Copy> Filled<V> {
 
     /// The register that `register` of the expanded code ends up as. One that isn't there becomes a
     /// register no program has, which the check of the program finds.
-    pub(super) fn register(&self, register: u32) -> u32 {
+    fn register(&self, register: u32) -> u32 {
         if let Some(own) = register.checked_sub(length(&self.places)) {
             return length(&self.fills).saturating_add(own);
         }
@@ -83,13 +122,13 @@ fn read_among<V>(globals: &[Global<V>], file: File, instructions: &[Final]) -> V
     read
 }
 
-fn fill_of<V: Copy>(
+fn fill_of<V: Clone>(
     global: &Global<V>,
     inputs: &[Option<InputValue>],
     value_of: impl Fn(InputValue) -> Option<V>,
 ) -> Option<Fill<V>> {
     match global {
-        Global::Constant(value) => Some(Fill::Constant(*value)),
+        Global::Constant(value) => Some(Fill::Constant(value.clone())),
         Global::Bar(field) => Some(Fill::Bar(*field)),
         Global::Account(field) => Some(Fill::Account(*field)),
         Global::Input(index) => match inputs.get(*index).copied().flatten()? {

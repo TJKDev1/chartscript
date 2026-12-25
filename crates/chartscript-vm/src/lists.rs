@@ -29,6 +29,7 @@ pub(crate) struct List {
 pub(crate) struct ItemSize {
     nums: u8,
     words: u8,
+    texts: u8,
 }
 
 impl ItemSize {
@@ -37,6 +38,7 @@ impl ItemSize {
         Some(Self {
             nums: u8::try_from(size.nums).ok()?,
             words: u8::try_from(size.words).ok()?,
+            texts: u8::try_from(size.texts).ok()?,
         })
     }
 }
@@ -92,6 +94,7 @@ impl List {
         Size {
             nums: self.item_size.nums.into(),
             words: self.item_size.words.into(),
+            texts: self.item_size.texts.into(),
         }
     }
 
@@ -101,6 +104,7 @@ impl List {
         Some(Size {
             nums: items.checked_mul(self.item().nums)?,
             words: items.checked_mul(self.item().words)?,
+            texts: items.checked_mul(self.item().texts)?,
         })
     }
 
@@ -165,8 +169,8 @@ mod tests {
 
     #[test]
     fn an_item_has_its_size_or_no_entry() {
-        let size = |nums, words| Size { nums, words };
-        for whole in [size(1, 2), size(255, 255)] {
+        let size = |nums, words, texts| Size { nums, words, texts };
+        for whole in [size(1, 2, 3), size(255, 255, 255)] {
             let list = ItemSize::of(whole).map(|item_size| List {
                 kind: ListKind::Let,
                 rows: 1,
@@ -175,7 +179,7 @@ mod tests {
             });
             assert_eq!(list.map(List::item), Some(whole));
         }
-        for too_large in [size(256, 0), size(0, 256)] {
+        for too_large in [size(256, 0, 0), size(0, 256, 0), size(0, 0, 256)] {
             assert_eq!(ItemSize::of(too_large), None, "{too_large:?}");
         }
     }

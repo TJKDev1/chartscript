@@ -667,7 +667,7 @@ fn a_text_prints_its_values() {
 n0 = close
 n1 = open
 n2 = 1
-t0: \"C {num:2} {bool} {num}\"
+p0: \"C {num:2} {bool} {num}\"
 0: charge 2
 1: less w0, n1, n0
 2: when_close w0, sw0, 10
@@ -675,7 +675,7 @@ t0: \"C {num:2} {bool} {num}\"
 4: charge 4
 5: less w0, n2, n0
 6: copy n4, n1
-7: print t0, n3, 2, w0
+7: print t0, p0, n3, 2, w0
 8: charge 2
 9: fire e0
 ";

@@ -7,15 +7,18 @@ use alloc::vec::Vec;
 use crate::colors::{Paint, WrittenColor};
 use crate::ir::{Address, Global};
 use crate::program::BarField;
-use crate::registers::{Num, Word};
+use crate::registers::{Num, Text, Word};
 use crate::strategy::AccountField;
+use crate::texts::SharedText;
 
 #[derive(Debug, Default)]
 pub(super) struct Globals {
     pub(super) nums: Vec<Global<f64>>,
     pub(super) words: Vec<Global<u32>>,
+    pub(super) texts: Vec<Global<SharedText>>,
     num_at: BTreeMap<Key, u32>,
     word_at: BTreeMap<Key, u32>,
+    text_at: BTreeMap<SharedText, u32>,
 }
 
 /// What tells one global value from another.
@@ -42,6 +45,17 @@ impl Globals {
         let key = key_of(global, u64::from);
         Word(register(&mut self.words, &mut self.word_at, global, key))
     }
+
+    /// The register of the text `constant`.
+    pub(super) fn text(&mut self, constant: SharedText) -> Text<Address> {
+        let global = Global::Constant(constant.clone());
+        Text(register(
+            &mut self.texts,
+            &mut self.text_at,
+            global,
+            constant,
+        ))
+    }
 }
 
 fn key_of<V>(global: Global<V>, bits: impl Fn(V) -> u64) -> Key {
@@ -55,11 +69,11 @@ fn key_of<V>(global: Global<V>, bits: impl Fn(V) -> u64) -> Key {
 }
 
 /// The place of `global` in `file`, which gets it if it isn't there yet.
-fn register<V>(
+fn register<V, K: Ord>(
     file: &mut Vec<Global<V>>,
-    places: &mut BTreeMap<Key, u32>,
+    places: &mut BTreeMap<K, u32>,
     global: Global<V>,
-    key: Key,
+    key: K,
 ) -> Address {
     // A script of 1 MiB has far fewer constants than a `u32` counts.
     let next = u32::try_from(file.len()).unwrap_or(u32::MAX);

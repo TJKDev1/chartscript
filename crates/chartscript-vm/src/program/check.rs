@@ -91,6 +91,7 @@ impl Program {
             |fills: usize, registers: u32| u32::try_from(fills).is_ok_and(|n| n <= registers);
         exist(self.nums.len(), self.registers.nums)
             && exist(self.words.len(), self.registers.words)
+            && exist(self.texts.len(), self.registers.texts)
             && self.nums.iter().all(num_fits)
             && self.words.iter().all(word_fits)
     }
@@ -106,6 +107,7 @@ impl Program {
         let rings = Size {
             nums: places(&self.num_rings),
             words: places(&self.word_rings),
+            texts: 0,
         };
         let kernels = self.kernels.iter().map(|call| call.window_bytes());
         let lists = self.lists.iter().map(|list| list.bytes());
@@ -114,7 +116,7 @@ impl Program {
             .fold(self.slots.bytes(), u64::saturating_add)
             .saturating_add(rings.bytes());
         let most = BYTES_PER_OPERATION.saturating_mul(u64::from(MAX_OPERATIONS));
-        self.registers.bytes() <= most && kept <= MAX_STORAGE
+        self.registers.register_bytes() <= most && kept <= MAX_STORAGE
     }
 
     /// Whether one instruction fires each alert and order, and their values follow each other.
@@ -131,38 +133,38 @@ impl Program {
         end == Some(self.fires)
     }
 
-    /// Whether one instruction makes each text and gives it its values, and each number in it can print.
+    /// Whether each instruction that prints a template gives it its values, and each number in it can print.
     fn texts_fit(&self) -> bool {
-        let printed = self.instructions.iter().filter_map(|found| found.printed());
-        let own = (0..).zip(self.templates.iter().map(Template::size));
-        printed.eq(own) && self.templates.iter().all(Template::can_print)
+        let mut printed = self.instructions.iter().filter_map(|found| found.printed());
+        let size_of = |template: u32| {
+            let found = self.templates.get(usize::try_from(template).ok()?);
+            found.map(Template::size)
+        };
+        printed.all(|(template, size)| size_of(template) == Some(size))
+            && self.templates.iter().all(Template::can_print)
     }
 
-    /// Whether each text goes to an alert that takes it. The alert comes right after its text, and no jump leads
-    /// in between. So it never fires with a text of another alert, or of another run.
+    /// Whether each alert that takes the last text a run printed comes right after it, and no jump leads in between. So
+    /// it never fires with a text of another alert, or of another run.
     fn alerts_follow_their_texts(&self) -> bool {
         let targets = self.instructions.iter().filter_map(|found| found.target());
         let jumped_to: BTreeSet<u32> = targets.collect();
         let mut follows_print = false;
         for (at, instruction) in (0..).zip(&self.instructions) {
-            if follows_print && jumped_to.contains(&at) {
-                return false;
-            }
+            follows_print = follows_print && !jumped_to.contains(&at);
             if let Some((index, _)) = instruction.fired() {
                 let signal = usize::try_from(index)
                     .ok()
                     .and_then(|place| self.signals.get(place));
-                if signal.is_some_and(|found| found.kind.takes_printed()) != follows_print {
+                if signal.is_some_and(|found| found.kind.takes_printed()) && !follows_print {
                     return false;
                 }
-                follows_print = false;
-            } else if follows_print && !matches!(instruction, Final::Charge { .. }) {
-                return false;
-            } else if instruction.printed().is_some() {
-                follows_print = true;
             }
+            follows_print = instruction.printed().is_some()
+                || (follows_print
+                    && matches!(instruction, Final::Charge { .. } | Final::CopyTexts { .. }));
         }
-        !follows_print
+        true
     }
 
     /// Whether each kernel takes its lengths and its multiple, and one instruction runs it, which is of its kind.
@@ -225,6 +227,7 @@ impl Program {
                 Some(Size {
                     nums: list.start.nums.checked_add(taken.nums)?,
                     words: list.start.words.checked_add(taken.words)?,
+                    texts: list.start.texts.checked_add(taken.texts)?,
                 })
             });
             is_next && next.is_some() && (1..=MAX_LENGTH).contains(&list.rows)
@@ -275,6 +278,7 @@ impl Program {
         let of_calls = self.value_whens.iter().filter_map(|call| match file {
             File::Num => call.nums,
             File::Word => call.words,
+            File::Text => None,
         });
         let kept = self
             .instructions
@@ -311,6 +315,8 @@ impl Program {
             match file {
                 File::Num => nums.remove(&place),
                 File::Word => words.remove(&place),
+                // No output takes one yet (#25).
+                File::Text => return false,
             };
         }
         if !nums.is_empty() || !words.is_empty() {
@@ -331,6 +337,7 @@ impl Program {
             let registers = match name.kind {
                 NameKind::Number => self.registers.nums,
                 NameKind::Bool | NameKind::Side | NameKind::Color => self.registers.words,
+                NameKind::Text => self.registers.texts,
             };
             name.register < registers
         })
@@ -439,6 +446,7 @@ impl Program {
             let (filled, total) = match used.file {
                 File::Num => (self.nums.len(), self.registers.nums),
                 File::Word => (self.words.len(), self.registers.words),
+                File::Text => (self.texts.len(), self.registers.texts),
             };
             let exists = used
                 .first
@@ -468,6 +476,7 @@ impl Program {
         let place_exists = instruction.drawn().is_none_or(|(file, place)| match file {
             File::Num => place < self.draws.nums,
             File::Word => place < self.draws.words,
+            File::Text => place < self.draws.texts,
         });
         registers_exist && target_exists && slots_exist && ring_exists && place_exists
     }
@@ -476,6 +485,7 @@ impl Program {
         match file {
             File::Num => self.slots.nums,
             File::Word => self.slots.words,
+            File::Text => self.slots.texts,
         }
     }
 
@@ -483,6 +493,8 @@ impl Program {
         match file {
             File::Num => &self.num_rings,
             File::Word => &self.word_rings,
+            // Nothing keeps a text yet (#25).
+            File::Text => &[],
         }
     }
 
@@ -527,8 +539,8 @@ mod tests {
     use crate::outputs::{Output, OutputKind, Texts};
     use crate::prices;
     use crate::program::{BarField, CallSite, Cost, Fill, Name, NameKind, Origin, Program, Ring};
-    use crate::registers::{ListId, Num, PackedSize, Registers, Size, Word};
-    use crate::texts::{Piece, Template};
+    use crate::registers::{ListId, Num, PackedSize, Registers, Size, Text, Word};
+    use crate::texts::{Piece, SharedText, Template};
     use crate::value_when::ValueWhenCall;
 
     fn origin(call: Option<u32>) -> Origin {
@@ -564,7 +576,12 @@ mod tests {
             calls: vec![],
             nums: vec![Fill::Constant(1.0)],
             words: vec![Fill::Constant(1)],
-            registers: Size { nums: 4, words: 4 },
+            texts: vec![SharedText::new("a")],
+            registers: Size {
+                nums: 4,
+                words: 4,
+                texts: 4,
+            },
             names: vec![],
             signals: vec![],
             templates: vec![],
@@ -573,7 +590,11 @@ mod tests {
             outputs: vec![],
             draws: Size::default(),
             colors: ColorTable::default(),
-            slots: Size { nums: 1, words: 0 },
+            slots: Size {
+                nums: 1,
+                words: 0,
+                texts: 0,
+            },
             num_rings: vec![],
             word_rings: vec![Ring {
                 start: 0,
@@ -589,10 +610,12 @@ mod tests {
         }
     }
 
+    /// Registers of every file, of which no instruction before the run fills the one for texts.
     const fn at(num: u32, word: u32) -> Registers<u32> {
         Registers {
             num: Num(num),
             word: Word(word),
+            text: Text(1),
         }
     }
 
@@ -616,6 +639,14 @@ mod tests {
         Final::CopyNums {
             to: Num(to),
             from: Num(0),
+            count,
+        }
+    }
+
+    const fn copy_texts(to: u32, count: u32) -> Final {
+        Final::CopyTexts {
+            to: Text(to),
+            from: Text(0),
             count,
         }
     }
@@ -655,6 +686,9 @@ mod tests {
             (not(1, 0), true),
             (not(0, 1), false),
             (not(4, 0), false),
+            (copy_texts(1, 3), true),
+            (copy_texts(1, 4), false),
+            (copy_texts(0, 1), false),
             (draw_num(0), false),
             (draw_word(0), false),
         ] {
@@ -666,7 +700,16 @@ mod tests {
     #[test]
     fn the_outputs_values_follow_each_other() {
         let first = output(OutputKind::PaintBackground, Size::default());
-        let after = |nums, words| output(OutputKind::PaintCandles, Size { nums, words });
+        let after = |nums, words| {
+            output(
+                OutputKind::PaintCandles,
+                Size {
+                    nums,
+                    words,
+                    texts: 0,
+                },
+            )
+        };
         for (outputs, sound) in [
             (vec![first.clone(), after(1, 1)], true),
             (vec![first.clone(), after(1, 0)], false),
@@ -684,7 +727,11 @@ mod tests {
         instructions.extend(draws);
         Program {
             outputs,
-            draws: Size { nums: 1, words: 2 },
+            draws: Size {
+                nums: 1,
+                words: 2,
+                texts: 0,
+            },
             ..program(instructions, &[1])
         }
     }
@@ -693,7 +740,14 @@ mod tests {
     fn every_value_of_an_output_is_drawn() {
         let outputs = vec![
             output(OutputKind::PaintBackground, Size::default()),
-            output(OutputKind::PaintCandles, Size { nums: 1, words: 1 }),
+            output(
+                OutputKind::PaintCandles,
+                Size {
+                    nums: 1,
+                    words: 1,
+                    texts: 0,
+                },
+            ),
         ];
         for (draws, sound) in [
             (vec![draw_num(0), draw_word(0), draw_word(1)], true),
@@ -727,9 +781,12 @@ mod tests {
         };
         let fire = |index, nums| Final::Fire {
             signal: index,
-            nums: Num(0),
-            words: Word(0),
-            size: packed(Size { nums, words: 0 }),
+            from: at(0, 0),
+            size: packed(Size {
+                nums,
+                words: 0,
+                texts: 0,
+            }),
         };
         let one = Size::NUM;
         let both = [fire(0, 1), fire(1, 0)];
@@ -760,18 +817,24 @@ mod tests {
     fn print(template: u32, nums: u32) -> Final {
         Final::Print {
             template,
-            nums: Num(0),
-            words: Word(0),
-            size: packed(Size { nums, words: 0 }),
+            from: at(0, 0),
+            size: packed(Size {
+                nums,
+                words: 0,
+                texts: 0,
+            }),
         }
     }
 
     fn fire(signal: u32) -> Final {
         Final::Fire {
             signal,
-            nums: Num(0),
-            words: Word(0),
-            size: packed(Size { nums: 0, words: 0 }),
+            from: at(0, 0),
+            size: packed(Size {
+                nums: 0,
+                words: 0,
+                texts: 0,
+            }),
         }
     }
 
@@ -784,7 +847,6 @@ mod tests {
             first: Size::default(),
         };
         let template = |piece: &Piece| Template {
-            span: Span::new(0, 0),
             pieces: vec![piece.clone()],
         };
         Program {
@@ -797,9 +859,9 @@ mod tests {
         }
     }
 
-    // ADR 0014, "Text": an alert takes the text that the run made last, so nothing else may come between.
+    // An alert with a `{…}` takes the text that the run made last, so nothing else may come between.
     #[test]
-    fn each_text_is_made_once_right_before_its_alert() {
+    fn a_text_is_made_right_before_its_alert() {
         let after_a_charge = |rest: [Final; 4]| [vec![charge(1, 0)], rest.to_vec()].concat();
         for (what, instructions, units, sound) in [
             (
@@ -872,36 +934,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn each_text_goes_to_an_alert() {
-        let two = [Piece::Number, Piece::Number];
-        let replaced = vec![
-            charge(1, 0),
-            print(0, 1),
-            charge(1, 1),
-            print(1, 1),
-            charge(1, 2),
-            fire(0),
-            fire(1),
-        ];
-        assert!(
-            !with_texts(replaced, &[1, 1, 1], &two).is_sound(),
-            "a text right after another"
-        );
-        let last = vec![
-            charge(1, 0),
-            print(0, 1),
-            charge(1, 1),
-            fire(0),
-            fire(1),
-            print(1, 1),
-        ];
-        assert!(
-            !with_texts(last, &[1, 1], &two).is_sound(),
-            "a text at the end"
-        );
-    }
-
     // ADR 0013, "Printing": at most 20 decimals.
     #[test]
     fn the_numbers_of_a_text_can_print() {
@@ -915,6 +947,41 @@ mod tests {
         }
     }
 
+    // ADR 0014, "Text": a print names the values that its template takes, and puts the text where nothing fills it.
+    #[test]
+    fn a_print_fits_its_template() {
+        let one_of_each = [Piece::Number, Piece::Bool, Piece::Text, Piece::Text];
+        let whole = Size {
+            nums: 1,
+            words: 1,
+            texts: 2,
+        };
+        for (what, template, text, size, sound) in [
+            ("as it should be", 0, 1, whole, true),
+            ("the last registers", 0, 2, whole, true),
+            ("a text past the last register", 0, 3, whole, false),
+            ("over a constant", 0, 0, whole, false),
+            ("another template", 1, 1, whole, false),
+            ("a text less", 0, 1, Size { texts: 1, ..whole }, false),
+        ] {
+            let print = Final::Print {
+                template,
+                from: Registers {
+                    text: Text(text),
+                    ..at(0, 0)
+                },
+                size: packed(size),
+            };
+            let found = Program {
+                templates: vec![Template {
+                    pieces: one_of_each.to_vec(),
+                }],
+                ..program(vec![charge(1, 0), print], &[1])
+            };
+            assert_eq!(found.is_sound(), sound, "{what}");
+        }
+    }
+
     #[test]
     fn each_kernel_is_run_once() {
         let call = |kind, length| KernelCall {
@@ -925,8 +992,8 @@ mod tests {
         let run = |kind, kernel| Final::Kernel {
             kind,
             kernel,
-            to: at(1, 1),
-            args: at(0, 0),
+            to: at(1, 1).into(),
+            args: at(0, 0).into(),
         };
         let (sma, ema) = (KernelKind::Sma, KernelKind::Ema);
         let both = vec![call(sma, 3), call(ema, 3)];
@@ -979,8 +1046,8 @@ mod tests {
             let run = Final::Kernel {
                 kind,
                 kernel: 0,
-                to: at(1, 1),
-                args: at(0, 0),
+                to: at(1, 1).into(),
+                args: at(0, 0).into(),
             };
             let found = Program {
                 kernels: vec![call],
@@ -992,13 +1059,13 @@ mod tests {
     }
 
     /// A run of the `value_when` at the index `call`, for a number and a word.
-    const fn value_when(call: u32, args: Registers<u32>, to: Registers<u32>) -> Final {
+    fn value_when(call: u32, args: Registers<u32>, to: Registers<u32>) -> Final {
         Final::ValueWhen {
             call,
             nums: 1,
             words: 1,
-            to,
-            args,
+            to: to.into(),
+            args: args.into(),
         }
     }
 
@@ -1023,7 +1090,12 @@ mod tests {
         List {
             kind,
             rows,
-            item_size: ItemSize::of(Size { nums: 2, words: 1 }).unwrap(),
+            item_size: ItemSize::of(Size {
+                nums: 2,
+                words: 1,
+                texts: 0,
+            })
+            .unwrap(),
             start,
         }
     }
@@ -1100,7 +1172,15 @@ mod tests {
     fn a_change_gives_a_list_an_item_of_its_size() {
         let lists = vec![
             list(ListKind::State, 3, Size::default()),
-            list(ListKind::Let, 2, Size { nums: 12, words: 6 }),
+            list(
+                ListKind::Let,
+                2,
+                Size {
+                    nums: 12,
+                    words: 6,
+                    texts: 0,
+                },
+            ),
         ];
         for (changed, sound) in [
             (vec![], true),
@@ -1121,12 +1201,28 @@ mod tests {
 
     /// Lists whose items have two numbers and a word, and entries that stand for one of them.
     fn lists_and_choices() -> Vec<List> {
-        let end = Size { nums: 12, words: 6 };
-        let numbers = Size { nums: 2, words: 0 };
+        let end = Size {
+            nums: 12,
+            words: 6,
+            texts: 0,
+        };
+        let numbers = Size {
+            nums: 2,
+            words: 0,
+            texts: 0,
+        };
         vec![
             // 0 and 1: lists of 3
             list(ListKind::Let, 3, Size::default()),
-            list(ListKind::Let, 3, Size { nums: 6, words: 3 }),
+            list(
+                ListKind::Let,
+                3,
+                Size {
+                    nums: 6,
+                    words: 3,
+                    texts: 0,
+                },
+            ),
             // 2: can stand for a list of 3
             list(ListKind::Chosen, 3, end),
             // 3: only for one of 2
@@ -1207,7 +1303,17 @@ mod tests {
     #[test]
     fn the_items_of_lists_follow_each_other() {
         let first = list(ListKind::Let, 3, Size::default());
-        let after = |nums, words, rows| list(ListKind::Let, rows, Size { nums, words });
+        let after = |nums, words, rows| {
+            list(
+                ListKind::Let,
+                rows,
+                Size {
+                    nums,
+                    words,
+                    texts: 0,
+                },
+            )
+        };
         for (what, lists, sound) in [
             ("one after the other", vec![first, after(6, 3, 1)], true),
             ("a gap in the numbers", vec![first, after(7, 3, 1)], false),
@@ -1371,8 +1477,8 @@ mod tests {
         for (words, sound) in [(None, true), (Some(0), false)] {
             let run = Final::ValueWhen {
                 call: 0,
-                args: at(3, 0),
-                to: at(3, 3),
+                args: at(3, 0).into(),
+                to: at(3, 3).into(),
                 nums: 1,
                 words: 0,
             };
@@ -1475,15 +1581,25 @@ mod tests {
         for (first, nums, sound) in [(2, 2, true), (3, 2, false), (4, 1, false), (9, 0, true)] {
             let fire = |size| Final::Fire {
                 signal: 0,
-                nums: Num(first),
-                words: Word(first),
+                from: at(first, first),
                 size: packed(size),
             };
             let words = Size {
                 nums: 0,
                 words: nums,
+                texts: 0,
             };
-            for (file, size) in [("nums", Size { nums, words: 0 }), ("words", words)] {
+            for (file, size) in [
+                (
+                    "nums",
+                    Size {
+                        nums,
+                        words: 0,
+                        texts: 0,
+                    },
+                ),
+                ("words", words),
+            ] {
                 let used: Vec<u32> = fire(size).uses().map(|found| found.count).collect();
                 assert_eq!(used.is_empty(), nums == 0, "{file}");
                 let found = program(vec![], &[]);
@@ -1522,8 +1638,8 @@ mod tests {
             let run = Final::Kernel {
                 kind,
                 kernel: 0,
-                to: at(to.0, to.1),
-                args: at(args.0, args.1),
+                to: at(to.0, to.1).into(),
+                args: at(args.0, args.1).into(),
             };
             let name = kind.name();
             assert!(run.uses().all(|used| used.count > 0), "{name}");
@@ -1643,16 +1759,20 @@ mod tests {
 
     #[test]
     fn the_memory_is_within_the_limits() {
-        let with = |nums, words| Program {
-            registers: Size { nums, words },
+        let with = |nums, words, texts| Program {
+            registers: Size { nums, words, texts },
             ..program(vec![], &[])
         };
-        assert!(with(5_999_999, 2).is_sound(), "48,000,000 bytes");
-        assert!(!with(5_999_999, 3).is_sound(), "4 more");
-        assert!(!with(6_000_000, 1).is_sound(), "4 more");
-        assert!(with(1, 1).is_sound(), "one for each that's filled");
-        assert!(!with(0, 1).is_sound(), "none for the number");
-        assert!(!with(1, 0).is_sound(), "none for the word");
+        // A register for a text takes 32 bytes.
+        assert!(with(5_999_995, 2, 1).is_sound(), "48,000,000 bytes");
+        assert!(!with(5_999_995, 3, 1).is_sound(), "4 more");
+        assert!(!with(5_999_996, 1, 1).is_sound(), "4 more");
+        assert!(with(1, 1, 1_499_999).is_sound(), "47,999,980 bytes");
+        assert!(!with(1, 1, 1_500_000).is_sound(), "32 more");
+        assert!(with(1, 1, 1).is_sound(), "one for each that's filled");
+        assert!(!with(0, 1, 1).is_sound(), "none for the number");
+        assert!(!with(1, 0, 1).is_sound(), "none for the word");
+        assert!(!with(1, 1, 0).is_sound(), "none for the text");
         let words = |bars| Program {
             word_rings: vec![Ring {
                 start: 0,
@@ -1674,7 +1794,11 @@ mod tests {
                 kind,
                 register,
             }],
-            registers: Size { nums: 4, words: 3 },
+            registers: Size {
+                nums: 4,
+                words: 3,
+                texts: 2,
+            },
             ..program(vec![], &[])
         };
         for (kind, register, sound) in [
@@ -1683,6 +1807,8 @@ mod tests {
             (NameKind::Bool, 2, true),
             (NameKind::Bool, 3, false),
             (NameKind::Side, 3, false),
+            (NameKind::Text, 1, true),
+            (NameKind::Text, 2, false),
         ] {
             let found = named(kind, register).is_sound();
             assert_eq!(found, sound, "{kind:?} in {register}");

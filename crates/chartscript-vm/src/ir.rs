@@ -22,7 +22,7 @@ use crate::program::{BarField, NameKind};
 use crate::registers::{ListId, Num, Registers, Size, Word};
 use crate::settings::InputValue;
 use crate::strategy::{AccountField, StrategyOptions};
-use crate::texts::Template;
+use crate::texts::{SharedText, Template};
 
 /// A script, ready to expand.
 #[derive(Clone, Debug)]
@@ -35,7 +35,9 @@ pub(crate) struct Script {
     pub(crate) nums: Vec<Global<f64>>,
     /// What fills each global register of the `word` file.
     pub(crate) words: Vec<Global<u32>>,
-    /// The numbers, bools and sides of the script's own names, outside its blocks.
+    /// What fills each global register of the `text` file.
+    pub(crate) texts: Vec<Global<SharedText>>,
+    /// The script's own names that hold one value, outside its blocks.
     pub(crate) names: Vec<Named>,
     /// The inputs that are constants, and the values of the account, whose history something reads, in the
     /// script's own code or in a function.
@@ -55,8 +57,7 @@ pub(crate) struct Script {
     pub(crate) signals: Vec<Signal>,
     /// How many values of each file they fire with.
     pub(crate) fires: Size,
-    /// The texts with a `{…}`, in source order. Only the message of an alert can be one yet, so the program has
-    /// each once.
+    /// The texts with a `{…}`, in the order they're lowered. Every copy of the code that makes one shares it.
     pub(crate) templates: Vec<Template>,
     /// The options of the header, for a strategy.
     pub(crate) strategy: Option<StrategyOptions>,
@@ -303,7 +304,11 @@ impl Op {
         {
             return *item;
         }
-        Size { nums: 0, words: 0 }
+        Size {
+            nums: 0,
+            words: 0,
+            texts: 0,
+        }
     }
 }
 

@@ -291,13 +291,14 @@ fn check_drawn(machine: &Machine, expected: &[reference::Drawn], (source, run): 
 }
 
 /// Whether both are `na`, or the same value. `0` and `-0` are one number (ADR 0013).
-fn same(program: &Program, found: Value, expected: &reference::Value) -> bool {
+fn same(program: &Program, found: Value<'_>, expected: &reference::Value) -> bool {
     match (found, expected) {
         (Value::Number(a), reference::Value::Num(b)) => {
             (a.is_nan() && b.is_nan()) || a.partial_cmp(b) == Some(Ordering::Equal)
         }
         (Value::Bool(a), reference::Value::Bool(b)) => a == *b,
         (Value::Side(a), reference::Value::Side(b)) => a == *b,
+        (Value::Text(a), reference::Value::Text(b)) => a == b,
         (Value::Color(a), reference::Value::Color(b)) => a.map(|id| color_of(program, id)) == *b,
         _ => false,
     }
@@ -305,9 +306,14 @@ fn same(program: &Program, found: Value, expected: &reference::Value) -> bool {
 
 /// Where `error` stopped, as the evaluator says it.
 fn stop_of(error: &RunError, source: &str) -> Stop {
-    assert_eq!(error.kind, RunErrorKind::OutOfFuel);
+    let bytes = match error.kind {
+        RunErrorKind::OutOfFuel => None,
+        RunErrorKind::TextTooLong { bytes } => Some(bytes),
+        RunErrorKind::NoBar | _ => panic!("a script doesn't stop with {:?}", error.kind),
+    };
     let calls = error.calls.iter();
     Stop {
+        bytes,
         at: error.span,
         calls: calls
             .map(|call| (call.function.text(source).to_owned(), call.at))
@@ -405,10 +411,13 @@ fn compare_script(source: &str, prices: &Prices, counts: &mut Counts) {
             runs = runs.strict_add(1);
             machine.set_account(account);
             let result = machine.run(&bars, pass);
-            if result.is_err() {
+            let is_out = result
+                .as_ref()
+                .is_err_and(|error| error.kind == RunErrorKind::OutOfFuel);
+            if is_out {
                 counts.stopped = counts.stopped.strict_add(1);
             }
-            let too_much = if result.is_err() {
+            let too_much = if is_out {
                 counts.stopped > MOST_STOPPED
             } else {
                 machine.units_spent() > MOST_UNITS

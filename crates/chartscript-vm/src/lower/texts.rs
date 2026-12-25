@@ -1,4 +1,4 @@
-//! Texts with a `{…}`, whose characters a run works out (LANGUAGE.md §4).
+//! Texts (LANGUAGE.md §4): those written out, and those with a `{…}`, whose characters a run works out.
 
 use alloc::vec::Vec;
 
@@ -8,16 +8,39 @@ use chartscript_syntax::ast::{AstNode as _, Interpolation, Text, TextPart};
 
 use super::calls::moved;
 use super::expressions::Goal;
-use super::{Lowered, Lowerer, Stop};
+use super::{Lowered, Lowerer, Stop, all_at};
 use crate::instruction::Instruction;
+use crate::ir::Address;
 use crate::missing::Missing;
 use crate::prices;
-use crate::registers::{PackedSize, Size};
-use crate::texts::{Piece, Template};
+use crate::registers::{PackedSize, Registers, Size};
+use crate::texts::{Piece, SharedText, Template};
 
 impl<'a> Lowerer<'a> {
-    /// Works out the values in `text`, which has a `{…}`, in the order they're written, and then prints it.
-    pub(super) fn print(&mut self, text: Text<'a>) -> Lowered<()> {
+    /// Where the text `text` is.
+    pub(super) fn text(
+        &mut self,
+        text: Text<'a>,
+        hint: Option<Registers<Address>>,
+    ) -> Lowered<Registers<Address>> {
+        match text.value() {
+            Some(written) => Ok(self.constant_text(&written)),
+            None => self.print(text, hint),
+        }
+    }
+
+    /// The register of a text that the script writes out.
+    pub(super) fn constant_text(&mut self, written: &str) -> Registers<Address> {
+        all_at(self.globals.text(SharedText::new(written)).0)
+    }
+
+    /// Works out the values in `text`, which has a `{…}`, in the order they're written, and then prints it. Gives where
+    /// the text is.
+    pub(super) fn print(
+        &mut self,
+        text: Text<'a>,
+        hint: Option<Registers<Address>>,
+    ) -> Lowered<Registers<Address>> {
         let at = text.syntax().span();
         let mut pieces = Vec::new();
         for part in text.parts() {
@@ -26,10 +49,15 @@ impl<'a> Lowerer<'a> {
                 TextPart::Chunk(_) | _ => Piece::Literal(part.value().ok_or(Stop::Bug(at))?),
             });
         }
-        let template = Template { span: at, pieces };
+        let template = Template { pieces };
         let size = template.size();
+        let result = self.hint_or_fresh(hint, Size::TEXT);
         let mark = self.mark();
-        let values = self.fresh(size);
+        let mut values = self.fresh(size);
+        if size.texts == 0 {
+            // The text takes the place of the first text it prints, so without any it can go straight to its own.
+            values.text = result.text;
+        }
         let mut next = Size::default();
         for (part, piece) in text.parts().zip(&template.pieces) {
             if let TextPart::Interpolation(interpolation) = part {
@@ -40,14 +68,14 @@ impl<'a> Lowerer<'a> {
         }
         let print = Instruction::Print {
             template: u32::try_from(self.templates.len()).unwrap_or(u32::MAX),
-            nums: values.num,
-            words: values.word,
+            from: values,
             size: PackedSize::of(size).ok_or(Stop::Bug(at))?,
         };
         self.emit(prices::printing(size.values()), at, print);
-        self.release(mark);
         self.templates.push(template);
-        Ok(())
+        self.copy(result, values, Size::TEXT, at);
+        self.release(mark);
+        Ok(result)
     }
 
     /// How `interpolation` prints.
@@ -64,6 +92,7 @@ impl<'a> Lowerer<'a> {
             // A bare `na` too.
             None | Some(ValueType::Number) => Ok(Piece::Number),
             Some(ValueType::Bool) => Ok(Piece::Bool),
+            Some(ValueType::Text) => Ok(Piece::Text),
             Some(ty) => self.missing(Missing::Values(ty), value.syntax().span()),
         }
     }

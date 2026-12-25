@@ -90,7 +90,7 @@ impl<'a> Lowerer<'a> {
         if let Some(item) = self.item_type(ty) {
             return self.list_declaration(id, item, value, span);
         }
-        let size = self.size_of(ty, value.syntax().span())?;
+        let size = self.kept_size_of(ty, value.syntax().span())?;
         let variable = self.fresh(size);
         let mark = self.mark();
         let first = self.value(Some(value), span)?;
@@ -258,8 +258,8 @@ impl<'a> Lowerer<'a> {
     ) -> Lowered<()> {
         let span = node.span();
         let counter_size = Size {
-            nums: 0,
             words: RANGE_COUNTER_WORDS,
+            ..Size::default()
         };
         let counter = self.fresh(counter_size).word;
         let start = Instruction::RangeStart {

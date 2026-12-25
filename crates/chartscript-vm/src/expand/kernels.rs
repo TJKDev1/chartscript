@@ -34,8 +34,8 @@ impl<'a> Expander<'a> {
         let run = Instruction::Kernel {
             kind: step.kind,
             kernel: u32::try_from(self.kernels.len()).ok()?,
-            to: self.registers_of(frame, step.to),
-            args: self.registers_of(frame, step.args),
+            to: self.registers_of(frame, step.to).into(),
+            args: self.registers_of(frame, step.args).into(),
         };
         self.kernels.push(call);
         self.write(run, origin);

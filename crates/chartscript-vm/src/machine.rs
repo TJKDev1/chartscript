@@ -16,6 +16,7 @@ mod firing;
 mod lists;
 mod memory;
 mod printer;
+mod texts;
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -32,9 +33,11 @@ use crate::outputs::{Drawn, Values};
 use crate::program::{BarField, Fill, NameKind, Origin, Program, callers};
 use crate::settings::Side;
 use crate::strategy::{Account, AccountField};
+use crate::texts::MAX_TEXT_BYTES;
 use firing::Firing;
 use lists::Lists;
-use memory::Memory;
+use memory::{Memory, index};
+use texts::Texts;
 
 /// The units each run of a bar gets (LANGUAGE.md §8).
 pub const UNITS_PER_RUN: u32 = 1_000_000;
@@ -130,6 +133,7 @@ pub struct Machine {
     program: Program,
     nums: Memory<f64>,
     words: Memory<u32>,
+    texts: Texts,
     lists: Lists,
     /// The registers that hold a value of the bar, at most one for each field, and which it is.
     bar_values: Vec<(u32, BarField)>,
@@ -213,7 +217,7 @@ pub enum RunErrorKind {
 /// What a name holds.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
-pub enum Value {
+pub enum Value<'a> {
     /// A number, a fraction or a multiple of the stop. `na` is NaN.
     Number(f64),
     /// A bool.
@@ -222,6 +226,8 @@ pub enum Value {
     Side(Side),
     /// A colour, or `None` for `na`.
     Color(Option<ColorId>),
+    /// A text, at most 1,024 bytes.
+    Text(&'a str),
 }
 
 impl Machine {
@@ -231,6 +237,7 @@ impl Machine {
         let registers = program.registers;
         let nums = Memory::new(registers.nums, program.slots.nums, &program.num_rings);
         let words = Memory::new(registers.words, program.slots.words, &program.word_rings);
+        let texts = Texts::new(registers.texts, &program.texts);
         let lists = Lists::new(&program.lists);
         let bar_values = values_among(&program.nums, bar_field)
             .chain(values_among(&program.words, bar_field))
@@ -248,6 +255,7 @@ impl Machine {
             program,
             nums,
             words,
+            texts,
             lists,
             bar_values,
             account_values,
@@ -256,7 +264,7 @@ impl Machine {
             has_drawn: false,
             firing,
             effects,
-            printed: String::new(),
+            printed: String::with_capacity(index(MAX_TEXT_BYTES)),
             kernels,
             times_held,
             account,
@@ -279,6 +287,8 @@ impl Machine {
     pub fn restart(&mut self) {
         self.nums.clear();
         self.words.clear();
+        // The constants stay.
+        self.texts.start_run();
         self.lists.clear(&self.program.lists);
         self.set_constants();
         self.has_drawn = false;
@@ -366,6 +376,7 @@ impl Machine {
         self.is_live = self.closed >= self.live_from;
         self.untouched = self.closed.saturating_add(1);
         self.fill_from(bars);
+        self.texts.start_run();
         self.lists.start_run(&self.program.lists);
         let result = self.execute(bars);
         if result.is_ok() {
@@ -421,24 +432,33 @@ impl Machine {
 
     /// The error of a run that has no fuel left for the operation at `origin`.
     fn no_fuel_at(&self, origin: Option<Origin>) -> RunError {
+        self.error_at(origin, RunErrorKind::OutOfFuel)
+    }
+
+    /// The error `kind` of the operation at `origin`, which should always be there.
+    fn error_at(&self, origin: Option<Origin>, kind: RunErrorKind) -> RunError {
         RunError {
             span: origin.map_or(Span::new(0, 0), |found| found.span),
             calls: callers(&self.program.calls, origin.and_then(|found| found.call)).collect(),
             bar: self.closed,
-            kind: RunErrorKind::OutOfFuel,
+            kind,
         }
     }
 
     /// Each number, bool, side and colour the script declares outside its blocks and functions, with its
     /// name, as the most recent run left it. `source` is the script that was compiled. For tests and
     /// debuggers: what a script draws comes from its outputs.
-    pub fn values<'a>(&'a self, source: &'a str) -> impl Iterator<Item = (&'a str, Value)> + 'a {
+    pub fn values<'a>(
+        &'a self,
+        source: &'a str,
+    ) -> impl Iterator<Item = (&'a str, Value<'a>)> + 'a {
         self.program.names.iter().map(move |name| {
             let value = match name.kind {
                 NameKind::Number => Value::Number(self.nums.get(name.register)),
                 NameKind::Bool => Value::Bool(self.words.get(name.register) != 0),
                 NameKind::Side => Value::Side(Side::of_word(self.words.get(name.register))),
                 NameKind::Color => Value::Color(ColorId::of_word(self.words.get(name.register))),
+                NameKind::Text => Value::Text(self.texts.get(name.register)),
             };
             (name.at.text(source), value)
         })
@@ -618,6 +638,7 @@ impl RunError {
 
 #[cfg(test)]
 mod tests {
+    use alloc::collections::BTreeSet;
     use alloc::format;
     use alloc::string::{String, ToString as _};
     use alloc::vec::Vec;
@@ -676,5 +697,43 @@ mod tests {
         assert!(program.nums.len() > 5_000, "each constant has a register");
         let machine = Machine::new(program);
         assert_eq!(machine.bar_values.len(), 3, "`close`, `hl2`, `is_closed`");
+    }
+
+    // ADR 0014, "Text": the registers hold at most the texts of one run. Each block here starts after more empty texts
+    // than the one before it, so each bar puts its text in another register.
+    #[test]
+    fn the_registers_hold_the_texts_of_one_run() {
+        const BLOCKS: usize = 20;
+        let mut source = String::from("chartscript 1\nindicator \"t\"\nlet none = \"\"\n");
+        for block in 0..BLOCKS {
+            writeln!(source, "if bar_index mod {BLOCKS} == {block} {{").unwrap();
+            for name in 0..block {
+                writeln!(source, "let e{name} = none").unwrap();
+            }
+            source.push_str("let made = \"bar {bar_index}\"\n}\n");
+        }
+        let tree = parse(&source).unwrap();
+        let program = compile(&check(&tree), &Settings::new()).unwrap();
+        let mut machine = Machine::new(program);
+        let close: Vec<f64> = (0..200).map(f64::from).collect();
+        let bars = Bars {
+            close: &close,
+            ..Bars::default()
+        };
+        let mut used = BTreeSet::new();
+        for bar in 0..close.len() {
+            for pass in [Pass::Tick, Pass::Close] {
+                machine.run(&bars, pass).unwrap();
+                let held: Vec<(u32, &str)> = machine.texts.held().collect();
+                let [(register, text)] = held.as_slice() else {
+                    panic!("one text on bar {bar}, not {held:?}");
+                };
+                assert_eq!(*text, format!("bar {bar}"));
+                used.insert(*register);
+            }
+        }
+        assert_eq!(used.len(), BLOCKS, "each block has a register of its own");
+        machine.restart();
+        assert_eq!(machine.texts.held().count(), 0, "after a restart");
     }
 }

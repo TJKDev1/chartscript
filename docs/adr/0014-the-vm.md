@@ -4,7 +4,7 @@
   costs, what the 250,000 operations count, the bytes an operation takes and the colours of outputs)
   and [ADR 0027](0027-which-colours-a-script-can-make.md) (which colours a script can make, at most 256),
   and on 2026-12-24 and 2026-12-25 (#24: how lists are stored and changed, and then how they're copied
-  and chosen)
+  and chosen) and on 2026-12-25 (#25: how texts are held, let go of and counted)
 - Date: 2026-12-14
 - Issue: #7
 
@@ -110,7 +110,7 @@ no record exists at run time.
 |---|---|---|---|
 | `num` (`f64`) | `number`, `fraction`, `risk` | ADR 0013 | `na`: the canonical NaN |
 | `word` (`u32`) | `bool`, `side`, `color`, `dash`, `kind`, `shape`, `place`, `timeframe`, `symbol` | See below | 0 |
-| `text` (`Rc<str>`) | `text` | UTF-8, at most 1,024 bytes | `""` |
+| `text` (`Arc<str>`, or none for `""`) | `text` | UTF-8, at most 1,024 bytes | `""` |
 
 In the `word` file, `bool` is 0 for `false` and 1 for `true`, and `side` is 0 for `flat`, 1 for
 `long` and 2 for `short`. A colour is an index into the script's colour table, and 0 is `na`. The
@@ -140,13 +140,22 @@ register of its own, and a list of records copies every field on each `push` and
 `Line 4, column 12: this record has 70 fields, counting those of the records inside it; a record can
 have at most 64`.
 
-**Text** is immutable and shared, so copying it costs a reference count. A join or interpolation
+**Text** is immutable and shared, so copying it costs a reference count. The empty text is held as no text at all, so
+there's one way to hold it, and it takes no memory. Until 2026-12-25 this said `Rc<str>`. That would have made the
+machine neither `Send` nor `Sync`, which its public API promises. In WASM, `Arc<str>` costs the same. A join or interpolation
 whose result would pass 1,024 bytes is a run-time error (Running out, below):
 `Line 7, column 12: this text would be 1,300 bytes long; text can be at most 1,024 bytes`. The checker
 refuses a text with more than 1,024 bytes written out, its escapes read and its `{…}` left aside, so such
 a script never runs. A run pays for a text's bytes while it makes them, so it stops in the text if the
 fuel runs out there. An alert that fires keeps the message it had then, so later passes of a loop don't
 change it.
+
+A run starts by dropping the texts that the run before it left in registers. A register that a run doesn't write keeps
+what an earlier run put there, and a script can write other registers on each bar, in blocks that run on different
+bars. Within the 250,000 operations, that could have left about 100 MiB of texts that nothing reads. The machine notes
+each register the first time a run puts a text in it, so the work follows what that run paid for, and not the size of
+the script. What the last finished run drew and fired keeps its own references, so it's still there while the next
+run works.
 
 ### Compiling
 
@@ -206,7 +215,7 @@ when the node is built and nothing writes.
 | State | `load_state_num d, slot`, `store_state_num slot, a` |
 | Built-ins | `call_builtin id, args, results, kernel` |
 | Lists | `list l`, `list_copy l, m`, `list_choose l, m`, `list_push l, item`, `list_set l, i, item`, `list_remove l, i`, `list_clear l`, `list_at d, l, i`, `list_size d, l`, `list_next item, l, t` |
-| Text | `text_join d, a, b`, `print template, nums, words` |
+| Text | `text_join d, a, b`, `print d, template, nums, words`, where `d` is also the first of the texts it prints |
 | Outputs and effects | `output col, a`, `when_check id, cond, mode, t`, `effect id, kind, args`, `draw kind, key, args` |
 | Fuel | `charge units` |
 
@@ -254,10 +263,10 @@ library function would, except `value_when`. It has a ring of `occurrence + 1` v
 its `src` has values in, and a count of the closed bars where its condition held, which gives the place
 in the ring.
 
-Nothing allocates after the node is built except text: each join or interpolation makes a new one. A
+Nothing allocates after the node is built except text: each join or interpolation makes a new one, unless it's empty. A
 machine that starts over makes its kernels again, and frees the old ones first.
 Each text value lives in a register, a slot, a ring entry or a list item, and is at most 1,024
-bytes, so the limits below bound it.
+bytes, so the limits below bound it, and those in registers are at most what one run makes (Text, above).
 
 **Slots are numbered** in the order the copies of the functions are made, and within a copy in
 source order: each `state`, each stateful built-in call and each `when` takes the next free slots or
@@ -539,7 +548,7 @@ The error points at the largest part:
 script may use 32 MiB; this list is the largest part`.
 
 Registers and the program aren't counted. The 250,000 operations bound them, and the compiler is
-free to change them within a version.
+free to change them within a version. The texts in registers are bounded by a run's fuel instead (Text, above).
 
 ### What the plugin holds
 
@@ -550,12 +559,12 @@ default. A script's node holds:
 |---|---|---|
 | The script's storage | 32 MiB | The limit above, which counts the clocks' second copies and ring logs |
 | Program and registers | 16 MiB | 250,000 operations, at most 64 bytes each, which a test of the compiler checks |
-| Text a run makes | 16 MiB | Fuel: 1 unit for each 16 bytes |
+| Texts that runs made, outside the storage | 48 MiB | Fuel: 1 unit for each 16 bytes, so 16 MiB for each run. The registers and what's drawn can be from the run in progress, and what's drawn from the two runs before it |
 | A run's alerts and orders | 16 MiB | One record of at most 64 bytes per statement, besides its text |
 | Drawings and their undo log | 5 MiB | 500 per kind and 1,000 log entries per kind, each with at most 1,024 bytes of text |
 | The node's copy of its inputs | Grows with the chart | About 5 MiB per 100,000 rows of six columns |
 
-That leaves about 170 MiB for inputs, over three million chart rows. The compiler's own memory
+That leaves about 140 MiB for inputs, over three million chart rows. The compiler's own memory
 while it compiles is bounded by the source's 1 MiB (ADR 0015) and the 250,000 operations, and it
 frees it before the first bar. How many rows the node keeps once a chart grows past that is the
 node's to decide (#33).

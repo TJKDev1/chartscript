@@ -6,7 +6,7 @@ use crate::FALLBACK_BARS;
 use crate::instruction::Instruction;
 use crate::ir::{Address, History, HistoryRead, Lasting, ReadOf, State, When};
 use crate::program::{BarField, Origin};
-use crate::registers::{Num, Registers, Size, Word};
+use crate::registers::{Num, Registers, Size, Text, Word};
 use crate::settings::InputValue;
 
 impl<'a> Expander<'a> {
@@ -247,5 +247,6 @@ fn moved(value: Registers<Address>, by: Size) -> Registers<Address> {
     Registers {
         num: Num(value.num.0.after(by.nums)),
         word: Word(value.word.0.after(by.words)),
+        text: Text(value.text.0.after(by.texts)),
     }
 }

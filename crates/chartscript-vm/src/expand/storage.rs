@@ -177,6 +177,7 @@ impl Storage {
         let taken = list.places().unwrap_or(Size {
             nums: u32::MAX,
             words: u32::MAX,
+            texts: u32::MAX,
         });
         self.next_items = self.next_items.plus(taken);
         self.lists.push((list, part, origin));
@@ -243,6 +244,8 @@ impl Storage {
         let registers = match file {
             File::Num => kept.nums,
             File::Word => kept.words,
+            // Nothing keeps a text yet (#25).
+            File::Text => return None,
         };
         let wanted = u32::from(register);
         let run = registers
@@ -360,6 +363,8 @@ impl KeptHistory {
         Size {
             nums: self.nums.read.count_ones(),
             words: self.words.read.count_ones(),
+            // Nothing keeps a text yet (#25).
+            texts: 0,
         }
     }
 }

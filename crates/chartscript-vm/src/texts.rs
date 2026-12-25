@@ -1,22 +1,42 @@
-//! The texts that a run makes: those with a `{…}` (LANGUAGE.md §4).
+//! Texts as a machine holds them, and those that a run makes: the ones with a `{…}` (LANGUAGE.md §4).
 
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::fmt;
 
 use chartscript_maths::{Fixed, MAX_PLACES, Shortest};
-use chartscript_syntax::Span;
 
 use crate::registers::Size;
 
 /// The most bytes a text has (ADR 0014, "Text").
 pub(crate) const MAX_TEXT_BYTES: u32 = 1_024;
 
+/// A text that never changes. Every copy shares its characters, so copying one costs a reference count.
+///
+/// The empty text has no characters to share, and [`new`](Self::new) is the only way to make one from characters. So
+/// it's held in one way, and two texts are the same only if their characters are.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct SharedText(Option<Arc<str>>);
+
+impl SharedText {
+    pub(crate) fn new(characters: &str) -> Self {
+        Self((!characters.is_empty()).then(|| Arc::from(characters)))
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        self.0.as_deref().unwrap_or_default()
+    }
+
+    /// Whether it's the empty text.
+    pub(crate) const fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+}
+
 /// A text of the script with a `{…}`, whose characters a run works out.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Template {
-    /// The text, for the error when it's too long.
-    pub(crate) span: Span,
     pub(crate) pieces: Vec<Piece>,
 }
 
@@ -31,6 +51,8 @@ pub(crate) enum Piece {
     Decimals(u8),
     /// `{x}`, a bool.
     Bool,
+    /// `{x}`, a text.
+    Text,
 }
 
 impl Template {
@@ -46,22 +68,23 @@ impl Template {
     pub(crate) fn can_print(&self) -> bool {
         self.pieces.iter().all(|piece| match piece {
             Piece::Decimals(places) => *places <= MAX_PLACES,
-            Piece::Literal(_) | Piece::Number | Piece::Bool => true,
+            Piece::Literal(_) | Piece::Number | Piece::Bool | Piece::Text => true,
         })
     }
 
-    /// Writes the text to `to`, with the values that `num` and `word` give for each place among those of their
-    /// file. Fails only if `to` does.
-    pub(crate) fn write(
+    /// Writes the text to `to`, with the values that `num`, `word` and `text` give for each place among those of
+    /// their file. Fails only if `to` does.
+    pub(crate) fn write<'t>(
         &self,
         to: &mut impl fmt::Write,
         num: impl Fn(u32) -> f64,
         word: impl Fn(u32) -> u32,
+        text: impl Fn(u32) -> &'t str,
     ) -> fmt::Result {
         let mut next = Size::default();
         for piece in &self.pieces {
             match piece {
-                Piece::Literal(text) => to.write_str(text)?,
+                Piece::Literal(written) => to.write_str(written)?,
                 Piece::Number => write!(to, "{}", Shortest::new(num(next.nums)))?,
                 // `Lowerer::piece` and the check of the program let no more than `MAX_PLACES` through, so there's
                 // always a number.
@@ -71,6 +94,7 @@ impl Template {
                     }
                 }
                 Piece::Bool => write!(to, "{}", word(next.words) != 0)?,
+                Piece::Text => to.write_str(text(next.texts))?,
             }
             next = next.plus(piece.size());
         }
@@ -89,6 +113,7 @@ impl fmt::Display for Template {
                 Piece::Number => f.write_str("{num}")?,
                 Piece::Decimals(places) => write!(f, "{{num:{places}}}")?,
                 Piece::Bool => f.write_str("{bool}")?,
+                Piece::Text => f.write_str("{text}")?,
             }
         }
         f.write_str("\"")
@@ -99,9 +124,14 @@ impl Piece {
     /// How many values it prints.
     pub(crate) const fn size(&self) -> Size {
         match self {
-            Self::Literal(_) => Size { nums: 0, words: 0 },
+            Self::Literal(_) => Size {
+                nums: 0,
+                words: 0,
+                texts: 0,
+            },
             Self::Number | Self::Decimals(_) => Size::NUM,
             Self::Bool => Size::WORD,
+            Self::Text => Size::TEXT,
         }
     }
 }

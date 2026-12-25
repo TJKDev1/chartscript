@@ -145,16 +145,32 @@ const fn with_multiple(row: Row) -> Row {
     }
 }
 
-const NO_ARGS: Size = Size { nums: 0, words: 0 };
+const NO_ARGS: Size = Size {
+    nums: 0,
+    words: 0,
+    texts: 0,
+};
 const NUM: Size = Size::NUM;
-const TWO_NUMS: Size = Size { nums: 2, words: 0 };
+const TWO_NUMS: Size = Size {
+    nums: 2,
+    words: 0,
+    texts: 0,
+};
 const BOOL: Size = Size::WORD;
 /// `supertrend`'s `line` and `side`.
-const LINE_AND_SIDE: Size = Size { nums: 1, words: 1 };
+const LINE_AND_SIDE: Size = Size {
+    nums: 1,
+    words: 1,
+    texts: 0,
+};
 
 /// A record of this many numbers.
 const fn record(nums: u32) -> Size {
-    Size { nums, words: 0 }
+    Size {
+        nums,
+        words: 0,
+        texts: 0,
+    }
 }
 
 const NO_LENGTHS: LengthCount = LengthCount { all: 0, paid: 0 };

@@ -257,6 +257,10 @@ impl SignalKind {
             Self::Enter(_) => (7, 1),
             Self::Exit { .. } => (1, 0),
         };
-        Size { nums, words }
+        Size {
+            nums,
+            words,
+            texts: 0,
+        }
     }
 }

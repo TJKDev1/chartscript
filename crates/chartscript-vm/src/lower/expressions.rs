@@ -135,9 +135,7 @@ impl<'a> Lowerer<'a> {
         match leaf {
             Expr::Name(name) => self.name(name, hint),
             Expr::Literal(literal) => self.literal(literal),
-            Expr::Text(text) => {
-                self.missing(Missing::Values(ValueType::Text), text.syntax().span())
-            }
+            Expr::Text(text) => self.text(text, hint),
             Expr::Binary(_)
             | Expr::Unary(_)
             | Expr::IsNa(_)

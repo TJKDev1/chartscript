@@ -47,12 +47,13 @@ impl Lowerer<'_> {
         at: Span,
     ) -> Registers<Address> {
         let nums = u32::try_from(AccountField::POSITION_NUMS.len()).unwrap_or(u32::MAX);
-        let place = self.hint_or_fresh(hint, Size { nums, words: 1 });
+        let fields = Size { nums, ..Size::WORD };
+        let place = self.hint_or_fresh(hint, fields);
         for (by, field) in (0..).zip(AccountField::POSITION_NUMS) {
             let from = self.account_value(field);
             let to = Registers {
                 num: Num(place.num.0.after(by)),
-                word: place.word,
+                ..place
             };
             self.copy(to, from, Size::NUM, at);
         }

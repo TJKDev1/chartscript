@@ -279,14 +279,26 @@ fn what_is_missing_says_so() {
         ),
         (
             "let row = \"r\"\nshow(row, \"c\", 1)",
-            "Line 3, column 11: ChartScript can't run this use of text yet",
+            "Line 4, column 6: ChartScript can't run this use of text yet",
         ),
         (
             "let x = list(capacity: 5)\nx.push(\"a\")",
             "Line 3, column 9: ChartScript can't run this use of text yet",
         ),
         (
-            "let x = \"a\"",
+            "state x = \"a\"",
+            "Line 3, column 11: ChartScript can't run this use of text yet",
+        ),
+        (
+            "let x = record(a: \"a\")\nlet y = x[1].a",
+            "Line 4, column 9: ChartScript can't run this use of text yet",
+        ),
+        (
+            "let x = value_when(close > 1, \"a\")",
+            "Line 3, column 9: ChartScript can't run this use of text yet",
+        ),
+        (
+            "let x = \"a\" == \"b\"",
             "Line 3, column 9: ChartScript can't run this use of text yet",
         ),
         (
@@ -517,7 +529,7 @@ fn a_function_that_nothing_calls_is_left_out() {
 
 #[test]
 fn a_missing_part_is_typed() {
-    let source = script("let x = \"a\"");
+    let source = script("state x = \"a\"");
     let error = compile_source(&source, &[]).unwrap_err();
     assert_eq!(
         error.kind,

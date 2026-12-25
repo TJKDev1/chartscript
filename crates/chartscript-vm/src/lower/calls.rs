@@ -23,7 +23,7 @@ use crate::ir::{Address, Call, Op};
 use crate::kernels::{KernelKind, size_of_value};
 use crate::missing::Missing;
 use crate::prices;
-use crate::registers::{Num, Registers, Size, Word};
+use crate::registers::{Num, Registers, Size, Text, Word};
 use crate::strategy::AccountField;
 
 /// What a postfix expression starts with: a value, or the call of a name.
@@ -696,6 +696,7 @@ pub(super) fn moved(at: Registers<Address>, by: Size) -> Registers<Address> {
     Registers {
         num: Num(at.num.0.after(by.nums)),
         word: Word(at.word.0.after(by.words)),
+        text: Text(at.text.0.after(by.texts)),
     }
 }
 

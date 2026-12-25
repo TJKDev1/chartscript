@@ -61,8 +61,7 @@ impl<'a> Lowerer<'a> {
         let args = u32::try_from(arguments.args().count()).unwrap_or(u32::MAX);
         let fire = Instruction::Fire {
             signal: u32::try_from(self.signals.len()).unwrap_or(u32::MAX),
-            nums: values.num,
-            words: values.word,
+            from: values,
             size: PackedSize::of(size).ok_or(Stop::Bug(at))?,
         };
         self.emit(prices::call(args), at, fire);
@@ -114,7 +113,7 @@ impl<'a> Lowerer<'a> {
         if let Some(Expr::Text(text)) = without_brackets(written)
             && text.value().is_none()
         {
-            self.print(text)?;
+            self.print(text, None)?;
             return Ok(Message::Printed);
         }
         self.literal_text(written).map(Message::Literal)

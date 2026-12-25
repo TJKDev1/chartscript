@@ -67,7 +67,7 @@ impl<'a> Lowerer<'a> {
             if param.ty == ParamType::Value(ValueType::Color) {
                 color = Some(value.word);
             }
-            self.draw(file, value, at);
+            self.draw(file, value, at)?;
         }
         let output = Output {
             span: at,
@@ -107,7 +107,7 @@ impl<'a> Lowerer<'a> {
     }
 
     /// Gives an output the value at `value`.
-    fn draw(&mut self, file: File, value: Registers<Address>, at: Span) {
+    fn draw(&mut self, file: File, value: Registers<Address>, at: Span) -> Lowered<()> {
         let place = self.draws;
         let (size, draw) = match file {
             File::Num => (
@@ -124,9 +124,12 @@ impl<'a> Lowerer<'a> {
                     from: value.word,
                 },
             ),
+            // `output_arguments` keeps texts apart.
+            File::Text => return Err(Stop::Bug(at)),
         };
         self.draws = place.plus(size);
         self.emit(0, at, draw);
+        Ok(())
     }
 
     /// The default of the optional parameter `param`, as BUILTINS.md writes it.
@@ -174,8 +177,7 @@ impl<'a> Lowerer<'a> {
         all_at(self.globals.word(Global::Color(color)).0)
     }
 
-    /// The text `expr`, which has to be a literal without a `{…}`: only an alert's message can have one yet
-    /// (#25).
+    /// The text `expr`, which has to be a literal without a `{…}`: no output takes any other text yet (#25).
     pub(super) fn literal_text(&mut self, expr: Expr<'a>) -> Lowered<String> {
         let span = expr.syntax().span();
         let missing = Missing::Values(ValueType::Text);
@@ -229,7 +231,7 @@ fn texts_of(name: &str, texts: &[(&str, String)], given: &[Given]) -> Texts {
         value: match value.map(|found| &found.value) {
             Some(GivenValue::Text(text)) => ShownAs::Text(text.clone()),
             Some(GivenValue::At(File::Word, _)) => ShownAs::Bool,
-            Some(GivenValue::At(File::Num, _)) | None => ShownAs::Number,
+            Some(GivenValue::At(File::Num | File::Text, _)) | None => ShownAs::Number,
         },
     }
 }
