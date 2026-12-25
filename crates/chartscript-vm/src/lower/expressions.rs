@@ -367,25 +367,7 @@ impl<'a> Lowerer<'a> {
             let right = self.value(step.operand, span)?;
             self.release(mark);
             let op = step.op().and_then(arithmetic).ok_or(Stop::Bug(span))?;
-            let instruction = match (ty, op) {
-                (Some(ValueType::Text), BinaryOp::Add) => Instruction::JoinTexts {
-                    to: result.text,
-                    a: left.text,
-                    b: right.text,
-                },
-                (Some(ValueType::Color), BinaryOp::Coalesce) => Instruction::CoalesceColors {
-                    to: result.word,
-                    a: left.word,
-                    b: right.word,
-                },
-                (Some(ValueType::Text | ValueType::Color), _) => return Err(Stop::Bug(span)),
-                _ => Instruction::Binary {
-                    op,
-                    to: result.num,
-                    a: left.num,
-                    b: right.num,
-                },
-            };
+            let instruction = operator_on(ty, op, result, (left, right)).ok_or(Stop::Bug(span))?;
             self.emit(prices::OPERATION, step.operator.span(), instruction);
             left = result;
         }
@@ -546,6 +528,38 @@ impl<'a> Lowerer<'a> {
     }
 }
 
+/// `to = a op b`, where `ty` is the type of all three, or `None` for a bare `na`, which is a number. Gives `None` if no
+/// value of that type has the operator. The checker refuses those. Without this, such a value would be read as a number
+/// from a register that belongs to another value.
+fn operator_on(
+    ty: Option<ValueType>,
+    op: BinaryOp,
+    to: Registers<Address>,
+    (a, b): (Registers<Address>, Registers<Address>),
+) -> Option<Instruction<Address, Target>> {
+    match (ty, op) {
+        (None | Some(ValueType::Number | ValueType::Fraction | ValueType::Risk), _) => {
+            Some(Instruction::Binary {
+                op,
+                to: to.num,
+                a: a.num,
+                b: b.num,
+            })
+        }
+        (Some(ValueType::Text), BinaryOp::Add) => Some(Instruction::JoinTexts {
+            to: to.text,
+            a: a.text,
+            b: b.text,
+        }),
+        (Some(ValueType::Color), BinaryOp::Coalesce) => Some(Instruction::CoalesceColors {
+            to: to.word,
+            a: a.word,
+            b: b.word,
+        }),
+        _ => None,
+    }
+}
+
 /// The comparison `a op b` of two numbers. `a > b` is `b < a`.
 fn compare_nums(
     op: ast::BinaryOp,
@@ -596,5 +610,67 @@ fn arithmetic(op: ast::BinaryOp) -> Option<BinaryOp> {
         | ast::BinaryOp::Greater
         | ast::BinaryOp::GreaterOrEqual
         | _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chartscript_check::builtins::ValueType;
+
+    use super::operator_on;
+    use crate::instruction::{BinaryOp, Instruction};
+    use crate::ir::Address;
+    use crate::lower::all_at;
+    use crate::registers::{Num, Text, Word};
+
+    // LANGUAGE.md §7: numbers have every operator, colours `??` and texts `+`. No script gets here with another, because
+    // the checker refuses it.
+    #[test]
+    fn a_type_has_its_own_operators() {
+        let [to, a, b] = [1, 2, 3].map(Address::Local);
+        let on = |ty, op| operator_on(ty, op, all_at(to), (all_at(a), all_at(b)));
+        let numbers = [
+            None,
+            Some(ValueType::Number),
+            Some(ValueType::Fraction),
+            Some(ValueType::Risk),
+        ];
+        for op in [
+            BinaryOp::Add,
+            BinaryOp::Subtract,
+            BinaryOp::Multiply,
+            BinaryOp::Divide,
+            BinaryOp::Remainder,
+            BinaryOp::Coalesce,
+        ] {
+            for ty in numbers {
+                let expected = Instruction::Binary {
+                    op,
+                    to: Num(to),
+                    a: Num(a),
+                    b: Num(b),
+                };
+                assert_eq!(on(ty, op), Some(expected), "{op:?} on {ty:?}");
+            }
+            let join = Instruction::JoinTexts {
+                to: Text(to),
+                a: Text(a),
+                b: Text(b),
+            };
+            let expected = (op == BinaryOp::Add).then_some(join);
+            assert_eq!(on(Some(ValueType::Text), op), expected, "{op:?} on texts");
+            let coalesce = Instruction::CoalesceColors {
+                to: Word(to),
+                a: Word(a),
+                b: Word(b),
+            };
+            let of_colors = (op == BinaryOp::Coalesce).then_some(coalesce);
+            assert_eq!(
+                on(Some(ValueType::Color), op),
+                of_colors,
+                "{op:?} on colours"
+            );
+            assert_eq!(on(Some(ValueType::Bool), op), None, "{op:?} on bools");
+        }
     }
 }
