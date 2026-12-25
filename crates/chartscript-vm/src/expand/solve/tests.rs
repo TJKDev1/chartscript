@@ -399,7 +399,7 @@ fn states_that_fade_each_other_are_one_visit() {
     }
 }
 
-/// `r` and `s`, records of `fields` colours each, and a function of both.
+/// `r` and `s`, records of `fields` colours each, a function of both, and one that gives either of two lists.
 fn with_records(fields: usize, body: &str, calls: usize) -> String {
     let record = |color: &str| {
         let written: Vec<String> = (0..fields)
@@ -409,7 +409,7 @@ fn with_records(fields: usize, body: &str, calls: usize) -> String {
     };
     let (r, s) = (record("up"), record("down"));
     let mut code = format!(
-        "fn f(p, r, s) {{\n{body}\nreturn r\n}}\nlet p = close > open\nlet r = {r}\nlet s = {s}\n"
+        "fn either(p, a, b) {{\nif p {{ return a }}\nreturn b\n}}\nfn f(p, r, s) {{\n{body}\nreturn r\n}}\nlet p = close > open\nlet r = {r}\nlet s = {s}\n"
     );
     for call in 0..calls {
         writeln!(code, "let y{call} = f(p, r, s)").unwrap();
@@ -430,10 +430,16 @@ fn an_operation_makes_fewer_than_8_values_a_unit() {
     let read = "let x# = list(capacity: 1)\nx#.push(r)\nlet y# = x#.at(0)";
     let written = "let x# = list(capacity: 1)\nx#.push(r)\nx#.set(0, s)";
     let visited = "let x# = list(capacity: 1)\nx#.push(r)\nfor y# in x# { }";
+    let copied = "let x# = list(capacity: 1)\nx#.push(r)\nlet y# = x#\nlet z# = y#";
+    let chosen = "let x# = list(capacity: 1)\nx#.push(r)\nlet y# = list(capacity: 1)\ny#.push(s)\n\
+                  let n# = (if p then x# else y#).size()";
+    let given = "let x# = list(capacity: 1)\nx#.push(r)\nlet y# = list(capacity: 1)\ny#.push(s)\n\
+                 let n# = either(p, x#, y#).size()";
     for fields in [1, 7, 8, 63, 64] {
         let mut most = 0_usize;
         for statement in [
-            choice, chain, unnamed, assigned, state, returns, read, written, visited,
+            choice, chain, unnamed, assigned, state, returns, read, written, visited, copied,
+            chosen, given,
         ] {
             // A `state` can't come after a `return` (LANGUAGE.md §9), and nothing else is mixed here.
             let body: Vec<String> = (0..50)

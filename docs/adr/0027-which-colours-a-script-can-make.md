@@ -1,6 +1,7 @@
 # 0027: Which colours a script can make
 
-- Status: accepted, amended on 2026-12-24 (#24: the colours of lists)
+- Status: accepted, amended on 2026-12-24 (#24: the colours of lists) and on 2026-12-25 (#24:
+  the colours of copied and chosen lists)
 - Date: 2026-12-24
 - Issue: #35
 
@@ -90,6 +91,8 @@ matter in which order a compiler works them out:
   they stand. `xs.at(i)` and the item of a `for item in xs` have the colours of the list. `remove` and `clear`
   take none away, and a place without an item gives `na`, which has none. Each copy of a function has lists of
   its own, and so has each copy of an unrolled loop's body, for the lists declared in it.
+- A copy of a list has the colours of the list it copies and of everything that's put in the copy. The original
+  has none of the copy's. An `if` expression or a call that gives a list has the colours of each list it can give.
 
 Two colours are one when they're built the same way ([ADR 0005](0005-values-of-every-type.md)). That
 decides the count, and what `==` gives:
@@ -129,8 +132,10 @@ opacities from 0 to 1.
 
 **The work.** The compiler keeps one value for each name and field in each copy, one for each choice and
 each colour that's made, and one link for each assignment. A list counts as a name for each field of its
-items that something reads or writes, and a `push` or a `set` as an assignment. It visits each a fixed
-number of times. The 250,000 operations bound them, because copying 8 values costs 1 more
+items that something reads or writes, and a `push`, a `set` or a copy as an assignment. An `if` expression or
+a call that gives a list counts as a choice for each of those fields. Each operation that gives a list also
+counts the copy of one item among the 250,000. The compiler visits each value and link a fixed number of
+times. The 250,000 operations bound them, because copying 8 values costs 1 more
 ([ADR 0023](0023-what-an-operation-costs.md)). The worst is a copy of 63 colours for 8 operations, so there are
 fewer than 8 values and 8 links for each operation, and fewer than 2,000,000 of each. The sets take at
 most 64 MB. A value takes 84 bytes with its set, a link, and its places in the lists of the search and in

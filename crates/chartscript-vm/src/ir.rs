@@ -19,7 +19,7 @@ use crate::kernels::{KernelKind, MOST_LENGTHS};
 use crate::missing::Missing;
 use crate::outputs::Output;
 use crate::program::{BarField, NameKind};
-use crate::registers::{Num, Registers, Size, Word};
+use crate::registers::{ListId, Num, Registers, Size, Word};
 use crate::settings::InputValue;
 use crate::strategy::{AccountField, StrategyOptions};
 use crate::texts::Template;
@@ -254,8 +254,12 @@ pub(crate) enum Op {
     /// Runs a call of `value_when`, the one at this index in [`Script::value_when_steps`]. Each copy of the call
     /// keeps its own values.
     ValueWhen(usize),
-    /// Declares a list.
-    DeclareList(ListStep),
+    /// Adds the entry of a new list, and empties it or fills it with a copy.
+    DeclareList(ListDeclaration),
+    /// Adds an entry without items, for an `if` expression or a call that gives one of several lists.
+    AddChosenEntry(ChosenEntry),
+    /// Makes such an entry stand for one of the lists.
+    ChooseList(ListChoice),
     /// Notes which colours a value can have.
     Colors(ColorStep),
     /// An output, whose values the instructions before it have drawn.
@@ -291,20 +295,56 @@ pub(crate) struct ValueWhenStep {
     pub(crate) to: Registers<Address>,
 }
 
-/// A `let` or a `state` of a new list.
+impl Op {
+    /// The size of an item of the list that the step gives, or nothing if it gives none.
+    pub(crate) const fn given_item(&self) -> Size {
+        if let Self::DeclareList(ListDeclaration { item, .. })
+        | Self::ChooseList(ListChoice { item, .. }) = self
+        {
+            return *item;
+        }
+        Size { nums: 0, words: 0 }
+    }
+}
+
+/// The declaration of a list.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct ListStep {
+pub(crate) struct ListDeclaration {
     /// Its number among the body's lists.
     pub(crate) list: u32,
-    /// Where its handle goes.
-    pub(crate) handle: Word<Address>,
-    /// Its `capacity:`, a constant in each copy.
-    pub(crate) capacity: Num<Address>,
+    pub(crate) starts: ListStart,
     /// The size of an item.
     pub(crate) item: Size,
     pub(crate) is_state: bool,
-    /// The call that makes it.
+    /// The expression that gives it.
     pub(crate) made_at: Span,
+}
+
+/// An entry for one of several lists.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ChosenEntry {
+    /// Its number among the body's lists.
+    pub(crate) list: u32,
+    /// The size of an item of any of them.
+    pub(crate) item: Size,
+}
+
+/// Makes the entry `list`, which an [`Op::AddChosenEntry`] made, stand for the list that `from` is or stands for.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ListChoice {
+    pub(crate) list: ListId<Address>,
+    pub(crate) from: ListId<Address>,
+    /// The size of an item of either.
+    pub(crate) item: Size,
+}
+
+/// How a list starts where it's declared.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ListStart {
+    /// Empty, with this `capacity:`, a constant in each copy of the code.
+    Empty(Num<Address>),
+    /// As a copy of this one.
+    CopyOf(ListId<Address>),
 }
 
 /// What an output's step adds to the [`Output`].
@@ -358,6 +398,9 @@ pub(crate) enum Address {
     Param { index: u32, offset: u32 },
     /// A register of where the body's result goes.
     Result(u32),
+    /// The list with this number among the body's own. It's no register. A [`Param`](Self::Param) or a
+    /// [`Result`](Self::Result) that's a list leads to an entry too.
+    List(u32),
 }
 
 impl Address {
@@ -371,6 +414,8 @@ impl Address {
                 offset: offset.saturating_add(by),
             },
             Self::Result(offset) => Self::Result(offset.saturating_add(by)),
+            // A list has no parts.
+            Self::List(_) => self,
         }
     }
 }

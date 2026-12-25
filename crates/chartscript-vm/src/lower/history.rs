@@ -79,9 +79,22 @@ impl<'a> Lowerer<'a> {
         let to = self.fresh(read.size);
         let mark = self.mark();
         let expr = index.index().ok_or(Stop::Bug(at))?;
-        let span = expr.syntax().span();
-        let back = self.value(Some(expr), span)?.num;
+        let back = self.value(Some(expr), expr.syntax().span())?.num;
         self.release(mark);
+        self.emit_history_read(read, (expr, back), at, to)?;
+        Ok(to)
+    }
+
+    /// Runs `read`, whose index `expr` gives `back`, and puts the result in `to`. An index can have such a read in it, as
+    /// deep as they nest, so this is a function of its own.
+    fn emit_history_read(
+        &mut self,
+        read: &Read,
+        (expr, back): (Expr<'a>, Num<Address>),
+        at: Span,
+        to: Registers<Address>,
+    ) -> Lowered<()> {
+        let span = expr.syntax().span();
         let folded = self.checked.constants().value_of(expr.syntax().id());
         if matches!(folded, Some(Folded::Settings | Folded::Parameters)) {
             self.step(0, span, Op::CheckIndex(back));
@@ -93,11 +106,11 @@ impl<'a> Lowerer<'a> {
             HistoryOf::Account(field) => self.account_read(field),
             HistoryOf::Position => {
                 self.position_read(read, to, back, at);
-                return Ok(to);
+                return Ok(());
             }
             HistoryOf::Constant => {
                 self.constant_read(read, to, back, at);
-                return Ok(to);
+                return Ok(());
             }
             HistoryOf::Computed => {
                 self.note_keeper(at)?;
@@ -112,7 +125,7 @@ impl<'a> Lowerer<'a> {
             to,
         }));
         self.step(prices::giving(read.size.values()), at, step);
-        Ok(to)
+        Ok(())
     }
 
     /// Reads the constant `read` as it was `back` bars ago, into `to`. It's the same on every bar and

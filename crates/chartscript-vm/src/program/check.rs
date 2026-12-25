@@ -7,16 +7,25 @@
 //!   comes right after it, with no jump in between;
 //! - each kernel takes its lengths, and one instruction runs it;
 //! - each `value_when` has rings that hold its values, and one instruction runs it;
-//! - one instruction declares each list, one that changes a list gives it items of its size, and each list's items
-//!   start where those of the one before it end;
+//! - one instruction declares each list that has items. A copy has items of the same size as its source, and room for
+//!   as many. A change gives an item of the list's size, and a read stays inside an item. An entry that stands for one
+//!   of several lists is never declared or changed, and only stands for lists with items of its size and no more rows
+//!   than it says. Each list's items start where those of the one before it end;
 //! - each ring starts where the one before it ends, and the memory a machine allocates is within the
 //!   limits;
 //! - at most one instruction keeps values in each ring;
 //! - each charge is for something and is the sum of its operations' costs, and all of them add up to
-//!   the program's operations and what they cost extra;
+//!   the program's operations that a run pays for and what they cost extra;
 //! - everything an operation pays for stands after a charge in its own stretch, and every way back to
 //!   the start of a loop goes through a charge, so nothing runs for free and nothing runs forever;
 //! - each call is expanded from one before it, so the calls that led somewhere come to an end.
+//!
+//! It doesn't prove *when* an instruction runs. A `let` list could be changed before its declaration, and an entry
+//! read before anything was chosen for it. The compiler writes neither. If it did, the first would change what an
+//! earlier run left, and the second would read an empty list.
+//!
+//! It accepts an entry that chooses itself, or a ring of them. That's harmless: the machine notes the list that an
+//! entry stands for when it's chosen, so finding it takes one step and never goes round.
 
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
@@ -26,9 +35,10 @@ use chartscript_check::builtins::MAX_LENGTH;
 use super::{BarField, Cost, Fill, NameKind, Program, Ring};
 use crate::colors::{Color, ColorId};
 use crate::effects::Signal;
-use crate::instruction::{Access, File, Final};
+use crate::instruction::{Access, File, Final, ListUse};
 use crate::kernels::KernelCall;
-use crate::registers::Size;
+use crate::lists::ListKind;
+use crate::registers::{ListId, Size};
 use crate::strategy::AccountField;
 use crate::texts::Template;
 use crate::value_when::ValueWhenCall;
@@ -190,24 +200,24 @@ impl Program {
         all_fit && run.next().is_none()
     }
 
-    /// Whether one instruction declares each list, each instruction that changes one gives it items of its size, and
-    /// their items follow each other. What only reads a list takes a handle, and this doesn't prove that the word has
-    /// one: a stray word could be another list's. No read through a word can go outside the lists' memory.
+    /// Whether one instruction declares each list, all that's done with one fits its items, and the items follow each
+    /// other.
     fn lists_fit(&self) -> bool {
-        let declared = self
-            .instructions
-            .iter()
-            .filter_map(|found| found.declared_list());
-        let mut changes = self
-            .instructions
-            .iter()
-            .filter_map(|found| found.changed_list());
-        let changes_fit = changes.all(|(index, item)| {
-            let list = usize::try_from(index)
-                .ok()
-                .and_then(|at| self.lists.get(at));
-            list.is_some_and(|found| item.is_none_or(|size| size == found.item))
+        let uses = || {
+            self.instructions
+                .iter()
+                .filter_map(|found| found.list_use())
+        };
+        let declared = uses().filter_map(|found| {
+            if let ListUse::Declare { list, .. } = found {
+                Some(list.0)
+            } else {
+                None
+            }
         });
+        let own = (0..)
+            .zip(&self.lists)
+            .filter(|(_, list)| list.kind != ListKind::Chosen);
         let mut next = Some(Size::default());
         let follow = self.lists.iter().all(|list| {
             let is_next = next == Some(list.start);
@@ -217,9 +227,44 @@ impl Program {
                     words: list.start.words.checked_add(taken.words)?,
                 })
             });
-            is_next && next.is_some() && (1..=MAX_LENGTH).contains(&list.capacity)
+            is_next && next.is_some() && (1..=MAX_LENGTH).contains(&list.rows)
         });
-        changes_fit && follow && declared.eq((0..).zip(&self.lists).map(|(index, _)| index))
+        uses().all(|used| self.list_suits(used) == Some(true))
+            && follow
+            && declared.eq(own.map(|(index, _)| index))
+    }
+
+    /// Whether what `used` does with a list suits it, and `None` if there's no such list.
+    fn list_suits(&self, used: ListUse<u32>) -> Option<bool> {
+        let list_at = |entry: ListId<u32>| self.lists.get(usize::try_from(entry.0).ok()?);
+        Some(match used {
+            ListUse::Declare { list, from } => {
+                let own = list_at(list)?;
+                let fits = match from {
+                    None => true,
+                    // The copy has room for every item, whichever list it's a copy of.
+                    Some(copied) => {
+                        let source = list_at(copied)?;
+                        source.item == own.item && source.rows <= own.rows && copied != list
+                    }
+                };
+                fits && own.kind != ListKind::Chosen
+            }
+            ListUse::Choose { list, from } => {
+                let (entry, source) = (list_at(list)?, list_at(from)?);
+                entry.kind == ListKind::Chosen
+                    && source.item == entry.item
+                    && source.rows <= entry.rows
+            }
+            ListUse::Change { list, item } => {
+                let own = list_at(list)?;
+                own.kind != ListKind::Chosen && item.is_none_or(|size| size == own.item)
+            }
+            ListUse::Read { list, end } => {
+                let item = list_at(list)?.item;
+                end.nums <= item.nums && end.words <= item.words
+            }
+        })
     }
 
     /// Whether at most one instruction keeps values in each ring of `file`. A second one would overwrite those of
@@ -334,7 +379,8 @@ impl Program {
             }
             total = total.saturating_add(paid);
         }
-        costs.next().is_none() && total == self.operations.saturating_add(self.extra_units())
+        let counted = total.saturating_add(self.unpaid_operations());
+        costs.next().is_none() && counted == self.operations.saturating_add(self.extra_units())
     }
 
     /// Whether every stretch has at most one charge, before all that's paid for, and every jump back
@@ -475,10 +521,11 @@ mod tests {
     use crate::effects::{ExitSide, Message, Signal, SignalKind, Unit};
     use crate::instruction::{Final, UnaryOp};
     use crate::kernels::{KernelCall, KernelKind};
-    use crate::lists::{List, ListChange};
+    use crate::lists::{List, ListChange, ListKind};
     use crate::outputs::{Output, OutputKind, Texts};
+    use crate::prices;
     use crate::program::{BarField, CallSite, Cost, Fill, Name, NameKind, Origin, Program, Ring};
-    use crate::registers::{Num, Registers, Size, Word};
+    use crate::registers::{ListId, Num, Registers, Size, Word};
     use crate::texts::{Piece, Template};
     use crate::value_when::ValueWhenCall;
 
@@ -965,19 +1012,58 @@ mod tests {
         }
     }
 
-    const fn list(capacity: u32, start: Size, is_state: bool) -> List {
+    /// A list whose items have two numbers and a word.
+    const fn list(kind: ListKind, rows: u32, start: Size) -> List {
         List {
-            capacity,
+            kind,
+            rows,
             item: Size { nums: 2, words: 1 },
             start,
-            is_state,
         }
     }
 
     const fn declare(index: u32) -> Final {
         Final::DeclareList {
-            to: Word(1),
-            list: index,
+            list: ListId(index),
+        }
+    }
+
+    /// Declares the list `index` as a copy of `from`.
+    const fn copy_list(index: u32, from: u32) -> Final {
+        Final::CopyList {
+            list: ListId(index),
+            from: ListId(from),
+        }
+    }
+
+    const fn choose(index: u32, from: u32) -> Final {
+        Final::ChooseList {
+            list: ListId(index),
+            from: ListId(from),
+        }
+    }
+
+    /// Reads the values of an item of the list `index` from `first` on, `nums` numbers and `words` words.
+    const fn read(index: u32, first: (u8, u8), (nums, words): (u8, u8)) -> Final {
+        Final::ListAt {
+            to: at(1, 1),
+            list: ListId(index),
+            place: Num(0),
+            first,
+            nums,
+            words,
+        }
+    }
+
+    /// Goes to the next item of the list `index`, with `nums` numbers and `words` words, or to the end.
+    const fn next(index: u32, (nums, words): (u8, u8)) -> Final {
+        Final::ListNext {
+            counter: Word(1),
+            list: ListId(index),
+            to: at(1, 2),
+            nums,
+            words,
+            done: 4,
         }
     }
 
@@ -985,7 +1071,7 @@ mod tests {
     const fn change(change: ListChange, index: u32, (nums, words): (u8, u8)) -> Final {
         Final::ChangeList {
             change,
-            list: index,
+            list: ListId(index),
             place: Num(0),
             item: at(1, 1),
             nums,
@@ -1007,8 +1093,8 @@ mod tests {
     #[test]
     fn a_change_gives_a_list_an_item_of_its_size() {
         let lists = vec![
-            list(3, Size::default(), true),
-            list(2, Size { nums: 12, words: 6 }, false),
+            list(ListKind::State, 3, Size::default()),
+            list(ListKind::Let, 2, Size { nums: 12, words: 6 }),
         ];
         for (changed, sound) in [
             (vec![], true),
@@ -1027,10 +1113,95 @@ mod tests {
         }
     }
 
+    /// Lists whose items have two numbers and a word, and entries that stand for one of them.
+    fn lists_and_choices() -> Vec<List> {
+        let end = Size { nums: 12, words: 6 };
+        let numbers = Size { nums: 2, words: 0 };
+        vec![
+            // 0 and 1: lists of 3
+            list(ListKind::Let, 3, Size::default()),
+            list(ListKind::Let, 3, Size { nums: 6, words: 3 }),
+            // 2: can stand for a list of 3
+            list(ListKind::Chosen, 3, end),
+            // 3: only for one of 2
+            list(ListKind::Chosen, 2, end),
+            // 4: for one of 4
+            list(ListKind::Chosen, 4, end),
+            // 5: of items without a word
+            List {
+                item: numbers,
+                ..list(ListKind::Chosen, 3, end)
+            },
+            // 6 isn't there
+        ]
+    }
+
+    // ADR 0014, "Lists": an entry without items stands for lists with items of its size, and nothing changes a list
+    // through it. What reads an item reads values that it has.
+    #[test]
+    fn an_instruction_suits_the_lists_it_names() {
+        let lists = lists_and_choices();
+        for (why, instruction, sound) in [
+            ("one of the lists", choose(2, 0), true),
+            ("the other", choose(2, 1), true),
+            ("one chosen before", choose(4, 2), true),
+            ("one with more rows", choose(3, 0), false),
+            ("one of other items", choose(2, 5), false),
+            ("one of larger items", choose(5, 0), false),
+            ("for a list of its own", choose(0, 1), false),
+            ("one that isn't there", choose(2, 6), false),
+            ("for one that isn't there", choose(6, 0), false),
+            ("a chosen one is declared", declare(2), false),
+            ("a chosen one takes a copy", copy_list(2, 0), false),
+            (
+                "a chosen one is emptied",
+                change(ListChange::Clear, 2, (0, 0)),
+                false,
+            ),
+            (
+                "a chosen one gets an item",
+                change(ListChange::Push, 2, (2, 1)),
+                false,
+            ),
+            ("a whole item", read(2, (0, 0), (2, 1)), true),
+            ("the end of an item", read(0, (1, 0), (1, 1)), true),
+            ("past its numbers", read(0, (1, 0), (2, 1)), false),
+            ("past its words", read(0, (0, 1), (0, 1)), false),
+            ("a word it doesn't have", read(5, (0, 0), (0, 1)), false),
+            ("of a list that isn't there", read(6, (0, 0), (0, 0)), false),
+            ("a loop over a chosen one", next(2, (2, 1)), true),
+            ("a loop that reads past an item", next(1, (2, 2)), false),
+            ("a loop over one that isn't there", next(6, (0, 0)), false),
+        ] {
+            let found = with_lists(lists.clone(), &[instruction]);
+            assert_eq!(found.is_sound(), sound, "{why}: {instruction}");
+        }
+    }
+
+    // ADR 0014, "Lists": a copy has room for the items of any list it can be a copy of.
+    #[test]
+    fn a_copy_suits_the_lists_it_names() {
+        for (why, second, sound) in [
+            ("a copy of a list", copy_list(1, 0), true),
+            ("of a chosen one", copy_list(1, 2), true),
+            ("of one with fewer rows", copy_list(1, 3), true),
+            ("of one with more rows", copy_list(1, 4), false),
+            ("of one with other items", copy_list(1, 5), false),
+            ("of itself", copy_list(1, 1), false),
+            ("of one that isn't there", copy_list(1, 6), false),
+        ] {
+            let found = Program {
+                lists: lists_and_choices(),
+                ..program(vec![charge(1, 0), declare(0), second], &[1])
+            };
+            assert_eq!(found.is_sound(), sound, "{why}: {second}");
+        }
+    }
+
     #[test]
     fn the_items_of_lists_follow_each_other() {
-        let first = list(3, Size::default(), false);
-        let after = |nums, words, capacity| list(capacity, Size { nums, words }, false);
+        let first = list(ListKind::Let, 3, Size::default());
+        let after = |nums, words, rows| list(ListKind::Let, rows, Size { nums, words });
         for (what, lists, sound) in [
             ("one after the other", vec![first, after(6, 3, 1)], true),
             ("a gap in the numbers", vec![first, after(7, 3, 1)], false),
@@ -1045,7 +1216,7 @@ mod tests {
             ("no room for an item", vec![first, after(6, 3, 0)], false),
             (
                 "a `state`, which takes twice as much",
-                vec![list(3, Size::default(), true), after(6, 3, 1)],
+                vec![list(ListKind::State, 3, Size::default()), after(6, 3, 1)],
                 false,
             ),
         ] {
@@ -1056,7 +1227,7 @@ mod tests {
     // A change pays for the items it moves, so nothing after it is paid for by the charge before it.
     #[test]
     fn a_change_of_a_list_ends_its_stretch() {
-        let lists = vec![list(1, Size::default(), false)];
+        let lists = vec![list(ListKind::Let, 1, Size::default())];
         let clear = change(ListChange::Clear, 0, (0, 0));
         for (instructions, units, sound) in [
             (vec![charge(1, 0), declare(0), clear], vec![1], true),
@@ -1080,12 +1251,14 @@ mod tests {
     fn lists_that_take_too_much_do_not_fit() {
         let wide = |capacity, nums| List {
             item: Size { nums, words: 0 },
-            ..list(capacity, Size::default(), false)
+            ..list(ListKind::Let, capacity, Size::default())
         };
         for (nums, sound) in [(419, true), (420, false)] {
             let instructions = vec![charge(1, 0), declare(0)];
             let found = Program {
                 lists: vec![wide(10_000, nums)],
+                // The declaration counts the copy of an item.
+                operations: 1 + prices::copying(nums),
                 ..program(instructions, &[1])
             };
             assert_eq!(found.is_sound(), sound, "10,000 items of {nums} numbers");

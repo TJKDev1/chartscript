@@ -31,6 +31,7 @@ mod lists;
 mod outputs;
 mod statements;
 mod strategies;
+mod suffixes;
 mod texts;
 mod value_when;
 
@@ -60,7 +61,6 @@ use crate::strategy::{AccountField, StrategyOptions};
 use crate::texts::Template;
 use colors::BodyColors;
 use globals::Globals;
-use lists::NamedList;
 
 /// Writes `checked`, a script without errors, as flat code.
 pub(crate) fn lower(checked: &Checked<'_>) -> Result<Script, CompileError> {
@@ -170,10 +170,8 @@ struct Lowerer<'a> {
 #[derive(Debug, Default)]
 struct BodyWriter {
     current: Body,
-    /// Where each `let`, parameter and loop variable is.
+    /// Where each `let`, `state`, parameter and loop variable is.
     names: BTreeMap<DeclarationId, Registers<Address>>,
-    /// The names that hold a list. They aren't among `names`.
-    lists: BTreeMap<DeclarationId, NamedList>,
     /// The `state`s declared so far, and the slots of each.
     states: Vec<State>,
     slots: BTreeMap<DeclarationId, Size>,
@@ -435,8 +433,8 @@ impl Lowerer<'_> {
             TypeKind::Record(fields) => fields.iter().try_fold(Size::default(), |size, field| {
                 Ok(size.plus(self.size_of(field.ty(), at)?))
             }),
-            TypeKind::List(_) => self.missing(Missing::Lists, at),
-            TypeKind::Nothing => Ok(Size::default()),
+            // A list is never in a register.
+            TypeKind::List(_) | TypeKind::Nothing => Ok(Size::default()),
             TypeKind::Value(_) | _ => Err(Stop::Bug(at)),
         }
     }

@@ -93,6 +93,41 @@ const SIDES: [&str; 3] = ["long", "short", "flat"];
 /// Colours that a `mix` can always take, because none of them is a name that's assigned again.
 const COLORS: [&str; 5] = ["up", "down", "tint", "#7c5cff", "#7c5cff80"];
 
+/// What the name of a list starts with, which says what it holds ([`Names::lists`]).
+const LIST_KINDS: [&str; 5] = ["ln", "lb", "ls", "lc", "lr"];
+
+/// The functions that take and give lists of this kind: one gives one of two, one gives what a call or an `if`
+/// expression gives, one gives a list of its own that it fills, and one a list that it keeps.
+fn list_functions(kind: &str) -> String {
+    format!(
+        "\
+fn pick_{kind}(p: bool, a, b) {{
+if p {{ return a }}
+return b
+}}
+fn swap_{kind}(p: bool, a, b) {{
+return if p then pick_{kind}(p, b, a) else if a.size() > 1 then a else b
+}}
+fn again_{kind}(p: bool, a, b) {{
+if p {{ return swap_{kind}(p, a, b) }}
+return pick_{kind}(p, a, b)
+}}
+fn fill_{kind}(p: bool, v, a) {{
+let {kind}own = list(capacity: 2)
+{kind}own.push(v)
+if p {{ return {kind}own }}
+for i in a {{ {kind}own.push(i) }}
+return {kind}own
+}}
+fn keep_{kind}(p: bool, v) {{
+state {kind}kept = list(capacity: 3)
+if p {{ {kind}kept.push(v) }}
+return {kind}kept
+}}
+"
+    )
+}
+
 impl Writer {
     /// A writer of scripts that differ by `seed`. `missing` in 1,000 numbers use a built-in that's
     /// missing.
@@ -126,6 +161,9 @@ impl Writer {
         );
         if self.is_strategy {
             out.push_str("input reward = 3R from 1R to 9R \"R\"\n");
+        }
+        for kind in LIST_KINDS {
+            out.push_str(&list_functions(kind));
         }
         out.push_str(&self.functions());
         for function in 0..2 {
@@ -404,6 +442,7 @@ impl Writer {
         match self.random.below(8) {
             0 => return self.new_list("state", functions),
             1 => return self.item_history(),
+            2 if self.random.below(2) == 0 => return self.kept_list(functions),
             _ => {}
         }
         self.made = self.made.strict_add(1);
@@ -447,18 +486,58 @@ impl Writer {
         }
     }
 
-    /// A `let` or a `state` of a list, and something for it to hold, which says what type its items have.
+    /// A `let` or a `state` of a list, a new one or a copy, and something for it to hold, which says what type its
+    /// items have.
     fn new_list(&mut self, keyword: &str, functions: usize) -> String {
+        let copied = if self.random.below(3) == 0 {
+            self.list_value("l")
+        } else {
+            None
+        };
+        let (kind, value) = copied.unwrap_or_else(|| {
+            let kind = self.random.pick(&LIST_KINDS);
+            let capacity = self.random.pick(&["1", "2", "3", "n", "n * 2", "40"]);
+            (kind.to_owned(), format!("list(capacity: {capacity})"))
+        });
         self.made = self.made.strict_add(1);
-        let kind = self.random.pick(&["ln", "lb", "ls", "lc", "lr"]);
         let name = format!("{kind}{}", self.made);
-        let capacity = self.random.pick(&["1", "2", "3", "n", "n * 2", "40"]);
-        let first = self.item(kind, functions);
+        let first = self.item(&kind, functions);
         let test = self.bool();
         self.known.lists.push(name.clone());
-        format!(
-            "{keyword} {name} = list(capacity: {capacity})\nif {test} {{ {name}.push({first}) }}\n"
-        )
+        format!("{keyword} {name} = {value}\nif {test} {{ {name}.push({first}) }}\n")
+    }
+
+    /// A copy of the list that a function keeps.
+    fn kept_list(&mut self, functions: usize) -> String {
+        self.made = self.made.strict_add(1);
+        let kind = self.random.pick(&LIST_KINDS);
+        let name = format!("{kind}{}", self.made);
+        let (test, item) = (self.bool(), self.item(kind, functions));
+        self.known.lists.push(name.clone());
+        format!("let {name} = keep_{kind}({test}, {item})\n")
+    }
+
+    /// A list whose kind starts with `wanted`: its kind, and the code for it, which is a name or an expression that
+    /// gives a list. `None` if no such list is in scope.
+    fn list_value(&mut self, wanted: &str) -> Option<(String, String)> {
+        let name = self.list_of(wanted, |_, _| true)?;
+        let kind = name.split_at(2).0.to_owned();
+        if self.room == 0 || self.random.below(4) > 0 {
+            return Some((kind, name));
+        }
+        self.room = self.room.strict_sub(1);
+        let (_, other) = self.list_value(&kind)?;
+        let test = self.bool_name();
+        let value = match self.random.below(7) {
+            5 => format!("swap_{kind}({test}, {name}, {other})"),
+            6 => format!("again_{kind}({test}, {name}, {other})"),
+            0 | 1 => format!("(if {test} then {name} else {other})"),
+            2 => format!("pick_{kind}({test}, list(capacity: 2), {other})"),
+            3 => format!("fill_{kind}({test}, {}, {other})", self.item(&kind, 0)),
+            _ => format!("pick_{kind}({test}, {name}, {other})"),
+        };
+        self.room = self.room.strict_add(1);
+        Some((kind, value))
     }
 
     /// An item for a list of this kind.
@@ -500,7 +579,7 @@ impl Writer {
 
     /// An item of a list of this kind, or `None` if there's no such list.
     fn item_of_list(&mut self, kind: &str) -> Option<String> {
-        let list = self.list_of(kind, |_, _| true)?;
+        let (_, list) = self.list_value(kind)?;
         let place = if self.in_function {
             "round(a)"
         } else {
@@ -546,19 +625,20 @@ impl Writer {
 
     /// A `for` over a list, or nothing if there's none.
     fn list_loop(&mut self, name: &str, functions: usize) -> String {
-        let Some(list) = self.list_of("l", |_, _| true) else {
+        let Some((kind, list)) = self.list_value("l") else {
             return String::new();
         };
         let kept = self.known.clone();
         // Nothing assigns a name that starts with an `i`.
         let variable = format!("i{name}");
-        match list.split_at(2).0 {
+        match kind.as_str() {
             "ln" => self.known.numbers.push(variable.clone()),
             "lb" => self.known.bools.push(variable.clone()),
             "ls" => self.known.sides.push(variable.clone()),
             "lc" => self.known.colors.push(variable.clone()),
             _ => self.known.records.push(variable.clone()),
         }
+        // The body can change a list that's named in an `if` or a call, because the loop goes over a copy.
         self.looped_over.push(list.clone());
         let body = self.block(functions);
         self.looped_over.pop();
@@ -571,10 +651,10 @@ impl Writer {
         self.made = self.made.strict_add(1);
         let name = format!("v{}", self.made);
         let back = self.index();
-        let Some(list) = self.list_of("l", |_, _| true) else {
+        let Some((kind, list)) = self.list_value("l") else {
             return String::new();
         };
-        let read = match list.split_at(2).0 {
+        let read = match kind.as_str() {
             "ln" => format!("{list}.at(0)[{back}]"),
             "lr" if self.random.below(2) == 0 => format!("({list}.at(1)).x[{back}]"),
             "lr" => format!("{list}.at(1).x[{back}]"),
@@ -875,8 +955,8 @@ impl Writer {
         self.room = self.room.strict_sub(1);
         let (a, b) = (self.number(functions), self.number(functions));
         let out = match self.random.below(13) {
-            11 => match self.list_of("l", |_, _| true) {
-                Some(list) => format!("{list}.size()"),
+            11 => match self.list_value("l") {
+                Some((_, list)) => format!("{list}.size()"),
                 None => a,
             },
             12 => {

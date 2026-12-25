@@ -12,7 +12,7 @@ use crate::kernels::KernelKind;
 use crate::lists::ListChange;
 use crate::machine::Pass;
 use crate::program::BarField;
-use crate::registers::{Num, Registers, Size, Word};
+use crate::registers::{ListId, Num, Registers, Size, Word};
 
 /// An instruction of a [`Program`](crate::Program).
 pub(crate) type Final = Instruction<u32, u32>;
@@ -216,17 +216,22 @@ pub(crate) enum Instruction<P, T> {
     /// `tr()`, the true range of the bar (BUILTINS.md §8). It reads the node's inputs, as [`BarNum`](Self::BarNum)
     /// does.
     TrueRange { to: Num<P> },
-    /// Puts the handle of the program's list `list` in `to`, which is its index, and empties the list unless it's a
-    /// `state`. What only reads a list takes its handle.
-    DeclareList { to: Word<P>, list: u32 },
-    /// Changes the list `list` of the program's, at `place` for a [`ListChange::Set`] or a [`ListChange::Remove`]. A
+    /// Empties `list` where it's declared, unless it's a `state`.
+    DeclareList { list: ListId<P> },
+    /// Declares `list` as a copy of `from`, with that list's capacity. A `state` list takes the copy on the first bar
+    /// only, and keeps its own items after that. The instruction pays for the items itself before it copies any, on
+    /// every run.
+    CopyList { list: ListId<P>, from: ListId<P> },
+    /// Makes the entry `list` stand for the list that `from` is or stands for.
+    ChooseList { list: ListId<P>, from: ListId<P> },
+    /// Changes `list`, at `place` for a [`ListChange::Set`] or a [`ListChange::Remove`]. A
     /// [`ListChange::Push`] or a [`ListChange::Set`] gives it an item, whose `nums` numbers and `words` words are
     /// side by side at `item`. A `place` is rounded down, and one that isn't in the list changes nothing. Its charge
     /// leaves out what depends on how many items there are: the instruction pays for that itself, before it does
     /// anything.
     ChangeList {
         change: ListChange,
-        list: u32,
+        list: ListId<P>,
         place: Num<P>,
         item: Registers<P>,
         nums: u8,
@@ -237,19 +242,19 @@ pub(crate) enum Instruction<P, T> {
     /// `first.1` on. A place that isn't in the list gives empty values.
     ListAt {
         to: Registers<P>,
-        list: Word<P>,
+        list: ListId<P>,
         place: Num<P>,
         first: (u8, u8),
         nums: u8,
         words: u8,
     },
     /// `to = list.size()`
-    ListSize { to: Num<P>, list: Word<P> },
-    /// Puts the next item of a loop over a list in the registers from `to` on, `nums` numbers and `words` words, or
-    /// goes on at `done` when there is none. `counter` is two words: how many passes there have been, which starts
-    /// at 0, and the list's handle.
+    ListSize { to: Num<P>, list: ListId<P> },
+    /// Puts the next item of a loop over `list` in the registers from `to` on, `nums` numbers and `words` words, or
+    /// goes on at `done` when there is none. `counter` is how many passes there have been, which starts at 0.
     ListNext {
         counter: Word<P>,
+        list: ListId<P>,
         to: Registers<P>,
         nums: u8,
         words: u8,
@@ -322,9 +327,6 @@ impl Timing {
 /// How many words a loop over a range keeps in its `counter`.
 pub(crate) const RANGE_COUNTER_WORDS: u32 = 2;
 
-/// How many words a loop over a list keeps in its `counter`.
-pub(crate) const LIST_COUNTER_WORDS: u32 = 2;
-
 /// An operator or a built-in on one number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum UnaryOp {
@@ -396,8 +398,24 @@ pub(crate) enum Access {
     Write,
 }
 
+/// What an instruction does with a list.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ListUse<P> {
+    /// Declares it, as a copy of `from` if that's given.
+    Declare {
+        list: ListId<P>,
+        from: Option<ListId<P>>,
+    },
+    /// Makes the entry stand for `from`.
+    Choose { list: ListId<P>, from: ListId<P> },
+    /// Changes it, with an item of this size if the change has one.
+    Change { list: ListId<P>, item: Option<Size> },
+    /// Reads it. `end` is where the values it reads of an item end, in each file.
+    Read { list: ListId<P>, end: Size },
+}
+
 impl<P: Copy, T: Copy> Instruction<P, T> {
-    /// The same instruction with each register and jump target addressed anew.
+    /// The same instruction with each register, list and jump target addressed anew.
     #[expect(
         clippy::too_many_lines,
         reason = "one arm per instruction, each with nothing but its own operands"
@@ -406,10 +424,12 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
         self,
         num_at: impl Fn(P) -> Q,
         word_at: impl Fn(P) -> Q,
+        list_at: impl Fn(P) -> Q,
         target_at: impl Fn(T) -> U,
     ) -> Instruction<Q, U> {
         let num = |place: Num<P>| Num(num_at(place.0));
         let word = |place: Word<P>| Word(word_at(place.0));
+        let entry = |place: ListId<P>| ListId(list_at(place.0));
         let registers = |place: Registers<P>| Registers {
             num: num(place.num),
             word: word(place.word),
@@ -632,7 +652,15 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
                 to: registers(to),
                 args: registers(args),
             },
-            Self::DeclareList { to, list } => Instruction::DeclareList { to: word(to), list },
+            Self::DeclareList { list } => Instruction::DeclareList { list: entry(list) },
+            Self::CopyList { list, from } => Instruction::CopyList {
+                list: entry(list),
+                from: entry(from),
+            },
+            Self::ChooseList { list, from } => Instruction::ChooseList {
+                list: entry(list),
+                from: entry(from),
+            },
             Self::ChangeList {
                 change,
                 list,
@@ -642,7 +670,7 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
                 words,
             } => Instruction::ChangeList {
                 change,
-                list,
+                list: entry(list),
                 place: num(place),
                 item: registers(item),
                 nums,
@@ -657,7 +685,7 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
                 words,
             } => Instruction::ListAt {
                 to: registers(to),
-                list: word(list),
+                list: entry(list),
                 place: num(place),
                 first,
                 nums,
@@ -665,16 +693,18 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
             },
             Self::ListSize { to, list } => Instruction::ListSize {
                 to: num(to),
-                list: word(list),
+                list: entry(list),
             },
             Self::ListNext {
                 counter,
+                list,
                 to,
                 nums,
                 words,
                 done,
             } => Instruction::ListNext {
                 counter: word(counter),
+                list: entry(list),
                 to: registers(to),
                 nums,
                 words,
@@ -754,6 +784,8 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
             | Self::TrueRange { .. }
             | Self::ValueWhen { .. }
             | Self::DeclareList { .. }
+            | Self::CopyList { .. }
+            | Self::ChooseList { .. }
             | Self::ChangeList { .. }
             | Self::ListAt { .. }
             | Self::ListSize { .. }
@@ -797,7 +829,10 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
 
     /// Whether running it takes units besides those of its charge.
     pub(crate) const fn pays_as_it_runs(self) -> bool {
-        matches!(self, Self::Print { .. } | Self::ChangeList { .. })
+        matches!(
+            self,
+            Self::Print { .. } | Self::CopyList { .. } | Self::ChangeList { .. }
+        )
     }
 
     /// The signal the instruction fires, if it fires one, and how many values it gives it.
@@ -819,17 +854,18 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
         None
     }
 
-    /// The list that the instruction declares, if it declares one.
-    pub(crate) const fn declared_list(self) -> Option<u32> {
-        if let Self::DeclareList { list, .. } = self {
-            return Some(list);
+    /// What the instruction does with a list, if it's about one.
+    pub(crate) fn list_use(self) -> Option<ListUse<P>> {
+        if let Self::DeclareList { list } = self {
+            return Some(ListUse::Declare { list, from: None });
         }
-        None
-    }
-
-    /// The list that the instruction changes, if it changes one, and the size of the item it gives it, if it gives
-    /// it one.
-    pub(crate) fn changed_list(self) -> Option<(u32, Option<Size>)> {
+        if let Self::CopyList { list, from } = self {
+            let source = Some(from);
+            return Some(ListUse::Declare { list, from: source });
+        }
+        if let Self::ChooseList { list, from } = self {
+            return Some(ListUse::Choose { list, from });
+        }
         if let Self::ChangeList {
             change,
             list,
@@ -839,18 +875,31 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
         } = self
         {
             let item = change.has_item().then(|| size_of(nums, words));
-            return Some((list, item));
+            return Some(ListUse::Change { list, item });
+        }
+        if let Self::ListAt {
+            list,
+            first: (first_num, first_word),
+            nums,
+            words,
+            ..
+        } = self
+        {
+            let end = size_of(first_num, first_word).plus(size_of(nums, words));
+            return Some(ListUse::Read { list, end });
+        }
+        if let Self::ListNext {
+            list, nums, words, ..
+        } = self
+        {
+            let end = size_of(nums, words);
+            return Some(ListUse::Read { list, end });
+        }
+        if let Self::ListSize { list, .. } = self {
+            let end = Size::default();
+            return Some(ListUse::Read { list, end });
         }
         None
-    }
-
-    /// The same change on the list that `list_at` finds for its own, and any other instruction as it is. `None` if
-    /// it finds none.
-    pub(crate) fn on_list(mut self, list_at: impl Fn(u32) -> Option<u32>) -> Option<Self> {
-        if let Self::ChangeList { list, .. } = &mut self {
-            *list = list_at(*list)?;
-        }
-        Some(self)
     }
 
     /// The kernel the instruction runs, if it runs one, and its kind.
@@ -936,7 +985,9 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
                     words(Write, to.word, size.words),
                 ]
             }
-            Self::DeclareList { to, .. } => [words(Write, to, 1), None, None, None],
+            Self::DeclareList { .. } | Self::CopyList { .. } | Self::ChooseList { .. } => {
+                [None, None, None, None]
+            }
             Self::ChangeList {
                 change,
                 place,
@@ -955,7 +1006,6 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
             }
             Self::ListAt {
                 to,
-                list,
                 place,
                 nums: num_count,
                 words: word_count,
@@ -963,13 +1013,13 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
             } => {
                 let size = size_of(num_count, word_count);
                 [
-                    words(Read, list, 1),
                     nums(Read, place, 1),
                     nums(Write, to.num, size.nums),
                     words(Write, to.word, size.words),
+                    None,
                 ]
             }
-            Self::ListSize { to, list } => [words(Read, list, 1), nums(Write, to, 1), None, None],
+            Self::ListSize { to, .. } => [nums(Write, to, 1), None, None, None],
             Self::ListNext {
                 counter,
                 to,
@@ -979,8 +1029,7 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
             } => {
                 let size = size_of(num_count, word_count);
                 [
-                    words(Read, counter, LIST_COUNTER_WORDS),
-                    // It counts the pass, and leaves the list.
+                    words(Read, counter, 1),
                     words(Write, counter, 1),
                     nums(Write, to.num, size.nums),
                     words(Write, to.word, size.words),
@@ -1130,6 +1179,7 @@ impl<P, T> Instruction<P, T> {
             Self::Charge { .. }
             | Self::CopyNums { .. }
             | Self::CopyWords { .. }
+            | Self::ChooseList { .. }
             | Self::Jump { .. }
             | Self::RangeNext { .. }
             | Self::ListNext { .. }
@@ -1163,6 +1213,7 @@ impl<P, T> Instruction<P, T> {
             | Self::TrueRange { .. }
             | Self::ValueWhen { .. }
             | Self::DeclareList { .. }
+            | Self::CopyList { .. }
             | Self::ChangeList { .. }
             | Self::ListAt { .. }
             | Self::ListSize { .. }
@@ -1325,7 +1376,9 @@ impl fmt::Display for Final {
                 write_values(f, to, size)?;
                 write_values(f, args, size.plus(Size::WORD))
             }
-            Self::DeclareList { to, list } => write!(f, "list {to}, l{list}"),
+            Self::DeclareList { list } => write!(f, "list {list}"),
+            Self::CopyList { list, from } => write!(f, "list_copy {list}, {from}"),
+            Self::ChooseList { list, from } => write!(f, "list_choose {list}, {from}"),
             Self::ChangeList {
                 change,
                 list,
@@ -1334,7 +1387,7 @@ impl fmt::Display for Final {
                 nums,
                 words,
             } => {
-                write!(f, "list_{} l{list}", change.name())?;
+                write!(f, "list_{} {list}", change.name())?;
                 if change.has_place() {
                     write!(f, ", {place}")?;
                 }
@@ -1362,12 +1415,13 @@ impl fmt::Display for Final {
             Self::ListSize { to, list } => write!(f, "list_size {to}, {list}"),
             Self::ListNext {
                 counter,
+                list,
                 to,
                 nums,
                 words,
                 done,
             } => {
-                write!(f, "list_next {counter}, {done}")?;
+                write!(f, "list_next {counter}, {list}, {done}")?;
                 write_values(f, to, size_of(nums, words))
             }
             Self::When {

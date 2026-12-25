@@ -4,7 +4,7 @@
 //! before the jump that skips the side `and`, `or` and `if` leave out.
 
 use chartscript_check::builtins::{Builtin, BuiltinKind, ConstantType, ValueType};
-use chartscript_check::{DeclarationKind, Resolution, TypeKind};
+use chartscript_check::{DeclarationKind, Resolution, Type, TypeKind};
 use chartscript_maths::NA;
 use chartscript_syntax::ast::{
     self, AstNode, BinaryExpr, ElseExprBranch, Expr, IfExpr, IsNaExpr, Literal, NameExpr, UnaryExpr,
@@ -41,6 +41,8 @@ pub(super) struct Goal {
     pub(super) size: Size,
     /// What putting it there costs, unless that's paid for elsewhere.
     pub(super) units: Option<u32>,
+    /// If the value is a list, the type of its items. The place is then an entry to make stand for it.
+    pub(super) items: Option<Type>,
 }
 
 impl Goal {
@@ -50,6 +52,7 @@ impl Goal {
             into,
             size,
             units: None,
+            items: None,
         }
     }
 
@@ -59,6 +62,15 @@ impl Goal {
             into,
             size,
             units: Some(prices::giving(size.values())),
+            items: None,
+        }
+    }
+
+    /// The same for a value whose items have type `item` if it's a list.
+    pub(super) const fn with_items(self, item: Option<Type>) -> Self {
+        Self {
+            items: item,
+            ..self
         }
     }
 }
@@ -85,6 +97,9 @@ impl<'a> Lowerer<'a> {
         if let Some(units) = goal.units {
             self.pay(units, span);
         }
+        if let Some(item) = goal.items {
+            return self.choose_list(goal.into, found, item, span);
+        }
         self.copy(goal.into, found, goal.size, span);
         Ok(())
     }
@@ -97,20 +112,39 @@ impl<'a> Lowerer<'a> {
         span: Span,
         hint: Option<Registers<Address>>,
     ) -> Lowered<Registers<Address>> {
-        let bug = Stop::Bug(span);
-        let expr = written.and_then(without_brackets).ok_or(bug)?;
-        match expr {
-            Expr::Binary(binary) => self.binary(binary, hint),
-            Expr::Unary(unary) => self.unary(unary, hint),
-            Expr::IsNa(test) => self.is_na(test, hint),
-            Expr::If(choice) => self.if_expression(choice, hint),
-            Expr::Postfix(postfix) => self.postfix(postfix, hint),
+        match written.and_then(without_brackets) {
+            Some(Expr::Binary(binary)) => self.binary(binary, hint),
+            Some(Expr::Unary(unary)) => self.unary(unary, hint),
+            Some(Expr::IsNa(test)) => self.is_na(test, hint),
+            Some(Expr::If(choice)) => self.if_expression(choice, hint),
+            Some(Expr::Postfix(postfix)) => self.postfix(postfix, hint),
+            Some(leaf @ (Expr::Name(_) | Expr::Literal(_) | Expr::Text(_))) => {
+                self.evaluate_leaf(leaf, hint)
+            }
+            Some(Expr::Paren(_) | _) | None => Err(Stop::Bug(span)),
+        }
+    }
+
+    /// Works out a name, a literal or a text. `evaluate` takes native stack at every level of nesting, so this is a
+    /// function of its own.
+    fn evaluate_leaf(
+        &mut self,
+        leaf: Expr<'a>,
+        hint: Option<Registers<Address>>,
+    ) -> Lowered<Registers<Address>> {
+        match leaf {
             Expr::Name(name) => self.name(name, hint),
             Expr::Literal(literal) => self.literal(literal),
             Expr::Text(text) => {
                 self.missing(Missing::Values(ValueType::Text), text.syntax().span())
             }
-            Expr::Paren(_) | _ => Err(bug),
+            Expr::Binary(_)
+            | Expr::Unary(_)
+            | Expr::IsNa(_)
+            | Expr::If(_)
+            | Expr::Postfix(_)
+            | Expr::Paren(_)
+            | _ => Err(Stop::Bug(leaf.syntax().span())),
         }
     }
 
@@ -171,8 +205,6 @@ impl<'a> Lowerer<'a> {
                 match kind {
                     Some(DeclarationKind::Input) => self.input_value(id, span),
                     Some(DeclarationKind::Library) => self.missing(Missing::Libraries, span),
-                    // A method or a `for` reads a list by its name. Anywhere else it's a value.
-                    _ if self.body.lists.contains_key(&id) => self.missing(Missing::Lists, span),
                     _ => self.body.names.get(&id).copied().ok_or(bug),
                 }
             }
@@ -453,10 +485,12 @@ impl<'a> Lowerer<'a> {
         hint: Option<Registers<Address>>,
     ) -> Lowered<Registers<Address>> {
         let span = choice.syntax().span();
-        let ty = self.checked.types().of_expression(choice.syntax().id());
-        let size = self.size_of(ty.ok_or(Stop::Bug(span))?, span)?;
-        let result = self.hint_or_fresh(hint, size);
-        let colors = self.new_choice(ty.ok_or(Stop::Bug(span))?, size, span);
+        let known = self.checked.types().of_expression(choice.syntax().id());
+        let ty = known.ok_or(Stop::Bug(span))?;
+        let size = self.size_of(ty, span)?;
+        let result = self.place_for(ty, size, hint, span)?;
+        let goal = Goal::part(result, size).with_items(self.item_type(ty));
+        let colors = self.new_choice(ty, size, span);
         let mark = self.mark();
         let end = self.new_label();
         for branch in choice.branches() {
@@ -470,7 +504,7 @@ impl<'a> Lowerer<'a> {
                 target: Target::Label(next),
             };
             self.emit(prices::giving(size.values()), at, skip);
-            self.value_into(branch.value(), at, Goal::part(result, size))?;
+            self.value_into(branch.value(), at, goal)?;
             self.add_choice(colors, result.word, at);
             self.release(mark);
             let target = Target::Label(end);
@@ -478,7 +512,7 @@ impl<'a> Lowerer<'a> {
             self.step(0, at, Op::Label(next));
         }
         let otherwise = choice.else_branch().and_then(ElseExprBranch::value);
-        self.value_into(otherwise, span, Goal::part(result, size))?;
+        self.value_into(otherwise, span, goal)?;
         self.add_choice(colors, result.word, span);
         self.release(mark);
         self.step(0, span, Op::Label(end));

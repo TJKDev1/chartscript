@@ -15,8 +15,7 @@ use chartscript_syntax::{Span, SyntaxToken};
 use super::chain::{Chain, Link};
 use super::effects::is_effect;
 use super::expressions::Goal;
-use super::history::{HistoryOf, Read};
-use super::lists::MethodRead;
+use super::lists::ChangeCall;
 use super::outputs::is_output;
 use super::{Lowered, Lowerer, Stop, all_at};
 use crate::instruction::{BinaryOp, Instruction, UnaryOp};
@@ -28,31 +27,33 @@ use crate::registers::{Num, Registers, Size, Word};
 use crate::strategy::AccountField;
 
 /// What a postfix expression starts with: a value, or the call of a name.
-enum Start<'a> {
+pub(super) enum Start<'a> {
     Value(Expr<'a>),
     /// A field of `position`, which is read without the others.
     Account(AccountField),
     Call(Callee, Called<'a>),
-    /// The call of a list's method, with the fields right after it.
-    Method(MethodRead<'a>),
+    /// A call that changes a list. It's a statement of its own, and gives no value.
+    Change(ChangeCall<'a>),
 }
 
 /// How a chain is worked out: what it starts with, and the chain.
 ///
 /// [`Lowerer::postfix`] keeps it while the walk goes deeper, so it's in a box and takes no stack there.
-struct Started<'a> {
-    start: Start<'a>,
+pub(super) struct Started<'a> {
+    pub(super) start: Start<'a>,
     /// How many suffixes come after the start.
-    others: usize,
-    chain: Chain<'a>,
+    pub(super) others: usize,
+    pub(super) chain: Chain<'a>,
 }
 
 /// What a call calls.
-enum Callee {
+pub(super) enum Callee {
     /// A function the script declares.
     Function(DeclarationId),
     /// `record`
     Record,
+    /// `list(capacity: n)`
+    NewList(&'static Builtin),
     Maths(Maths),
     /// `fade(color, opacity)`
     Fade,
@@ -103,7 +104,7 @@ struct FieldPlace<'a> {
 
 /// A built-in the VM has instructions for.
 #[derive(Clone, Copy)]
-enum Maths {
+pub(super) enum Maths {
     Unary(UnaryOp),
     /// One that works from the left over any number of arguments, as `min` does.
     Chain(BinaryOp),
@@ -131,10 +132,11 @@ impl<'a> Lowerer<'a> {
         let found = match &started.start {
             Start::Value(base) => self.value(Some(*base), base.syntax().span()),
             Start::Account(field) => Ok(self.account_value(*field)),
-            Start::Method(read) => self.method(read, for_call),
+            Start::Change(call) => self.change_list(call).map(|()| all_at(Address::Local(0))),
             Start::Call(callee, call) => match callee {
                 Callee::Function(id) => self.function_call(*id, call, for_call),
                 Callee::Record => self.record(call, for_call),
+                Callee::NewList(builtin) => self.unnamed_list(builtin, call),
                 Callee::Maths(function) => self.maths_call(*function, call, for_call),
                 Callee::Fade | Callee::Mix => self.color_call(call, for_call),
                 Callee::Kernel(kind, builtin) => self.kernel_call(*kind, builtin, call, for_call),
@@ -146,10 +148,7 @@ impl<'a> Lowerer<'a> {
             },
         };
         let value = found?;
-        if started.others == 0 {
-            return Ok(value);
-        }
-        self.suffixes(value, &started)
+        self.suffixes(value, &started, hint)
     }
 
     /// The size of a value of `shape`, at `at`.
@@ -183,6 +182,7 @@ impl<'a> Lowerer<'a> {
             Callee::Missing(builtin) => return self.missing_call(builtin, call),
             Callee::Function(_)
             | Callee::Record
+            | Callee::NewList(_)
             | Callee::Maths(_)
             | Callee::Kernel(..)
             | Callee::TrueRange
@@ -207,9 +207,8 @@ impl<'a> Lowerer<'a> {
 
     /// What `chain` starts with, and how many of its suffixes belong to that.
     fn start_of(&mut self, chain: &Chain<'a>, bug: Stop) -> Lowered<(Start<'a>, usize)> {
-        if let Some(call) = self.method_call(chain) {
-            let read = self.method_read(call, chain)?;
-            return Ok((Start::Method(read), read.links));
+        if let Some(call) = self.change_call(chain)? {
+            return Ok((Start::Change(call), chain.links.len()));
         }
         let base = chain.base;
         if let Some(field) = self.position_field(chain) {
@@ -251,15 +250,18 @@ impl<'a> Lowerer<'a> {
     }
 
     /// What `start` gives.
-    fn start_shape(&self, start: &Start<'a>) -> Shape<'a> {
+    pub(super) fn start_shape(&self, start: &Start<'a>) -> Shape<'a> {
         let types = self.checked.types();
         let of_type = |ty: Option<Type>| ty.map_or(Shape::Scalar(Size::NUM), Shape::Type);
         match start {
             Start::Value(base) => of_type(types.of_expression(base.syntax().id())),
             Start::Account(field) => Shape::Scalar(field.size()),
-            Start::Method(read) => read.shape,
+            Start::Change(_) => Shape::Scalar(Size::default()),
             Start::Call(Callee::Function(id), _) => of_type(types.of_declaration(*id)),
             Start::Call(Callee::Record, call) => Shape::Made(call.arguments),
+            Start::Call(Callee::NewList(_), call) => {
+                of_type(types.of_expression(call.arguments.syntax().id()))
+            }
             Start::Call(Callee::Fade | Callee::Mix, _) => Shape::Scalar(Size::WORD),
             Start::Call(Callee::Kernel(kind, builtin), _) => kernel_shape(*kind, builtin),
             Start::Call(Callee::ValueWhen(_), call) => {
@@ -274,64 +276,6 @@ impl<'a> Lowerer<'a> {
                 _,
             ) => Shape::Scalar(Size::NUM),
         }
-    }
-
-    /// What the suffixes after the start of `started` give after `value`, which the start gave.
-    fn suffixes(
-        &mut self,
-        value: Registers<Address>,
-        started: &Started<'a>,
-    ) -> Lowered<Registers<Address>> {
-        let mut shape = self.start_shape(&started.start);
-        // The name whose history an index reads.
-        let mut of = match &started.start {
-            Start::Value(base) => self.name_read(*base),
-            Start::Account(field) => Some(HistoryOf::Account(*field)),
-            Start::Call(..) | Start::Method(_) => None,
-        };
-        let mut place = value;
-        let mut offset = Size::default();
-        let all = &started.chain.links;
-        let own = all.len().saturating_sub(started.others);
-        let mut links = all.iter().skip(own).copied().peekable();
-        while let Some(Link { suffix, span: at }) = links.next() {
-            match suffix {
-                Suffix::Field(field) => {
-                    let (by, field_shape) = self.field(shape, field)?;
-                    place = moved(place, by);
-                    offset = offset.plus(by);
-                    shape = field_shape;
-                }
-                Suffix::Index(index) => {
-                    // `p[1].price` is `p.price[1]`, so only that field is read.
-                    while let Some(Link {
-                        suffix: Suffix::Field(field),
-                        ..
-                    }) = links.peek().copied()
-                    {
-                        links.next();
-                        let (by, field_shape) = self.field(shape, field)?;
-                        place = moved(place, by);
-                        offset = offset.plus(by);
-                        shape = field_shape;
-                    }
-                    let read = Read {
-                        of: of.unwrap_or(HistoryOf::Computed),
-                        now: place,
-                        offset,
-                        size: self.size_of_shape(shape, at)?,
-                    };
-                    place = self.read_history(&read, index, at)?;
-                    of = None;
-                    offset = Size::default();
-                }
-                // Only a list's methods are called after a `.`. This is one on a list without a name.
-                Suffix::Call(_) | _ => {
-                    return self.missing(Missing::Lists, suffix.syntax().span());
-                }
-            }
-        }
-        Ok(place)
     }
 
     /// The size of the record `call` makes.
@@ -373,9 +317,9 @@ impl<'a> Lowerer<'a> {
             TypeKind::Record(fields) => {
                 self.layout(fields.iter().map(|field| (field.name(), field.ty())), at)
             }
-            // The only thing after a list's `.` is a method.
-            TypeKind::List(_) => self.missing(Missing::Lists, at),
-            TypeKind::Value(_) | TypeKind::Nothing | TypeKind::Unknown | _ => Err(Stop::Bug(at)),
+            TypeKind::Value(_) | TypeKind::List(_) | TypeKind::Nothing | TypeKind::Unknown | _ => {
+                Err(Stop::Bug(at))
+            }
         }
     }
 
@@ -444,10 +388,11 @@ impl<'a> Lowerer<'a> {
             self.note_keeper(at)?;
         }
         let returned = self.checked.types().of_declaration(id);
-        let size = self.size_of(returned.ok_or(Stop::Bug(at))?, at)?;
+        let ty = returned.ok_or(Stop::Bug(at))?;
+        let size = self.size_of(ty, at)?;
         // The result goes after the arguments, not over them: a body can write one field of it and
         // then read an argument, as in `record(a: p.b, b: p.a)`.
-        let result = self.hint_or_fresh(hint, size);
+        let result = self.place_for(ty, size, hint, at)?;
         let step = Op::Call(Call {
             body: self.body_index(id),
             first_arg: self.body.current.args.len(),
@@ -685,10 +630,6 @@ impl<'a> Lowerer<'a> {
                 self.check_constant(arg, value);
             }
         }
-        if builtin.name == "list" {
-            // A new list that no name holds.
-            return self.missing(Missing::Lists, call.at);
-        }
         self.missing(Missing::Builtin(builtin), call.name)
     }
 }
@@ -762,6 +703,7 @@ pub(super) const fn moved(at: Registers<Address>, by: Size) -> Registers<Address
 fn callee_of(builtin: &'static Builtin) -> Callee {
     match builtin.name {
         "record" => Callee::Record,
+        "list" => Callee::NewList(builtin),
         "fade" => Callee::Fade,
         "mix" => Callee::Mix,
         "tr" => Callee::TrueRange,

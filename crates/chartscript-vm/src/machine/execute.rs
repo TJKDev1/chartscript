@@ -14,6 +14,7 @@ use super::{Machine, Pass, RunError, RunErrorKind, UNITS_PER_RUN};
 use crate::bars::Bars;
 use crate::instruction::{BinaryOp, Comparison, Equality, Final, Instruction, UnaryOp};
 use crate::kernels::{Given, KernelKind};
+use crate::lists::ListKind;
 use crate::program::{Origin, Ring};
 use crate::registers::{Num, Registers, Size, Word};
 use crate::texts::MAX_TEXT_BYTES;
@@ -84,18 +85,37 @@ impl Machine {
         {
             // A `push` and a `clear` have no place, and don't look at this.
             let about = whole_index(self.nums.get(place.0));
-            let units = self.lists.units_of(change, list, about);
-            let Some(left) = fuel.checked_sub(units) else {
-                *fuel = 0;
-                return Err(self.no_fuel_at(self.last_paid_for(next)));
-            };
-            *fuel = left;
+            let units = self
+                .lists
+                .units_of_change(&self.program.lists, change, (list.0, about));
+            self.pay_for_items(units, next, fuel)?;
             let values = (
                 self.nums.slice(item.num.0, nums.into()),
                 self.words.slice(item.word.0, words.into()),
             );
-            self.lists.change(change, list, about, values);
+            self.lists
+                .change(&self.program.lists, change, (list.0, about), values);
         }
+        if let Instruction::CopyList { list, from } = instruction {
+            let units = self.lists.units_of_copy(&self.program.lists, from.0);
+            self.pay_for_items(units, next, fuel)?;
+            let lists = &self.program.lists;
+            let found = usize::try_from(list.0).ok().and_then(|at| lists.get(at));
+            let is_state = found.is_some_and(|known| known.kind == ListKind::State);
+            if self.is_first_bar() || !is_state {
+                self.lists.copy(lists, list.0, from.0);
+            }
+        }
+        Ok(())
+    }
+
+    /// Takes `units` for the items that the instruction right before `next` moves or copies.
+    fn pay_for_items(&self, units: u32, next: usize, fuel: &mut u32) -> Result<(), RunError> {
+        let Some(left) = fuel.checked_sub(units) else {
+            *fuel = 0;
+            return Err(self.no_fuel_at(self.last_paid_for(next)));
+        };
+        *fuel = left;
         Ok(())
     }
 
@@ -119,16 +139,17 @@ impl Machine {
         last.map(|cost| cost.origin)
     }
 
-    /// Puts the item at `place` of `list` in the registers from `to` on, or empty values if there's none: the `size`
+    /// Puts the item `at` a place of a list in the registers from `to` on, or empty values if there's none: the `size`
     /// numbers and words that come after its first `skipped`.
     fn read_item(
         &mut self,
-        (list, place): (u32, Option<u32>),
+        at: (u32, Option<u32>),
         to: Registers<u32>,
         skipped: (u8, u8),
         size: (u8, u8),
     ) {
-        let (nums, words) = self.lists.at(list, place).unwrap_or_default();
+        let found = self.lists.at(&self.program.lists, at);
+        let (nums, words) = found.unwrap_or_default();
         let part = nums.iter().skip(skipped.0.into()).copied();
         self.nums.fill(to.num.0, size.0.into(), part);
         let word_part = words.iter().skip(skipped.1.into()).copied();
@@ -145,10 +166,11 @@ impl Machine {
             // `execute` sees to these, because it holds the fuel.
             Instruction::Charge { .. }
             | Instruction::Print { .. }
+            | Instruction::CopyList { .. }
             | Instruction::ChangeList { .. } => {}
-            Instruction::DeclareList { to, list } => {
-                self.lists.declare(list);
-                self.words.set(to.0, list);
+            Instruction::DeclareList { list } => self.lists.declare(&self.program.lists, list.0),
+            Instruction::ChooseList { list, from } => {
+                self.lists.choose(&self.program.lists, list.0, from.0);
             }
             Instruction::ListAt {
                 to,
@@ -158,27 +180,27 @@ impl Machine {
                 nums,
                 words,
             } => {
-                let from = (self.words.get(list.0), whole_index(self.nums.get(place.0)));
-                self.read_item(from, to, first, (nums, words));
+                let about = whole_index(self.nums.get(place.0));
+                self.read_item((list.0, about), to, first, (nums, words));
             }
             Instruction::ListSize { to, list } => {
-                let size = self.lists.size(self.words.get(list.0));
+                let size = self.lists.size(&self.program.lists, list.0);
                 self.nums.set(to.0, f64::from(size));
             }
             Instruction::ListNext {
                 counter,
+                list,
                 to,
                 nums,
                 words,
                 done,
             } => {
                 let pass = self.words.get(counter.0);
-                let list = self.words.get(counter.0.saturating_add(1));
-                if pass >= self.lists.size(list) {
+                if pass >= self.lists.size(&self.program.lists, list.0) {
                     return Next::At(done);
                 }
                 self.words.set(counter.0, pass.saturating_add(1));
-                self.read_item((list, Some(pass)), to, (0, 0), (nums, words));
+                self.read_item((list.0, Some(pass)), to, (0, 0), (nums, words));
             }
             Instruction::Unary { op, to, x } => {
                 self.nums.set(to.0, unary(op, self.nums.get(x.0)));

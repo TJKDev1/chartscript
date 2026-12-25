@@ -324,7 +324,6 @@ impl core::panic::unwind_safe::UnwindSafe for chartscript_vm::LimitPassed
 #[non_exhaustive] pub enum chartscript_vm::Missing
 pub chartscript_vm::Missing::Builtin(&'static chartscript_check::builtins::Builtin)
 pub chartscript_vm::Missing::Libraries
-pub chartscript_vm::Missing::Lists
 pub chartscript_vm::Missing::Values(chartscript_check::builtins::ValueType)
 impl core::clone::Clone for chartscript_vm::Missing
 pub fn chartscript_vm::Missing::clone(&self) -> Self
@@ -644,6 +643,7 @@ impl core::panic::unwind_safe::UnwindSafe for chartscript_vm::Side
 pub chartscript_vm::StoragePart::History
 pub chartscript_vm::StoragePart::Indicator
 pub chartscript_vm::StoragePart::List
+pub chartscript_vm::StoragePart::ListCopy
 pub chartscript_vm::StoragePart::State
 impl core::clone::Clone for chartscript_vm::StoragePart
 pub fn chartscript_vm::StoragePart::clone(&self) -> Self

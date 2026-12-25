@@ -441,7 +441,7 @@ fn compare_scripts(seed: u64) {
 
 #[test]
 fn generated_scripts_run_as_the_language_says() {
-    compare_scripts(0x9e37_79b9_7f4a_7c15);
+    compare_scripts(0x2545_f491_4f6c_dd1d);
 }
 
 #[test]

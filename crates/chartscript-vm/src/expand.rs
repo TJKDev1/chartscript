@@ -33,7 +33,7 @@ use crate::ir::{Address, Body, Call, ColorStep, Named, Op, Script, Step, Target,
 use crate::kernels::KernelCall;
 use crate::outputs::Output;
 use crate::program::{CallSite, Name, NameKind, Origin, Program, callers};
-use crate::registers::{Num, Registers, Size, Word};
+use crate::registers::{ListId, Num, Registers, Size, Word};
 use crate::settings::{InputValue, Settings};
 use crate::value_when::ValueWhenCall;
 use crate::{MAX_CALL_DEPTH, MAX_OPERATIONS, prices};
@@ -216,8 +216,7 @@ impl<'a> Expander<'a> {
             Op::Pay => {}
             Op::Run(instruction) => {
                 let relocated = self.relocated(frame, instruction);
-                let own = relocated.on_list(|list| self.list_of(frame, list));
-                self.write(own.ok_or_else(bug)?, origin);
+                self.write(relocated, origin);
             }
             Op::LoopStart(label) => {
                 self.writer
@@ -250,6 +249,10 @@ impl<'a> Expander<'a> {
             Op::Kernel(kernel) => self.kernel(frame, kernel, origin).ok_or_else(bug)?,
             Op::ValueWhen(call) => self.value_when(frame, call, origin).ok_or_else(bug)?,
             Op::DeclareList(list) => self.declare_list(frame, list, origin).ok_or_else(bug)?,
+            Op::AddChosenEntry(made) => {
+                self.add_chosen_entry(frame, made, origin).ok_or_else(bug)?;
+            }
+            Op::ChooseList(choice) => self.choose_list(frame, choice, origin).ok_or_else(bug)?,
             Op::Colors(colors) => self.color_step(frame, colors),
             Op::Output(output) => self.output(frame, output).ok_or_else(bug)?,
             Op::Exit => self.exit(frame, step.at)?,
@@ -279,12 +282,16 @@ impl<'a> Expander<'a> {
         Ok(())
     }
 
-    /// Counts what `step` costs, and pays for it.
+    /// Counts what `step` costs, and pays for it. A step that gives a list also counts the copy of one of its items,
+    /// which a run doesn't pay for: the compiler works out where the colours of each word of the items come from, so
+    /// this bounds that work (ADR 0023, "The 250,000 operations").
     fn count(&mut self, frame: &Frame<'a>, step: Step) -> Result<(), CompileError> {
-        if step.units == 0 {
+        let given = step.op.given_item().values();
+        let counted = step.units.saturating_add(prices::copying(given));
+        if counted == 0 {
             return Ok(());
         }
-        self.operations = self.operations.saturating_add(step.units);
+        self.operations = self.operations.saturating_add(counted);
         if self.operations > MAX_OPERATIONS {
             let (span, passes) = self.outermost.unwrap_or((
                 step.at,
@@ -303,6 +310,8 @@ impl<'a> Expander<'a> {
                     | Op::Kernel(_)
                     | Op::ValueWhen(_)
                     | Op::DeclareList(_)
+                    | Op::AddChosenEntry { .. }
+                    | Op::ChooseList { .. }
                     | Op::Colors(_)
                     | Op::Output(_)
                     | Op::Exit
@@ -316,7 +325,9 @@ impl<'a> Expander<'a> {
             span: step.at,
             call: frame.call,
         };
-        self.writer.charge(step.units, origin);
+        if step.units > 0 {
+            self.writer.charge(step.units, origin);
+        }
         Ok(())
     }
 
@@ -480,6 +491,7 @@ impl<'a> Expander<'a> {
         instruction.relocated(
             |place| self.num(frame, Num(place)).0,
             |place| self.word(frame, Word(place)).0,
+            |place| self.list_id(frame, ListId(place)).0,
             |target| match target {
                 Target::Label(label) => frame.first_label.saturating_add(label),
                 Target::Exit => frame.exit,
@@ -524,6 +536,7 @@ impl<'a> Expander<'a> {
                 .and_then(|at| self.args.get(frame.first_arg.saturating_add(at)))
                 .map_or(u32::MAX, |arg| file(*arg).saturating_add(offset)),
             Address::Result(offset) => file(frame.result).saturating_add(offset),
+            Address::List(index) => self.list_of(frame, index),
         }
     }
 
@@ -603,8 +616,9 @@ fn names_of(script: &Script, globals: Size, filled: (&Filled<f64>, &Filled<u32>)
     let register = |address: Address, base: u32| match address {
         Address::Local(index) => base.saturating_add(index),
         Address::Global(index) => index,
-        // The script's own code has no parameters or result, so no name is at one.
-        Address::Param { .. } | Address::Result(_) => u32::MAX,
+        // The script's own code has no parameters or result, so no name is at one, and a name that holds a list isn't
+        // among these.
+        Address::Param { .. } | Address::Result(_) | Address::List(_) => u32::MAX,
     };
     let (nums, words) = filled;
     let place = |name: &Named| Name {

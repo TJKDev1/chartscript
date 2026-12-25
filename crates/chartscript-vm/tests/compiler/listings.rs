@@ -790,10 +790,10 @@ m1: value_when 0 hn1 hw0
     check_listing(code, expected);
 }
 
-// ADR 0014, "Lists": a word says which list it is, and what only reads a list takes it from there. A change names
-// the list. Each pass of the loop has the list and the passes made so far side by side.
+// ADR 0014, "Lists": every instruction names the entry of its list, so no register says which list it is. A loop has
+// only the passes made so far in one.
 #[test]
-fn lists_are_read_through_a_word() {
+fn instructions_name_their_lists() {
     let code = "\
 let xs = list(capacity: 3)
 state rs = list(capacity: 50)
@@ -815,31 +815,63 @@ w1 = 0
 l0: let 3 of 1n
 l1: state 50 of 2n 1w
 0: charge 8
-1: list w2, l0
-2: list w3, l1
+1: list l0
+2: list l1
 3: list_push l0, n0
 4: copy n4, n0
-5: copy w4, w0
+5: copy w2, w0
 6: copy n5, n1
 7: charge 6
-8: list_push l1, n4, 2, w4
+8: list_push l1, n4, 2, w2
 9: charge 5
-10: list_at w3, n2, n4, 2, w4
-11: list_set l1, n1, n4, 2, w4
+10: list_at l1, n2, n4, 2, w2
+11: list_set l1, n1, n4, 2, w2
 12: charge 3
-13: list_size n4, w2
+13: list_size n4, l0
 14: list_remove l0, n4
 15: charge 7
-16: list_at w3, n3, n4, +n1   # `c`, after `a`
-17: list_at w3, n2, w4
-18: copy w6, w1   # no pass yet
-19: copy w7, w3
-20: list_next w6, 24, n5, 2, w5
-21: charge 2
-22: add n4, n4, n5
-23: jump 20
-24: charge 1
-25: list_clear l0
+16: list_at l1, n3, n4, +n1   # `c`, after `a`
+17: list_at l1, n2, w2
+18: copy w4, w1   # no pass yet
+19: list_next w4, l1, 23, n5, 2, w3
+20: charge 2
+21: add n4, n4, n5
+22: jump 19
+23: charge 1
+24: list_clear l0
+";
+    check_listing(code, expected);
+}
+
+// ADR 0014, "Lists": a copy fills its own entry. A choice points one at the list that this run chose, and what reads the
+// choice names that entry.
+#[test]
+fn a_list_as_a_value_is_an_entry() {
+    let code = "\
+fn last(l) = l.at(0)
+let xs = list(capacity: 2)
+let ys = xs
+state kept = xs
+let a = last(if is_closed then xs else ys)";
+    let expected = "\
+n0 = 0
+w0 = is_closed
+l0: let 2 of 1n
+l1: let 2 of 1n
+l2: state 2 of 1n
+l3: chosen 2 of 1n
+0: charge 4
+1: list l0
+2: list_copy l1, l0
+3: charge 1
+4: list_copy l2, l0   # only on the first bar
+5: charge 1
+6: jump_if_false w0, 9
+7: list_choose l3, l0
+8: jump 10
+9: list_choose l3, l1
+10: charge 6
+11: list_at l3, n0, n1
 ";
     check_listing(code, expected);
 }
@@ -858,12 +890,12 @@ n2 = 0
 w0 = is_closed
 l0: let 2 of 2w
 0: charge 9
-1: list w1, l0
-2: copy w2, w0
-3: less w3, n1, n0
-4: list_push l0, w2, 2
+1: list l0
+2: copy w1, w0
+3: less w2, n1, n0
+4: list_push l0, w1, 2
 5: charge 3
-6: list_at w1, n2, w2, +w1   # `b`, after `a`
+6: list_at l0, n2, w1, +w1   # `b`, after `a`
 ";
     check_listing(code, expected);
 }

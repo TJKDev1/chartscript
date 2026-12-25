@@ -99,6 +99,8 @@ pub enum StoragePart {
     History,
     /// A list.
     List,
+    /// A copy of a list, one that a `for` makes included (BUILTINS.md §12).
+    ListCopy,
     /// What an indicator such as `sma` looks back over.
     Indicator,
 }
@@ -109,6 +111,7 @@ impl StoragePart {
             Self::State => "`state`",
             Self::History => "history",
             Self::List => "list",
+            Self::ListCopy => "copy of a list",
             Self::Indicator => "indicator",
         }
     }

@@ -15,9 +15,14 @@ pub(crate) struct Num<P>(pub(crate) P);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Word<P>(pub(crate) P);
 
+/// Which list an instruction is about: the number of its entry ([`List`](crate::lists::List)) among those of the
+/// program, or of a body before it's expanded. `P` says how it's addressed, as for [`Num`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ListId<P>(pub(crate) P);
+
 /// Where a value starts in each file. A record's fields sit side by side in theirs, sorted by
 /// name, so a copy is one instruction for each file. A value that has nothing in a file has an
-/// address there that nothing reads.
+/// address there that nothing reads. For a list, both addresses are the number of its entry, and no register.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Registers<P> {
     pub(crate) num: Num<P>,
@@ -76,5 +81,11 @@ impl fmt::Display for Num<u32> {
 impl fmt::Display for Word<u32> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "w{}", self.0)
+    }
+}
+
+impl fmt::Display for ListId<u32> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "l{}", self.0)
     }
 }

@@ -2,7 +2,7 @@
 
 - Status: accepted, amended by [ADR 0027](0027-which-colours-a-script-can-make.md) (at most 256 colours
   in a script, not 4,096) and on 2026-12-24 (#24: the run that changes a `state` list pays for its copy; #28:
-  `pow` costs 2 more than its call)
+  `pow` costs 2 more than its call) and on 2026-12-25 (#24: an operation that gives a list counts one item)
 - Date: 2026-12-23
 - Issue: #120
 
@@ -72,7 +72,9 @@ The extras:
     they give, and `record(…)` each record given to it as a field.
   - `push`, `at`, `set` and each pass of `for item in xs` copy one item, whether or not the place is
     in the list.
-  - `let copy = xs` copies the whole list, and `remove` the items older than the place.
+  - `let copy = xs` copies the whole list, and `remove` the items older than the place. `state copy = xs`
+    pays for the whole list on every run, as any `state` does for its first value, though only the first
+    bar copies it.
   - Passing a value to a function copies nothing, because the call is expanded in place and a
     parameter can't be assigned. Reading a field, as in `p[1].price` or `xs.at(0).price`, copies
     that field alone.
@@ -128,7 +130,17 @@ operation runs. An unrolled loop counts 1 to start, and 1 and its body for each 
 counts 1 to start and one pass, and over a list of records that pass includes the copy of one item.
 What comes after a `return` in the same block counts nothing, because it can never run and nothing is
 compiled for it.
-The extra for copying a record counts. These don't, because they aren't known before the first bar or
+The extra for copying a record counts.
+
+An operation that gives a list counts the copy of one item too: `list(…)`, a copy, and each branch of an `if`
+expression and each `return` that gives one. A branch or a `return` that is itself an `if` expression or a call
+counts it only there. A run doesn't pay for that item. The compiler works out
+which colours each field of a list's items can have, so it keeps as much for such a list as for a record, and
+[ADR 0027](0027-which-colours-a-script-can-make.md) promises fewer than 8 values and 8 links for each operation.
+Until 2026-12-25 these counted 1, and a script of `if` expressions over lists of 64 colours could have
+made the compiler keep 64 for each.
+
+These don't count, because they aren't known before the first bar or
 don't make the program larger: a window's length, inner bars, the bytes of a text, the items of a
 list, drawings taken back and the price of keeping state.
 

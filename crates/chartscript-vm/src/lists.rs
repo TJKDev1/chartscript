@@ -1,34 +1,63 @@
 //! What a program says about its lists (LANGUAGE.md §5, BUILTINS.md §12; ADR 0014, "Lists").
 //!
-//! Each copy of the code that declares a list has one of its own. All the items of a script's lists share two
-//! arrays, one for each file, and [`List`] says which part of them a list has.
+//! A program has an *entry* for each list that a copy of its code makes. All the items share two arrays, one for each
+//! file, and the entry says which part of them the list has. An `if` expression or a call that gives a list has an
+//! entry too, without items: at run time, it stands for the list that was chosen.
 //!
-//! A *handle* is a word that says which list something is: its index among the program's. A name that holds a list
-//! keeps its handle, and what only reads a list takes it.
+//! An instruction names an entry, and no register ever holds one. So nothing else can be taken for a list.
 
 use core::fmt;
 
 use crate::registers::Size;
 
-/// One list, in one copy of the code.
+/// An entry among a program's lists.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct List {
-    /// The most items it holds.
-    pub(crate) capacity: u32,
+    pub(crate) kind: ListKind,
+    /// How many items there's room for, or for a [`ListKind::Chosen`] the most that a list it can stand for has room
+    /// for. A list may hold fewer, because a copy has the capacity of the list it copies, which can be one of several.
+    pub(crate) rows: u32,
     /// The values of an item.
     pub(crate) item: Size,
     /// Where its part of each array starts.
     pub(crate) start: Size,
-    /// Whether it's a `state`. It then has a second copy right after the first, which holds the items as the
+}
+
+/// What an entry is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ListKind {
+    /// A list that starts empty, or as a copy, wherever its declaration runs.
+    Let,
+    /// A list that's kept from bar to bar. It has a second copy right after the first, which holds the items as the
     /// last closed bar left them.
-    pub(crate) is_state: bool,
+    State,
+    /// One of the lists that an `if` expression or a call can give.
+    Chosen,
+}
+
+impl ListKind {
+    /// How many copies of its items it has.
+    const fn copies(self) -> u32 {
+        match self {
+            Self::Let => 1,
+            Self::State => 2,
+            Self::Chosen => 0,
+        }
+    }
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Let => "let",
+            Self::State => "state",
+            Self::Chosen => "chosen",
+        }
+    }
 }
 
 /// Writes the list as a line of [`Program::listing`](crate::Program::listing) has it.
 impl fmt::Display for List {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let kind = if self.is_state { "state" } else { "let" };
-        write!(f, "{kind} {} of", self.capacity)?;
+        write!(f, "{} {} of", self.kind.name(), self.rows)?;
         if self.item.nums > 0 {
             write!(f, " {}n", self.item.nums)?;
         }
@@ -42,7 +71,7 @@ impl fmt::Display for List {
 impl List {
     /// How many values it takes in each file, or `None` for more than a `u32` holds.
     pub(crate) fn places(self) -> Option<Size> {
-        let items = self.capacity.checked_mul(self.copies())?;
+        let items = self.rows.checked_mul(self.kind.copies())?;
         Some(Size {
             nums: items.checked_mul(self.item.nums)?,
             words: items.checked_mul(self.item.words)?,
@@ -51,12 +80,9 @@ impl List {
 
     /// The bytes it takes (ADR 0014, "Limits checked before the first bar").
     pub(crate) fn bytes(self) -> u64 {
-        let items = u64::from(self.capacity).saturating_mul(u64::from(self.copies()));
+        let copies = u64::from(self.kind.copies());
+        let items = u64::from(self.rows).saturating_mul(copies);
         self.item.bytes().saturating_mul(items)
-    }
-
-    const fn copies(self) -> u32 {
-        if self.is_state { 2 } else { 1 }
     }
 }
 
@@ -74,6 +100,12 @@ pub(crate) enum ListChange {
 }
 
 impl ListChange {
+    /// The change that a call of the list method `name` makes, if it makes one.
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        let all = [Self::Push, Self::Set, Self::Remove, Self::Clear];
+        all.into_iter().find(|change| change.name() == name)
+    }
+
     /// Whether it says which item it's about.
     pub(crate) const fn has_place(self) -> bool {
         match self {

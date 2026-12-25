@@ -3,7 +3,8 @@
 - Status: accepted, amended by [ADR 0023](0023-what-an-operation-costs.md) (what each operation
   costs, what the 250,000 operations count, the bytes an operation takes and the colours of outputs)
   and [ADR 0027](0027-which-colours-a-script-can-make.md) (which colours a script can make, at most 256),
-  and on 2026-12-24 (#24: how lists are stored and changed)
+  and on 2026-12-24 and 2026-12-25 (#24: how lists are stored and changed, and then how they're copied
+  and chosen)
 - Date: 2026-12-14
 - Issue: #7
 
@@ -204,16 +205,16 @@ when the node is built and nothing writes.
 | History | `history_num d, series, n` with a constant or register `n`; `bar_field d, column, n` |
 | State | `load_state_num d, slot`, `store_state_num slot, a` |
 | Built-ins | `call_builtin id, args, results, kernel` |
-| Lists | `list d, l`, `list_push l, item`, `list_set l, i, item`, `list_remove l, i`, `list_clear l`, `list_at d, list, i`, `list_size d, list`, `list_next item, list, t` |
+| Lists | `list l`, `list_copy l, m`, `list_choose l, m`, `list_push l, item`, `list_set l, i, item`, `list_remove l, i`, `list_clear l`, `list_at d, l, i`, `list_size d, l`, `list_next item, l, t` |
 | Text | `text_join d, a, b`, `print template, nums, words` |
 | Outputs and effects | `output col, a`, `when_check id, cond, mode, t`, `effect id, kind, args`, `draw kind, key, args` |
 | Fuel | `charge units` |
 
 `d` is the register written, `a` and `b` are registers read, and `t` is a jump target. `loop_next`
-and `list_next` move a loop to its next number or item, or jump to `t` when there is none. `l` is a list,
-and `list` a register that says which list it is (Lists, below). `charge`
-takes the units of the source operations up to the next jump, jump target, `print` or change of a list
-(Fuel, below).
+and `list_next` move a loop to its next number or item, or jump to `t` when there is none. `l` and `m`
+are entries among the program's lists (Lists, below). `charge`
+takes the units of the source operations up to the next jump, jump target, `print`, or change or copy of a
+list (Fuel, below).
 
 Every number result goes through the finiteness check of ADR 0013. `and` and `or` jump past their
 right side when the left decides, which is safe because a stateful call can't sit there (§9).
@@ -353,11 +354,28 @@ pass gives, and the next run throws away what else it did.
 ### Lists
 
 Each expanded copy of the code that declares a list has one of its own, and so has each pass of an unrolled
-loop. A list is never in a register. A `word` register says which list it is, as an index, so a name, a
-parameter or an `if` expression passes a list on without its items. What only reads a list (`at`,
-`size` and `for`) takes it from a register. What changes one works on a name that `let` or `state` declares
-(ADR 0017), so the instruction names the list itself, and the check of the finished program proves that each
-item fits.
+loop. The program has an *entry* for each: what kind of list it is, how many items it has room for, the size
+of an item and where its items are. The compiler adds the entries as it expands the code, and the machine makes
+its lists from them. An instruction names an entry, and no register ever holds one. So
+nothing a script works out can be taken for a list, and the check of the finished program proves that each
+item fits where it goes.
+
+A name and a parameter stand for the entry of the list they were given, so passing a list on takes no
+instruction. An `if` expression that gives a list, and a call of a function that does, can give one of
+several. Each has an entry of its own without items, and `list_choose` makes that entry stand for the list that
+was chosen. One that's a branch of another `if`, or that a `return` gives, uses the entry of the `if` or call
+around it. What only reads a list (`at`, `size`, `for` and a copy) takes either kind of entry. What
+changes one works on a name that `let` or `state` declares (ADR 0017), which is never a chosen one.
+
+The check proves which entries an instruction can stand for, and not that it runs after the choice. The
+compiler writes the choice first. The machine notes which list each such entry stands for, and in which run that
+was chosen. In any other run the entry is an empty list, so what a run reads never depends on the runs before it.
+
+`let copy = xs` has an entry with items of its own, and `list_copy` fills it. The copy has the capacity of the
+list it copies, which can be one of several, so it gets room for the largest of them. An unnamed `list(…)`, and
+the copy that a `for` over an `if` expression or a call makes (ADR 0023), have entries as a `let` does.
+Until 2026-12-25 this section kept lists in `word` registers, as indices. Then each instruction that read a list
+would have relied on the compiler never to put another word there.
 
 A list is a ring of rows, one for each item it can hold, with the item's numbers side by side in an array of
 numbers and its words in one of words. All lists share the two arrays. With the row of its newest item and
@@ -366,8 +384,9 @@ counts from the newest. A computed place is rounded down, as a computed history 
 `xs.at(xs.size() / 2)` is the middle item. One that is `na`, below 0 or past the oldest item gives the empty
 value (ADR 0017 says what `set` and `remove` do with it).
 
-A `let` list is emptied where it's declared, each time that runs. A `state` list keeps a second copy, the
-items as the last closed bar left them, and a flag that `push`, `set`, `remove` and `clear` set. A
+A `let` list is emptied, or becomes a copy, where it's declared, each time that runs. A `state` list that starts as a
+copy, as in `state kept = xs`, copies the items on the first bar only. A `state` list keeps a second copy, the
+items as the last closed bar left them, and a flag that `push`, `set`, `remove`, `clear` and that copy set. A
 run starts by copying the saved items back over a list whose flag is set, and `close` copies a
 flagged list's items into the saved copy. So a run pays only for the `state` lists it changes, at
 its first change of each ([ADR 0023](0023-what-an-operation-costs.md)). A list
@@ -467,7 +486,7 @@ The extras:
 
 Copying the carried state, the ring writes, a clock's second copy and
 putting back its ring log cost nothing, because the layout fixes or bounds their size (Clocks).
-The VM charges each stretch of instructions between jumps, `print`s and changes of lists at once, and when the budget runs out it
+The VM charges each stretch of instructions between jumps, `print`s, and changes and copies of lists at once, and when the budget runs out it
 reports the operation a run in source order would have stopped at.
 
 **Running out.** A final pass that runs out of fuel, or hits another run-time error, stops the
@@ -507,7 +526,9 @@ across the limit. A number counts 8 bytes, a `word` 4 and a text 1,024, and the 
 
 - each `state` and each `when`'s condition, twice, for the slot and the value a run works on;
 - each ring, its length times its value's size;
-- each list, its capacity times its item's size, twice for a `state` list;
+- each list, its capacity times its item's size, twice for a `state` list. That includes an unnamed
+  `list(…)` and the copy that a `for` over an `if` expression or a call makes, which the script's author can
+  see too (BUILTINS.md §12);
 - each kernel, the values that its docs say its windows hold, at 8 bytes each. One without a window, such
   as `ema`, holds a few numbers and counts nothing, because the operations bound how many there are;
 - each clock's block, and its carried state and kernels once more for the second copy;

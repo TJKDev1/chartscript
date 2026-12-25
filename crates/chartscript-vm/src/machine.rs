@@ -279,7 +279,7 @@ impl Machine {
     pub fn restart(&mut self) {
         self.nums.clear();
         self.words.clear();
-        self.lists.clear();
+        self.lists.clear(&self.program.lists);
         self.set_constants();
         self.has_drawn = false;
         self.firing.clear();
@@ -366,7 +366,7 @@ impl Machine {
         self.is_live = self.closed >= self.live_from;
         self.untouched = self.closed.saturating_add(1);
         self.fill_from(bars);
-        self.lists.start_run();
+        self.lists.start_run(&self.program.lists);
         let result = self.execute(bars);
         if result.is_ok() {
             // Every run gives every output its values, so what the other set holds doesn't matter.
@@ -379,7 +379,7 @@ impl Machine {
             if let Err(error) = &result {
                 self.stopped = Some(error.clone());
             } else {
-                self.lists.close_bar();
+                self.lists.close_bar(&self.program.lists);
                 self.closed = self.closed.saturating_add(1);
             }
         }
