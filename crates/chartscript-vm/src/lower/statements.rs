@@ -350,7 +350,7 @@ impl<'a> Lowerer<'a> {
         let ty = known.ok_or(Stop::Bug(at))?;
         let size = self.size_of(ty, at)?;
         let mark = self.mark();
-        let goal = Goal::given(all_at(Address::Result(0)), size).listing(self.item_type(ty));
+        let goal = Goal::given(all_at(Address::Result(0)), size).with_items(self.item_type(ty));
         self.value_into(Some(value), at, goal)?;
         self.release(mark);
         Ok(())

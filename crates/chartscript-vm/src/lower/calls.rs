@@ -159,7 +159,7 @@ impl<'a> Lowerer<'a> {
             Start::Call(callee, call) => match callee {
                 Callee::Function(id) => self.function_call(*id, call, for_call),
                 Callee::Record => self.record(call, for_call),
-                Callee::NewList(builtin) => self.list_call(builtin, call),
+                Callee::NewList(builtin) => self.unnamed_list(builtin, call),
                 Callee::Maths(function) => self.maths_call(*function, call, for_call),
                 Callee::Fade | Callee::Mix => self.color_call(call, for_call),
                 Callee::Kernel(kind, builtin) => self.kernel_call(*kind, builtin, call, for_call),
@@ -355,7 +355,7 @@ impl<'a> Lowerer<'a> {
             walk.left = after;
             let read = match suffix {
                 Suffix::Field(_) if let Some(item) = self.item_of_shape(walk.shape) => {
-                    let (found, rest) = self.list_read((suffix, after), item, *at)?;
+                    let (found, rest) = self.parse_list_read((suffix, after), item, *at)?;
                     walk.left = rest;
                     walk.shape = found.shape;
                     SuffixRead::Item(found)

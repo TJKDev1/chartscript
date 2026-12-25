@@ -12,7 +12,7 @@ use crate::kernels::KernelKind;
 use crate::lists::ListChange;
 use crate::machine::Pass;
 use crate::program::BarField;
-use crate::registers::{ListEntry, Num, Registers, Size, Word};
+use crate::registers::{ListId, Num, Registers, Size, Word};
 
 /// An instruction of a [`Program`](crate::Program).
 pub(crate) type Final = Instruction<u32, u32>;
@@ -217,18 +217,12 @@ pub(crate) enum Instruction<P, T> {
     /// does.
     TrueRange { to: Num<P> },
     /// Empties `list` where it's declared, unless it's a `state`.
-    DeclareList { list: ListEntry<P> },
+    DeclareList { list: ListId<P> },
     /// Declares `list` as a copy of `from`, with its capacity. A `state` is only copied on the first bar, and keeps
     /// what it has on every other. It pays for the copy itself on every bar, before it does anything.
-    CopyList {
-        list: ListEntry<P>,
-        from: ListEntry<P>,
-    },
+    CopyList { list: ListId<P>, from: ListId<P> },
     /// Makes the entry `list` stand for the list that `from` is or stands for.
-    ChooseList {
-        list: ListEntry<P>,
-        from: ListEntry<P>,
-    },
+    ChooseList { list: ListId<P>, from: ListId<P> },
     /// Changes `list`, at `place` for a [`ListChange::Set`] or a [`ListChange::Remove`]. A
     /// [`ListChange::Push`] or a [`ListChange::Set`] gives it an item, whose `nums` numbers and `words` words are
     /// side by side at `item`. A `place` is rounded down, and one that isn't in the list changes nothing. Its charge
@@ -236,7 +230,7 @@ pub(crate) enum Instruction<P, T> {
     /// anything.
     ChangeList {
         change: ListChange,
-        list: ListEntry<P>,
+        list: ListId<P>,
         place: Num<P>,
         item: Registers<P>,
         nums: u8,
@@ -247,19 +241,19 @@ pub(crate) enum Instruction<P, T> {
     /// `first.1` on. A place that isn't in the list gives empty values.
     ListAt {
         to: Registers<P>,
-        list: ListEntry<P>,
+        list: ListId<P>,
         place: Num<P>,
         first: (u8, u8),
         nums: u8,
         words: u8,
     },
     /// `to = list.size()`
-    ListSize { to: Num<P>, list: ListEntry<P> },
+    ListSize { to: Num<P>, list: ListId<P> },
     /// Puts the next item of a loop over `list` in the registers from `to` on, `nums` numbers and `words` words, or
     /// goes on at `done` when there is none. `counter` is how many passes there have been, which starts at 0.
     ListNext {
         counter: Word<P>,
-        list: ListEntry<P>,
+        list: ListId<P>,
         to: Registers<P>,
         nums: u8,
         words: u8,
@@ -408,21 +402,15 @@ pub(crate) enum Access {
 pub(crate) enum ListUse<P> {
     /// Declares it, as a copy of `from` if that's given.
     Declare {
-        list: ListEntry<P>,
-        from: Option<ListEntry<P>>,
+        list: ListId<P>,
+        from: Option<ListId<P>>,
     },
     /// Makes the entry stand for `from`.
-    Choose {
-        list: ListEntry<P>,
-        from: ListEntry<P>,
-    },
+    Choose { list: ListId<P>, from: ListId<P> },
     /// Changes it, with an item of this size if the change has one.
-    Change {
-        list: ListEntry<P>,
-        item: Option<Size>,
-    },
+    Change { list: ListId<P>, item: Option<Size> },
     /// Reads it, and of an item no value from `end` on in either file.
-    Read { list: ListEntry<P>, end: Size },
+    Read { list: ListId<P>, end: Size },
 }
 
 impl<P: Copy, T: Copy> Instruction<P, T> {
@@ -440,7 +428,7 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
     ) -> Instruction<Q, U> {
         let num = |place: Num<P>| Num(num_at(place.0));
         let word = |place: Word<P>| Word(word_at(place.0));
-        let entry = |place: ListEntry<P>| ListEntry(list_at(place.0));
+        let entry = |place: ListId<P>| ListId(list_at(place.0));
         let registers = |place: Registers<P>| Registers {
             num: num(place.num),
             word: word(place.word),

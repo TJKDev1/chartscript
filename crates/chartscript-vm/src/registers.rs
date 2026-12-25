@@ -15,9 +15,10 @@ pub(crate) struct Num<P>(pub(crate) P);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Word<P>(pub(crate) P);
 
-/// An entry among the lists of the program or of a body ([`crate::lists`]).
+/// Which list an instruction is about: the number of its entry ([`List`](crate::lists::List)) among those of the
+/// program, or of a body before it's expanded. `P` says how it's addressed, as for [`Num`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ListEntry<P>(pub(crate) P);
+pub(crate) struct ListId<P>(pub(crate) P);
 
 /// Where a value starts in each file. A record's fields sit side by side in theirs, sorted by
 /// name, so a copy is one instruction for each file. A value that has nothing in a file has an
@@ -83,7 +84,7 @@ impl fmt::Display for Word<u32> {
     }
 }
 
-impl fmt::Display for ListEntry<u32> {
+impl fmt::Display for ListId<u32> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "l{}", self.0)
     }

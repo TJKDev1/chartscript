@@ -84,7 +84,7 @@ impl Machine {
         {
             // A `push` and a `clear` have no place, and don't look at this.
             let about = whole_index(self.nums.get(place.0));
-            let units = self.lists.units_of(change, list.0, about);
+            let units = self.lists.units_of_change(change, list.0, about);
             self.pay_for_items(units, next, fuel)?;
             let values = (
                 self.nums.slice(item.num.0, nums.into()),

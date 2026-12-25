@@ -14,16 +14,16 @@ use super::chain::{Chain, Link};
 use super::inputs::without_brackets;
 use super::{Lowered, Lowerer, Stop, all_at};
 use crate::instruction::Instruction;
-use crate::ir::{Address, ChosenList, ListChoice, ListStart, ListStep, Op, Target};
+use crate::ir::{Address, ChosenEntry, ListChoice, ListDeclaration, ListStart, Op, Target};
 use crate::lists::ListChange;
 use crate::prices;
-use crate::registers::{ListEntry, Registers, Size};
+use crate::registers::{ListId, Registers, Size};
 
 /// A call that changes a list, which is a statement of its own.
 #[derive(Clone, Copy)]
 pub(super) struct ChangeCall<'a> {
     change: ListChange,
-    list: ListEntry<Address>,
+    list: ListId<Address>,
     /// The type of the list's items.
     item: Type,
     arguments: CallSuffix<'a>,
@@ -79,7 +79,7 @@ impl<'a> Lowerer<'a> {
             written: value.syntax().span(),
         };
         let mark = self.mark();
-        let list = if let Some((builtin, arguments)) = self.new_list(value) {
+        let list = if let Some((builtin, arguments)) = self.as_list_call(value) {
             // Giving the new list to the name copies nothing, because it's empty.
             let list = self.make_list(builtin, arguments, &declared)?;
             self.pay(prices::OPERATION, at);
@@ -98,7 +98,7 @@ impl<'a> Lowerer<'a> {
     }
 
     /// The call of `list` that `value` is, if it's one, and the built-in.
-    fn new_list(&self, value: Expr<'a>) -> Option<(&'static Builtin, CallSuffix<'a>)> {
+    fn as_list_call(&self, value: Expr<'a>) -> Option<(&'static Builtin, CallSuffix<'a>)> {
         let Some(Expr::Postfix(postfix)) = without_brackets(value) else {
             return None;
         };
@@ -122,7 +122,7 @@ impl<'a> Lowerer<'a> {
 
     /// `list(capacity: n)` that no `let` or `state` declares by itself, as in `f(list(capacity: 5))`. It stays empty,
     /// because only a declared list can change.
-    pub(super) fn list_call(
+    pub(super) fn unnamed_list(
         &mut self,
         builtin: &'static Builtin,
         call: &Called<'a>,
@@ -170,7 +170,7 @@ impl<'a> Lowerer<'a> {
         declared: &Declared,
         at: Span,
     ) -> Lowered<Registers<Address>> {
-        self.declare_list(ListStart::CopyOf(entry_at(from)), declared, at)
+        self.declare_list(ListStart::CopyOf(list_id(from)), declared, at)
     }
 
     fn declare_list(
@@ -181,7 +181,7 @@ impl<'a> Lowerer<'a> {
     ) -> Lowered<Registers<Address>> {
         let item = self.size_of(declared.item, declared.written)?;
         let list = self.next_list();
-        let step = ListStep {
+        let step = ListDeclaration {
             list,
             starts,
             item,
@@ -216,7 +216,7 @@ impl<'a> Lowerer<'a> {
         };
         let item = self.size_of(item_type, at)?;
         let list = self.next_list();
-        self.step(0, at, Op::ChosenList(ChosenList { list, item }));
+        self.step(0, at, Op::AddChosenEntry(ChosenEntry { list, item }));
         Ok(all_at(Address::List(list)))
     }
 
@@ -230,8 +230,8 @@ impl<'a> Lowerer<'a> {
     ) -> Lowered<()> {
         if to != from {
             let choice = ListChoice {
-                list: entry_at(to),
-                from: entry_at(from),
+                list: list_id(to),
+                from: list_id(from),
                 item: self.size_of(item, at)?,
             };
             self.step(0, at, Op::ChooseList(choice));
@@ -243,9 +243,14 @@ impl<'a> Lowerer<'a> {
     pub(super) fn change_call(&self, chain: &Chain<'a>) -> Lowered<Option<ChangeCall<'a>>> {
         let called = chain.links.split_first();
         let method = called.and_then(|(name, links)| method_called(&name.suffix, links));
-        let Some((Method { name, at }, arguments, _)) = method else {
+        let Some((method_call, _)) = method else {
             return Ok(None);
         };
+        let MethodCall {
+            name,
+            arguments,
+            at,
+        } = method_call;
         let ty = self.checked.types().of_expression(chain.base.syntax().id());
         let item = ty.and_then(|found| self.item_type(found));
         let Some((change, item_type)) = ListChange::named(name).zip(item) else {
@@ -262,7 +267,7 @@ impl<'a> Lowerer<'a> {
         let list = self.body.names.get(&id).copied().ok_or(bug)?;
         Ok(Some(ChangeCall {
             change,
-            list: entry_at(list),
+            list: list_id(list),
             item: item_type,
             arguments,
             at,
@@ -306,14 +311,14 @@ impl<'a> Lowerer<'a> {
     /// The call of `at` or `size` after a list of items of type `item`, which starts with the suffix `name` at `at`
     /// and goes on in `links`, and the links after it. Fields right after it belong to it, because `xs.at(i).price`
     /// copies only that field (ADR 0023).
-    pub(super) fn list_read<'l>(
+    pub(super) fn parse_list_read<'l>(
         &mut self,
         (name, links): (&Suffix<'a>, &'l [Link<'a>]),
         item: Type,
         at: Span,
     ) -> Lowered<(ListRead<'a>, &'l [Link<'a>])> {
         let bug = Stop::Bug(at);
-        let (method, arguments, after) = method_called(name, links).ok_or(bug)?;
+        let (method, after) = method_called(name, links).ok_or(bug)?;
         let (part, shape, left) = match method.name {
             "at" => {
                 let (skipped, shape, left) = self.fields(Shape::Type(item), after)?;
@@ -323,7 +328,7 @@ impl<'a> Lowerer<'a> {
             _ => return Err(bug),
         };
         let read = ListRead {
-            arguments,
+            arguments: method.arguments,
             at: method.at,
             part,
             size: self.size_of_shape(shape, at)?,
@@ -346,14 +351,14 @@ impl<'a> Lowerer<'a> {
         let mark = self.mark();
         let args = self.arguments(read.arguments)?;
         self.release(mark);
-        self.run_read(entry_at(list), read, &args, result)?;
+        self.emit_list_read(list_id(list), read, &args, result)?;
         Ok(result)
     }
 
     /// Runs `read`, whose arguments are at `args`, on `list`, and puts what it gives in `to`.
-    fn run_read(
+    fn emit_list_read(
         &mut self,
-        list: ListEntry<Address>,
+        list: ListId<Address>,
         read: &ListRead<'a>,
         args: &[Registers<Address>],
         to: Registers<Address>,
@@ -413,7 +418,7 @@ impl<'a> Lowerer<'a> {
         self.step(0, span, Op::LoopStart(next));
         let pass = Instruction::ListNext {
             counter,
-            list: entry_at(list),
+            list: list_id(list),
             to: variable,
             nums: narrow(size.nums, span)?,
             words: narrow(size.words, span)?,
@@ -452,9 +457,11 @@ impl<'a> Lowerer<'a> {
     }
 }
 
-/// The name of a list's method, and the call of it: from the list to its end.
-struct Method<'a> {
+/// A call of a list's method.
+struct MethodCall<'a> {
     name: &'a str,
+    arguments: CallSuffix<'a>,
+    /// From the list to the end of the call.
     at: Span,
 }
 
@@ -463,7 +470,7 @@ struct Method<'a> {
 fn method_called<'a, 'l>(
     name: &Suffix<'a>,
     links: &'l [Link<'a>],
-) -> Option<(Method<'a>, CallSuffix<'a>, &'l [Link<'a>])> {
+) -> Option<(MethodCall<'a>, &'l [Link<'a>])> {
     let Suffix::Field(field) = name else {
         return None;
     };
@@ -471,16 +478,17 @@ fn method_called<'a, 'l>(
     let Suffix::Call(arguments) = call.suffix else {
         return None;
     };
-    let method = Method {
+    let method = MethodCall {
         name: field.name()?.text(),
+        arguments,
         at: call.span,
     };
-    Some((method, arguments, after))
+    Some((method, after))
 }
 
 /// The entry of the list that's the value at `value`.
-const fn entry_at(value: Registers<Address>) -> ListEntry<Address> {
-    ListEntry(value.word.0)
+const fn list_id(value: Registers<Address>) -> ListId<Address> {
+    ListId(value.word.0)
 }
 
 /// How many values of a file a record has. That's at most 64 (LANGUAGE.md §7), so it fits.

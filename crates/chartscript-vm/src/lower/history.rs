@@ -81,13 +81,13 @@ impl<'a> Lowerer<'a> {
         let expr = index.index().ok_or(Stop::Bug(at))?;
         let back = self.value(Some(expr), expr.syntax().span())?.num;
         self.release(mark);
-        self.run_history(read, (expr, back), at, to)?;
+        self.emit_history_read(read, (expr, back), at, to)?;
         Ok(to)
     }
 
     /// Runs `read`, whose index `expr` gives `back`, and puts the result in `to`. An index can have such a read in it, as
     /// deep as they nest, so this is a function of its own.
-    fn run_history(
+    fn emit_history_read(
         &mut self,
         read: &Read,
         (expr, back): (Expr<'a>, Num<Address>),

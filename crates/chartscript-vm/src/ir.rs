@@ -19,7 +19,7 @@ use crate::kernels::{KernelKind, MOST_LENGTHS};
 use crate::missing::Missing;
 use crate::outputs::Output;
 use crate::program::{BarField, NameKind};
-use crate::registers::{ListEntry, Num, Registers, Size, Word};
+use crate::registers::{ListId, Num, Registers, Size, Word};
 use crate::settings::InputValue;
 use crate::strategy::{AccountField, StrategyOptions};
 use crate::texts::Template;
@@ -254,9 +254,11 @@ pub(crate) enum Op {
     /// Runs a call of `value_when`, the one at this index in [`Script::value_when_steps`]. Each copy of the call
     /// keeps its own values.
     ValueWhen(usize),
-    /// Declares a list.
-    DeclareList(ListStep),
-    ChosenList(ChosenList),
+    /// Adds the entry of a new list, and empties it or fills it with a copy.
+    DeclareList(ListDeclaration),
+    /// Adds an entry without items, for an `if` expression or a call that gives one of several lists.
+    AddChosenEntry(ChosenEntry),
+    /// Makes such an entry stand for one of the lists.
     ChooseList(ListChoice),
     /// Notes which colours a value can have.
     Colors(ColorStep),
@@ -295,8 +297,8 @@ pub(crate) struct ValueWhenStep {
 
 impl Op {
     /// The size of an item of the list that the step gives, or nothing if it gives none.
-    pub(crate) const fn given_items(&self) -> Size {
-        if let Self::DeclareList(ListStep { item, .. })
+    pub(crate) const fn given_item(&self) -> Size {
+        if let Self::DeclareList(ListDeclaration { item, .. })
         | Self::ChooseList(ListChoice { item, .. }) = self
         {
             return *item;
@@ -307,7 +309,7 @@ impl Op {
 
 /// The declaration of a list.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct ListStep {
+pub(crate) struct ListDeclaration {
     /// Its number among the body's lists.
     pub(crate) list: u32,
     pub(crate) starts: ListStart,
@@ -318,20 +320,20 @@ pub(crate) struct ListStep {
     pub(crate) made_at: Span,
 }
 
-/// Makes an entry for one of several lists.
+/// An entry for one of several lists.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct ChosenList {
+pub(crate) struct ChosenEntry {
     /// Its number among the body's lists.
     pub(crate) list: u32,
     /// The size of an item of any of them.
     pub(crate) item: Size,
 }
 
-/// Makes the entry `list`, which an [`Op::ChosenList`] made, stand for the list that `from` is or stands for.
+/// Makes the entry `list`, which an [`Op::AddChosenEntry`] made, stand for the list that `from` is or stands for.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ListChoice {
-    pub(crate) list: ListEntry<Address>,
-    pub(crate) from: ListEntry<Address>,
+    pub(crate) list: ListId<Address>,
+    pub(crate) from: ListId<Address>,
     /// The size of an item of either.
     pub(crate) item: Size,
 }
@@ -342,7 +344,7 @@ pub(crate) enum ListStart {
     /// Empty, with this `capacity:`, a constant in each copy of the code.
     Empty(Num<Address>),
     /// As a copy of this one.
-    CopyOf(ListEntry<Address>),
+    CopyOf(ListId<Address>),
 }
 
 /// What an output's step adds to the [`Output`].

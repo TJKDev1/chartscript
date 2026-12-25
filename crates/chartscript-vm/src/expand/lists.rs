@@ -5,10 +5,10 @@ use chartscript_maths::whole_index;
 
 use super::{Expander, Frame};
 use crate::instruction::Instruction;
-use crate::ir::{Address, ChosenList, ListChoice, ListStart, ListStep};
+use crate::ir::{Address, ChosenEntry, ListChoice, ListDeclaration, ListStart};
 use crate::lists::ListKind;
 use crate::program::Origin;
-use crate::registers::{ListEntry, Word};
+use crate::registers::{ListId, Word};
 
 impl<'a> Expander<'a> {
     /// Expands the declaration `declared`, whose capacity has been checked. `None` if that isn't a constant, which is a
@@ -16,7 +16,7 @@ impl<'a> Expander<'a> {
     pub(super) fn declare_list(
         &mut self,
         frame: &Frame<'a>,
-        declared: ListStep,
+        declared: ListDeclaration,
         origin: Origin,
     ) -> Option<()> {
         let (rows, from) = match declared.starts {
@@ -26,7 +26,7 @@ impl<'a> Expander<'a> {
             }
             // The compiler has seen every list that this can be, so it knows the largest.
             ListStart::CopyOf(copied) => {
-                let source = self.entry(frame, copied);
+                let source = self.list_id(frame, copied);
                 (self.storage.list(source.0)?.rows, Some(source))
             }
         };
@@ -42,7 +42,7 @@ impl<'a> Expander<'a> {
         let index = self.storage.add_list(kind, rows, declared.item, made)?;
         self.place_entry(frame, declared.list, index)?;
         self.colors.add_list(declared.item.words);
-        let list = ListEntry(index);
+        let list = ListId(index);
         let instruction = match from {
             None => Instruction::DeclareList { list },
             Some(source) => Instruction::CopyList { list, from: source },
@@ -52,10 +52,10 @@ impl<'a> Expander<'a> {
     }
 
     /// Makes the entry `made`, of `frame`'s body, for one of several lists.
-    pub(super) fn chosen_list(
+    pub(super) fn add_chosen_entry(
         &mut self,
         frame: &Frame<'a>,
-        made: ChosenList,
+        made: ChosenEntry,
         origin: Origin,
     ) -> Option<()> {
         let index = self
@@ -74,8 +74,8 @@ impl<'a> Expander<'a> {
         origin: Origin,
     ) -> Option<()> {
         let (chosen, source) = (
-            self.entry(frame, choice.list),
-            self.entry(frame, choice.from),
+            self.list_id(frame, choice.list),
+            self.list_id(frame, choice.from),
         );
         self.storage.note_choice(chosen.0, source.0)?;
         let instruction = Instruction::ChooseList {
@@ -97,8 +97,8 @@ impl<'a> Expander<'a> {
     }
 
     /// The entry among the program's lists that `list` is in `frame`.
-    pub(super) fn entry(&self, frame: &Frame<'a>, list: ListEntry<Address>) -> ListEntry<u32> {
-        ListEntry(self.word(frame, Word(list.0)).0)
+    pub(super) fn list_id(&self, frame: &Frame<'a>, list: ListId<Address>) -> ListId<u32> {
+        ListId(self.word(frame, Word(list.0)).0)
     }
 
     /// Which of the program's lists is the list `list` of `frame`'s body. One that isn't there gives an index no

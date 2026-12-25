@@ -8,7 +8,7 @@
 //! notes the list as changed. [`Lists::start_run`] puts back the lists that a tick changed, and
 //! [`Lists::close_bar`] keeps those that a closing run did. Both copy only the items that are there.
 //!
-//! An entry for one of several lists has no rows. It says which list the run chose last.
+//! An entry for one of several lists has no rows. The machine notes which list this run chose for it.
 
 use alloc::vec::Vec;
 use core::mem;
@@ -31,7 +31,7 @@ pub(super) struct Lists {
     words: Vec<u32>,
 }
 
-/// One list, with which of its rows hold items.
+/// An entry, with which of its rows hold items or which list it stands for.
 #[derive(Clone, Copy, Debug)]
 struct Held {
     list: List,
@@ -39,8 +39,16 @@ struct Held {
     /// The same for the items that the last closed bar left, if it's a `state`.
     saved: Occupied,
     is_changed: bool,
-    /// For an entry that stands for one of several lists, which one it is, and the run that chose it.
-    chosen: Option<(u32, u32)>,
+    /// For an entry that stands for one of several lists, which one it is.
+    chosen: Option<Choice>,
+}
+
+/// The list that an entry stands for.
+#[derive(Clone, Copy, Debug)]
+struct Choice {
+    list: u32,
+    /// The run that chose it ([`Lists::runs`]).
+    run: u32,
 }
 
 /// The rows of a list that hold items.
@@ -168,21 +176,21 @@ impl Lists {
     /// Makes the entry `index` stand for the list that the entry `from` is or stands for, until the run ends.
     pub(super) fn choose(&mut self, index: u32, from: u32) {
         let run = self.runs;
-        let found = self.chosen(from);
+        let found = self.resolved(from);
         if let Some(held) = self.list_mut(index) {
-            held.chosen = found.map(|list| (list, run));
+            held.chosen = found.map(|list| Choice { list, run });
         }
     }
 
     /// The list that the entry `index` is, or stands for in this run. An entry that this run hasn't chosen for yet
     /// stands for none.
-    fn chosen(&self, index: u32) -> Option<u32> {
+    fn resolved(&self, index: u32) -> Option<u32> {
         let held = self.list(index)?;
         if held.list.kind != ListKind::Chosen {
             return Some(index);
         }
-        let (list, run) = held.chosen?;
-        (run == self.runs).then_some(list)
+        let choice = held.chosen?;
+        (choice.run == self.runs).then_some(choice.list)
     }
 
     /// Whether the list `index` is kept from bar to bar.
@@ -193,13 +201,16 @@ impl Lists {
 
     /// What a copy of the list `from` costs besides its operation: 1 for every 8 values.
     pub(super) fn units_of_copy(&self, from: u32) -> u32 {
-        let source = self.chosen(from).and_then(|index| self.list(index));
+        let source = self.resolved(from).and_then(|index| self.list(index));
         source.map_or(0, |held| copying(held.now.length, held.list))
     }
 
     /// Declares the list `index` as a copy of `from`, with its capacity. A copy of no list is empty.
     pub(super) fn copy(&mut self, index: u32, from: u32) {
-        let found = self.chosen(from).and_then(|list| self.list(list)).copied();
+        let found = self
+            .resolved(from)
+            .and_then(|list| self.list(list))
+            .copied();
         let Some(own) = self.list(index).map(|held| held.list) else {
             return;
         };
@@ -227,7 +238,7 @@ impl Lists {
 
     /// How many items the list `index` has.
     pub(super) fn size(&self, index: u32) -> u32 {
-        let found = self.chosen(index).and_then(|list| self.list(list));
+        let found = self.resolved(index).and_then(|list| self.list(list));
         found.map_or(0, |held| held.now.length)
     }
 
@@ -236,7 +247,12 @@ impl Lists {
     /// The first change of a run to a `state` list pays for the items that the list held when the last bar closed
     /// (LANGUAGE.md §8), because they're put back after a tick, or saved with the new ones. A `remove` pays for the
     /// items it moves, which are those older than the place.
-    pub(super) fn units_of(&self, change: ListChange, index: u32, place: Option<u32>) -> u32 {
+    pub(super) fn units_of_change(
+        &self,
+        change: ListChange,
+        index: u32,
+        place: Option<u32>,
+    ) -> u32 {
         let Some(held) = self.list(index) else {
             return 0;
         };
@@ -335,7 +351,7 @@ impl Lists {
 
     /// The values of the item at `place` of the list `index`, if there's one.
     pub(super) fn at(&self, index: u32, place: Option<u32>) -> Option<(&[f64], &[u32])> {
-        let (list, row) = self.row_at(self.chosen(index)?, place)?;
+        let (list, row) = self.row_at(self.resolved(index)?, place)?;
         let nums = self
             .nums
             .get(range(list.start.nums, list.item.nums, row)?)?;

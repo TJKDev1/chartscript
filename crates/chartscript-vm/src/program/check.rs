@@ -34,7 +34,7 @@ use crate::effects::Signal;
 use crate::instruction::{Access, File, Final, ListUse};
 use crate::kernels::KernelCall;
 use crate::lists::ListKind;
-use crate::registers::{ListEntry, Size};
+use crate::registers::{ListId, Size};
 use crate::strategy::AccountField;
 use crate::texts::Template;
 use crate::value_when::ValueWhenCall;
@@ -232,7 +232,7 @@ impl Program {
 
     /// Whether what `used` does with a list suits it, and `None` if there's no such list.
     fn list_suits(&self, used: ListUse<u32>) -> Option<bool> {
-        let list_at = |entry: ListEntry<u32>| self.lists.get(usize::try_from(entry.0).ok()?);
+        let list_at = |entry: ListId<u32>| self.lists.get(usize::try_from(entry.0).ok()?);
         Some(match used {
             ListUse::Declare { list, from } => {
                 let own = list_at(list)?;
@@ -518,7 +518,7 @@ mod tests {
     use crate::outputs::{Output, OutputKind, Texts};
     use crate::prices;
     use crate::program::{BarField, CallSite, Cost, Fill, Name, NameKind, Origin, Program, Ring};
-    use crate::registers::{ListEntry, Num, Registers, Size, Word};
+    use crate::registers::{ListId, Num, Registers, Size, Word};
     use crate::texts::{Piece, Template};
     use crate::value_when::ValueWhenCall;
 
@@ -1017,22 +1017,22 @@ mod tests {
 
     const fn declare(index: u32) -> Final {
         Final::DeclareList {
-            list: ListEntry(index),
+            list: ListId(index),
         }
     }
 
     /// Declares the list `index` as a copy of `from`.
     const fn copy_list(index: u32, from: u32) -> Final {
         Final::CopyList {
-            list: ListEntry(index),
-            from: ListEntry(from),
+            list: ListId(index),
+            from: ListId(from),
         }
     }
 
     const fn choose(index: u32, from: u32) -> Final {
         Final::ChooseList {
-            list: ListEntry(index),
-            from: ListEntry(from),
+            list: ListId(index),
+            from: ListId(from),
         }
     }
 
@@ -1040,7 +1040,7 @@ mod tests {
     const fn read(index: u32, first: (u8, u8), (nums, words): (u8, u8)) -> Final {
         Final::ListAt {
             to: at(1, 1),
-            list: ListEntry(index),
+            list: ListId(index),
             place: Num(0),
             first,
             nums,
@@ -1052,7 +1052,7 @@ mod tests {
     const fn next(index: u32, (nums, words): (u8, u8)) -> Final {
         Final::ListNext {
             counter: Word(1),
-            list: ListEntry(index),
+            list: ListId(index),
             to: at(1, 2),
             nums,
             words,
@@ -1064,7 +1064,7 @@ mod tests {
     const fn change(change: ListChange, index: u32, (nums, words): (u8, u8)) -> Final {
         Final::ChangeList {
             change,
-            list: ListEntry(index),
+            list: ListId(index),
             place: Num(0),
             item: at(1, 1),
             nums,

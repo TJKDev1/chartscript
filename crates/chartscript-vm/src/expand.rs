@@ -33,7 +33,7 @@ use crate::ir::{Address, Body, Call, ColorStep, Named, Op, Script, Step, Target,
 use crate::kernels::KernelCall;
 use crate::outputs::Output;
 use crate::program::{CallSite, Name, NameKind, Origin, Program, callers};
-use crate::registers::{ListEntry, Num, Registers, Size, Word};
+use crate::registers::{ListId, Num, Registers, Size, Word};
 use crate::settings::{InputValue, Settings};
 use crate::value_when::ValueWhenCall;
 use crate::{MAX_CALL_DEPTH, MAX_OPERATIONS, prices};
@@ -249,7 +249,9 @@ impl<'a> Expander<'a> {
             Op::Kernel(kernel) => self.kernel(frame, kernel, origin).ok_or_else(bug)?,
             Op::ValueWhen(call) => self.value_when(frame, call, origin).ok_or_else(bug)?,
             Op::DeclareList(list) => self.declare_list(frame, list, origin).ok_or_else(bug)?,
-            Op::ChosenList(made) => self.chosen_list(frame, made, origin).ok_or_else(bug)?,
+            Op::AddChosenEntry(made) => {
+                self.add_chosen_entry(frame, made, origin).ok_or_else(bug)?;
+            }
             Op::ChooseList(choice) => self.choose_list(frame, choice, origin).ok_or_else(bug)?,
             Op::Colors(colors) => self.color_step(frame, colors),
             Op::Output(output) => self.output(frame, output).ok_or_else(bug)?,
@@ -284,7 +286,7 @@ impl<'a> Expander<'a> {
     /// which a run doesn't pay for: the compiler works out where the colours of each word of the items come from, so
     /// this bounds that work (ADR 0023, "The 250,000 operations").
     fn count(&mut self, frame: &Frame<'a>, step: Step) -> Result<(), CompileError> {
-        let given = step.op.given_items().values();
+        let given = step.op.given_item().values();
         let counted = step.units.saturating_add(prices::copying(given));
         if counted == 0 {
             return Ok(());
@@ -308,7 +310,7 @@ impl<'a> Expander<'a> {
                     | Op::Kernel(_)
                     | Op::ValueWhen(_)
                     | Op::DeclareList(_)
-                    | Op::ChosenList { .. }
+                    | Op::AddChosenEntry { .. }
                     | Op::ChooseList { .. }
                     | Op::Colors(_)
                     | Op::Output(_)
@@ -489,7 +491,7 @@ impl<'a> Expander<'a> {
         instruction.relocated(
             |place| self.num(frame, Num(place)).0,
             |place| self.word(frame, Word(place)).0,
-            |place| self.entry(frame, ListEntry(place)).0,
+            |place| self.list_id(frame, ListId(place)).0,
             |target| match target {
                 Target::Label(label) => frame.first_label.saturating_add(label),
                 Target::Exit => frame.exit,

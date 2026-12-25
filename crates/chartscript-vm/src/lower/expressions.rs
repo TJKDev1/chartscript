@@ -42,7 +42,7 @@ pub(super) struct Goal {
     /// What putting it there costs, unless that's paid for elsewhere.
     pub(super) units: Option<u32>,
     /// If the value is a list, the type of its items. The place is then an entry to make stand for it.
-    pub(super) list_of: Option<Type>,
+    pub(super) items: Option<Type>,
 }
 
 impl Goal {
@@ -52,7 +52,7 @@ impl Goal {
             into,
             size,
             units: None,
-            list_of: None,
+            items: None,
         }
     }
 
@@ -62,14 +62,14 @@ impl Goal {
             into,
             size,
             units: Some(prices::giving(size.values())),
-            list_of: None,
+            items: None,
         }
     }
 
     /// The same for a value whose items have type `item` if it's a list.
-    pub(super) const fn listing(self, item: Option<Type>) -> Self {
+    pub(super) const fn with_items(self, item: Option<Type>) -> Self {
         Self {
-            list_of: item,
+            items: item,
             ..self
         }
     }
@@ -97,7 +97,7 @@ impl<'a> Lowerer<'a> {
         if let Some(units) = goal.units {
             self.pay(units, span);
         }
-        if let Some(item) = goal.list_of {
+        if let Some(item) = goal.items {
             return self.choose_list(goal.into, found, item, span);
         }
         self.copy(goal.into, found, goal.size, span);
@@ -481,7 +481,7 @@ impl<'a> Lowerer<'a> {
         let ty = known.ok_or(Stop::Bug(span))?;
         let size = self.size_of(ty, span)?;
         let result = self.place_for(ty, size, hint, span)?;
-        let goal = Goal::part(result, size).listing(self.item_type(ty));
+        let goal = Goal::part(result, size).with_items(self.item_type(ty));
         let colors = self.new_choice(ty, size, span);
         let mark = self.mark();
         let end = self.new_label();
