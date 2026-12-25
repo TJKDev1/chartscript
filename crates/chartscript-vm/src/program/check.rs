@@ -1113,9 +1113,6 @@ mod tests {
         }
     }
 
-    // ADR 0014, "Lists": an entry without items stands for lists with items of its size, and nothing changes a list
-    // through it. A copy has room for the items of any list it can be a copy of. What reads an item reads values
-    // that it has.
     /// Lists whose items have two numbers and a word, and entries that stand for one of them.
     fn lists_and_choices() -> Vec<List> {
         let end = Size { nums: 12, words: 6 };
@@ -1139,6 +1136,8 @@ mod tests {
         ]
     }
 
+    // ADR 0014, "Lists": an entry without items stands for lists with items of its size, and nothing changes a list
+    // through it. What reads an item reads values that it has.
     #[test]
     fn an_instruction_suits_the_lists_it_names() {
         let lists = lists_and_choices();
@@ -1179,6 +1178,7 @@ mod tests {
         }
     }
 
+    // ADR 0014, "Lists": a copy has room for the items of any list it can be a copy of.
     #[test]
     fn a_copy_suits_the_lists_it_names() {
         for (why, second, sound) in [

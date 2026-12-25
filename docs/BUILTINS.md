@@ -473,8 +473,9 @@ change a list declared with `let` or `state`, and not inside a `for` over that s
 can't be assigned after its declaration. `let copy = xs` copies the items into a new list with the
 same capacity. On top of its call (§2), an operation on a list adds 1 for every 8 values it copies,
 rounded down. `push`, `at`, `set` and each pass of a `for` copy one item, which is one value, or one
-for each field of a record. `let copy = xs` copies every item, and so does `state copy = xs`, which pays for it on every run. `remove(i)` moves every item
-older than place `i`. On a list of 1,000 three-field records, `at(0)` costs 2, `remove(0)` 376 and
+for each field of a record. `let copy = xs` copies every item, and so does `state copy = xs`, which pays
+for it on every run. `remove(i)` moves every item older than place `i`. On a list of 1,000
+three-field records, `at(0)` costs 2, `remove(0)` 376 and
 `let copy = xs` 376. `xs.at(0).price` copies one field. The first `push`, `set`, `remove` or `clear`
 that a run makes on a `state` list adds 1 for every 8 values the list held when the last bar closed.
 A `for` written directly over a call of a function the script or a library declares, or over an `if`
