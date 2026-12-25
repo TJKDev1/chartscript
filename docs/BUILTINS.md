@@ -606,6 +606,6 @@ Candidates, mostly so more Pine scripts convert:
 - Time: hour, day of week, session open and close.
 - The chart: its timeframe and the market's tick size.
 - `last_valid(x)`, the most recent value of `x` that wasn't `na`.
-- Text: formatting and joining beyond interpolation.
+- Text: formatting beyond `{x:2}`, and joining beyond `+` and `{…}`.
 
 Each indicator added needs a kernel in `achart-indicator-maths`.

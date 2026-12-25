@@ -411,11 +411,6 @@ fn a_kept_text_says_so() {
             "fn f(p) = p[1]\nlet x = f(\"a\")",
             "Line 3, column 11 (in f, called on line 4)",
         ),
-        // It isn't kept, but `+=` has to join texts first too.
-        (
-            "fn f(p: text) {\n    let made = p\n    made += \"b\"\n    return made\n}\nlet x = f(\"a\")",
-            "Line 5, column 5 (in f, called on line 8)",
-        ),
     ] {
         assert_eq!(
             error_of(code),

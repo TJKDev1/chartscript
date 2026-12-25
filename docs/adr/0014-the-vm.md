@@ -140,15 +140,18 @@ register of its own, and a list of records copies every field on each `push` and
 `Line 4, column 12: this record has 70 fields, counting those of the records inside it; a record can
 have at most 64`.
 
-**Text** is immutable and shared, so copying it costs a reference count. The empty text is held as no text at all, so
-there's one way to hold it, and it takes no memory. A join with it gives the other text back. Until 2026-12-25 this said `Rc<str>`. That would have made the
-machine neither `Send` nor `Sync`, which its public API promises. In WASM, `Arc<str>` costs the same. A join or interpolation
-whose result would pass 1,024 bytes is a run-time error (Running out, below):
-`Line 7, column 12: this text would be 1,300 bytes long; text can be at most 1,024 bytes`. The checker
-refuses a text with more than 1,024 bytes written out, its escapes read and its `{…}` left aside, so such
-a script never runs. A run pays for a text's bytes while it makes them, so it stops in the text if the
-fuel runs out there. An alert that fires keeps the message it had then, so later passes of a loop don't
-change it.
+**Text** is immutable and shared, so copying it costs a reference count. The empty text is held as
+no text at all, so there's one way to hold it, and it takes no memory. A join with an empty text
+gives the other text back without a copy, and costs the same as if it had made one, so a price never
+depends on how a text is held. Until 2026-12-25 the table above said `Rc<str>`. That would have made
+the machine neither `Send` nor `Sync`, which its public API promises. In WASM, `Arc<str>` costs the
+same. A join or interpolation whose result would pass 1,024 bytes is a run-time error (Running out,
+below): `Line 7, column 12: this text would be 1,300 bytes long; text can be at most 1,024 bytes`.
+The checker refuses a text with more than 1,024 bytes written out, its escapes read and its `{…}`
+left aside, so such a script never runs. A run pays for the bytes of a text with a `{…}` while it
+makes them, and for those of a join before it makes the text. If the fuel runs out there, the error
+is at the text or at the operator. An alert that fires keeps the message it had then, so later
+passes of a loop don't change it.
 
 A run starts by dropping the texts that the run before it left in registers. A register that a run doesn't write keeps
 what an earlier run put there, and a script can write other registers on each bar, in blocks that run on different
@@ -495,9 +498,9 @@ The extras:
 
 Copying the carried state, the ring writes, a clock's second copy and
 putting back its ring log cost nothing, because the layout fixes or bounds their size (Clocks).
-The VM charges each stretch of instructions between jumps, `print`s, joins and comparisons of texts, and changes
-and copies of lists at once, and when the budget runs out it
-reports the operation a run in source order would have stopped at.
+The VM charges each stretch of instructions between jumps, `print`s, joins and comparisons of texts,
+and changes and copies of lists at once, and when the budget runs out it reports the operation a run
+in source order would have stopped at.
 
 **Running out.** A final pass that runs out of fuel, or hits another run-time error, stops the
 script for good. Some of its kernels have taken the bar and others haven't (ADR 0012), so nothing

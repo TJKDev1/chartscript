@@ -12,10 +12,10 @@ use super::{Machine, Pass, RunError, RunErrorKind, UNITS_PER_RUN};
 use crate::bars::Bars;
 use crate::instruction::{BinaryOp, Comparison, Equality, Final, Instruction, UnaryOp};
 use crate::kernels::{Given, KernelKind};
-use crate::lists::ListKind;
+use crate::lists::{ListChange, ListKind};
 use crate::prices;
 use crate::program::{Origin, Ring};
-use crate::registers::{Registers, Size, Textless, Word};
+use crate::registers::{ListId, Num, Registers, Size, Text, Textless, Word};
 use crate::texts::{MAX_TEXT_BYTES, SharedText};
 
 /// What a run does after an instruction.
@@ -57,7 +57,8 @@ impl Machine {
     }
 
     /// Does what `instruction` says, and takes from `fuel` what depends on what it finds. It's one that
-    /// [`pays_as_it_runs`](Instruction::pays_as_it_runs), and stands right before the instruction `next`.
+    /// [`pays_as_it_runs`](Instruction::pays_as_it_runs), and stands right before the instruction `next`. They're apart
+    /// from the others, because a loop of ordinary instructions takes a quarter longer in WASM if one `match` runs all.
     fn step_and_pay(
         &mut self,
         instruction: Final,
@@ -68,21 +69,10 @@ impl Machine {
             return self.print(template, from, next, fuel);
         }
         if let Instruction::JoinTexts { to, a, b } = instruction {
-            let (left, right) = (self.texts.shared(a.0), self.texts.shared(b.0));
-            let bytes = left.bytes().saturating_add(right.bytes());
-            self.pay_as_it_runs(prices::text_bytes(bytes), next, fuel)?;
-            if bytes > MAX_TEXT_BYTES {
-                let kind = RunErrorKind::TextTooLong { bytes };
-                return Err(self.error_at(self.last_paid_for(next), kind));
-            }
-            self.texts.set(to.0, left.joined(right, &mut self.making));
+            return self.join_texts(to, (a, b), next, fuel);
         }
         if let Instruction::CompareTexts { op, to, a, b } = instruction {
-            let (left, right) = (self.texts.shared(a.0), self.texts.shared(b.0));
-            let shorter = left.bytes().min(right.bytes());
-            self.pay_as_it_runs(prices::compared_bytes(shorter), next, fuel)?;
-            let holds = (left == right) == (op == Equality::Equal);
-            self.words.set(to.0, u32::from(holds));
+            return self.compare_texts((op, to), (a, b), next, fuel);
         }
         if let Instruction::ChangeList {
             change,
@@ -93,34 +83,93 @@ impl Machine {
             words,
         } = instruction
         {
-            // A `push` and a `clear` have no place, and don't look at this.
-            let about = whole_index(self.nums.get(place.0));
-            let units = self
-                .lists
-                .units_of_change(&self.program.lists, change, (list.0, about));
-            self.pay_as_it_runs(units, next, fuel)?;
-            let values = (
-                self.nums.slice(item.num.0, nums.into()),
-                self.words.slice(item.word.0, words.into()),
-            );
-            self.lists
-                .change(&self.program.lists, change, (list.0, about), values);
+            let given = (item, (nums, words));
+            return self.change_list((change, list, place), given, next, fuel);
         }
         if let Instruction::CopyList { list, from } = instruction {
-            let units = self.lists.units_of_copy(&self.program.lists, from.0);
-            self.pay_as_it_runs(units, next, fuel)?;
-            let lists = &self.program.lists;
-            let found = usize::try_from(list.0).ok().and_then(|at| lists.get(at));
-            let is_state = found.is_some_and(|known| known.kind == ListKind::State);
-            if self.is_first_bar() || !is_state {
-                self.lists.copy(lists, list.0, from.0);
-            }
+            return self.copy_list(list, from, next, fuel);
+        }
+        Ok(())
+    }
+
+    /// `to = a + b`, two texts. Pays for the bytes first.
+    fn join_texts(
+        &mut self,
+        to: Text<u32>,
+        (a, b): (Text<u32>, Text<u32>),
+        next: usize,
+        fuel: &mut u32,
+    ) -> Result<(), RunError> {
+        let (left, right) = (self.texts.shared(a.0), self.texts.shared(b.0));
+        let bytes = left.bytes().saturating_add(right.bytes());
+        self.take_units(prices::text_bytes(bytes), next, fuel)?;
+        if bytes > MAX_TEXT_BYTES {
+            let kind = RunErrorKind::TextTooLong { bytes };
+            return Err(self.error_at(self.last_paid_for(next), kind));
+        }
+        self.texts.set(to.0, left.joined(right, &mut self.making));
+        Ok(())
+    }
+
+    /// `to = a op b`, two texts. Pays first for the bytes of the shorter.
+    fn compare_texts(
+        &mut self,
+        (op, to): (Equality, Word<u32>),
+        (a, b): (Text<u32>, Text<u32>),
+        next: usize,
+        fuel: &mut u32,
+    ) -> Result<(), RunError> {
+        let (left, right) = (self.texts.shared(a.0), self.texts.shared(b.0));
+        let shorter = left.bytes().min(right.bytes());
+        self.take_units(prices::compared_bytes(shorter), next, fuel)?;
+        let holds = (left == right) == (op == Equality::Equal);
+        self.words.set(to.0, u32::from(holds));
+        Ok(())
+    }
+
+    /// Makes `change` to the list `list`, at the place in `place` and with the item at `item`, which has `size` numbers
+    /// and words. Pays first for the items that it moves.
+    fn change_list(
+        &mut self,
+        (change, list, place): (ListChange, ListId<u32>, Num<u32>),
+        (item, size): (Registers<u32>, (u8, u8)),
+        next: usize,
+        fuel: &mut u32,
+    ) -> Result<(), RunError> {
+        // A `push` and a `clear` have no place, and don't look at this.
+        let at = (list.0, whole_index(self.nums.get(place.0)));
+        let lists = &self.program.lists;
+        let units = self.lists.units_of_change(lists, change, at);
+        self.take_units(units, next, fuel)?;
+        let values = (
+            self.nums.slice(item.num.0, size.0.into()),
+            self.words.slice(item.word.0, size.1.into()),
+        );
+        self.lists.change(lists, change, at, values);
+        Ok(())
+    }
+
+    /// Declares `list` as a copy of `from`, and pays first for its items. A `state` takes the copy on the first bar only.
+    fn copy_list(
+        &mut self,
+        list: ListId<u32>,
+        from: ListId<u32>,
+        next: usize,
+        fuel: &mut u32,
+    ) -> Result<(), RunError> {
+        let units = self.lists.units_of_copy(&self.program.lists, from.0);
+        self.take_units(units, next, fuel)?;
+        let lists = &self.program.lists;
+        let found = usize::try_from(list.0).ok().and_then(|at| lists.get(at));
+        let is_state = found.is_some_and(|known| known.kind == ListKind::State);
+        if self.is_first_bar() || !is_state {
+            self.lists.copy(lists, list.0, from.0);
         }
         Ok(())
     }
 
     /// Takes `units` from `fuel` for the instruction right before `next`, which knows only now what it costs.
-    fn pay_as_it_runs(&self, units: u32, next: usize, fuel: &mut u32) -> Result<(), RunError> {
+    fn take_units(&self, units: u32, next: usize, fuel: &mut u32) -> Result<(), RunError> {
         let Some(left) = fuel.checked_sub(units) else {
             *fuel = 0;
             return Err(self.no_fuel_at(self.last_paid_for(next)));
@@ -173,7 +222,7 @@ impl Machine {
     )]
     fn step(&mut self, instruction: Final, bars: &Bars<'_>) -> Next {
         match instruction {
-            // `execute` sees to these, because it holds the fuel.
+            // `execute` sees to the charge, and `step_and_pay` to the others, because they need the fuel.
             Instruction::Charge { .. }
             | Instruction::Print { .. }
             | Instruction::JoinTexts { .. }

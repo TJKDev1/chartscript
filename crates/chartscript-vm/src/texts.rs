@@ -1,4 +1,4 @@
-//! Texts as a machine holds them, and those that a run makes: the ones with a `{…}` (LANGUAGE.md §4).
+//! Texts as a machine holds them, and those that a run makes: with a `{…}` (LANGUAGE.md §4) or by joining two (§7).
 
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -33,8 +33,9 @@ impl SharedText {
         u32::try_from(self.as_str().len()).unwrap_or(u32::MAX)
     }
 
-    /// `other` after this one. If one of them is empty, it's the other one and not a copy. `making` is emptied, and has
-    /// the characters while they're put together.
+    /// This text with `other` after it. If either is empty, gives the one that isn't, without a copy. The caller has
+    /// checked that the two fit in [`MAX_TEXT_BYTES`]. `making` is a buffer for the characters, and what it held may be
+    /// lost.
     pub(crate) fn joined(self, other: Self, making: &mut String) -> Self {
         if self.is_empty() {
             return other;
@@ -164,14 +165,20 @@ mod tests {
     fn a_join_with_an_empty_text_shares_the_other() {
         let (text, empty) = (SharedText::new("a text"), SharedText::new(""));
         let mut making = String::new();
-        for (a, b) in [(&text, &empty), (&empty, &text)] {
+        for (which, a, b) in [("the second", &text, &empty), ("the first", &empty, &text)] {
             let joined = a.clone().joined(b.clone(), &mut making);
             let both = joined.0.as_ref().zip(text.0.as_ref());
-            assert!(both.is_some_and(|(made, given)| Arc::ptr_eq(made, given)));
+            let is_shared = both.is_some_and(|(made, given)| Arc::ptr_eq(made, given));
+            assert!(is_shared, "{which} is empty");
         }
         let none = empty.clone().joined(empty, &mut making);
-        assert!(none.is_empty(), "two empty ones make an empty one");
-        let twice = text.clone().joined(text, &mut making);
-        assert_eq!((twice.as_str(), twice.bytes()), ("a texta text", 12));
+        assert!(none.is_empty(), "both are empty");
+    }
+
+    #[test]
+    fn a_join_has_the_characters_of_both() {
+        let mut making = String::from("what it held before");
+        let joined = SharedText::new("é-").joined(SharedText::new("ab"), &mut making);
+        assert_eq!((joined.as_str(), joined.bytes()), ("é-ab", 5));
     }
 }

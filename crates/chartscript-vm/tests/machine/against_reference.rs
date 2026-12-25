@@ -7,7 +7,8 @@ use chartscript_check::check;
 use chartscript_syntax::parse;
 use chartscript_vm::{
     Account, Amount, Bars, Color, ColorId, Dash, Drawn, Effect, Machine, OutputKind, Paint, Pass,
-    Program, RunError, RunErrorKind, Settings, Shown, Side, Value, WrittenColor, compile,
+    Program, RunError, RunErrorKind, Settings, Shown, Side, UNITS_PER_RUN, Value, WrittenColor,
+    compile,
 };
 
 use crate::generator::Writer;
@@ -535,5 +536,57 @@ for item in lnkept { digits = digits * 10 + item }
             );
             machine.restart();
         }
+    }
+}
+
+// ADR 0014, "Fuel" and "Text": a run may use its last unit, and one that needs another stops at the operator. A join
+// that's too long and can't be paid for has run out of fuel.
+#[test]
+fn joins_at_the_end_of_the_fuel() {
+    let source_with = |passes: u32, pad: usize, last: &str| {
+        format!(
+            "chartscript 1\nindicator \"t\"\nlet none = \"\"\nlet long = \"{}\"\nlet pad = \"{}\"\n\
+             for i in 0..{passes} {{ let made = (long + none) }}\n{last}\n",
+            "a".repeat(1_000),
+            "b".repeat(pad)
+        )
+    };
+    // Each pass costs 66: itself, the `let`, the `+` and 63 for the bytes.
+    for (what, source, ends) in [
+        (
+            "the last unit",
+            source_with(15_151, 448, "pad += none"),
+            None,
+        ),
+        (
+            "one more",
+            source_with(15_151, 449, "pad += none"),
+            Some(RunErrorKind::OutOfFuel),
+        ),
+        (
+            "too long, and paid for",
+            source_with(15_149, 448, "pad += long"),
+            Some(RunErrorKind::TextTooLong { bytes: 1_448 }),
+        ),
+        (
+            "too long, and not paid for",
+            source_with(15_151, 448, "pad += long"),
+            Some(RunErrorKind::OutOfFuel),
+        ),
+    ] {
+        let tree = parse(&source).unwrap();
+        let program = compile(&check(&tree), &Settings::new()).unwrap();
+        let bars = bars_that_close_at(&[1.0]);
+        let account = Account::flat(1_000.0);
+        let mut machine = Machine::new(program);
+        machine.set_account(account);
+        let result = machine.run(&bars, Pass::Tick);
+        let kind = result.as_ref().err().map(|error| error.kind);
+        assert_eq!(kind, ends, "{what}");
+        if ends != Some(RunErrorKind::TextTooLong { bytes: 1_448 }) {
+            assert_eq!(machine.units_spent(), UNITS_PER_RUN, "{what}");
+        }
+        let expected = Reference::new(&tree, bars).run(bars, account, Pass::Tick);
+        check_run(&machine, &result, &expected, (&source, what));
     }
 }

@@ -146,7 +146,6 @@ impl<'a> Lowerer<'a> {
                 self.assign_colors(id, span);
                 return Ok(());
             }
-            // The checker takes no other operator for a text.
             AssignOp::Add if size == Size::TEXT => {
                 let join = Instruction::JoinTexts {
                     to: variable.text,
@@ -162,6 +161,10 @@ impl<'a> Lowerer<'a> {
             AssignOp::Divide => BinaryOp::Divide,
             _ => return Err(bug),
         };
+        if size != Size::NUM {
+            // The checker takes no other operator for a text, and none of these for anything but a number.
+            return Err(bug);
+        }
         let instruction = Instruction::Binary {
             op,
             to: variable.num,

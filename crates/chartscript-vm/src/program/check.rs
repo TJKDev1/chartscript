@@ -511,7 +511,7 @@ mod tests {
 
     use crate::colors::{Color, ColorId, ColorTable, Role, WrittenColor};
     use crate::effects::{ExitSide, Signal, SignalKind, Unit};
-    use crate::instruction::{Final, UnaryOp};
+    use crate::instruction::{Equality, Final, UnaryOp};
     use crate::kernels::{KernelCall, KernelKind};
     use crate::lists::{ItemSize, List, ListChange, ListKind};
     use crate::outputs::{Output, OutputKind, Texts};
@@ -630,6 +630,23 @@ mod tests {
         }
     }
 
+    const fn join(to: u32, (a, b): (u32, u32)) -> Final {
+        Final::JoinTexts {
+            to: Text(to),
+            a: Text(a),
+            b: Text(b),
+        }
+    }
+
+    const fn compare_texts(to: u32, (a, b): (u32, u32)) -> Final {
+        Final::CompareTexts {
+            op: Equality::Equal,
+            to: Word(to),
+            a: Text(a),
+            b: Text(b),
+        }
+    }
+
     const fn not(to: u32, x: u32) -> Final {
         Final::Not {
             to: Word(to),
@@ -668,6 +685,16 @@ mod tests {
             (copy_texts(1, 3), true),
             (copy_texts(1, 4), false),
             (copy_texts(0, 1), false),
+            (join(1, (0, 3)), true),
+            (join(0, (0, 3)), false),
+            (join(4, (0, 3)), false),
+            (join(1, (4, 3)), false),
+            (join(1, (0, 4)), false),
+            (compare_texts(1, (0, 3)), true),
+            (compare_texts(0, (0, 3)), false),
+            (compare_texts(4, (0, 3)), false),
+            (compare_texts(1, (4, 3)), false),
+            (compare_texts(1, (0, 4)), false),
             (draw_num(0), false),
             (draw_word(0), false),
         ] {

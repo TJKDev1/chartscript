@@ -84,9 +84,9 @@ The extras:
     `for x in pick(c, xs, ys)`. Its body could change the original, so it copies the list first, and
     pays for it. A `for` over a name doesn't copy: the body can't change that list, and a function
     can't change a list it was passed. Nor does one over `intrabars(…)`, which no script can change.
-- **Text:** a join or a text with `{…}` adds 1 for every 16 bytes it makes, rounded up. `==` and `!=`
-  on text add 1 for every 16 bytes of the shorter side, rounded down, and a drawing with a `key:` 1
-  for every 16 bytes of the key, rounded down.
+- **Text:** a join or a text with `{…}` adds 1 for every 16 bytes of the text it gives, rounded up. `==`
+  and `!=` on text add 1 for every 16 bytes of the shorter side, rounded down, also when both sides are
+  the same text. A drawing with a `key:` adds 1 for every 16 bytes of the key, rounded down.
 - **`pow`:** 2 more than its call, so `pow(x, y)` costs 5. No operation should take more than about 1 µs in WASM
   for each unit it costs (#157). At its slowest, for a result close to the middle between two numbers, `pow`
   takes 4.9 µs, and nothing in the script says when that happens. So the price is the same for every `pow`,

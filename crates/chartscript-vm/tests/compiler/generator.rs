@@ -998,7 +998,7 @@ impl Writer {
         }
     }
 
-    /// Gives a new value to the last text declared, if the script has one of its own.
+    /// Gives a new value to the last text declared, or adds one to it with `+=`, if the script has one of its own.
     fn text_assignment(&mut self, functions: usize) -> String {
         let value = self.text(functions);
         let op = self.random.pick(&["=", "+="]);
@@ -1037,7 +1037,11 @@ impl Writer {
             return name;
         }
         self.room = self.room.strict_sub(1);
-        let out = match self.random.below(12) {
+        let out = match self.random.below(13) {
+            12 => {
+                let other = self.choose(|writer| &writer.known.texts);
+                format!("\"{{{name} + {other}}}{{{other}}}\"")
+            }
             10 => format!("({name} + {})", self.text(functions)),
             11 => format!(
                 "({} + {name} + {})",
@@ -1148,7 +1152,7 @@ impl Writer {
         let out = match self.random.below(13) {
             12 => {
                 let op = self.random.pick(&["==", "!="]);
-                // Names alone, because a text prints a bool in braces, and no quotes can be there.
+                // Names alone, because this bool can end up in a `{…}`, where no text can be written out (GRAMMAR.md §2).
                 let [a, b, c] = [(); 3].map(|()| self.choose(|writer| &writer.known.texts));
                 match self.random.below(2) {
                     0 => format!("({a} {op} {b})"),

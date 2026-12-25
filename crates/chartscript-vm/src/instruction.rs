@@ -20,7 +20,9 @@ pub(crate) type Final = Instruction<u32, u32>;
 /// One instruction of the VM.
 ///
 /// The compiler finds every match a new variant needs. In `Constants::note`, decide whether its result
-/// can be a constant.
+/// can be a constant. One that takes units besides those of its charge has two more places that the compiler
+/// can't find: it has to be in [`pays_as_it_runs`](Self::pays_as_it_runs), and `Machine::step_and_pay` has to run it.
+/// If one of them lacks it, it does nothing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Instruction<P, T> {
     /// Takes the price of its whole stretch from the run's fuel. A stretch goes from one jump, label or instruction
@@ -286,8 +288,8 @@ pub(crate) enum Instruction<P, T> {
     /// `to = a + b`, of texts. Its charge doesn't include the bytes: the instruction pays for those itself, before it
     /// makes the text.
     JoinTexts { to: Text<P>, a: Text<P>, b: Text<P> },
-    /// Whether two texts are the same, or aren't. It pays for the bytes it compares itself, before it does. That's as
-    /// many as the shorter has, however the two are held.
+    /// Whether two texts are the same, or aren't. Its charge doesn't include the bytes: before it compares, the
+    /// instruction pays for as many as the shorter text has, also when the two share their characters.
     CompareTexts {
         op: Equality,
         to: Word<P>,

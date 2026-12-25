@@ -24,14 +24,13 @@ use crate::registers::{Num, Registers, Size, Word};
 use crate::settings::Side;
 use crate::strategy::AccountField;
 
-/// The file an operand of a comparison is in, or what's missing for its type.
+/// The file an operand of a comparison is in.
 enum Compared {
     Nums,
     Words,
     Texts,
     /// The word file too, where `na` is the same as nothing.
     Colors,
-    Missing(Missing),
 }
 
 /// Where a value goes. The expression that gives it may not read that place, because part of the
@@ -355,9 +354,11 @@ impl<'a> Lowerer<'a> {
         let span = binary.syntax().span();
         let ty = self.type_of(Expr::Binary(binary));
         let size = match ty {
+            // Nothing fixes the type of a bare `na`, which is a number then.
+            None | Some(ValueType::Number | ValueType::Fraction | ValueType::Risk) => Size::NUM,
             Some(ValueType::Color) => Size::WORD,
             Some(ValueType::Text) => Size::TEXT,
-            _ => Size::NUM,
+            Some(_) => return Err(Stop::Bug(span)),
         };
         let result = self.hint_or_fresh(hint, size);
         let mark = self.mark();
@@ -366,25 +367,24 @@ impl<'a> Lowerer<'a> {
             let right = self.value(step.operand, span)?;
             self.release(mark);
             let op = step.op().and_then(arithmetic).ok_or(Stop::Bug(span))?;
-            let instruction = if size == Size::TEXT {
-                Instruction::JoinTexts {
+            let instruction = match (ty, op) {
+                (Some(ValueType::Text), BinaryOp::Add) => Instruction::JoinTexts {
                     to: result.text,
                     a: left.text,
                     b: right.text,
-                }
-            } else if size == Size::WORD {
-                Instruction::CoalesceColors {
+                },
+                (Some(ValueType::Color), BinaryOp::Coalesce) => Instruction::CoalesceColors {
                     to: result.word,
                     a: left.word,
                     b: right.word,
-                }
-            } else {
-                Instruction::Binary {
+                },
+                (Some(ValueType::Text | ValueType::Color), _) => return Err(Stop::Bug(span)),
+                _ => Instruction::Binary {
                     op,
                     to: result.num,
                     a: left.num,
                     b: right.num,
-                }
+                },
             };
             self.emit(prices::OPERATION, step.operator.span(), instruction);
             left = result;
@@ -420,7 +420,7 @@ impl<'a> Lowerer<'a> {
     }
 
     /// What a comparison at `span` whose first operand is `first` compares.
-    fn compared(&self, first: Option<Expr<'a>>, span: Span) -> Lowered<Compared> {
+    fn compared(&mut self, first: Option<Expr<'a>>, span: Span) -> Lowered<Compared> {
         Ok(match first.and_then(|operand| self.type_of(operand)) {
             None | Some(ValueType::Number | ValueType::Fraction | ValueType::Risk) => {
                 Compared::Nums
@@ -436,7 +436,7 @@ impl<'a> Lowerer<'a> {
             Some(ValueType::Color) => Compared::Colors,
             Some(ValueType::Text) => Compared::Texts,
             Some(ty @ (ValueType::Timeframe | ValueType::Symbol)) => {
-                Compared::Missing(Missing::Values(ty))
+                return self.missing(Missing::Values(ty), span);
             }
             Some(_) => return Err(Stop::Bug(span)),
         })
@@ -452,9 +452,6 @@ impl<'a> Lowerer<'a> {
         let first = binary.first();
         let step = binary.steps().next().ok_or(Stop::Bug(span))?;
         let file = self.compared(first, span)?;
-        if let Compared::Missing(what) = file {
-            return self.missing(what, span);
-        }
         let result = self.hint_or_fresh(hint, Size::WORD);
         let mark = self.mark();
         let a = self.value(first, span)?;
@@ -487,7 +484,6 @@ impl<'a> Lowerer<'a> {
                 a: a.word,
                 b: b.word,
             },
-            Compared::Missing(what) => return self.missing(what, span),
         };
         self.emit(prices::OPERATION, step.operator.span(), instruction);
         Ok(result)

@@ -43,7 +43,7 @@ pub(crate) const fn text_bytes(bytes: u32) -> u32 {
     bytes.div_ceil(BYTES_PER_UNIT)
 }
 
-/// What comparing two texts adds, of which the shorter has `bytes` bytes: 1 for every 16, rounded down.
+/// What comparing two texts adds, if the shorter has `bytes` bytes: 1 for every 16, rounded down.
 pub(crate) const fn compared_bytes(bytes: u32) -> u32 {
     match bytes.checked_div(BYTES_PER_UNIT) {
         Some(units) => units,

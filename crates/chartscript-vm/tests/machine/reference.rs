@@ -931,14 +931,19 @@ impl<'a> Reference<'a> {
 
     /// `a op b`, two texts, for the operator at `at`.
     fn text_operator(&mut self, op: BinaryOp, a: &str, b: &str, at: Span) -> Value {
-        if op == BinaryOp::Add {
-            let joined = format!("{a}{b}");
-            self.pay_for_text(&joined, at);
-            return Value::Text(joined);
+        match op {
+            BinaryOp::Add => {
+                let joined = format!("{a}{b}");
+                self.pay_for_text(&joined, at);
+                Value::Text(joined)
+            }
+            BinaryOp::Equal | BinaryOp::NotEqual => {
+                let shorter = u32::try_from(a.len().min(b.len())).unwrap();
+                self.pay(shorter.strict_div(16), at);
+                Value::Bool((a == b) == (op == BinaryOp::Equal))
+            }
+            _ => panic!("no operator on texts: {op:?}"),
         }
-        let shorter = u32::try_from(a.len().min(b.len())).unwrap();
-        self.pay(shorter.strict_div(16), at);
-        Value::Bool((a == b) == (op == BinaryOp::Equal))
     }
 
     /// Pays for the bytes of `made`, a text that the operation at `at` made, and stops if there are too many.
