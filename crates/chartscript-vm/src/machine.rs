@@ -57,6 +57,9 @@ pub const UNITS_PER_RUN: u32 = 1_000_000;
 ///   run, take what it [`fired`](Self::fired), and send only what's live. For a strategy, give each run
 ///   [the account](Self::set_account) first.
 ///
+/// A machine reserves its memory when it's made, and a run allocates only for the texts it makes. A clone holds the same
+/// and gives the same results, but it has no room reserved, so its first runs may allocate some.
+///
 /// ```
 /// use chartscript_check::check;
 /// use chartscript_syntax::parse;
@@ -354,7 +357,8 @@ impl Machine {
     /// [`Pass::Tick`] the bar can run again, and the next run starts as if the tick hadn't happened. A
     /// failed [`Pass::Close`] stops the script for good: every later run gives the same error and does
     /// nothing. After either, [`drawn`](Self::drawn) still gives the last run that finished.
-    /// [`values`](Self::values) mixes what the run gave before it stopped with what the run before it left.
+    /// [`values`](Self::values) mixes what the run gave before it stopped with what the run before it left. A text
+    /// that the run didn't get to is empty.
     ///
     /// Also if no column of `bars` has a row for this bar. Such a run changes nothing, whichever pass
     /// it is.
@@ -445,8 +449,8 @@ impl Machine {
         }
     }
 
-    /// Each number, bool, side and colour the script declares outside its blocks and functions, with its
-    /// name, as the most recent run left it. `source` is the script that was compiled. For tests and
+    /// Each number, bool, side, colour and text the script declares outside its blocks and functions, with its
+    /// name, as the most recent run left it. If that run failed, a text it didn't get to is empty. `source` is the script that was compiled. For tests and
     /// debuggers: what a script draws comes from its outputs.
     pub fn values<'a>(
         &'a self,

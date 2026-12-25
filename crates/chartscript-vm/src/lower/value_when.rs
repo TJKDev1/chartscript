@@ -2,7 +2,7 @@
 
 use chartscript_check::Type;
 use chartscript_check::builtins::Builtin;
-use chartscript_syntax::ast::{AstNode as _, CallSuffix};
+use chartscript_syntax::ast::{AstNode as _, CallSuffix, Expr};
 
 use super::calls::{Called, count};
 use super::{Lowered, Lowerer, Stop};
@@ -18,10 +18,10 @@ impl<'a> Lowerer<'a> {
         call: &Called<'a>,
         hint: Option<Registers<Address>>,
     ) -> Lowered<Registers<Address>> {
-        let ty = self
-            .value_when_type(call.arguments)
-            .ok_or(Stop::Bug(call.at))?;
-        let size = self.kept_size_of(ty, call.at)?;
+        let bug = Stop::Bug(call.at);
+        let ty = self.value_when_type(call.arguments).ok_or(bug)?;
+        let src = self.value_when_src(call.arguments).ok_or(bug)?;
+        let size = self.kept_size_of(ty, src.syntax().span())?;
         let to = self.hint_or_fresh(hint, size);
         let mark = self.mark();
         let places = self.arguments(call.arguments)?;
@@ -32,10 +32,14 @@ impl<'a> Lowerer<'a> {
 
     /// The type of the `src` among the `arguments` of a `value_when`, which is also that of the call.
     pub(super) fn value_when_type(&self, arguments: CallSuffix<'a>) -> Option<Type> {
-        let src = arguments.args().find(|arg| self.is_passed_to(*arg, "src"));
-        self.checked
-            .types()
-            .of_expression(src?.value()?.syntax().id())
+        let src = self.value_when_src(arguments)?;
+        self.checked.types().of_expression(src.syntax().id())
+    }
+
+    /// The `src` among the `arguments` of a `value_when`.
+    fn value_when_src(&self, arguments: CallSuffix<'a>) -> Option<Expr<'a>> {
+        let mut args = arguments.args();
+        args.find(|arg| self.is_passed_to(*arg, "src"))?.value()
     }
 
     /// Runs a call of `builtin`: `written` is the call, and where the value of each of its arguments is. What it

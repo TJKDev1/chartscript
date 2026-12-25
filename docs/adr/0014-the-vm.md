@@ -558,13 +558,13 @@ default. A script's node holds:
 | Part | At most | Bounded by |
 |---|---|---|
 | The script's storage | 32 MiB | The limit above, which counts the clocks' second copies and ring logs |
-| Program and registers | 16 MiB | 250,000 operations, at most 64 bytes each, which a test of the compiler checks |
-| Texts that runs made, outside the storage | 48 MiB | Fuel: 1 unit for each 16 bytes, so 16 MiB for each run. The registers and what's drawn can be from the run in progress, and what's drawn from the two runs before it |
+| Program and registers | 48 MiB | 250,000 operations, at most 192 bytes each ([ADR 0023](0023-what-an-operation-costs.md)), which a test of the compiler checks. A register for a text counts 13 bytes, as it takes in WASM |
+| Texts that runs made, outside the storage | 48 MiB | Fuel: 1 unit for each 16 bytes, so 16 MiB a run. Texts of three runs can be held at once: the run in progress, the last finished run, whose drawings are shown, and the one before it, whose drawings the run in progress is replacing |
 | A run's alerts and orders | 16 MiB | One record of at most 64 bytes per statement, besides its text |
 | Drawings and their undo log | 5 MiB | 500 per kind and 1,000 log entries per kind, each with at most 1,024 bytes of text |
 | The node's copy of its inputs | Grows with the chart | About 5 MiB per 100,000 rows of six columns |
 
-That leaves about 140 MiB for inputs, over three million chart rows. The compiler's own memory
+That leaves about 107 MiB for inputs, a little over two million chart rows. The compiler's own memory
 while it compiles is bounded by the source's 1 MiB (ADR 0015) and the 250,000 operations, and it
 frees it before the first bar. How many rows the node keeps once a chart grows past that is the
 node's to decide (#33).

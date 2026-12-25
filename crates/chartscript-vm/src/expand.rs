@@ -28,10 +28,7 @@ use chartscript_syntax::Span;
 
 use crate::error::{CompileError, CompileErrorKind, LimitPassed};
 use crate::instruction::{File, Final, Instruction};
-use crate::ir::{
-    Address, Body, Call, ColorStep, Named, Op, Script, Step, Target, UnrolledLoop,
-    offset_in_argument,
-};
+use crate::ir::{Address, Body, Call, ColorStep, Named, Op, Script, Step, Target, UnrolledLoop};
 use crate::kernels::KernelCall;
 use crate::outputs::Output;
 use crate::program::{CallSite, Fill, Name, NameKind, Origin, Program, callers};
@@ -544,10 +541,13 @@ impl<'a> Expander<'a> {
         match place {
             Address::Global(index) => index,
             Address::Local(index) => base.saturating_add(index),
-            Address::Param { index, offset } => usize::try_from(index)
+            Address::Param {
+                index,
+                place: in_argument,
+            } => usize::try_from(index)
                 .ok()
                 .and_then(|at| self.args.get(frame.first_arg.saturating_add(at)))
-                .zip(offset_in_argument(offset))
+                .zip(in_argument.get())
                 .map_or(u32::MAX, |(arg, by)| file(*arg).saturating_add(by)),
             Address::Result(offset) => file(frame.result).saturating_add(offset),
             Address::List(index) => self.list_of(frame, index),

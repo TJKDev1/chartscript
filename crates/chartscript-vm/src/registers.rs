@@ -34,7 +34,7 @@ pub(crate) struct ListId<P>(pub(crate) P);
 
 /// Where a value starts in each file. A record's fields sit side by side in theirs, sorted by
 /// name, so a copy is one instruction for each file. A value that has nothing in a file has an
-/// address there that nothing reads. For a list, both addresses are the number of its entry, and no register.
+/// address there that nothing reads. For a list, all three addresses are the number of its entry, and no register.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Registers<P> {
     pub(crate) num: Num<P>,
@@ -50,6 +50,8 @@ pub(crate) struct Textless<P> {
     pub(crate) word: Word<P>,
 }
 
+/// Leaves the address in the `text` file out. So whoever converts the registers of a value to run something on it has
+/// checked that it has no text.
 impl<P> From<Registers<P>> for Textless<P> {
     fn from(registers: Registers<P>) -> Self {
         Self {
@@ -97,7 +99,7 @@ impl PackedSize {
         Some(Self([nums?, words?, texts?]))
     }
 
-    pub(crate) fn size(self) -> Size {
+    pub(crate) fn unpacked(self) -> Size {
         let [nums, words, texts] = self
             .0
             .map(|[first, second, third]| u32::from_le_bytes([first, second, third, 0]));
@@ -124,6 +126,14 @@ impl Size {
         words: 0,
         texts: 1,
     };
+
+    pub(crate) const fn without_texts(nums: u32, words: u32) -> Self {
+        Self {
+            nums,
+            words,
+            texts: 0,
+        }
+    }
 
     /// Both together. The registers of a script are far below the end of a `u32`: each comes from
     /// a byte of its source or from an operation.
@@ -200,11 +210,11 @@ mod tests {
     use super::{PackedSize, Size};
 
     #[test]
-    fn a_packed_size_is_the_same_size() {
+    fn a_packed_size_is_the_same_size_or_none() {
         let most = 0x00ff_ffff;
         for (nums, words, texts) in [(0, 0, 0), (1, 256, 65_536), (most, 0, most)] {
             let size = Size { nums, words, texts };
-            assert_eq!(PackedSize::of(size).map(PackedSize::size), Some(size));
+            assert_eq!(PackedSize::of(size).map(PackedSize::unpacked), Some(size));
         }
         for (nums, words, texts) in [(most + 1, 0, 0), (0, most + 1, 0), (0, 0, most + 1)] {
             let size = Size { nums, words, texts };

@@ -376,7 +376,10 @@ fn check_run(
 #[derive(Debug, Default)]
 struct Counts {
     finished: u32,
+    /// The runs that used up their fuel.
     stopped: u32,
+    /// The runs that made a text that's too long.
+    too_long: u32,
 }
 
 /// Runs the script on both, with some runs on each bar while it's open and one when it closes, until a run
@@ -417,6 +420,9 @@ fn compare_script(source: &str, prices: &Prices, counts: &mut Counts) {
             if is_out {
                 counts.stopped = counts.stopped.strict_add(1);
             }
+            if result.is_err() && !is_out {
+                counts.too_long = counts.too_long.strict_add(1);
+            }
             let too_much = if is_out {
                 counts.stopped > MOST_STOPPED
             } else {
@@ -446,6 +452,7 @@ fn compare_scripts(seed: u64) {
     }
     assert!(counts.finished >= 75, "{counts:?} of 150");
     assert!(counts.stopped >= MOST_STOPPED, "{counts:?}");
+    assert!(counts.too_long > 0, "{counts:?}");
 }
 
 #[test]
@@ -479,6 +486,10 @@ for i in 0..5 {
     lnlarge.push(close * 10 + i)
 }
 state lnkept = if close > 5 then lnlarge else lnsmall
+for i in 0..if close == 8 then 2_000_000 else 0 { }
+state lnother = if close > 5 then lnsmall else lnlarge
+lnother.push(close)
+let others = lnother.size()
 let before = lnkept.size()
 for i in 0..4 { lnkept.push(close + i) }
 let size = lnkept.size()
@@ -494,7 +505,10 @@ for item in lnkept { digits = digits * 10 + item }
         let runs = [
             (vec![1.0], Pass::Tick),
             (vec![9.0], Pass::Tick),
+            // It runs out between the two choices.
+            (vec![8.0], Pass::Tick),
             (vec![1.0], Pass::Tick),
+            (vec![8.0], Pass::Tick),
             (vec![first_close], Pass::Close),
             (vec![first_close, 1.0], Pass::Tick),
             (vec![first_close, 9.0], Pass::Tick),
@@ -514,7 +528,11 @@ for item in lnkept { digits = digits * 10 + item }
                 check_run(&machine, &result, &expected, (source, &run));
             }
             let size = machine.values(source).find(|(name, _)| *name == "size");
-            assert_eq!(size.unwrap().1, Value::Number(capacity), "{start}");
+            assert_eq!(
+                size.unwrap().1,
+                Value::Number(capacity),
+                "after {start}, with {first_close} first"
+            );
             machine.restart();
         }
     }

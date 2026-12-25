@@ -42,7 +42,7 @@ struct Held {
     saved: Occupied,
     /// The most items the list holds, which can be fewer than it has rows ([`List::rows`]). A copy gets that of the
     /// list it copies. A run never has to put it back: a `state` that's a copy gets it on every run of the first bar,
-    /// and keeps it then.
+    /// and nothing changes it on a later bar.
     capacity: u32,
     is_changed: bool,
     /// For an entry that stands for one of several lists, which one it is.

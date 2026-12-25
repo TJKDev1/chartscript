@@ -17,6 +17,10 @@ impl<'a> Expander<'a> {
         origin: Origin,
     ) -> Option<()> {
         let step = self.script.value_when_steps.get(index)?;
+        if step.size.texts > 0 {
+            // Nothing keeps a text yet (#25), so the instruction has no place for one.
+            return None;
+        }
         let value = self.constants.value(self.num(frame, step.occurrence).0)?;
         let occurrence = whole_index(value)?;
         let (nums, words) =

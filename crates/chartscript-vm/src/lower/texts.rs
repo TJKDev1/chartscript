@@ -6,7 +6,6 @@ use chartscript_check::builtins::ValueType;
 use chartscript_maths::MAX_PLACES;
 use chartscript_syntax::ast::{AstNode as _, Interpolation, Text, TextPart};
 
-use super::calls::moved;
 use super::expressions::Goal;
 use super::{Lowered, Lowerer, Stop, all_at};
 use crate::instruction::Instruction;
@@ -30,13 +29,13 @@ impl<'a> Lowerer<'a> {
     }
 
     /// The register of a text that the script writes out.
-    pub(super) fn constant_text(&mut self, written: &str) -> Registers<Address> {
+    fn constant_text(&mut self, written: &str) -> Registers<Address> {
         all_at(self.globals.text(SharedText::new(written)).0)
     }
 
     /// Works out the values in `text`, which has a `{…}`, in the order they're written, and then prints it. Gives where
     /// the text is.
-    pub(super) fn print(
+    fn print(
         &mut self,
         text: Text<'a>,
         hint: Option<Registers<Address>>,
@@ -61,7 +60,7 @@ impl<'a> Lowerer<'a> {
         let mut next = Size::default();
         for (part, piece) in text.parts().zip(&template.pieces) {
             if let TextPart::Interpolation(interpolation) = part {
-                let goal = Goal::part(moved(values, next), piece.size());
+                let goal = Goal::part(values.after(next), piece.size());
                 self.value_into(interpolation.expr(), interpolation.syntax().span(), goal)?;
             }
             next = next.plus(piece.size());

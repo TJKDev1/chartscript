@@ -830,7 +830,7 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
     /// The template of the text that the instruction makes, if it makes one, and how many values it prints.
     pub(crate) fn printed(self) -> Option<(u32, Size)> {
         if let Self::Print { template, size, .. } = self {
-            return Some((template, size.size()));
+            return Some((template, size.unpacked()));
         }
         None
     }
@@ -846,7 +846,7 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
     /// The signal the instruction fires, if it fires one, and how many values it gives it.
     pub(crate) fn fired(self) -> Option<(u32, Size)> {
         if let Self::Fire { signal, size, .. } = self {
-            return Some((signal, size.size()));
+            return Some((signal, size.unpacked()));
         }
         None
     }
@@ -1046,7 +1046,7 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
                 ]
             }
             Self::Print { from, size, .. } => {
-                let taken = size.size();
+                let taken = size.unpacked();
                 [
                     nums(Read, from.num, taken.nums),
                     words(Read, from.word, taken.words),
@@ -1055,7 +1055,7 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
                 ]
             }
             Self::Fire { from, size, .. } => {
-                let taken = size.size();
+                let taken = size.unpacked();
                 [
                     nums(Read, from.num, taken.nums),
                     words(Read, from.word, taken.words),
@@ -1457,13 +1457,13 @@ impl fmt::Display for Final {
                 size,
             } => {
                 write!(f, "print {}, p{template}", from.text)?;
-                write_values(f, from, size.size())?;
-                write_texts(f, from.text, size.size().texts)
+                write_values(f, from, size.unpacked())?;
+                write_texts(f, from.text, size.unpacked().texts)
             }
             Self::Fire { signal, from, size } => {
                 write!(f, "fire e{signal}")?;
-                write_values(f, from, size.size())?;
-                write_texts(f, from.text, size.size().texts)
+                write_values(f, from, size.unpacked())?;
+                write_texts(f, from.text, size.unpacked().texts)
             }
         }
     }
@@ -1586,11 +1586,7 @@ impl Equality {
 
 /// The size of a value with this many numbers and words, as an instruction counts them.
 fn size_of(nums: u8, words: u8) -> Size {
-    Size {
-        nums: nums.into(),
-        words: words.into(),
-        texts: 0,
-    }
+    Size::without_texts(nums.into(), words.into())
 }
 
 #[cfg(test)]

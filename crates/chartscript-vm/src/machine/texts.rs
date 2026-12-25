@@ -1,9 +1,9 @@
 //! The registers of the `text` file.
 //!
-//! A register that a run doesn't write keeps what an earlier run left there. For a number that's nothing, but a
-//! text can be 1 KiB, and a script can write other registers on each bar. So each run starts by emptying those that
-//! the last one wrote, and the registers never hold more than one run made and what the script keeps (ADR 0014,
-//! "Text").
+//! A register that a run doesn't write keeps what an earlier run left there. A number takes 8 bytes whatever it is, but
+//! the characters of a text can take 1 KiB, and a script can write other registers on each bar. So each run starts by
+//! emptying those that the last one wrote. The registers then hold the script's own texts, and those that one run put
+//! there (ADR 0014, "Text").
 
 use alloc::vec;
 use alloc::vec::Vec;

@@ -19,7 +19,7 @@ use crate::kernels::{KernelKind, MOST_LENGTHS};
 use crate::missing::Missing;
 use crate::outputs::Output;
 use crate::program::{BarField, NameKind};
-use crate::registers::{ListId, Num, Registers, Size, Word};
+use crate::registers::{ListId, Num, Registers, Size, Text, Word};
 use crate::settings::InputValue;
 use crate::strategy::{AccountField, StrategyOptions};
 use crate::texts::{SharedText, Template};
@@ -304,11 +304,7 @@ impl Op {
         {
             return *item;
         }
-        Size {
-            nums: 0,
-            words: 0,
-            texts: 0,
-        }
+        Size::without_texts(0, 0)
     }
 }
 
@@ -403,12 +399,7 @@ pub(crate) enum Address {
     Local(u32),
     /// A register of the argument passed for a parameter. A parameter can't be assigned, and the
     /// function can't assign the caller's name either, so it needs no copy.
-    Param {
-        index: u32,
-        /// The register's place in the argument, which has at most 64 values (LANGUAGE.md §7). [`TOO_FAR`] stands
-        /// for any place that doesn't fit.
-        offset: u8,
-    },
+    Param { index: u32, place: ArgumentPlace },
     /// A register of where the body's result goes.
     Result(u32),
     /// The list with this number among the body's own. It's no register. A [`Param`](Self::Param) or a
@@ -416,13 +407,36 @@ pub(crate) enum Address {
     List(u32),
 }
 
-/// The offset in an argument that no register has.
-const TOO_FAR: u8 = u8::MAX;
+/// The place of a register in an argument, in a byte. An argument has at most 64 values (LANGUAGE.md §7). A place that
+/// doesn't fit is kept as none, and is never cut off to one that does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ArgumentPlace(u8);
 
-/// The offset `offset` of an [`Address::Param`], or `None` if it didn't fit there. No program has a register for that
-/// one, so the check of the program refuses it.
-pub(crate) fn offset_in_argument(offset: u8) -> Option<u32> {
-    (offset != TOO_FAR).then(|| offset.into())
+impl ArgumentPlace {
+    pub(crate) const FIRST: Self = Self(0);
+    /// Stands for every place that doesn't fit.
+    const NONE: Self = Self(u8::MAX);
+
+    /// The place `by` registers after this one.
+    fn after(self, by: u32) -> Self {
+        u8::try_from(by).map_or(Self::NONE, |more| Self(self.0.saturating_add(more)))
+    }
+
+    /// How many registers of its file come before it, or `None` for a place that didn't fit.
+    pub(crate) fn get(self) -> Option<u32> {
+        (self != Self::NONE).then(|| self.0.into())
+    }
+}
+
+impl Registers<Address> {
+    /// The registers `by` places after these in each file.
+    pub(crate) fn after(self, by: Size) -> Self {
+        Self {
+            num: Num(self.num.0.after(by.nums)),
+            word: Word(self.word.0.after(by.words)),
+            text: Text(self.text.0.after(by.texts)),
+        }
+    }
 }
 
 impl Address {
@@ -431,9 +445,9 @@ impl Address {
         match self {
             Self::Global(index) => Self::Global(index.saturating_add(by)),
             Self::Local(index) => Self::Local(index.saturating_add(by)),
-            Self::Param { index, offset } => Self::Param {
+            Self::Param { index, place } => Self::Param {
                 index,
-                offset: offset.saturating_add(u8::try_from(by).unwrap_or(TOO_FAR)),
+                place: place.after(by),
             },
             Self::Result(offset) => Self::Result(offset.saturating_add(by)),
             // A list has no parts.
@@ -497,7 +511,7 @@ pub(crate) enum InputKind {
 
 #[cfg(test)]
 mod tests {
-    use super::{Address, offset_in_argument};
+    use super::{Address, ArgumentPlace};
 
     // The nesting test of the compiler runs out of stack soon if this grows.
     #[test]
@@ -507,10 +521,10 @@ mod tests {
 
     // A place that doesn't fit is never cut off to one that does.
     #[test]
-    fn an_offset_in_an_argument_is_whole_or_none() {
+    fn a_place_in_an_argument_is_whole_or_none() {
         let first = Address::Param {
             index: 70_000,
-            offset: 0,
+            place: ArgumentPlace::FIRST,
         };
         for (by, more, expected) in [
             (60, 3, Some(63)),
@@ -521,11 +535,11 @@ mod tests {
             (256, 0, None),
             (u32::MAX, u32::MAX, None),
         ] {
-            let Address::Param { index, offset } = first.after(by).after(more) else {
+            let Address::Param { index, place } = first.after(by).after(more) else {
                 panic!("a parameter's");
             };
             assert_eq!(index, 70_000, "the same argument");
-            assert_eq!(offset_in_argument(offset), expected, "{by} and {more}");
+            assert_eq!(place.get(), expected, "{by} and {more}");
         }
     }
 }

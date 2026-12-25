@@ -450,11 +450,7 @@ impl Output {
                 | Texts::Marker(_) => (0, 1),
             },
         };
-        Size {
-            nums,
-            words,
-            texts: 0,
-        }
+        Size::without_texts(nums, words)
     }
 }
 

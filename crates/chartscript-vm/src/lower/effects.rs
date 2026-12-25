@@ -7,7 +7,6 @@ use chartscript_maths::{NA, read_literal};
 use chartscript_syntax::Span;
 use chartscript_syntax::ast::{self, AstNode, CallSuffix, WhenStmt, WhenTiming};
 
-use super::calls::moved;
 use super::expressions::Goal;
 use super::{Lowered, Lowerer, Stop};
 use crate::effects::{EnterUnits, ExitSide, Signal, SignalKind, Unit};
@@ -56,7 +55,7 @@ impl<'a> Lowerer<'a> {
         let size = kind.size();
         let mark = self.mark();
         let values = self.fresh(size);
-        self.amounts(builtin, arguments, values, at)?;
+        self.effect_values(builtin, arguments, values, at)?;
         let args = u32::try_from(arguments.args().count()).unwrap_or(u32::MAX);
         let fire = Instruction::Fire {
             signal: u32::try_from(self.signals.len()).unwrap_or(u32::MAX),
@@ -112,7 +111,7 @@ impl<'a> Lowerer<'a> {
 
     /// Works out the message, the numbers and the side among `arguments`, and puts each at its place from `values` on. An
     /// amount that's left out is `na`, and for the size of an `exit` all of the position.
-    fn amounts(
+    fn effect_values(
         &mut self,
         builtin: &'static Builtin,
         arguments: CallSuffix<'a>,
@@ -129,7 +128,7 @@ impl<'a> Lowerer<'a> {
             let Some((place, size)) = place_of(param, params) else {
                 continue;
             };
-            let goal = Goal::part(moved(values, place), size);
+            let goal = Goal::part(values.after(place), size);
             let mark = self.mark();
             self.value_into(arg.value(), at, goal)?;
             self.release(mark);
@@ -145,7 +144,7 @@ impl<'a> Lowerer<'a> {
                     read_literal(default).map_err(|_error| bug)?
                 };
                 let from = self.constant_num(number);
-                self.copy(moved(values, place), from, size, at);
+                self.copy(values.after(place), from, size, at);
             }
         }
         Ok(())

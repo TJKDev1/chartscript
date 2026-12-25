@@ -24,7 +24,7 @@ pub(crate) struct List {
 }
 
 /// How many values an item has in each file. A record has at most 64 (LANGUAGE.md §7). A program can have an entry for
-/// every operation, so this is as small as it goes.
+/// every operation, so each count is a byte.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ItemSize {
     nums: u8,

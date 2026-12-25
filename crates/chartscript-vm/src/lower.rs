@@ -50,8 +50,8 @@ use crate::effects::Signal;
 use crate::error::{CompileError, CompileErrorKind};
 use crate::instruction::Instruction;
 use crate::ir::{
-    Address, Body, History, KernelStep, Lasting, Named, Op, Script, State, Step, Target,
-    ValueWhenStep,
+    Address, ArgumentPlace, Body, History, KernelStep, Lasting, Named, Op, Script, State, Step,
+    Target, ValueWhenStep,
 };
 use crate::missing::Missing;
 use crate::outputs::Output;
@@ -251,7 +251,10 @@ impl Lowerer<'_> {
             .ok_or(Stop::Bug(declaration.name))?;
         for (index, param) in (0_u32..).zip(function.params()) {
             if let Some(declared) = checked.names().declared_by(param.syntax().id()) {
-                let place = Address::Param { index, offset: 0 };
+                let place = Address::Param {
+                    index,
+                    place: ArgumentPlace::FIRST,
+                };
                 self.body.names.insert(declared, all_at(place));
             }
         }

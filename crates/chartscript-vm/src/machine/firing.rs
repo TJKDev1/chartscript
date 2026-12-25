@@ -38,13 +38,13 @@ impl Firing {
     }
 
     /// Fires `signal` on `bar` with `message` unless it already has, and says whether it did.
-    pub(super) fn fire(&mut self, signal: u32, bar: usize, message: &SharedText) -> bool {
+    pub(super) fn fire(&mut self, signal: u32, bar: usize, message: SharedText) -> bool {
         let index = usize::try_from(signal).unwrap_or(usize::MAX);
         let Some(last) = self.last.get_mut(index).filter(|last| **last != Some(bar)) else {
             return false;
         };
         *last = Some(bar);
-        self.fired.push((signal, message.clone()));
+        self.fired.push((signal, message));
         true
     }
 

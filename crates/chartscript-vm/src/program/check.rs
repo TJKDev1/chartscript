@@ -11,6 +11,7 @@
 //!   as many. A change gives an item of the list's size, and a read stays inside an item. An entry that stands for one
 //!   of several lists is never declared or changed, and only stands for lists with items of its size and no more rows
 //!   than it says. Each list's items start where those of the one before it end;
+//! - no slot and no item of a list is a text, which the machine has no memory for yet (#25);
 //! - each ring starts where the one before it ends, and the memory a machine allocates is within the
 //!   limits;
 //! - at most one instruction keeps values in each ring;
@@ -55,6 +56,7 @@ impl Program {
             && self.rings_fit(File::Word)
             && self.rings_are_kept_once(File::Num)
             && self.rings_are_kept_once(File::Word)
+            && self.no_text_is_kept()
             && self.memory_fits()
             && self.names_exist()
             && self.outputs_fit()
@@ -95,6 +97,11 @@ impl Program {
             && self.words.iter().all(word_fits)
     }
 
+    /// Whether nothing that's kept holds a text. The machine has no memory for one yet (#25).
+    fn no_text_is_kept(&self) -> bool {
+        self.slots.texts == 0 && self.lists.iter().all(|list| list.item().texts == 0)
+    }
+
     /// Whether the registers take no more than the most operations do, and the slots, rings, lists and kernels no
     /// more than a script may keep.
     fn memory_fits(&self) -> bool {
@@ -103,11 +110,7 @@ impl Program {
                 total.saturating_add(ring.bars.saturating_mul(ring.count))
             })
         };
-        let rings = Size {
-            nums: places(&self.num_rings),
-            words: places(&self.word_rings),
-            texts: 0,
-        };
+        let rings = Size::without_texts(places(&self.num_rings), places(&self.word_rings));
         let kernels = self.kernels.iter().map(|call| call.window_bytes());
         let lists = self.lists.iter().map(|list| list.bytes());
         let kept = kernels
@@ -564,11 +567,7 @@ mod tests {
             outputs: vec![],
             draws: Size::default(),
             colors: ColorTable::default(),
-            slots: Size {
-                nums: 1,
-                words: 0,
-                texts: 0,
-            },
+            slots: Size::without_texts(1, 0),
             num_rings: vec![],
             word_rings: vec![Ring {
                 start: 0,
@@ -584,7 +583,8 @@ mod tests {
         }
     }
 
-    /// Registers of every file, of which no instruction before the run fills the one for texts.
+    /// The registers `num` and `word`, and the first for texts that an instruction may write: the one before it holds
+    /// the program's own text.
     const fn at(num: u32, word: u32) -> Registers<u32> {
         Registers {
             num: Num(num),
@@ -674,16 +674,8 @@ mod tests {
     #[test]
     fn the_outputs_values_follow_each_other() {
         let first = output(OutputKind::PaintBackground, Size::default());
-        let after = |nums, words| {
-            output(
-                OutputKind::PaintCandles,
-                Size {
-                    nums,
-                    words,
-                    texts: 0,
-                },
-            )
-        };
+        let after =
+            |nums, words| output(OutputKind::PaintCandles, Size::without_texts(nums, words));
         for (outputs, sound) in [
             (vec![first.clone(), after(1, 1)], true),
             (vec![first.clone(), after(1, 0)], false),
@@ -701,11 +693,7 @@ mod tests {
         instructions.extend(draws);
         Program {
             outputs,
-            draws: Size {
-                nums: 1,
-                words: 2,
-                texts: 0,
-            },
+            draws: Size::without_texts(1, 2),
             ..program(instructions, &[1])
         }
     }
@@ -714,14 +702,7 @@ mod tests {
     fn every_value_of_an_output_is_drawn() {
         let outputs = vec![
             output(OutputKind::PaintBackground, Size::default()),
-            output(
-                OutputKind::PaintCandles,
-                Size {
-                    nums: 1,
-                    words: 1,
-                    texts: 0,
-                },
-            ),
+            output(OutputKind::PaintCandles, Size::without_texts(1, 1)),
         ];
         for (draws, sound) in [
             (vec![draw_num(0), draw_word(0), draw_word(1)], true),
@@ -756,11 +737,7 @@ mod tests {
         let fire = |index, nums| Final::Fire {
             signal: index,
             from: at(0, 0),
-            size: packed(Size {
-                nums,
-                words: 0,
-                texts: 0,
-            }),
+            size: packed(Size::without_texts(nums, 0)),
         };
         let one = Size::NUM;
         let both = [fire(0, 1), fire(1, 0)];
@@ -981,12 +958,7 @@ mod tests {
         List {
             kind,
             rows,
-            item_size: ItemSize::of(Size {
-                nums: 2,
-                words: 1,
-                texts: 0,
-            })
-            .unwrap(),
+            item_size: ItemSize::of(Size::without_texts(2, 1)).unwrap(),
             start,
         }
     }
@@ -1063,15 +1035,7 @@ mod tests {
     fn a_change_gives_a_list_an_item_of_its_size() {
         let lists = vec![
             list(ListKind::State, 3, Size::default()),
-            list(
-                ListKind::Let,
-                2,
-                Size {
-                    nums: 12,
-                    words: 6,
-                    texts: 0,
-                },
-            ),
+            list(ListKind::Let, 2, Size::without_texts(12, 6)),
         ];
         for (changed, sound) in [
             (vec![], true),
@@ -1092,28 +1056,12 @@ mod tests {
 
     /// Lists whose items have two numbers and a word, and entries that stand for one of them.
     fn lists_and_choices() -> Vec<List> {
-        let end = Size {
-            nums: 12,
-            words: 6,
-            texts: 0,
-        };
-        let numbers = Size {
-            nums: 2,
-            words: 0,
-            texts: 0,
-        };
+        let end = Size::without_texts(12, 6);
+        let numbers = Size::without_texts(2, 0);
         vec![
             // 0 and 1: lists of 3
             list(ListKind::Let, 3, Size::default()),
-            list(
-                ListKind::Let,
-                3,
-                Size {
-                    nums: 6,
-                    words: 3,
-                    texts: 0,
-                },
-            ),
+            list(ListKind::Let, 3, Size::without_texts(6, 3)),
             // 2: can stand for a list of 3
             list(ListKind::Chosen, 3, end),
             // 3: only for one of 2
@@ -1194,17 +1142,7 @@ mod tests {
     #[test]
     fn the_items_of_lists_follow_each_other() {
         let first = list(ListKind::Let, 3, Size::default());
-        let after = |nums, words, rows| {
-            list(
-                ListKind::Let,
-                rows,
-                Size {
-                    nums,
-                    words,
-                    texts: 0,
-                },
-            )
-        };
+        let after = |nums, words, rows| list(ListKind::Let, rows, Size::without_texts(nums, words));
         for (what, lists, sound) in [
             ("one after the other", vec![first, after(6, 3, 1)], true),
             ("a gap in the numbers", vec![first, after(7, 3, 1)], false),
@@ -1475,22 +1413,8 @@ mod tests {
                 from: at(first, first),
                 size: packed(size),
             };
-            let words = Size {
-                nums: 0,
-                words: nums,
-                texts: 0,
-            };
-            for (file, size) in [
-                (
-                    "nums",
-                    Size {
-                        nums,
-                        words: 0,
-                        texts: 0,
-                    },
-                ),
-                ("words", words),
-            ] {
+            let words = Size::without_texts(0, nums);
+            for (file, size) in [("nums", Size::without_texts(nums, 0)), ("words", words)] {
                 let used: Vec<u32> = fire(size).uses().map(|found| found.count).collect();
                 assert_eq!(used.is_empty(), nums == 0, "{file}");
                 let found = program(vec![], &[]);
@@ -1504,7 +1428,7 @@ mod tests {
     }
 
     // The same for a kernel. `sma` takes and gives a number, `crossover` takes two and gives a bool, and `atr`
-    // takes nothing. `macd` gives three numbers, `supertrend` one in each file, and `bars_since` takes a bool.
+    // takes nothing. `macd` gives three numbers, `supertrend` a number and a side, and `bars_since` takes a bool.
     #[test]
     fn a_kernel_reads_and_writes_registers_that_exist() {
         let (sma, crossover, atr) = (KernelKind::Sma, KernelKind::Crossover, KernelKind::Atr);
@@ -1675,6 +1599,25 @@ mod tests {
         };
         assert!(words(8_388_606).is_sound(), "32 MiB with the slot");
         assert!(!words(8_388_607).is_sound(), "4 bytes more");
+    }
+
+    #[test]
+    fn no_text_is_kept_yet() {
+        let kept = |slots: Size, item: Size| {
+            let only = List {
+                item_size: ItemSize::of(item).unwrap(),
+                ..list(ListKind::Let, 1, Size::default())
+            };
+            Program {
+                slots,
+                lists: vec![only],
+                ..program(vec![charge(1, 0), declare(0)], &[1])
+            }
+        };
+        let number = Size::NUM;
+        assert!(kept(number, number).is_sound(), "numbers");
+        assert!(!kept(number.plus(Size::TEXT), number).is_sound(), "a slot");
+        assert!(!kept(number, Size::TEXT).is_sound(), "an item");
     }
 
     #[test]

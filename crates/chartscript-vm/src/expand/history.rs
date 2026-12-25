@@ -6,7 +6,7 @@ use crate::FALLBACK_BARS;
 use crate::instruction::Instruction;
 use crate::ir::{Address, History, HistoryRead, Lasting, ReadOf, State, When};
 use crate::program::{BarField, Origin};
-use crate::registers::{Num, Registers, Size, Text, Word};
+use crate::registers::{Num, Registers, Size, Word};
 use crate::settings::InputValue;
 
 impl<'a> Expander<'a> {
@@ -129,12 +129,12 @@ impl<'a> Expander<'a> {
             ReadOf::Name(index) => {
                 let history = frame.body.histories.get(index)?;
                 let kept = frame.start.first_history.checked_add(index)?;
-                let now = moved(history.now, read.offset);
+                let now = history.now.after(read.offset);
                 return self.read_kept(frame, read, (kept, now), origin);
             }
             ReadOf::Input(index) => {
                 let history = self.script.input_histories.get(index)?;
-                let now = moved(history.now, read.offset);
+                let now = history.now.after(read.offset);
                 return self.read_kept(frame, read, (index, now), origin);
             }
         };
@@ -239,14 +239,5 @@ impl<'a> Expander<'a> {
             );
         }
         Some(())
-    }
-}
-
-/// `value`, from the registers `by` further in each file on.
-fn moved(value: Registers<Address>, by: Size) -> Registers<Address> {
-    Registers {
-        num: Num(value.num.0.after(by.nums)),
-        word: Word(value.word.0.after(by.words)),
-        text: Text(value.text.0.after(by.texts)),
     }
 }

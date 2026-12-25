@@ -1,8 +1,8 @@
 //! The texts that runs make, worked out by hand (LANGUAGE.md §4 and §8; ADR 0013, "Printing"; ADR 0014, "Text").
 
-use chartscript_vm::{Pass, RunErrorKind, UNITS_PER_RUN};
+use chartscript_vm::{Machine, Pass, RunErrorKind, UNITS_PER_RUN};
 
-use crate::runs::{check_bars, machine_of, messages, run, script};
+use crate::runs::{check_bars, machine_of, messages, run, script, value_of, written};
 
 // LANGUAGE.md §4: `{x}` prints a number as short as it goes, `{x:2}` with that many decimals, and a bool as its
 // name. The escapes and `{{` around them are read as in any text.
@@ -169,16 +169,56 @@ for i in 0..3 { empty = \"{empty}{i}\" }",
     );
 }
 
-// ADR 0014, "Text": a text that nothing keeps lasts for its run. A branch that isn't taken leaves none of an earlier
-// bar behind.
+// LANGUAGE.md §5: a `let` starts again on every bar, so a branch that isn't taken leaves its first text.
 #[test]
-fn a_text_in_a_branch_is_worked_out_again() {
+fn a_let_starts_again_with_its_first_text() {
     check_bars(
         "\
 let seen = \"\"
 if close > 1 { seen = \"at {close}\" }",
         &[2.0, 1.0, 3.0],
         &[("seen", "\"at 2\" \"\" \"at 3\"")],
+    );
+}
+
+// ADR 0014, "Text": a run starts without the texts of the last one. So a run that fails leaves an empty text in a name
+// it didn't get to, and not what the run before it put there.
+#[test]
+fn a_failed_run_leaves_no_text_of_the_run_before() {
+    let source = script(
+        "\
+let first = \"first {close}\"
+for i in 0..close * 1_000_000 { }
+let t = \"last {close}\"",
+    );
+    let mut machine = machine_of(&source);
+    let texts = |of: &Machine| ["first", "t"].map(|name| written(value_of(of, &source, name)));
+    run(&mut machine, 0.0, Pass::Tick).unwrap();
+    assert_eq!(texts(&machine), ["\"first 0\"", "\"last 0\""]);
+    let error = run(&mut machine, 1.0, Pass::Tick).unwrap_err();
+    assert_eq!(error.kind, RunErrorKind::OutOfFuel);
+    assert_eq!(texts(&machine), ["\"first 1\"", "\"\""], "it got to one");
+    run(&mut machine, 0.5e-6, Pass::Close).unwrap();
+    assert_eq!(texts(&machine), ["\"first 5e-7\"", "\"last 5e-7\""]);
+}
+
+// LANGUAGE.md §5: a field of a record comes from its place, whatever the record's other fields hold.
+#[test]
+fn a_record_can_hold_texts_among_other_values() {
+    check_bars(
+        "\
+fn second(p) = p.b
+fn inner(p) = \"{p.whole.b}{p.whole.n}{p.z}\"
+let r = record(a: \"a\", n: close, b: \"b{close}\", c: true, d: \"d\")
+let b = second(r)
+let deep = inner(record(z: \"z\", whole: r, y: \"y\"))
+let before = r[1].n",
+        &[1.0, 2.0],
+        &[
+            ("b", "\"b1\" \"b2\""),
+            ("deep", "\"b11z\" \"b22z\""),
+            ("before", "na 1"),
+        ],
     );
 }
 
@@ -209,7 +249,7 @@ fn a_text_that_is_a_value_costs_the_same() {
         // The `let`, the value and the bytes.
         ("let t = \"{close}\"", 3),
         ("let t = \"15 characters: {close * 10}\"", 5),
-        ("let t = \"{\"\"}\"".replace("{\"\"}", "{none}").as_str(), 2),
+        ("let t = \"{none}\"", 2),
         ("let t = none\nt = none", 2),
         // A call, 8 arguments, and the copy of 8 values.
         (

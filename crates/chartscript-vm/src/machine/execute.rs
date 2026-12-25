@@ -423,18 +423,18 @@ impl Machine {
                 let word = self.words.get(from.word.0);
                 let fires = found.is_some_and(|known| known.kind.fires_with(word));
                 // Only an alert has a text. An order names a register there that means nothing.
-                let message = if size.size().texts > 0 {
+                let message = if size.unpacked().texts > 0 {
                     self.texts.shared(from.text.0)
                 } else {
                     SharedText::default()
                 };
-                if fires && self.firing.fire(signal, self.closed, &message) {
+                if fires && self.firing.fire(signal, self.closed, message) {
                     let first = found.map_or(Size::default(), |fired| fired.first);
-                    for by in 0..size.size().nums {
+                    for by in 0..size.unpacked().nums {
                         let value = self.nums.get(from.num.0.saturating_add(by));
                         put(&mut self.effects.nums, first.nums.saturating_add(by), value);
                     }
-                    for by in 0..size.size().words {
+                    for by in 0..size.unpacked().words {
                         let value = self.words.get(from.word.0.saturating_add(by));
                         put(
                             &mut self.effects.words,

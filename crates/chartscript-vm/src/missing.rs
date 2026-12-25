@@ -32,7 +32,7 @@ impl fmt::Display for Missing {
 /// Values of type `ty`, in a trader's words.
 const fn values(ty: ValueType) -> &'static str {
     match ty {
-        // Text runs, but not everywhere yet (#25): it can't be kept, drawn or compared.
+        // Text can't be kept, joined, compared or an input yet, and only a literal can be drawn (#25).
         ValueType::Text => "this use of text",
         ValueType::Color => "colours",
         ValueType::Dash => "line styles",

@@ -124,11 +124,7 @@ impl Piece {
     /// How many values it prints.
     pub(crate) const fn size(&self) -> Size {
         match self {
-            Self::Literal(_) => Size {
-                nums: 0,
-                words: 0,
-                texts: 0,
-            },
+            Self::Literal(_) => Size::without_texts(0, 0),
             Self::Number | Self::Decimals(_) => Size::NUM,
             Self::Bool => Size::WORD,
             Self::Text => Size::TEXT,

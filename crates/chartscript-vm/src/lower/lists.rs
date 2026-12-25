@@ -1,7 +1,7 @@
 //! Lists: their declarations, their methods, and `for item in xs` (LANGUAGE.md §5, BUILTINS.md §12).
 //!
 //! An item goes through registers, and a list never does. Where an expression gives a list, its value is only the
-//! list's entry (`crate::lists`), in both files of its [`Registers`]: one that a declaration made, a parameter's, or
+//! list's entry (`crate::lists`), in every file of its [`Registers`]: one that a declaration made, a parameter's, or
 //! one of its own for an `if` expression or a call, which can give one of several lists.
 
 use chartscript_check::builtins::Builtin;

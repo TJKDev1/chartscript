@@ -286,20 +286,24 @@ fn what_is_missing_says_so() {
             "Line 3, column 9: ChartScript can't run this use of text yet",
         ),
         (
-            "state x = \"a\"",
-            "Line 3, column 11: ChartScript can't run this use of text yet",
-        ),
-        (
             "let x = record(a: \"a\")\nlet y = x[1].a",
             "Line 4, column 9: ChartScript can't run this use of text yet",
         ),
         (
             "let x = value_when(close > 1, \"a\")",
-            "Line 3, column 9: ChartScript can't run this use of text yet",
+            "Line 3, column 31: ChartScript can't run this use of text yet",
         ),
         (
             "let x = \"a\" == \"b\"",
             "Line 3, column 9: ChartScript can't run this use of text yet",
+        ),
+        (
+            "let x = \"a\" != \"b\"",
+            "Line 3, column 9: ChartScript can't run this use of text yet",
+        ),
+        (
+            "let t = \"a\"\nshow(\"r\", \"c\", t)",
+            "Line 4, column 16: ChartScript can't run this use of text yet",
         ),
         (
             "let x = 1d",
@@ -390,6 +394,42 @@ fn a_bare_na_is_a_number_where_a_call_takes_several_types() {
     .listing()
     .to_string();
     assert_eq!(listing.matches(": draw dn").count(), 2, "{listing}");
+}
+
+// A text can't be kept yet (#25), wherever it is in what a script keeps.
+#[test]
+fn a_kept_text_says_so() {
+    for (code, place) in [
+        ("state x = \"a\"", "Line 3, column 11"),
+        ("state x = record(a: 1, b: \"a\")", "Line 3, column 11"),
+        (
+            "state x = record(a: 1, b: record(c: true, d: \"a\"))",
+            "Line 3, column 11",
+        ),
+        (
+            "let x = list(capacity: 5)\nx.push(record(a: 1, b: \"a\"))",
+            "Line 3, column 9",
+        ),
+        (
+            "let x = value_when(close > 1, record(a: 1, b: \"a\"))",
+            "Line 3, column 31",
+        ),
+        ("let t = \"a\"\nlet x = t[1]", "Line 4, column 9"),
+        (
+            "let r = record(a: 1, b: \"a\")\nlet x = r[1]",
+            "Line 4, column 9",
+        ),
+        (
+            "fn f(p) = p[1]\nlet x = f(\"a\")",
+            "Line 3, column 11 (in f, called on line 4)",
+        ),
+    ] {
+        assert_eq!(
+            error_of(code),
+            format!("{place}: ChartScript can't run this use of text yet"),
+            "{code}"
+        );
+    }
 }
 
 // The error is where a script reads what's missing, in a function too.

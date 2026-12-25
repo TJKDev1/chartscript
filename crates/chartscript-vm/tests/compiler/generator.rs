@@ -34,6 +34,8 @@ struct Names {
     sides: Vec<String>,
     colors: Vec<String>,
     texts: Vec<String>,
+    /// Records of a text `t`, a number `n` and a text `u`. They have no history yet (#25).
+    notes: Vec<String>,
     /// Records of a number `x`, a bool `y` and a colour `z`.
     records: Vec<String>,
     /// Lists. A name starts with `ln` for one of numbers, `lb` for bools, `ls` for sides, `lc` for colours and `lr`
@@ -50,6 +52,7 @@ impl Names {
             sides: owned(&SIDES),
             colors: owned(colors),
             texts: owned(&["word", "none"]),
+            notes: Vec::new(),
             records: owned(records),
             lists: Vec::new(),
         }
@@ -102,12 +105,16 @@ const COLORS: [&str; 5] = ["up", "down", "tint", "#7c5cff", "#7c5cff80"];
 /// What the name of a list starts with, which says what it holds ([`Names::lists`]).
 const LIST_KINDS: [&str; 5] = ["ln", "lb", "ls", "lc", "lr"];
 
-/// A function that gives a text it was given, or one it makes.
+/// A function that gives a text it was given, or one it makes, and one that gives a whole record with texts.
 const JOIN: &str = "\
 fn join(p: bool, a, b) {
 let both = \"{a}{b}\"
 if p { return both }
 return a
+}
+fn note(p: bool, a, b) {
+if p { return a }
+return record(t: b.u, n: b.n, u: a.t)
 }
 ";
 
@@ -885,13 +892,8 @@ impl Writer {
         if self.random.below(17) > 10 {
             return self.list_statement(&name, functions);
         }
-        match self.random.below(14) {
-            11 | 12 => {
-                let value = self.text(functions);
-                self.known.texts.push(name.clone());
-                format!("let {name} = {value}\n")
-            }
-            13 => self.text_assignment(functions),
+        match self.random.below(13) {
+            11 | 12 => self.text_statement(&name, functions),
             9 => {
                 let value = self.color();
                 self.known.colors.push(name.clone());
@@ -966,12 +968,65 @@ impl Writer {
         format!("{target} = {value}\n")
     }
 
+    /// A statement that declares or assigns a text or a record with texts, called `name` if it's new.
+    fn text_statement(&mut self, name: &str, functions: usize) -> String {
+        match self.random.below(6) {
+            0 | 1 => {
+                let value = self.text(functions);
+                self.known.texts.push(name.to_owned());
+                format!("let {name} = {value}\n")
+            }
+            2 => self.text_assignment(functions),
+            3 => {
+                let value = self.note(functions);
+                self.known.notes.push(name.to_owned());
+                format!("let {name} = {value}\n")
+            }
+            4 => {
+                let value = self.note(functions);
+                let last = self.known.notes.last();
+                last.map_or_else(String::new, |found| format!("{found} = {value}\n"))
+            }
+            // Twice as long on each pass, so it can get too long.
+            _ => {
+                let (value, passes) = (self.text(0), self.random.pick(&["2", "n", "n * 2"]));
+                self.known.texts.push(name.to_owned());
+                format!(
+                    "let {name} = {value}\nfor i{name} in 0..{passes} {{ {name} = \"{{{name}}}{{{name}}}\" }}\n"
+                )
+            }
+        }
+    }
+
     /// Gives a new value to the last text declared, if the script has one of its own.
     fn text_assignment(&mut self, functions: usize) -> String {
         let value = self.text(functions);
         let last = self.known.texts.last();
         last.filter(|name| name.starts_with('v'))
             .map_or_else(String::new, |found| format!("{found} = {value}\n"))
+    }
+
+    /// A record with texts.
+    fn note(&mut self, functions: usize) -> String {
+        let made = format!(
+            "record(t: {}, n: {} + 0, u: {})",
+            self.text(functions),
+            self.number_name(),
+            self.choose(|writer| &writer.known.texts)
+        );
+        if self.known.notes.is_empty() {
+            return made;
+        }
+        let (a, b) = [(); 2]
+            .map(|()| self.choose(|writer| &writer.known.notes))
+            .into();
+        let test = self.bool_name();
+        match self.random.below(4) {
+            0 => made,
+            1 => format!("(if {test} then {a} else {made})"),
+            2 => format!("note({test}, {a}, {b})"),
+            _ => a,
+        }
     }
 
     /// A text. What's in braces can't have a text written out in it (GRAMMAR.md §2).
@@ -981,7 +1036,11 @@ impl Writer {
             return name;
         }
         self.room = self.room.strict_sub(1);
-        let out = match self.random.below(9) {
+        let out = match self.random.below(10) {
+            9 => {
+                let field = self.random.pick(&["t", "u"]);
+                format!("({}).{field}", self.note(functions))
+            }
             0 => format!("\"{{{name}}} at {{{}}}\"", self.number(functions)),
             1 => format!(
                 "\"{{{}:1}}{{{name}}}{{{}}}{{{name}}}\"",
