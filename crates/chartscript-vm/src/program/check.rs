@@ -7,9 +7,10 @@
 //!   comes right after it, with no jump in between;
 //! - each kernel takes its lengths, and one instruction runs it;
 //! - each `value_when` has rings that hold its values, and one instruction runs it;
-//! - one instruction declares each list, and it, one that changes it and one that reads it agree on the size of its
-//!   items. An entry that stands for one of several lists is never declared or changed, and only made to stand for
-//!   lists of items of its size. Each list's items start where those of the one before it end;
+//! - one instruction declares each list that has items. A copy has items of the same size as its source, and room for
+//!   as many. A change gives an item of the list's size, and a read stays inside an item. An entry that stands for one
+//!   of several lists is never declared or changed, and only stands for lists with items of its size and no more rows
+//!   than it says. Each list's items start where those of the one before it end;
 //! - each ring starts where the one before it ends, and the memory a machine allocates is within the
 //!   limits;
 //! - at most one instruction keeps values in each ring;
@@ -20,8 +21,11 @@
 //! - each call is expanded from one before it, so the calls that led somewhere come to an end.
 //!
 //! It doesn't prove *when* an instruction runs. A `let` list could be changed before its declaration, and an entry
-//! read before anything was chosen for it. The compiler writes neither. The machine would change the items that
-//! the last run left, and it finds an empty list where the run hasn't chosen one yet.
+//! read before anything was chosen for it. The compiler writes neither. If it did, the first would change what an
+//! earlier run left, and the second would read an empty list.
+//!
+//! It accepts an entry that chooses itself, or a ring of them. That's harmless: the machine notes the list that an
+//! entry stands for when it's chosen, so finding it takes one step and never goes round.
 
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
@@ -256,7 +260,10 @@ impl Program {
                 let own = list_at(list)?;
                 own.kind != ListKind::Chosen && item.is_none_or(|size| size == own.item)
             }
-            ListUse::Read { list, end } => end.max(list_at(list)?.item) == list_at(list)?.item,
+            ListUse::Read { list, end } => {
+                let item = list_at(list)?.item;
+                end.nums <= item.nums && end.words <= item.words
+            }
         })
     }
 
@@ -1109,62 +1116,85 @@ mod tests {
     // ADR 0014, "Lists": an entry without items stands for lists with items of its size, and nothing changes a list
     // through it. A copy has room for the items of any list it can be a copy of. What reads an item reads values
     // that it has.
-    #[test]
-    fn an_instruction_suits_the_lists_it_names() {
+    /// Lists whose items have two numbers and a word, and entries that stand for one of them.
+    fn lists_and_choices() -> Vec<List> {
         let end = Size { nums: 12, words: 6 };
         let numbers = Size { nums: 2, words: 0 };
-        let lists = vec![
+        vec![
+            // 0 and 1: lists of 3
             list(ListKind::Let, 3, Size::default()),
             list(ListKind::Let, 3, Size { nums: 6, words: 3 }),
+            // 2: can stand for a list of 3
             list(ListKind::Chosen, 3, end),
+            // 3: only for one of 2
             list(ListKind::Chosen, 2, end),
+            // 4: for one of 4
             list(ListKind::Chosen, 4, end),
+            // 5: of items without a word
             List {
                 item: numbers,
                 ..list(ListKind::Chosen, 3, end)
             },
-        ];
-        for (instruction, sound) in [
-            (choose(2, 0), true),
-            (choose(2, 1), true),
-            (choose(4, 2), true),
-            (choose(3, 0), false),
-            (choose(2, 5), false),
-            (choose(5, 0), false),
-            (choose(0, 1), false),
-            (choose(2, 6), false),
-            (choose(6, 0), false),
-            (declare(2), false),
-            (copy_list(2, 0), false),
-            (change(ListChange::Clear, 2, (0, 0)), false),
-            (change(ListChange::Push, 2, (2, 1)), false),
-            (read(2, (0, 0), (2, 1)), true),
-            (read(0, (1, 0), (1, 1)), true),
-            (read(0, (1, 0), (2, 1)), false),
-            (read(0, (0, 1), (0, 1)), false),
-            (read(5, (0, 0), (0, 1)), false),
-            (read(6, (0, 0), (0, 0)), false),
-            (next(2, (2, 1)), true),
-            (next(1, (2, 2)), false),
-            (next(6, (0, 0)), false),
+            // 6 isn't there
+        ]
+    }
+
+    #[test]
+    fn an_instruction_suits_the_lists_it_names() {
+        let lists = lists_and_choices();
+        for (why, instruction, sound) in [
+            ("one of the lists", choose(2, 0), true),
+            ("the other", choose(2, 1), true),
+            ("one chosen before", choose(4, 2), true),
+            ("one with more rows", choose(3, 0), false),
+            ("one of other items", choose(2, 5), false),
+            ("one of larger items", choose(5, 0), false),
+            ("for a list of its own", choose(0, 1), false),
+            ("one that isn't there", choose(2, 6), false),
+            ("for one that isn't there", choose(6, 0), false),
+            ("a chosen one is declared", declare(2), false),
+            ("a chosen one takes a copy", copy_list(2, 0), false),
+            (
+                "a chosen one is emptied",
+                change(ListChange::Clear, 2, (0, 0)),
+                false,
+            ),
+            (
+                "a chosen one gets an item",
+                change(ListChange::Push, 2, (2, 1)),
+                false,
+            ),
+            ("a whole item", read(2, (0, 0), (2, 1)), true),
+            ("the end of an item", read(0, (1, 0), (1, 1)), true),
+            ("past its numbers", read(0, (1, 0), (2, 1)), false),
+            ("past its words", read(0, (0, 1), (0, 1)), false),
+            ("a word it doesn't have", read(5, (0, 0), (0, 1)), false),
+            ("of a list that isn't there", read(6, (0, 0), (0, 0)), false),
+            ("a loop over a chosen one", next(2, (2, 1)), true),
+            ("a loop that reads past an item", next(1, (2, 2)), false),
+            ("a loop over one that isn't there", next(6, (0, 0)), false),
         ] {
             let found = with_lists(lists.clone(), &[instruction]);
-            assert_eq!(found.is_sound(), sound, "{instruction}");
+            assert_eq!(found.is_sound(), sound, "{why}: {instruction}");
         }
-        for (second, sound) in [
-            (copy_list(1, 0), true),
-            (copy_list(1, 2), true),
-            (copy_list(1, 3), true),
-            (copy_list(1, 4), false),
-            (copy_list(1, 5), false),
-            (copy_list(1, 1), false),
-            (copy_list(1, 6), false),
+    }
+
+    #[test]
+    fn a_copy_suits_the_lists_it_names() {
+        for (why, second, sound) in [
+            ("a copy of a list", copy_list(1, 0), true),
+            ("of a chosen one", copy_list(1, 2), true),
+            ("of one with fewer rows", copy_list(1, 3), true),
+            ("of one with more rows", copy_list(1, 4), false),
+            ("of one with other items", copy_list(1, 5), false),
+            ("of itself", copy_list(1, 1), false),
+            ("of one that isn't there", copy_list(1, 6), false),
         ] {
             let found = Program {
-                lists: lists.clone(),
+                lists: lists_and_choices(),
                 ..program(vec![charge(1, 0), declare(0), second], &[1])
             };
-            assert_eq!(found.is_sound(), sound, "{second}");
+            assert_eq!(found.is_sound(), sound, "{why}: {second}");
         }
     }
 

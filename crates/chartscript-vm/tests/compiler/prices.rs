@@ -162,7 +162,7 @@ fn a_list_method_is_a_call_that_copies_one_item() {
     for (fields, extra) in [(1, 0), (7, 0), (8, 1), (64, 8)] {
         let item = record(fields);
         let before = format!(
-            "fn same(l) = l\nlet r = {item}\nlet x = 0\nlet xs = list(capacity: 5)\nxs.push(r)\nstate ys = list(capacity: 5)\nys.push(r)"
+            "fn same(l) = l\nfn again(l) = same(l)\nfn choose(p, a, b) = if p then a else b\nlet r = {item}\nlet x = 0\nlet xs = list(capacity: 5)\nxs.push(r)\nstate ys = list(capacity: 5)\nys.push(r)"
         );
         for (code, expected) in [
             ("let a = list(capacity: 5)\na.push(1)", 2 + 1 + 2),
@@ -193,6 +193,16 @@ fn a_list_method_is_a_call_that_copies_one_item() {
             ("state a = xs", 1 + extra),
             ("x = same(xs).size()", 2 + (1 + extra) + 1 + 1),
             ("x = same(same(xs)).size()", 2 * (2 + 1 + extra) + 1 + 1),
+            // A `= …` whose value is a call or an `if` counts no item of its own.
+            ("x = again(xs).size()", 2 + 2 + (1 + extra) + 1 + 1 + 1),
+            (
+                "x = choose(true, xs, ys).size()",
+                4 + 1 + 1 + 2 * extra + 1 + 1,
+            ),
+            (
+                "x = (if true then (if x > 1 then xs else ys) else xs).size()",
+                1 + 1 + 1 + 3 * extra + 1 + 1,
+            ),
             (
                 "x = (if x > 1 then xs else ys).size()",
                 2 + 2 * extra + 1 + 1,

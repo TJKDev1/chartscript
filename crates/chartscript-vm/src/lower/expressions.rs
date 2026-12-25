@@ -118,25 +118,33 @@ impl<'a> Lowerer<'a> {
             Some(Expr::IsNa(test)) => self.is_na(test, hint),
             Some(Expr::If(choice)) => self.if_expression(choice, hint),
             Some(Expr::Postfix(postfix)) => self.postfix(postfix, hint),
-            leaf => self.evaluate_leaf(leaf, span, hint),
+            Some(leaf @ (Expr::Name(_) | Expr::Literal(_) | Expr::Text(_))) => {
+                self.evaluate_leaf(leaf, hint)
+            }
+            Some(Expr::Paren(_) | _) | None => Err(Stop::Bug(span)),
         }
     }
 
-    /// Works out `leaf`, which has no expression in it. Every level of nesting takes the native stack of `evaluate`
-    /// again, so this is a function of its own.
+    /// Works out a name, a literal or a text. `evaluate` takes native stack at every level of nesting, so this is a
+    /// function of its own.
     fn evaluate_leaf(
         &mut self,
-        leaf: Option<Expr<'a>>,
-        span: Span,
+        leaf: Expr<'a>,
         hint: Option<Registers<Address>>,
     ) -> Lowered<Registers<Address>> {
         match leaf {
-            Some(Expr::Name(name)) => self.name(name, hint),
-            Some(Expr::Literal(literal)) => self.literal(literal),
-            Some(Expr::Text(text)) => {
+            Expr::Name(name) => self.name(name, hint),
+            Expr::Literal(literal) => self.literal(literal),
+            Expr::Text(text) => {
                 self.missing(Missing::Values(ValueType::Text), text.syntax().span())
             }
-            _ => Err(Stop::Bug(span)),
+            Expr::Binary(_)
+            | Expr::Unary(_)
+            | Expr::IsNa(_)
+            | Expr::If(_)
+            | Expr::Postfix(_)
+            | Expr::Paren(_)
+            | _ => Err(Stop::Bug(leaf.syntax().span())),
         }
     }
 

@@ -663,7 +663,7 @@ let of_state = digits(kept)"
             ("removed", "643 6"),
             ("full", "8764 87"),
             ("of_copy", "9876 98"),
-            // It keeps the capacity it got on the first bar.
+            // It keeps the capacity it got on the first bar, whose newest item is 0, which doesn't show in 432.
             ("of_state", "432 1043"),
         ],
     );
@@ -809,6 +809,7 @@ let none = xs.size()"
 // call or an `if`. Passing a list on, choosing one and a `return` copy nothing.
 #[test]
 fn a_copy_pays_for_the_items_there_are() {
+    // `xs` has 15 records of two numbers, so 30 values. `same(xs)` costs 2 for the call and 1 for its `= …`.
     let copied = 30_u32.strict_div(8);
     for (code, units) in [
         ("let copy = xs", 1 + copied),
@@ -840,7 +841,8 @@ for i in 0..15 {{ xs.push(record(a: close, b: close)) }}
     }
 }
 
-// ADR 0023: a run that runs out in a copy says so at the copy, and leaves nothing of it.
+// ADR 0023: a run that runs out in a copy says so at the copy, and leaves nothing of it. Each bar pushes 5,000 records
+// of 8 values. A copy costs 5,000 units on the first bar and 10,000 on the second, where 200 copies pass 1,000,000.
 #[test]
 fn a_run_can_run_out_in_a_copy() {
     let source = script(

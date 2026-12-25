@@ -22,7 +22,7 @@ pub(crate) struct ListId<P>(pub(crate) P);
 
 /// Where a value starts in each file. A record's fields sit side by side in theirs, sorted by
 /// name, so a copy is one instruction for each file. A value that has nothing in a file has an
-/// address there that nothing reads.
+/// address there that nothing reads. For a list, both addresses are the number of its entry, and no register.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Registers<P> {
     pub(crate) num: Num<P>,

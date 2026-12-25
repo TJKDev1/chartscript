@@ -3,7 +3,9 @@
 
 use chartscript_maths::whole_index;
 
+use super::storage::NewList;
 use super::{Expander, Frame};
+use crate::error::StoragePart;
 use crate::instruction::Instruction;
 use crate::ir::{Address, ChosenEntry, ListChoice, ListDeclaration, ListStart};
 use crate::lists::ListKind;
@@ -24,7 +26,7 @@ impl<'a> Expander<'a> {
                 let constant = self.constants.value(self.num(frame, capacity).0)?;
                 (whole_index(constant)?, None)
             }
-            // The compiler has seen every list that this can be, so it knows the largest.
+            // Every choice for `copied` is expanded before this, so its entry already has the rows of the largest.
             ListStart::CopyOf(copied) => {
                 let source = self.list_id(frame, copied);
                 (self.storage.list(source.0)?.rows, Some(source))
@@ -39,10 +41,17 @@ impl<'a> Expander<'a> {
             span: declared.made_at,
             ..origin
         };
-        let index = self.storage.add_list(kind, rows, declared.item, made)?;
-        self.place_entry(frame, declared.list, index)?;
-        self.colors.add_list(declared.item.words);
-        let list = ListId(index);
+        let new = NewList {
+            kind,
+            rows,
+            item: declared.item,
+            part: if from.is_some() {
+                StoragePart::ListCopy
+            } else {
+                StoragePart::List
+            },
+        };
+        let list = self.add_entry(frame, declared.list, new, made)?;
         let instruction = match from {
             None => Instruction::DeclareList { list },
             Some(source) => Instruction::CopyList { list, from: source },
@@ -58,12 +67,13 @@ impl<'a> Expander<'a> {
         made: ChosenEntry,
         origin: Origin,
     ) -> Option<()> {
-        let index = self
-            .storage
-            .add_list(ListKind::Chosen, 0, made.item, origin)?;
-        self.place_entry(frame, made.list, index)?;
-        self.colors.add_list(made.item.words);
-        Some(())
+        let new = NewList {
+            kind: ListKind::Chosen,
+            rows: 0,
+            item: made.item,
+            part: StoragePart::List,
+        };
+        self.add_entry(frame, made.list, new, origin).map(|_| ())
     }
 
     /// Makes an entry stand for another list, as `choice` says.
@@ -86,17 +96,26 @@ impl<'a> Expander<'a> {
         Some(())
     }
 
-    /// Notes that the list `list` of `frame`'s body is at `index` among the program's.
-    fn place_entry(&mut self, frame: &Frame<'a>, list: u32, index: u32) -> Option<()> {
+    /// Adds the entry `new`, made at `origin`, as the list `list` of `frame`'s body.
+    fn add_entry(
+        &mut self,
+        frame: &Frame<'a>,
+        list: u32,
+        new: NewList,
+        origin: Origin,
+    ) -> Option<ListId<u32>> {
+        let index = self.storage.add_list(new, origin)?;
+        self.colors.add_list(new.item.words);
         let place = usize::try_from(frame.first_list.checked_add(list)?).ok()?;
         if place >= self.lists.len() {
             self.lists.resize(place.checked_add(1)?, u32::MAX);
         }
         *self.lists.get_mut(place)? = index;
-        Some(())
+        Some(ListId(index))
     }
 
-    /// The entry among the program's lists that `list` is in `frame`.
+    /// The program's entry for `list`, which is in `frame`. A list's value has that number in both files, so looking it
+    /// up as a word finds it, also through a parameter or a result.
     pub(super) fn list_id(&self, frame: &Frame<'a>, list: ListId<Address>) -> ListId<u32> {
         ListId(self.word(frame, Word(list.0)).0)
     }

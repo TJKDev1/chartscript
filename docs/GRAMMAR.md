@@ -386,7 +386,7 @@ The type checker enforces these. The section numbers point into LANGUAGE.md.
 - The script's state, history, lists and indicators fit in 32 MiB, counting each text value at
   1,024 bytes. The error is at the largest part: `this script needs 41 MiB for its state, history,
   lists and indicators, and a script may use 32 MiB; this history is the largest part`. For
-  another part it ends ``this `state` ``, `this list` or `this indicator`.
+  another part it ends ``this `state` ``, `this list`, `this copy of a list` or `this indicator`.
 - A record has at most 64 fields, counting those of the records inside it.
 - The colours a script can make, those it writes and those `fade` and `mix` give, number at most 256:
   ``this script can make more than 256 colours, the most it can have; it passes the limit here; a `mix`

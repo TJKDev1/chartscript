@@ -166,6 +166,34 @@ fn the_deepest_nesting_fits_the_plugin_stack() {
     }
 }
 
+// ADR 0014, "Limits checked before the first bar": a copy of a list counts like the list, also the one that a `for` over
+// a call makes, and the error points at it (GRAMMAR.md §5).
+#[test]
+fn copies_of_lists_count_towards_the_storage() {
+    let fields: Vec<String> = (0..64).map(|index| format!("f{index}: 1")).collect();
+    let code = |copies: &str| {
+        format!(
+            "fn same(l) = l\nlet xs = list(capacity: 10_000)\nxs.push(record({}))\n{copies}",
+            fields.join(", ")
+        )
+    };
+    let message = "this script needs 35 MiB for its state, history, lists and indicators, and a script may use \
+                   32 MiB; this copy of a list is the largest part";
+    // The list takes 5,120,000 bytes, and a `state` twice that.
+    compile_code(&code("state a = xs\nstate b = xs\nlet c = xs"));
+    assert_eq!(
+        error_of(&code("state a = xs\nstate b = xs\nstate c = xs")),
+        format!("Line 6, column 11: {message}")
+    );
+    let loops = "for r in same(xs) { }\n";
+    compile_code(&code(&loops.repeat(5)));
+    assert_eq!(
+        error_of(&code(&loops.repeat(6))),
+        "Line 4, column 10: this script needs 35 MiB for its state, history, lists and indicators, and a script may use \
+         32 MiB; this list is the largest part"
+    );
+}
+
 // ADR 0014, "Limits checked before the first bar": a kernel counts the values of its windows, at 8 bytes each,
 // so 419 of the longest fit in 32 MiB. The error is at the first of the largest.
 #[test]
@@ -211,10 +239,16 @@ fn what_value_when_keeps_counts_towards_the_storage() {
 /// Checks that the statement `line`, over and over in the script's own code, takes at most 192 bytes an
 /// operation, as an output can't be in a function.
 fn check_own_bytes(line: &str) {
+    check_own_bytes_after("", line);
+}
+
+/// The same after `setup`, once.
+fn check_own_bytes_after(setup: &str, line: &str) {
     let repeated: Vec<String> = (0..2_000)
         .map(|index| line.replace('#', &index.to_string()))
         .collect();
-    check_bytes_of(&compile_code(&repeated.join("\n")), line);
+    let code = format!("{setup}\n{}", repeated.join("\n"));
+    check_bytes_of(&compile_code(&code), line);
 }
 
 /// Checks that `program`, which is full of `line`, takes at most 192 bytes an operation.
@@ -397,6 +431,11 @@ fn lists_as_values_take_at_most_192_bytes_an_operation() {
     ] {
         check_bytes_after(same, lists, code);
     }
+    // Of all that a script can write, these take the most for each operation, so they're counted without a function
+    // around them.
+    let setup = "let b = close > open\nlet ys = list(capacity: 1)\nys.push(close)";
+    check_own_bytes_after(setup, "let x# = if b then ys else ys");
+    check_own_bytes_after(setup, "state x# = if b then ys else ys");
 }
 
 #[test]

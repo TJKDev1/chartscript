@@ -333,11 +333,9 @@ impl Program {
                 total.saturating_add(size_of_val(template.pieces.as_slice()))
             }),
             size_of_val(self.lists.as_slice()),
-            // The machine has each once more, with three numbers for the items it has now, three for those saved, its
-            // flag, the list it stands for with the run that chose it, and its place among those changed.
-            self.lists
-                .len()
-                .saturating_mul(size_of::<(List, [u32; 11])>()),
+            // What the machine holds of each: three numbers for the items it has now, three for those saved, its flag, the
+            // list it stands for and the run that chose it, with whether there is one, and its place among those changed.
+            self.lists.len().saturating_mul(size_of::<[u32; 11]>()),
             size_of_val(self.num_rings.as_slice()),
             size_of_val(self.word_rings.as_slice()),
         ]
@@ -349,10 +347,10 @@ impl Program {
     /// The program as text, for tests and for reading: a line for each register that's filled
     /// before a run, one for each ring with the bars it keeps, one for each kernel with its lengths and its `mult`
     /// or `factor` (`k0: bbands 20 x2`), one for each `value_when` with its `occurrence` and its rings
-    /// (`m0: value_when 3 hn0 hw0`), one for each list with its capacity and how many numbers and words an item has
-    /// (`l0: state 50 of 2n 1w`), or for an entry that stands for one of several lists, the largest capacity that one
-    /// has (`l1: chosen 50 of 2n 1w`), one for each text that a run prints, with what it prints in it
-    /// (`t0: "C {num:2} {bool}"`), and then one for each instruction, with its index. `n0` is a register of the
+    /// (`m0: value_when 3 hn0 hw0`), one for each entry among its lists, with how many items it has room for and how many
+    /// numbers and words an item has (`l0: state 50 of 2n 1w`), one for each text that a run prints, with what it prints
+    /// in it (`t0: "C {num:2} {bool}"`), and then one for each instruction, with its index. An entry that stands for one
+    /// of several lists says how many items the largest has room for (`l1: chosen 50 of 2n 1w`). `n0` is a register of the
     /// `num` file, `sn0` a slot of `state` in it and `hn0` a ring, and `w0`, `sw0` and `hw0` are those of the
     /// `word` file.
     #[must_use]

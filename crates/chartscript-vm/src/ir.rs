@@ -398,8 +398,8 @@ pub(crate) enum Address {
     Param { index: u32, offset: u32 },
     /// A register of where the body's result goes.
     Result(u32),
-    /// A list, by its number among the body's. It's no register: a value that's a list has only its entry among the
-    /// program's lists, which this, a parameter and a result can say.
+    /// The list with this number among the body's own. It's no register. A [`Param`](Self::Param) or a
+    /// [`Result`](Self::Result) that's a list leads to an entry too.
     List(u32),
 }
 

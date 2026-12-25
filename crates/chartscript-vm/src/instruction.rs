@@ -218,8 +218,9 @@ pub(crate) enum Instruction<P, T> {
     TrueRange { to: Num<P> },
     /// Empties `list` where it's declared, unless it's a `state`.
     DeclareList { list: ListId<P> },
-    /// Declares `list` as a copy of `from`, with its capacity. A `state` is only copied on the first bar, and keeps
-    /// what it has on every other. It pays for the copy itself on every bar, before it does anything.
+    /// Declares `list` as a copy of `from`, with that list's capacity. A `state` list takes the copy on the first bar
+    /// only, and keeps its own items after that. The instruction pays for the items itself before it copies any, on
+    /// every run.
     CopyList { list: ListId<P>, from: ListId<P> },
     /// Makes the entry `list` stand for the list that `from` is or stands for.
     ChooseList { list: ListId<P>, from: ListId<P> },
@@ -409,7 +410,7 @@ pub(crate) enum ListUse<P> {
     Choose { list: ListId<P>, from: ListId<P> },
     /// Changes it, with an item of this size if the change has one.
     Change { list: ListId<P>, item: Option<Size> },
-    /// Reads it, and of an item no value from `end` on in either file.
+    /// Reads it. `end` is where the values it reads of an item end, in each file.
     Read { list: ListId<P>, end: Size },
 }
 

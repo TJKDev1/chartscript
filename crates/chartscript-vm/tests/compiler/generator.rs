@@ -96,14 +96,21 @@ const COLORS: [&str; 5] = ["up", "down", "tint", "#7c5cff", "#7c5cff80"];
 /// What the name of a list starts with, which says what it holds ([`Names::lists`]).
 const LIST_KINDS: [&str; 5] = ["ln", "lb", "ls", "lc", "lr"];
 
-/// The functions that take and give lists of this kind: one gives one of two, one a list of its own that it fills,
-/// and one a list that it keeps.
+/// The functions that take and give lists of this kind: one gives one of two, one gives what a call or an `if`
+/// expression gives, one gives a list of its own that it fills, and one a list that it keeps.
 fn list_functions(kind: &str) -> String {
     format!(
         "\
 fn pick_{kind}(p: bool, a, b) {{
 if p {{ return a }}
 return b
+}}
+fn swap_{kind}(p: bool, a, b) {{
+return if p then pick_{kind}(p, b, a) else if a.size() > 1 then a else b
+}}
+fn again_{kind}(p: bool, a, b) {{
+if p {{ return swap_{kind}(p, a, b) }}
+return pick_{kind}(p, a, b)
 }}
 fn fill_{kind}(p: bool, v, a) {{
 let {kind}own = list(capacity: 2)
@@ -510,8 +517,8 @@ impl Writer {
         format!("let {name} = keep_{kind}({test}, {item})\n")
     }
 
-    /// What a list of this kind is, with its whole kind: the name of one, or an expression that gives one. `None` if
-    /// there's no such list.
+    /// A list whose kind starts with `wanted`: its kind, and the code for it, which is a name or an expression that
+    /// gives a list. `None` if no such list is in scope.
     fn list_value(&mut self, wanted: &str) -> Option<(String, String)> {
         let name = self.list_of(wanted, |_, _| true)?;
         let kind = name.split_at(2).0.to_owned();
@@ -521,7 +528,9 @@ impl Writer {
         self.room = self.room.strict_sub(1);
         let (_, other) = self.list_value(&kind)?;
         let test = self.bool_name();
-        let value = match self.random.below(5) {
+        let value = match self.random.below(7) {
+            5 => format!("swap_{kind}({test}, {name}, {other})"),
+            6 => format!("again_{kind}({test}, {name}, {other})"),
             0 | 1 => format!("(if {test} then {name} else {other})"),
             2 => format!("pick_{kind}({test}, list(capacity: 2), {other})"),
             3 => format!("fill_{kind}({test}, {}, {other})", self.item(&kind, 0)),

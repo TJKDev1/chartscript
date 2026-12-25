@@ -162,8 +162,8 @@ impl<'a> Lowerer<'a> {
         self.declare_list(ListStart::Empty(given.num), declared, declared.written)
     }
 
-    /// A new list that starts as a copy of `from`, for what's at `at`. The operation that copies it is paid for, and
-    /// the instruction pays for the items.
+    /// A new list that starts as a copy of `from`. The caller pays for the operation at `at`, and the instruction for
+    /// the items.
     fn copy_of(
         &mut self,
         from: Registers<Address>,
@@ -199,8 +199,8 @@ impl<'a> Lowerer<'a> {
         list
     }
 
-    /// Where a value of type `ty` and this `size`, given at `at`, goes: `hint`, or a place of its own. For a list
-    /// that's an entry to choose one for.
+    /// Where a value of type `ty` and this `size`, given at `at`, goes: `hint`, or else fresh registers. A list takes no
+    /// registers, so without a hint it gets a new entry that `choose_list` can point at a list.
     pub(super) fn place_for(
         &mut self,
         ty: Type,
@@ -239,7 +239,7 @@ impl<'a> Lowerer<'a> {
         Ok(())
     }
 
-    /// The call that changes a list which `chain` starts with, if it does.
+    /// The call that `chain` is, if it changes a list, as `xs.push(1)` does.
     pub(super) fn change_call(&self, chain: &Chain<'a>) -> Lowered<Option<ChangeCall<'a>>> {
         let called = chain.links.split_first();
         let method = called.and_then(|(name, links)| method_called(&name.suffix, links));
