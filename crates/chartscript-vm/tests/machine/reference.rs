@@ -36,6 +36,7 @@ pub(crate) enum Value {
     Num(f64),
     Bool(bool),
     Side(Side),
+    Text(String),
     /// `None` is `na`.
     Color(Option<Color>),
     /// A constant such as `dashed`.
@@ -157,6 +158,7 @@ fn printed(value: &Value, places: Option<u8>) -> String {
         (Value::Num(number), Some(count)) => Fixed::new(*number, count).unwrap().to_string(),
         (Value::Num(number), None) => Shortest::new(*number).to_string(),
         (Value::Bool(holds), None) => holds.to_string(),
+        (Value::Text(text), None) => text.clone(),
         _ => panic!("the generator doesn't print {value:?}"),
     }
 }
@@ -202,7 +204,12 @@ impl Value {
     /// How many values it holds, for the price of a copy.
     fn size(&self) -> u32 {
         match self {
-            Self::Num(_) | Self::Bool(_) | Self::Side(_) | Self::Color(_) | Self::Name(_) => 1,
+            Self::Num(_)
+            | Self::Bool(_)
+            | Self::Side(_)
+            | Self::Text(_)
+            | Self::Color(_)
+            | Self::Name(_) => 1,
             Self::Record(fields) => fields.values().map(Self::size).sum(),
             Self::List(list) => list.items.iter().map(Self::size).sum(),
         }
@@ -214,6 +221,7 @@ impl Value {
             Self::Num(_) => Self::Num(f64::NAN),
             Self::Bool(_) => Self::Bool(false),
             Self::Side(_) => Self::Side(Side::Flat),
+            Self::Text(_) => Self::Text(String::new()),
             Self::Color(_) => Self::Color(None),
             Self::Name(_) | Self::List(_) => {
                 panic!("the checker refuses the history of {self:?}")
@@ -300,12 +308,14 @@ pub(crate) struct Reference<'a> {
 /// A function, and the call of it.
 pub(crate) type Caller = (String, Span);
 
-/// The operation a run had no fuel left for.
+/// The operation a run had no fuel left for, or that made a text that's too long.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Stop {
     pub(crate) at: Span,
     /// The calls that led there, the innermost first.
     pub(crate) calls: Vec<Caller>,
+    /// How many bytes the text would have, if that's why.
+    pub(crate) bytes: Option<u32>,
 }
 
 /// What a run gives.
@@ -518,11 +528,16 @@ impl<'a> Reference<'a> {
         self.units = self.units.strict_add(units);
         if self.units > UNITS_PER_RUN {
             self.units = UNITS_PER_RUN;
-            self.stopped = Some(Stop {
-                at,
-                calls: self.calls.iter().rev().cloned().collect(),
-            });
+            self.stop(at, None);
         }
+    }
+
+    fn stop(&mut self, at: Span, bytes: Option<u32>) {
+        self.stopped = Some(Stop {
+            at,
+            calls: self.calls.iter().rev().cloned().collect(),
+            bytes,
+        });
     }
 
     /// Pays for an operation at `at` that gives `value`: 1, and 1 for every 8 values it copies.
@@ -656,8 +671,10 @@ impl<'a> Reference<'a> {
             let at = text.syntax().span();
             self.pay(values, at);
             let bytes = u32::try_from(made.len()).unwrap();
-            assert!(bytes <= 1_024, "the generator writes short texts: {made}");
             self.pay(bytes.div_ceil(16), at);
+            if bytes > 1_024 && self.looking.is_none() && self.stopped.is_none() {
+                self.stop(at, Some(bytes));
+            }
         }
         made
     }
@@ -670,8 +687,9 @@ impl<'a> Reference<'a> {
         for arg in call.args() {
             let written = arg.value().unwrap();
             match (written, arg.name()) {
-                (Expr::Text(text), _) => {
-                    fired = format!("alert {}", self.text(text, frame));
+                _ if name == "alert" => {
+                    let message = self.eval(written, frame);
+                    fired = format!("alert {}", printed(&message, None));
                 }
                 // The side of an `exit` isn't a value: `all` is none.
                 (_, None) if name == "exit" && fired == "exit" => {
@@ -837,6 +855,7 @@ impl<'a> Reference<'a> {
                 }
                 _ => Value::Num(literal.number().unwrap()),
             },
+            Expr::Text(text) => Value::Text(self.text(text, frame)),
             Expr::Name(name) => self.name(name.name().unwrap().text(), frame),
             Expr::Unary(unary) => {
                 let value = self.eval(unary.operand().unwrap(), frame);

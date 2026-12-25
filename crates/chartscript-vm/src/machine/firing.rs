@@ -1,18 +1,19 @@
 //! Which alerts and orders have fired on the bar, so that each fires once however many runs the bar has
 //! (LANGUAGE.md §8).
 
-use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+
+use crate::texts::SharedText;
 
 /// What each signal that fires has done.
 #[derive(Clone, Debug)]
 pub(super) struct Firing {
     /// The bar that each last fired on. A run that fails takes back what it wrote here.
     last: Vec<Option<usize>>,
-    /// The signals that the most recent run fired, in the order it got to them, each with the message that the run
-    /// printed for it, or an empty text.
-    fired: Vec<(u32, String)>,
+    /// The signals that the most recent run fired, in the order it got to them, each with its message, which is empty for
+    /// an order.
+    fired: Vec<(u32, SharedText)>,
 }
 
 impl Firing {
@@ -36,15 +37,14 @@ impl Firing {
         self.fired.clear();
     }
 
-    /// Fires `signal` on `bar` unless it already has, and says whether it did. `printed` is the message, if the run
-    /// printed it.
-    pub(super) fn fire(&mut self, signal: u32, bar: usize, printed: &str) -> bool {
+    /// Fires `signal` on `bar` with `message` unless it already has, and says whether it did.
+    pub(super) fn fire(&mut self, signal: u32, bar: usize, message: SharedText) -> bool {
         let index = usize::try_from(signal).unwrap_or(usize::MAX);
         let Some(last) = self.last.get_mut(index).filter(|last| **last != Some(bar)) else {
             return false;
         };
         *last = Some(bar);
-        self.fired.push((signal, String::from(printed)));
+        self.fired.push((signal, message));
         true
     }
 
@@ -58,10 +58,10 @@ impl Firing {
         }
     }
 
-    /// The signals that the most recent run fired, each with its message if the run printed it.
+    /// The signals that the most recent run fired, each with its message.
     pub(super) fn fired(&self) -> impl Iterator<Item = (u32, &str)> + '_ {
         self.fired
             .iter()
-            .map(|(signal, printed)| (*signal, printed.as_str()))
+            .map(|(signal, message)| (*signal, message.as_str()))
     }
 }

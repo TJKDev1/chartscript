@@ -173,7 +173,8 @@ brackets, so neither is repeated for each copy.
   of the constructs above, expanded up to the limit.
 - An operation takes at most 192 bytes of program and registers, not ADR 0014's 64: a copy of 7
   values costs nothing extra and takes 56 bytes for its registers alone. That's 48 MiB at the limit,
-  and leaves the plugin about 140 MiB for its inputs. The test of the compiler checks the new bound.
+  and leaves the plugin about 107 MiB for its inputs (ADR 0014, "What the plugin holds"). The test
+  of the compiler checks the new bound.
 - Loading history is counted in units (ADR 0014), so a step of the load is now bounded too, however
   large the lists a script keeps.
 - The Lorentzian script needs about 747,000 units at its largest settings instead of 882,000

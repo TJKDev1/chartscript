@@ -23,7 +23,7 @@ use crate::ir::{Address, Call, Op};
 use crate::kernels::{KernelKind, size_of_value};
 use crate::missing::Missing;
 use crate::prices;
-use crate::registers::{Num, Registers, Size, Word};
+use crate::registers::{Num, Registers, Size};
 use crate::strategy::AccountField;
 
 /// What a postfix expression starts with: a value, or the call of a name.
@@ -461,7 +461,7 @@ impl<'a> Lowerer<'a> {
         let place = self.fresh(size);
         let mut next = Size::default();
         for (value, value_size) in values {
-            self.copy(moved(place, next), *value, *value_size, at);
+            self.copy(place.after(next), *value, *value_size, at);
             next = next.plus(*value_size);
         }
         place
@@ -682,21 +682,13 @@ fn field_goal(
     });
     let place = index.and_then(|found| layout.get(found));
     place
-        .map(|found| Goal::part(moved(result, found.offset), found.size))
+        .map(|found| Goal::part(result.after(found.offset), found.size))
         .ok_or_else(|| Stop::Bug(arg.syntax().span()))
 }
 
 /// How many arguments a call has.
 pub(super) fn count(args: &[Registers<Address>]) -> u32 {
     u32::try_from(args.len()).unwrap_or(u32::MAX)
-}
-
-/// `at`, moved `by` registers in each file.
-pub(super) const fn moved(at: Registers<Address>, by: Size) -> Registers<Address> {
-    Registers {
-        num: Num(at.num.0.after(by.nums)),
-        word: Word(at.word.0.after(by.words)),
-    }
 }
 
 /// What a call of `builtin` calls.

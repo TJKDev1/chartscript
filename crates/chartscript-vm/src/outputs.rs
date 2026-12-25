@@ -27,7 +27,7 @@ pub struct Output {
     pub(crate) first: Size,
 }
 
-/// The texts of an [`Output`]. They're literals: only an alert's message can have a `{…}` yet (#25).
+/// The texts of an [`Output`]. They're literals: no output takes any other text yet (#25).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Texts {
     None,
@@ -450,7 +450,7 @@ impl Output {
                 | Texts::Marker(_) => (0, 1),
             },
         };
-        Size { nums, words }
+        Size::without_texts(nums, words)
     }
 }
 

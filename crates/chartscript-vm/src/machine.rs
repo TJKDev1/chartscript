@@ -16,6 +16,7 @@ mod firing;
 mod lists;
 mod memory;
 mod printer;
+mod texts;
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -32,9 +33,11 @@ use crate::outputs::{Drawn, Values};
 use crate::program::{BarField, Fill, NameKind, Origin, Program, callers};
 use crate::settings::Side;
 use crate::strategy::{Account, AccountField};
+use crate::texts::MAX_TEXT_BYTES;
 use firing::Firing;
 use lists::Lists;
-use memory::Memory;
+use memory::{Memory, index};
+use texts::Texts;
 
 /// The units each run of a bar gets (LANGUAGE.md §8).
 pub const UNITS_PER_RUN: u32 = 1_000_000;
@@ -53,6 +56,9 @@ pub const UNITS_PER_RUN: u32 = 1_000_000;
 /// - **Alerts and orders:** once history is loaded, say [which bars are live](Self::set_live_from). After each
 ///   run, take what it [`fired`](Self::fired), and send only what's live. For a strategy, give each run
 ///   [the account](Self::set_account) first.
+///
+/// A machine reserves its memory when it's made, and a run allocates only for the texts it makes. A clone holds the same
+/// and gives the same results, but it has no room reserved, so its first runs may allocate some.
 ///
 /// ```
 /// use chartscript_check::check;
@@ -130,6 +136,7 @@ pub struct Machine {
     program: Program,
     nums: Memory<f64>,
     words: Memory<u32>,
+    texts: Texts,
     lists: Lists,
     /// The registers that hold a value of the bar, at most one for each field, and which it is.
     bar_values: Vec<(u32, BarField)>,
@@ -148,8 +155,8 @@ pub struct Machine {
     /// Which alerts and orders have fired, and the values they last did with.
     firing: Firing,
     effects: Values,
-    /// The text that a run printed last. An alert that fires copies it, so that in a loop each pass can print the next.
-    printed: String,
+    /// The characters of the text that the run is making. It has room for the longest.
+    making: String,
     /// What a strategy reads of its account.
     account: Account,
     /// Whether the bar of the most recent run was live when the run started.
@@ -213,7 +220,7 @@ pub enum RunErrorKind {
 /// What a name holds.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
-pub enum Value {
+pub enum Value<'a> {
     /// A number, a fraction or a multiple of the stop. `na` is NaN.
     Number(f64),
     /// A bool.
@@ -222,6 +229,8 @@ pub enum Value {
     Side(Side),
     /// A colour, or `None` for `na`.
     Color(Option<ColorId>),
+    /// A text, at most 1,024 bytes.
+    Text(&'a str),
 }
 
 impl Machine {
@@ -231,6 +240,7 @@ impl Machine {
         let registers = program.registers;
         let nums = Memory::new(registers.nums, program.slots.nums, &program.num_rings);
         let words = Memory::new(registers.words, program.slots.words, &program.word_rings);
+        let texts = Texts::new(registers.texts, &program.texts);
         let lists = Lists::new(&program.lists);
         let bar_values = values_among(&program.nums, bar_field)
             .chain(values_among(&program.words, bar_field))
@@ -248,6 +258,7 @@ impl Machine {
             program,
             nums,
             words,
+            texts,
             lists,
             bar_values,
             account_values,
@@ -256,7 +267,7 @@ impl Machine {
             has_drawn: false,
             firing,
             effects,
-            printed: String::new(),
+            making: String::with_capacity(index(MAX_TEXT_BYTES)),
             kernels,
             times_held,
             account,
@@ -279,6 +290,8 @@ impl Machine {
     pub fn restart(&mut self) {
         self.nums.clear();
         self.words.clear();
+        // The constants stay.
+        self.texts.drop_written();
         self.lists.clear(&self.program.lists);
         self.set_constants();
         self.has_drawn = false;
@@ -344,7 +357,8 @@ impl Machine {
     /// [`Pass::Tick`] the bar can run again, and the next run starts as if the tick hadn't happened. A
     /// failed [`Pass::Close`] stops the script for good: every later run gives the same error and does
     /// nothing. After either, [`drawn`](Self::drawn) still gives the last run that finished.
-    /// [`values`](Self::values) mixes what the run gave before it stopped with what the run before it left.
+    /// [`values`](Self::values) mixes what the run gave before it stopped with what the run before it left. A text
+    /// that the run didn't get to is empty.
     ///
     /// Also if no column of `bars` has a row for this bar. Such a run changes nothing, whichever pass
     /// it is.
@@ -366,6 +380,7 @@ impl Machine {
         self.is_live = self.closed >= self.live_from;
         self.untouched = self.closed.saturating_add(1);
         self.fill_from(bars);
+        self.texts.drop_written();
         self.lists.start_run(&self.program.lists);
         let result = self.execute(bars);
         if result.is_ok() {
@@ -421,24 +436,33 @@ impl Machine {
 
     /// The error of a run that has no fuel left for the operation at `origin`.
     fn no_fuel_at(&self, origin: Option<Origin>) -> RunError {
+        self.error_at(origin, RunErrorKind::OutOfFuel)
+    }
+
+    /// The error `kind` of the operation at `origin`, which should always be there.
+    fn error_at(&self, origin: Option<Origin>, kind: RunErrorKind) -> RunError {
         RunError {
             span: origin.map_or(Span::new(0, 0), |found| found.span),
             calls: callers(&self.program.calls, origin.and_then(|found| found.call)).collect(),
             bar: self.closed,
-            kind: RunErrorKind::OutOfFuel,
+            kind,
         }
     }
 
-    /// Each number, bool, side and colour the script declares outside its blocks and functions, with its
-    /// name, as the most recent run left it. `source` is the script that was compiled. For tests and
-    /// debuggers: what a script draws comes from its outputs.
-    pub fn values<'a>(&'a self, source: &'a str) -> impl Iterator<Item = (&'a str, Value)> + 'a {
+    /// Each number, bool, side, colour and text the script declares outside its blocks and functions, with its
+    /// name, as the most recent run left it. If that run failed, a text it didn't get to is empty. `source`
+    /// is the script that was compiled. For tests and debuggers: what a script draws comes from its outputs.
+    pub fn values<'a>(
+        &'a self,
+        source: &'a str,
+    ) -> impl Iterator<Item = (&'a str, Value<'a>)> + 'a {
         self.program.names.iter().map(move |name| {
             let value = match name.kind {
                 NameKind::Number => Value::Number(self.nums.get(name.register)),
                 NameKind::Bool => Value::Bool(self.words.get(name.register) != 0),
                 NameKind::Side => Value::Side(Side::of_word(self.words.get(name.register))),
                 NameKind::Color => Value::Color(ColorId::of_word(self.words.get(name.register))),
+                NameKind::Text => Value::Text(self.texts.get(name.register)),
             };
             (name.at.text(source), value)
         })
@@ -532,13 +556,13 @@ impl Machine {
     /// # Ok::<(), RunError>(())
     /// ```
     pub fn fired(&self) -> impl Iterator<Item = Fired<'_>> + '_ {
-        self.firing.fired().filter_map(|(signal, printed)| {
+        self.firing.fired().filter_map(|(signal, message)| {
             let index = usize::try_from(signal).ok()?;
             let found = self.program.signals.get(index)?;
             Some(Fired {
                 span: found.span,
                 is_live: self.is_live,
-                effect: found.effect(&self.effects, printed),
+                effect: found.effect(&self.effects, message),
             })
         })
     }
@@ -618,6 +642,7 @@ impl RunError {
 
 #[cfg(test)]
 mod tests {
+    use alloc::collections::BTreeSet;
     use alloc::format;
     use alloc::string::{String, ToString as _};
     use alloc::vec::Vec;
@@ -676,5 +701,59 @@ mod tests {
         assert!(program.nums.len() > 5_000, "each constant has a register");
         let machine = Machine::new(program);
         assert_eq!(machine.bar_values.len(), 3, "`close`, `hl2`, `is_closed`");
+    }
+
+    // An order names a text register that means nothing, and here it's the one that the message of the alert was in.
+    #[test]
+    fn an_order_fires_without_a_text() {
+        let source = "chartscript 1\nstrategy \"t\"\nwhen true {\n    alert(\"at {close}\")\n    enter(long, size: 1)\n}\n";
+        let tree = parse(source).unwrap();
+        let program = compile(&check(&tree), &Settings::new()).unwrap();
+        let mut machine = Machine::new(program);
+        let bars = Bars {
+            close: &[5.0],
+            ..Bars::default()
+        };
+        machine.run(&bars, Pass::Close).unwrap();
+        let fired: Vec<(u32, &str)> = machine.firing.fired().collect();
+        assert_eq!(fired, [(0, "at 5"), (1, "")]);
+    }
+
+    // ADR 0014, "Text": the registers hold at most the texts of one run. Each block here starts after more empty texts
+    // than the one before it, so each bar puts its text in another register.
+    #[test]
+    fn the_registers_hold_the_texts_of_one_run() {
+        const BLOCKS: usize = 20;
+        let mut source = String::from("chartscript 1\nindicator \"t\"\nlet none = \"\"\n");
+        for block in 0..BLOCKS {
+            writeln!(source, "if bar_index mod {BLOCKS} == {block} {{").unwrap();
+            for name in 0..block {
+                writeln!(source, "let e{name} = none").unwrap();
+            }
+            source.push_str("let made = \"bar {bar_index}\"\n}\n");
+        }
+        let tree = parse(&source).unwrap();
+        let program = compile(&check(&tree), &Settings::new()).unwrap();
+        let mut machine = Machine::new(program);
+        let close: Vec<f64> = (0..200).map(f64::from).collect();
+        let bars = Bars {
+            close: &close,
+            ..Bars::default()
+        };
+        let mut used = BTreeSet::new();
+        for bar in 0..close.len() {
+            for pass in [Pass::Tick, Pass::Close] {
+                machine.run(&bars, pass).unwrap();
+                let held: Vec<(u32, &str)> = machine.texts.held().collect();
+                let [(register, text)] = held.as_slice() else {
+                    panic!("one text on bar {bar}, not {held:?}");
+                };
+                assert_eq!(*text, format!("bar {bar}"));
+                used.insert(*register);
+            }
+        }
+        assert_eq!(used.len(), BLOCKS, "each block has a register of its own");
+        machine.restart();
+        assert_eq!(machine.texts.held().count(), 0, "after a restart");
     }
 }

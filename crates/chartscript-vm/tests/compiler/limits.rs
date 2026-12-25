@@ -166,6 +166,19 @@ fn the_deepest_nesting_fits_the_plugin_stack() {
     }
 }
 
+// The same for a value in the braces of a text, which can't have another text in it.
+#[test]
+fn the_deepest_value_in_a_text_fits_the_plugin_stack() {
+    for call in ["abs(", "xs.at("] {
+        let code = deepest(|depth| {
+            let (open, close) = (call.repeat(depth), ")".repeat(depth));
+            format!("let xs = list(capacity: 2)\nxs.push(1)\nlet x = \"{{{open}close{close}}}\"")
+        });
+        let compiled = compile_in_plugin_stack(&code);
+        assert!(compiled.is_ok(), "{call} compiles");
+    }
+}
+
 // ADR 0014, "Limits checked before the first bar": a copy of a list counts like the list, also the one that a `for` over
 // a call makes, and the error points at it (GRAMMAR.md §5).
 #[test]
@@ -411,6 +424,80 @@ fn lists_take_at_most_192_bytes_an_operation() {
         "",
         &format!("{declared}\nx#.push(m)\nlet y# = x#.at(0).g\nlet z# = x#.size()"),
     );
+}
+
+#[test]
+fn texts_take_at_most_192_bytes_an_operation() {
+    let setup = "let t = \"a\"\nlet q = record(a: t, b: t, c: t, d: t, e: t, f: t, g: t)";
+    for code in [
+        "let x# = \"a\"",
+        "let x# = t",
+        "let x# = \"{a}\"",
+        "let x# = \"{t}\"",
+        "let x# = \"{t}{a}{b}{t}\"",
+        "let x# = if b then t else \"\"",
+        "let x# = q",
+        "let x# = same(t)",
+        "t = \"{t}\"",
+    ] {
+        check_bytes_after("fn same(v) = v", setup, code);
+    }
+    check_own_bytes_after("let t = \"a\"", "when true { alert(t) }");
+}
+
+/// `record(…)` with this many numbers, bools and texts, which names `c`, `b` and `t` hold.
+fn mixed_record(nums: usize, bools: usize, texts: usize) -> String {
+    let kinds = [("n", "c", nums), ("b", "b", bools), ("t", "t", texts)];
+    let fields: Vec<String> = kinds
+        .into_iter()
+        .flat_map(|(field, value, count)| {
+            (0..count).map(move |index| format!("{field}{index}: {value}"))
+        })
+        .collect();
+    format!("record({})", fields.join(", "))
+}
+
+// ADR 0023: also for records that a script copies to registers of their own, whatever they hold.
+#[test]
+fn copies_of_records_take_at_most_192_bytes_an_operation() {
+    for (nums, bools, texts) in [
+        (0, 0, 1),
+        (0, 0, 7),
+        (0, 0, 15),
+        (0, 0, 23),
+        (0, 0, 63),
+        (1, 1, 5),
+        (1, 0, 6),
+        (8, 8, 7),
+    ] {
+        let setup = format!(
+            "fn same(v) = v\nlet c = close\nlet b = c > open\nlet t = \"a\"\nlet q = {}",
+            mixed_record(nums, bools, texts)
+        );
+        for line in [
+            "let x# = q",
+            "let x# = if b then q else q",
+            "let x# = same(q)",
+        ] {
+            check_own_bytes_after(&setup, line);
+        }
+    }
+}
+
+// ADR 0023: a script of the most operations compiles, with as many registers for texts as one can have.
+#[test]
+fn a_script_full_of_copies_of_texts_compiles() {
+    // Each copy costs 1, and 1 for every 8 of its 63 values.
+    let copies: Vec<String> = (0..31_237)
+        .map(|index| format!("let a{index} = q"))
+        .collect();
+    let code = format!(
+        "let t = \"a\"\nlet q = {}\n{}",
+        mixed_record(0, 0, 63),
+        copies.join("\n")
+    );
+    let program = compile_code(&code);
+    assert!(program.operations() > 249_900, "{}", program.operations());
 }
 
 #[test]

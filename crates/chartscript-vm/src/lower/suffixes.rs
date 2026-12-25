@@ -6,7 +6,7 @@ use chartscript_check::Type;
 use chartscript_syntax::Span;
 use chartscript_syntax::ast::{IndexSuffix, Suffix};
 
-use super::calls::{Shape, Start, Started, moved};
+use super::calls::{Shape, Start, Started};
 use super::chain::Link;
 use super::history::{HistoryOf, Read};
 use super::lists::ListRead;
@@ -97,7 +97,7 @@ impl<'a> Lowerer<'a> {
                 }
                 Suffix::Field(field) => {
                     let (by, shape) = self.field(walk.shape, *field)?;
-                    walk.place = moved(walk.place, by);
+                    walk.place = walk.place.after(by);
                     walk.offset = walk.offset.plus(by);
                     walk.shape = shape;
                     continue;
@@ -109,7 +109,7 @@ impl<'a> Lowerer<'a> {
                     walk.shape = shape;
                     let past = Read {
                         of: walk.of.unwrap_or(HistoryOf::Computed),
-                        now: moved(walk.place, by),
+                        now: walk.place.after(by),
                         offset: walk.offset.plus(by),
                         size: self.size_of_shape(shape, *at)?,
                     };

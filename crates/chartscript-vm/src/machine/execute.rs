@@ -1,7 +1,5 @@
 //! The loop that runs a program, one instruction after another.
 
-use alloc::vec::Vec;
-
 use achart_indicator_maths::true_range;
 use chartscript_maths::{
     abs, add, ceil, divide, equal, exp, floor, less, less_or_equal, log, max, min, multiply,
@@ -16,8 +14,8 @@ use crate::instruction::{BinaryOp, Comparison, Equality, Final, Instruction, Una
 use crate::kernels::{Given, KernelKind};
 use crate::lists::ListKind;
 use crate::program::{Origin, Ring};
-use crate::registers::{Num, Registers, Size, Word};
-use crate::texts::MAX_TEXT_BYTES;
+use crate::registers::{Registers, Size, Textless, Word};
+use crate::texts::{MAX_TEXT_BYTES, SharedText};
 
 /// What a run does after an instruction.
 enum Next {
@@ -65,14 +63,8 @@ impl Machine {
         next: usize,
         fuel: &mut u32,
     ) -> Result<(), RunError> {
-        if let Instruction::Print {
-            template,
-            nums,
-            words,
-            ..
-        } = instruction
-        {
-            return self.print(template, (nums, words), fuel);
+        if let Instruction::Print { template, from, .. } = instruction {
+            return self.print(template, from, next, fuel);
         }
         if let Instruction::ChangeList {
             change,
@@ -226,7 +218,8 @@ impl Machine {
             }
             Instruction::CopyNums { to, from, count } => self.nums.copy(to.0, from.0, count),
             Instruction::CopyWords { to, from, count } => self.words.copy(to.0, from.0, count),
-            Instruction::SetNum { to, value } => self.nums.set(to.0, value),
+            Instruction::CopyTexts { to, from, count } => self.texts.copy(to.0, from.0, count),
+            Instruction::SetNum { to, value } => self.nums.set(to.0, value.number()),
             Instruction::Jump { target } => return Next::At(target),
             Instruction::JumpIf {
                 condition,
@@ -424,30 +417,25 @@ impl Machine {
                     return Next::At(done);
                 }
             }
-            Instruction::Fire {
-                signal,
-                nums,
-                words,
-                size,
-            } => {
+            Instruction::Fire { signal, from, size } => {
                 let index = usize::try_from(signal).unwrap_or(usize::MAX);
                 let found = self.program.signals.get(index);
-                let word = self.words.get(words.0);
+                let word = self.words.get(from.word.0);
                 let fires = found.is_some_and(|known| known.kind.fires_with(word));
-                let takes_printed = found.is_some_and(|known| known.kind.takes_printed());
-                let printed = if takes_printed {
-                    self.printed.as_str()
+                // Only an alert has a text. An order names a register there that means nothing.
+                let message = if size.unpacked().texts > 0 {
+                    self.texts.shared(from.text.0)
                 } else {
-                    ""
+                    SharedText::default()
                 };
-                if fires && self.firing.fire(signal, self.closed, printed) {
+                if fires && self.firing.fire(signal, self.closed, message) {
                     let first = found.map_or(Size::default(), |fired| fired.first);
-                    for by in 0..size.nums {
-                        let value = self.nums.get(nums.0.saturating_add(by));
+                    for by in 0..size.unpacked().nums {
+                        let value = self.nums.get(from.num.0.saturating_add(by));
                         put(&mut self.effects.nums, first.nums.saturating_add(by), value);
                     }
-                    for by in 0..size.words {
-                        let value = self.words.get(words.0.saturating_add(by));
+                    for by in 0..size.unpacked().words {
+                        let value = self.words.get(from.word.0.saturating_add(by));
                         put(
                             &mut self.effects.words,
                             first.words.saturating_add(by),
@@ -465,8 +453,8 @@ impl Machine {
     fn run_kernel(
         &mut self,
         (kind, kernel): (KernelKind, u32),
-        to: Registers<u32>,
-        args: Registers<u32>,
+        to: Textless<u32>,
+        args: Textless<u32>,
         bars: &Bars<'_>,
     ) {
         let mut given = Given {
@@ -497,7 +485,7 @@ impl Machine {
 
     /// Runs the `value_when` at the index `call`, whose `src` has `size` numbers and words, on the arguments at
     /// `args`. What it gives goes to `to`.
-    fn value_when(&mut self, call: u32, size: (u8, u8), to: Registers<u32>, args: Registers<u32>) {
+    fn value_when(&mut self, call: u32, size: (u8, u8), to: Textless<u32>, args: Textless<u32>) {
         let index = usize::try_from(call).unwrap_or(usize::MAX);
         let found_call = self.program.value_whens.get(index).copied();
         let Some((kept, times_held)) = found_call.zip(self.times_held.get_mut(index)) else {
@@ -529,12 +517,13 @@ impl Machine {
         }
     }
 
-    /// Makes the text of the template at `index`, with its values from `nums` and `words` on, and pays for its bytes from
-    /// `fuel`.
+    /// Makes the text of the template at `index`, with its values from `from` on, and pays for its bytes from `fuel`.
+    /// The print stands right before the instruction `next`.
     fn print(
         &mut self,
         index: u32,
-        (nums, words): (Num<u32>, Word<u32>),
+        from: Registers<u32>,
+        next: usize,
         fuel: &mut u32,
     ) -> Result<(), RunError> {
         let templates = &self.program.templates;
@@ -542,23 +531,19 @@ impl Machine {
         let Some(template) = found else {
             return Ok(());
         };
-        let mut to = Printer::new(&mut self.printed, fuel);
-        let num = |place: u32| self.nums.get(nums.0.saturating_add(place));
-        let word = |place: u32| self.words.get(words.0.saturating_add(place));
-        let kind = if template.write(&mut to, num, word).is_err() {
+        let mut to = Printer::new(&mut self.making, fuel);
+        let num = |place: u32| self.nums.get(from.num.0.saturating_add(place));
+        let word = |place: u32| self.words.get(from.word.0.saturating_add(place));
+        let text = |place: u32| self.texts.get(from.text.0.saturating_add(place));
+        let kind = if template.write(&mut to, num, word, text).is_err() {
             RunErrorKind::OutOfFuel
         } else if to.bytes() > MAX_TEXT_BYTES {
             RunErrorKind::TextTooLong { bytes: to.bytes() }
         } else {
+            self.texts.set(from.text.0, SharedText::new(&self.making));
             return Ok(());
         };
-        Err(RunError {
-            span: template.span,
-            // An alert is never in a function.
-            calls: Vec::new(),
-            bar: self.closed,
-            kind,
-        })
+        Err(self.error_at(self.last_paid_for(next), kind))
     }
 
     /// Puts the colour `made` in `to`. One that the table lacks draws nothing, and is counted.

@@ -13,7 +13,7 @@ use super::callers;
 use crate::error::{CompileError, CompileErrorKind, StoragePart};
 use crate::instruction::File;
 use crate::ir::{Body, History};
-use crate::lists::{List, ListKind};
+use crate::lists::{ItemSize, List, ListKind};
 use crate::program::{CallSite, Origin, Ring};
 use crate::registers::Size;
 use crate::{MAX_STORAGE, prices};
@@ -170,13 +170,14 @@ impl Storage {
         let list = List {
             kind,
             rows,
-            item,
+            item_size: ItemSize::of(item)?,
             start: self.next_items,
         };
         // A script passes the limit on storage long before these pass a `u32`.
         let taken = list.places().unwrap_or(Size {
             nums: u32::MAX,
             words: u32::MAX,
+            texts: u32::MAX,
         });
         self.next_items = self.next_items.plus(taken);
         self.lists.push((list, part, origin));
@@ -243,6 +244,8 @@ impl Storage {
         let registers = match file {
             File::Num => kept.nums,
             File::Word => kept.words,
+            // Nothing keeps a text yet (#25).
+            File::Text => return None,
         };
         let wanted = u32::from(register);
         let run = registers
@@ -360,6 +363,8 @@ impl KeptHistory {
         Size {
             nums: self.nums.read.count_ones(),
             words: self.words.read.count_ones(),
+            // Nothing keeps a text yet (#25).
+            texts: 0,
         }
     }
 }

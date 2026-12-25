@@ -7,6 +7,7 @@ use super::{Expander, Frame};
 use crate::instruction::Instruction;
 use crate::kernels::{KernelCall, MOST_LENGTHS};
 use crate::program::Origin;
+use crate::registers::Textless;
 
 impl<'a> Expander<'a> {
     /// Expands the call `index` of the script's `kernel_steps`, whose lengths have been checked. `None` if one of
@@ -34,8 +35,8 @@ impl<'a> Expander<'a> {
         let run = Instruction::Kernel {
             kind: step.kind,
             kernel: u32::try_from(self.kernels.len()).ok()?,
-            to: self.registers_of(frame, step.to),
-            args: self.registers_of(frame, step.args),
+            to: Textless::of(self.registers_of(frame, step.to), step.kind.results())?,
+            args: Textless::of(self.registers_of(frame, step.args), step.kind.args())?,
         };
         self.kernels.push(call);
         self.write(run, origin);

@@ -1,7 +1,7 @@
 //! Lists: their declarations, their methods, and `for item in xs` (LANGUAGE.md §5, BUILTINS.md §12).
 //!
 //! An item goes through registers, and a list never does. Where an expression gives a list, its value is only the
-//! list's entry (`crate::lists`), in both files of its [`Registers`]: one that a declaration made, a parameter's, or
+//! list's entry (`crate::lists`), in every file of its [`Registers`]: one that a declaration made, a parameter's, or
 //! one of its own for an `if` expression or a call, which can give one of several lists.
 
 use chartscript_check::builtins::Builtin;
@@ -179,7 +179,7 @@ impl<'a> Lowerer<'a> {
         declared: &Declared,
         at: Span,
     ) -> Lowered<Registers<Address>> {
-        let item = self.size_of(declared.item, declared.written)?;
+        let item = self.kept_size_of(declared.item, declared.written)?;
         let list = self.next_list();
         let step = ListDeclaration {
             list,
@@ -214,7 +214,7 @@ impl<'a> Lowerer<'a> {
         let Some(item_type) = self.item_type(ty) else {
             return Ok(self.fresh(size));
         };
-        let item = self.size_of(item_type, at)?;
+        let item = self.kept_size_of(item_type, at)?;
         let list = self.next_list();
         self.step(0, at, Op::AddChosenEntry(ChosenEntry { list, item }));
         Ok(all_at(Address::List(list)))
@@ -232,7 +232,7 @@ impl<'a> Lowerer<'a> {
             let choice = ListChoice {
                 list: list_id(to),
                 from: list_id(from),
-                item: self.size_of(item, at)?,
+                item: self.kept_size_of(item, at)?,
             };
             self.step(0, at, Op::ChooseList(choice));
         }
@@ -282,7 +282,7 @@ impl<'a> Lowerer<'a> {
         let bug = Stop::Bug(call.at);
         let nothing = all_at(Address::Local(0));
         let size = if call.change.has_item() {
-            self.size_of(call.item, call.at)?
+            self.kept_size_of(call.item, call.at)?
         } else {
             Size::default()
         };
@@ -393,7 +393,7 @@ impl<'a> Lowerer<'a> {
         let id = self.checked.names().declared_by(node.id()).ok_or(bug)?;
         let mark = self.mark();
         let given = self.value(Some(written), span)?;
-        let size = self.size_of(item, span)?;
+        let size = self.kept_size_of(item, span)?;
         self.pay(prices::OPERATION, span);
         let list = if self.can_change_in_loop(written) {
             let copied = Declared {

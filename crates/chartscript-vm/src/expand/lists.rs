@@ -114,7 +114,7 @@ impl<'a> Expander<'a> {
         Some(ListId(index))
     }
 
-    /// The program's entry for `list`, which is in `frame`. A list's value has that number in both files, so looking it
+    /// The program's entry for `list`, which is in `frame`. A list's value has that number in every file, so looking it
     /// up as a word finds it, also through a parameter or a result.
     pub(super) fn list_id(&self, frame: &Frame<'a>, list: ListId<Address>) -> ListId<u32> {
         ListId(self.word(frame, Word(list.0)).0)

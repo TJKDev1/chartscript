@@ -5,6 +5,7 @@ use chartscript_maths::whole_index;
 use super::{Expander, Frame};
 use crate::instruction::Instruction;
 use crate::program::Origin;
+use crate::registers::Textless;
 use crate::value_when::ValueWhenCall;
 
 impl<'a> Expander<'a> {
@@ -26,8 +27,8 @@ impl<'a> Expander<'a> {
             call: u32::try_from(self.value_whens.len()).ok()?,
             nums: u8::try_from(step.size.nums).ok()?,
             words: u8::try_from(step.size.words).ok()?,
-            to: self.registers_of(frame, step.to),
-            args: self.registers_of(frame, step.args),
+            to: Textless::of(self.registers_of(frame, step.to), step.size)?,
+            args: Textless::of(self.registers_of(frame, step.args), step.size)?,
         };
         self.value_whens.push(ValueWhenCall {
             occurrence,

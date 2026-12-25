@@ -2,7 +2,6 @@
 
 mod check;
 
-use alloc::string::String;
 use alloc::vec::Vec;
 use core::{fmt, iter};
 
@@ -19,7 +18,7 @@ use crate::outputs::Output;
 use crate::prices;
 use crate::registers::Size;
 use crate::strategy::{AccountField, StrategyOptions};
-use crate::texts::Template;
+use crate::texts::{SharedText, Template};
 use crate::value_when::ValueWhenCall;
 
 /// A script compiled for one set of settings. It doesn't change once it's made.
@@ -39,6 +38,9 @@ pub struct Program {
     pub(crate) nums: Vec<Fill<f64>>,
     /// What fills the first registers of the `word` file. No instruction writes them.
     pub(crate) words: Vec<Fill<u32>>,
+    /// The texts that the script writes out, which are in the first registers of the `text` file. No instruction
+    /// writes them.
+    pub(crate) texts: Vec<SharedText>,
     /// The script's own names that hold one value, in source order.
     pub(crate) names: Vec<Name>,
     /// The outputs, in source order.
@@ -90,7 +92,7 @@ pub(crate) struct Name {
     /// The name in its declaration.
     pub(crate) at: Span,
     pub(crate) kind: NameKind,
-    /// Its register, in the `num` file for a number and the `word` file for the rest.
+    /// Its register, in the `num` file for a number, the `text` file for a text and the `word` file for the rest.
     pub(crate) register: u32,
 }
 
@@ -101,6 +103,7 @@ pub(crate) enum NameKind {
     Bool,
     Side,
     Color,
+    Text,
 }
 
 /// Where values that are read and kept together have those of earlier bars. All the rings of a file
@@ -263,7 +266,7 @@ impl Program {
                 return None;
             };
             let index = usize::try_from(list.0).ok()?;
-            Some(prices::copying(self.lists.get(index)?.item.values()))
+            Some(prices::copying(self.lists.get(index)?.item().values()))
         });
         given.fold(0, u32::saturating_add)
     }
@@ -296,8 +299,6 @@ impl Program {
     pub fn size_in_bytes(&self) -> usize {
         // A machine keeps what the outputs draw in the run in progress and in the last one.
         let files = [
-            (self.registers.nums, size_of::<f64>()),
-            (self.registers.words, size_of::<u32>()),
             (self.draws.nums, size_of::<[f64; 2]>()),
             (self.draws.words, size_of::<[u32; 2]>()),
             (self.fires.nums, size_of::<f64>()),
@@ -309,11 +310,13 @@ impl Program {
                 .saturating_mul(size)
         });
         [
+            usize::try_from(self.registers.register_bytes()).unwrap_or(usize::MAX),
             size_of_val(self.instructions.as_slice()),
             size_of_val(self.costs.as_slice()),
             size_of_val(self.calls.as_slice()),
             size_of_val(self.nums.as_slice()),
             size_of_val(self.words.as_slice()),
+            size_of_val(self.texts.as_slice()),
             size_of_val(self.names.as_slice()),
             size_of_val(self.outputs.as_slice()),
             size_of_val(self.signals.as_slice()),
@@ -324,18 +327,18 @@ impl Program {
             self.kernels
                 .len()
                 .saturating_mul(size_of::<Option<Kernel>>()),
-            // The bar it last fired on, and its place in the list of what a run fired, without the characters.
+            // The bar it last fired on, and its place in the list of what a run fired, without the characters of its message.
             self.signals
                 .len()
-                .saturating_mul(size_of::<(Option<usize>, u32, String)>()),
+                .saturating_mul(size_of::<(Option<usize>, u32, SharedText)>()),
             size_of_val(self.templates.as_slice()),
             self.templates.iter().fold(0, |total, template| {
                 total.saturating_add(size_of_val(template.pieces.as_slice()))
             }),
             size_of_val(self.lists.as_slice()),
-            // What the machine holds of each: three numbers for the items it has now, three for those saved, its flag, the
-            // list it stands for and the run that chose it, with whether there is one, and its place among those changed.
-            self.lists.len().saturating_mul(size_of::<[u32; 11]>()),
+            // What the machine holds of each: two numbers for the items it has now, two for those saved, its capacity, its
+            // flag, the list it stands for and the run that chose it, and its place among those changed.
+            self.lists.len().saturating_mul(size_of::<[u32; 9]>()),
             size_of_val(self.num_rings.as_slice()),
             size_of_val(self.word_rings.as_slice()),
         ]
@@ -349,10 +352,10 @@ impl Program {
     /// or `factor` (`k0: bbands 20 x2`), one for each `value_when` with its `occurrence` and its rings
     /// (`m0: value_when 3 hn0 hw0`), one for each entry among its lists, with how many items it has room for and how many
     /// numbers and words an item has (`l0: state 50 of 2n 1w`), one for each text that a run prints, with what it prints
-    /// in it (`t0: "C {num:2} {bool}"`), and then one for each instruction, with its index. An entry that stands for one
+    /// in it (`p0: "C {num:2} {bool}"`), and then one for each instruction, with its index. An entry that stands for one
     /// of several lists says how many items the largest has room for (`l1: chosen 50 of 2n 1w`). `n0` is a register of the
     /// `num` file, `sn0` a slot of `state` in it and `hn0` a ring, and `w0`, `sw0` and `hw0` are those of the
-    /// `word` file.
+    /// `word` file. `t0` is a register of the `text` file.
     #[must_use]
     pub fn listing(&self) -> impl fmt::Display + '_ {
         fmt::from_fn(move |f| {
@@ -369,6 +372,9 @@ impl Program {
                     Fill::Bar(field) => writeln!(f, "w{index} = {}", field.name())?,
                     Fill::Account(field) => writeln!(f, "w{index} = {}", field.name())?,
                 }
+            }
+            for (index, text) in self.texts.iter().enumerate() {
+                writeln!(f, "t{index} = \"{}\"", text.as_str().escape_debug())?;
             }
             write_rings(f, 'n', &self.num_rings)?;
             write_rings(f, 'w', &self.word_rings)?;
@@ -396,7 +402,7 @@ impl Program {
                 writeln!(f, "l{index}: {list}")?;
             }
             for (index, template) in self.templates.iter().enumerate() {
-                writeln!(f, "t{index}: {template}")?;
+                writeln!(f, "p{index}: {template}")?;
             }
             for (index, instruction) in self.instructions.iter().enumerate() {
                 writeln!(f, "{index}: {instruction}")?;

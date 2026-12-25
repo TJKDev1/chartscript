@@ -53,6 +53,7 @@ impl Writer {
             let registers = match used.file {
                 File::Num => &mut self.registers.nums,
                 File::Word => &mut self.registers.words,
+                File::Text => &mut self.registers.texts,
             };
             *registers = end.max(*registers);
         }
@@ -112,13 +113,12 @@ impl Writer {
     }
 
     /// Points every jump at its instruction, every read of history at its ring, which `ring_of` finds,
-    /// and every register at where it ends up, which `num_at` and `word_at` say. `None` if a label or
+    /// and every register at where it ends up, which `register_at` says. `None` if a label or
     /// a ring it uses isn't there.
     pub(super) fn finish(
         &mut self,
         ring_of: impl Fn(File, u32, u8) -> Option<(u32, u8)>,
-        num_at: impl Fn(u32) -> u32,
-        word_at: impl Fn(u32) -> u32,
+        register_at: impl Fn(File, u32) -> u32,
     ) -> Option<()> {
         let labels = &self.labels;
         for instruction in &mut self.instructions {
@@ -136,7 +136,7 @@ impl Writer {
                 // An instruction without a target doesn't use it.
                 None => 0,
             };
-            *instruction = instruction.relocated(&num_at, &word_at, |list| list, |_| target);
+            *instruction = instruction.relocated(&register_at, |list| list, |_| target);
         }
         Some(())
     }

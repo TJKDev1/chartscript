@@ -129,12 +129,12 @@ impl<'a> Expander<'a> {
             ReadOf::Name(index) => {
                 let history = frame.body.histories.get(index)?;
                 let kept = frame.start.first_history.checked_add(index)?;
-                let now = moved(history.now, read.offset);
+                let now = history.now.after(read.offset);
                 return self.read_kept(frame, read, (kept, now), origin);
             }
             ReadOf::Input(index) => {
                 let history = self.script.input_histories.get(index)?;
-                let now = moved(history.now, read.offset);
+                let now = history.now.after(read.offset);
                 return self.read_kept(frame, read, (index, now), origin);
             }
         };
@@ -239,13 +239,5 @@ impl<'a> Expander<'a> {
             );
         }
         Some(())
-    }
-}
-
-/// `value`, from the registers `by` further in each file on.
-const fn moved(value: Registers<Address>, by: Size) -> Registers<Address> {
-    Registers {
-        num: Num(value.num.0.after(by.nums)),
-        word: Word(value.word.0.after(by.words)),
     }
 }

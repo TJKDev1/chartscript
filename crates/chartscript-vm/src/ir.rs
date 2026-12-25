@@ -19,10 +19,10 @@ use crate::kernels::{KernelKind, MOST_LENGTHS};
 use crate::missing::Missing;
 use crate::outputs::Output;
 use crate::program::{BarField, NameKind};
-use crate::registers::{ListId, Num, Registers, Size, Word};
+use crate::registers::{ListId, Num, Registers, Size, Text, Word};
 use crate::settings::InputValue;
 use crate::strategy::{AccountField, StrategyOptions};
-use crate::texts::Template;
+use crate::texts::{SharedText, Template};
 
 /// A script, ready to expand.
 #[derive(Clone, Debug)]
@@ -35,7 +35,9 @@ pub(crate) struct Script {
     pub(crate) nums: Vec<Global<f64>>,
     /// What fills each global register of the `word` file.
     pub(crate) words: Vec<Global<u32>>,
-    /// The numbers, bools and sides of the script's own names, outside its blocks.
+    /// What fills each global register of the `text` file.
+    pub(crate) texts: Vec<Global<SharedText>>,
+    /// The script's own names that hold one value, outside its blocks.
     pub(crate) names: Vec<Named>,
     /// The inputs that are constants, and the values of the account, whose history something reads, in the
     /// script's own code or in a function.
@@ -55,8 +57,7 @@ pub(crate) struct Script {
     pub(crate) signals: Vec<Signal>,
     /// How many values of each file they fire with.
     pub(crate) fires: Size,
-    /// The texts with a `{…}`, in source order. Only the message of an alert can be one yet, so the program has
-    /// each once.
+    /// The texts with a `{…}`, in the order they're lowered. Every copy of the code that makes one shares it.
     pub(crate) templates: Vec<Template>,
     /// The options of the header, for a strategy.
     pub(crate) strategy: Option<StrategyOptions>,
@@ -303,7 +304,7 @@ impl Op {
         {
             return *item;
         }
-        Size { nums: 0, words: 0 }
+        Size::without_texts(0, 0)
     }
 }
 
@@ -386,6 +387,9 @@ pub(crate) struct UnrolledLoop {
 }
 
 /// A register, as a body's own code addresses it.
+///
+/// The walk through nested expressions passes a value's three addresses along at every level, and has little native
+/// stack. So an address takes no more than 8 bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Address {
     /// A register that holds the same value for the whole run: a constant, an input or a value of
@@ -395,7 +399,7 @@ pub(crate) enum Address {
     Local(u32),
     /// A register of the argument passed for a parameter. A parameter can't be assigned, and the
     /// function can't assign the caller's name either, so it needs no copy.
-    Param { index: u32, offset: u32 },
+    Param { index: u32, place: ArgumentPlace },
     /// A register of where the body's result goes.
     Result(u32),
     /// The list with this number among the body's own. It's no register. A [`Param`](Self::Param) or a
@@ -403,15 +407,47 @@ pub(crate) enum Address {
     List(u32),
 }
 
+/// The place of a register in an argument, in a byte. An argument has at most 64 values (LANGUAGE.md §7). A place that
+/// doesn't fit is kept as none, and is never cut off to one that does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ArgumentPlace(u8);
+
+impl ArgumentPlace {
+    pub(crate) const FIRST: Self = Self(0);
+    /// Stands for every place that doesn't fit.
+    const NONE: Self = Self(u8::MAX);
+
+    /// The place `by` registers after this one.
+    fn after(self, by: u32) -> Self {
+        u8::try_from(by).map_or(Self::NONE, |more| Self(self.0.saturating_add(more)))
+    }
+
+    /// How many registers of its file come before it, or `None` for a place that didn't fit.
+    pub(crate) fn get(self) -> Option<u32> {
+        (self != Self::NONE).then(|| self.0.into())
+    }
+}
+
+impl Registers<Address> {
+    /// The registers `by` places after these in each file.
+    pub(crate) fn after(self, by: Size) -> Self {
+        Self {
+            num: Num(self.num.0.after(by.nums)),
+            word: Word(self.word.0.after(by.words)),
+            text: Text(self.text.0.after(by.texts)),
+        }
+    }
+}
+
 impl Address {
     /// The register `by` places after this one.
-    pub(crate) const fn after(self, by: u32) -> Self {
+    pub(crate) fn after(self, by: u32) -> Self {
         match self {
             Self::Global(index) => Self::Global(index.saturating_add(by)),
             Self::Local(index) => Self::Local(index.saturating_add(by)),
-            Self::Param { index, offset } => Self::Param {
+            Self::Param { index, place } => Self::Param {
                 index,
-                offset: offset.saturating_add(by),
+                place: place.after(by),
             },
             Self::Result(offset) => Self::Result(offset.saturating_add(by)),
             // A list has no parts.
@@ -471,4 +507,39 @@ pub(crate) enum InputKind {
     Word { default: InputValue },
     /// A type the compiler can't translate yet.
     Missing(ValueType),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Address, ArgumentPlace};
+
+    // The nesting test of the compiler runs out of stack soon if this grows.
+    #[test]
+    fn an_address_takes_8_bytes() {
+        assert_eq!(size_of::<Address>(), 8);
+    }
+
+    // A place that doesn't fit is never cut off to one that does.
+    #[test]
+    fn a_place_in_an_argument_is_whole_or_none() {
+        let first = Address::Param {
+            index: 70_000,
+            place: ArgumentPlace::FIRST,
+        };
+        for (by, more, expected) in [
+            (60, 3, Some(63)),
+            (254, 0, Some(254)),
+            (200, 54, Some(254)),
+            (255, 0, None),
+            (200, 55, None),
+            (256, 0, None),
+            (u32::MAX, u32::MAX, None),
+        ] {
+            let Address::Param { index, place } = first.after(by).after(more) else {
+                panic!("a parameter's");
+            };
+            assert_eq!(index, 70_000, "the same argument");
+            assert_eq!(place.get(), expected, "{by} and {more}");
+        }
+    }
 }

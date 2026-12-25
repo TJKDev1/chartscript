@@ -637,23 +637,27 @@ n1 = close
 n2 = open
 n3 = 1
 w0 = 1
+t0 = \"a\"
+t1 = \"b\"
 0: charge 4
 1: start w1, w0, sw0
 2: copy n4, n0
 3: less w2, n2, n1
-4: when_tick w2, sw1, 8
-5: charge 3
-6: fire e0
-7: copy n4, n3
-8: charge 1
-9: when_every_bar w1, sw2, 12
-10: charge 2
-11: fire e1
-12: charge 1
-13: when_close w1, sw3, 14
+4: when_tick w2, sw1, 9
+5: copy t2, t0
+6: charge 3
+7: fire e0, t2
+8: copy n4, n3
+9: charge 1
+10: when_every_bar w1, sw2, 14
+11: copy t2, t1
+12: charge 2
+13: fire e1, t2
 14: charge 1
-15: when_every_tick w1, sw4, 16
-16: save sw0, w1
+15: when_close w1, sw3, 16
+16: charge 1
+17: when_every_tick w1, sw4, 18
+18: save sw0, w1
 ";
     check_listing(code, expected);
 }
@@ -667,7 +671,7 @@ fn a_text_prints_its_values() {
 n0 = close
 n1 = open
 n2 = 1
-t0: \"C {num:2} {bool} {num}\"
+p0: \"C {num:2} {bool} {num}\"
 0: charge 2
 1: less w0, n1, n0
 2: when_close w0, sw0, 10
@@ -675,9 +679,9 @@ t0: \"C {num:2} {bool} {num}\"
 4: charge 4
 5: less w0, n2, n0
 6: copy n4, n1
-7: print t0, n3, 2, w0
+7: print t0, p0, n3, 2, w0
 8: charge 2
-9: fire e0
+9: fire e0, t0
 ";
     check_listing(code, expected);
 }

@@ -148,13 +148,13 @@ fn run_on(source: &str, mut live: Machine, mut reloaded: Machine, prices: &[Vec<
 
 /// Checks that `live`, which also ran while the bar was open, holds, draws and fires what `reloaded` does.
 fn check_same(live: &Machine, reloaded: &Machine, source: &str) {
-    let bits = |machine: &Machine| -> Vec<(String, u64)> {
+    let held = |machine: &Machine| -> Vec<(String, String)> {
         machine
             .values(source)
-            .map(|(name, value)| (name.to_owned(), bits_of(value)))
+            .map(|(name, value)| (name.to_owned(), written(value)))
             .collect()
     };
-    assert_eq!(bits(live), bits(reloaded), "the same values");
+    assert_eq!(held(live), held(reloaded), "the same values");
     // `Debug` writes each number so that it reads back the same, and `na` as `NaN`.
     let drawn = |machine: &Machine| -> Vec<String> {
         machine.drawn().map(|draws| format!("{draws:?}")).collect()
@@ -208,14 +208,14 @@ fn check_error(source: &str, error: &RunError, bar: usize) {
     );
 }
 
-fn bits_of(value: Value) -> u64 {
+/// `value` in a way that's the same only for the same value, `na` included.
+fn written(value: Value<'_>) -> String {
     match value {
-        Value::Number(number) => number.to_bits(),
-        Value::Bool(holds) => u64::from(holds),
-        Value::Side(Side::Flat) => 0,
-        Value::Side(Side::Long) => 1,
-        Value::Side(Side::Short) => 2,
-        Value::Color(color) => color.map_or(0, |id| u64::from(id.index()) + 1),
-        Value::Side(_) | _ => panic!("a value the target doesn't know"),
+        Value::Number(number) => number.to_bits().to_string(),
+        Value::Bool(holds) => holds.to_string(),
+        Value::Side(side) => format!("{side:?}"),
+        Value::Color(color) => format!("{color:?}"),
+        Value::Text(text) => text.to_owned(),
+        _ => panic!("a value the target doesn't know"),
     }
 }

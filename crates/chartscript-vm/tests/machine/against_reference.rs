@@ -291,13 +291,14 @@ fn check_drawn(machine: &Machine, expected: &[reference::Drawn], (source, run): 
 }
 
 /// Whether both are `na`, or the same value. `0` and `-0` are one number (ADR 0013).
-fn same(program: &Program, found: Value, expected: &reference::Value) -> bool {
+fn same(program: &Program, found: Value<'_>, expected: &reference::Value) -> bool {
     match (found, expected) {
         (Value::Number(a), reference::Value::Num(b)) => {
             (a.is_nan() && b.is_nan()) || a.partial_cmp(b) == Some(Ordering::Equal)
         }
         (Value::Bool(a), reference::Value::Bool(b)) => a == *b,
         (Value::Side(a), reference::Value::Side(b)) => a == *b,
+        (Value::Text(a), reference::Value::Text(b)) => a == b,
         (Value::Color(a), reference::Value::Color(b)) => a.map(|id| color_of(program, id)) == *b,
         _ => false,
     }
@@ -305,9 +306,14 @@ fn same(program: &Program, found: Value, expected: &reference::Value) -> bool {
 
 /// Where `error` stopped, as the evaluator says it.
 fn stop_of(error: &RunError, source: &str) -> Stop {
-    assert_eq!(error.kind, RunErrorKind::OutOfFuel);
+    let bytes = match error.kind {
+        RunErrorKind::OutOfFuel => None,
+        RunErrorKind::TextTooLong { bytes } => Some(bytes),
+        RunErrorKind::NoBar | _ => panic!("a script doesn't stop with {:?}", error.kind),
+    };
     let calls = error.calls.iter();
     Stop {
+        bytes,
         at: error.span,
         calls: calls
             .map(|call| (call.function.text(source).to_owned(), call.at))
@@ -370,7 +376,10 @@ fn check_run(
 #[derive(Debug, Default)]
 struct Counts {
     finished: u32,
+    /// The runs that used up their fuel.
     stopped: u32,
+    /// The runs that made a text that's too long.
+    too_long: u32,
 }
 
 /// Runs the script on both, with some runs on each bar while it's open and one when it closes, until a run
@@ -405,10 +414,16 @@ fn compare_script(source: &str, prices: &Prices, counts: &mut Counts) {
             runs = runs.strict_add(1);
             machine.set_account(account);
             let result = machine.run(&bars, pass);
-            if result.is_err() {
+            let is_out = result
+                .as_ref()
+                .is_err_and(|error| error.kind == RunErrorKind::OutOfFuel);
+            if is_out {
                 counts.stopped = counts.stopped.strict_add(1);
             }
-            let too_much = if result.is_err() {
+            if result.is_err() && !is_out {
+                counts.too_long = counts.too_long.strict_add(1);
+            }
+            let too_much = if is_out {
                 counts.stopped > MOST_STOPPED
             } else {
                 machine.units_spent() > MOST_UNITS
@@ -437,6 +452,7 @@ fn compare_scripts(seed: u64) {
     }
     assert!(counts.finished >= 75, "{counts:?} of 150");
     assert!(counts.stopped >= MOST_STOPPED, "{counts:?}");
+    assert!(counts.too_long > 0, "{counts:?}");
 }
 
 #[test]
@@ -447,4 +463,77 @@ fn generated_scripts_run_as_the_language_says() {
 #[test]
 fn more_generated_scripts_run_as_the_language_says() {
     compare_scripts(0x5851_f42d_4c95_7f2d);
+}
+
+fn bars_that_close_at(closes: &[f64]) -> Bars<'_> {
+    Bars {
+        close: closes,
+        ..Bars::default()
+    }
+}
+
+// ADR 0014, "Lists": a `state` that starts as a copy has the capacity of the list it copies on the run that closes the
+// first bar, whatever its ticks chose. The machine keeps one capacity for it, so later ticks have nothing to put back.
+#[test]
+fn a_kept_list_has_the_capacity_that_the_first_bar_closed_with() {
+    let source = "\
+chartscript 1
+indicator \"t\"
+let lnsmall = list(capacity: 2)
+let lnlarge = list(capacity: 5)
+for i in 0..5 {
+    lnsmall.push(close + i)
+    lnlarge.push(close * 10 + i)
+}
+state lnkept = if close > 5 then lnlarge else lnsmall
+for i in 0..if close == 8 then 2_000_000 else 0 { }
+state lnother = if close > 5 then lnsmall else lnlarge
+lnother.push(close)
+let others = lnother.size()
+let before = lnkept.size()
+for i in 0..4 { lnkept.push(close + i) }
+let size = lnkept.size()
+let oldest = lnkept.at(size - 1)
+let digits = 0
+for item in lnkept { digits = digits * 10 + item }
+";
+    let tree = parse(source).unwrap();
+    let checked = check(&tree);
+    let program = compile(&checked, &Settings::new()).unwrap();
+    for (first_close, capacity) in [(1.0, 2.0), (9.0, 5.0)] {
+        // Each run, with what the bars before it closed at.
+        let runs = [
+            (vec![1.0], Pass::Tick),
+            (vec![9.0], Pass::Tick),
+            // It runs out between the two choices.
+            (vec![8.0], Pass::Tick),
+            (vec![1.0], Pass::Tick),
+            (vec![8.0], Pass::Tick),
+            (vec![first_close], Pass::Close),
+            (vec![first_close, 1.0], Pass::Tick),
+            (vec![first_close, 9.0], Pass::Tick),
+            (vec![first_close, 2.0], Pass::Close),
+            (vec![first_close, 2.0, 9.0], Pass::Tick),
+            (vec![first_close, 2.0, 3.0], Pass::Close),
+        ];
+        let mut machine = Machine::new(program.clone());
+        for start in ["the first start", "a restart"] {
+            let mut evaluator = Reference::new(&tree, bars_that_close_at(&runs[0].0));
+            for (index, (closes, pass)) in runs.iter().enumerate() {
+                let account = Account::flat(1_000.0);
+                machine.set_account(account);
+                let result = machine.run(&bars_that_close_at(closes), *pass);
+                let expected = evaluator.run(bars_that_close_at(closes), account, *pass);
+                let run = format!("run {index} after {start}, with {first_close} first");
+                check_run(&machine, &result, &expected, (source, &run));
+            }
+            let size = machine.values(source).find(|(name, _)| *name == "size");
+            assert_eq!(
+                size.unwrap().1,
+                Value::Number(capacity),
+                "after {start}, with {first_close} first"
+            );
+            machine.restart();
+        }
+    }
 }

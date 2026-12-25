@@ -5,17 +5,15 @@ use alloc::collections::BTreeSet;
 use chartscript_check::builtins::{Builtin, Param, ParamType, Passing, ValueType};
 use chartscript_maths::{NA, read_literal};
 use chartscript_syntax::Span;
-use chartscript_syntax::ast::{self, AstNode, CallSuffix, Expr, WhenStmt, WhenTiming};
+use chartscript_syntax::ast::{self, AstNode, CallSuffix, WhenStmt, WhenTiming};
 
-use super::calls::moved;
 use super::expressions::Goal;
-use super::inputs::without_brackets;
 use super::{Lowered, Lowerer, Stop};
-use crate::effects::{EnterUnits, ExitSide, Message, Signal, SignalKind, Unit};
+use crate::effects::{EnterUnits, ExitSide, Signal, SignalKind, Unit};
 use crate::instruction::{Instruction, Timing};
 use crate::ir::{Address, Lasting, Op, When};
 use crate::prices;
-use crate::registers::{Registers, Size};
+use crate::registers::{PackedSize, Registers, Size};
 
 impl<'a> Lowerer<'a> {
     /// `when condition on … { … }`. The condition is worked out on every run, and a slot keeps what it was
@@ -57,13 +55,12 @@ impl<'a> Lowerer<'a> {
         let size = kind.size();
         let mark = self.mark();
         let values = self.fresh(size);
-        self.amounts(builtin, arguments, values, at)?;
+        self.effect_values(builtin, arguments, values, at)?;
         let args = u32::try_from(arguments.args().count()).unwrap_or(u32::MAX);
         let fire = Instruction::Fire {
             signal: u32::try_from(self.signals.len()).unwrap_or(u32::MAX),
-            nums: values.num,
-            words: values.word,
-            size,
+            from: values,
+            size: PackedSize::of(size).ok_or(Stop::Bug(at))?,
         };
         self.emit(prices::call(args), at, fire);
         self.release(mark);
@@ -76,20 +73,12 @@ impl<'a> Lowerer<'a> {
         Ok(())
     }
 
-    /// What the effect `name` is, with what `arguments` say of it before the first bar. If an alert's message has
-    /// a `{…}`, this also writes the code that prints it.
-    fn signal_kind(
-        &mut self,
-        name: &str,
-        arguments: CallSuffix<'a>,
-        at: Span,
-    ) -> Lowered<SignalKind> {
+    /// What the effect `name` is, with what `arguments` say of it before the first bar.
+    fn signal_kind(&self, name: &str, arguments: CallSuffix<'a>, at: Span) -> Lowered<SignalKind> {
         let bug = Stop::Bug(at);
         let first = arguments.args().next().and_then(ast::Arg::value);
         Ok(match name {
-            "alert" => SignalKind::Alert {
-                message: self.message(first.ok_or(bug)?)?,
-            },
+            "alert" => SignalKind::Alert,
             "enter" => SignalKind::Enter(EnterUnits {
                 size: self.unit_of("size", arguments).ok_or(bug)?,
                 stop: self.unit_of("stop", arguments).unwrap_or(Unit::Number),
@@ -109,17 +98,6 @@ impl<'a> Lowerer<'a> {
         })
     }
 
-    /// The message `written` of an alert. One with a `{…}` is printed here, so that the alert comes right after.
-    fn message(&mut self, written: Expr<'a>) -> Lowered<Message> {
-        if let Some(Expr::Text(text)) = without_brackets(written)
-            && text.value().is_none()
-        {
-            self.print(text)?;
-            return Ok(Message::Printed);
-        }
-        self.literal_text(written).map(Message::Literal)
-    }
-
     /// The unit of the argument for the parameter `name`, if there is one.
     fn unit_of(&self, name: &str, arguments: CallSuffix<'a>) -> Option<Unit> {
         let found = arguments.args().find(|arg| self.is_passed_to(*arg, name))?;
@@ -131,9 +109,9 @@ impl<'a> Lowerer<'a> {
         })
     }
 
-    /// Works out the numbers and the side among `arguments`, and puts each at its place from `values` on. An
+    /// Works out the message, the numbers and the side among `arguments`, and puts each at its place from `values` on. An
     /// amount that's left out is `na`, and for the size of an `exit` all of the position.
-    fn amounts(
+    fn effect_values(
         &mut self,
         builtin: &'static Builtin,
         arguments: CallSuffix<'a>,
@@ -150,7 +128,7 @@ impl<'a> Lowerer<'a> {
             let Some((place, size)) = place_of(param, params) else {
                 continue;
             };
-            let goal = Goal::part(moved(values, place), size);
+            let goal = Goal::part(values.after(place), size);
             let mark = self.mark();
             self.value_into(arg.value(), at, goal)?;
             self.release(mark);
@@ -166,20 +144,21 @@ impl<'a> Lowerer<'a> {
                     read_literal(default).map_err(|_error| bug)?
                 };
                 let from = self.constant_num(number);
-                self.copy(moved(values, place), from, size, at);
+                self.copy(values.after(place), from, size, at);
             }
         }
         Ok(())
     }
 }
 
-/// Where the value of `param`, one of `params`, is among the values of its effect, and its size. `None` for a
-/// text, which isn't among them, and for the side of an `exit`, which is the same on every bar.
+/// Where the value of `param`, one of `params`, is among the values of its effect, and its size. `None` for the side
+/// of an `exit`, which is the same on every bar.
 fn place_of(param: &Param, params: &[Param]) -> Option<(Size, Size)> {
     let mut place = Size::default();
     for other in params {
         let size = match other.ty {
-            ParamType::Value(ValueType::Text) | ParamType::Constant(_) => None,
+            ParamType::Constant(_) => None,
+            ParamType::Value(ValueType::Text) => Some(Size::TEXT),
             ParamType::Value(ValueType::Side) => Some(Size::WORD),
             ParamType::Value(_) | ParamType::OneOf(_) | ParamType::Series | ParamType::Item | _ => {
                 Some(Size::NUM)

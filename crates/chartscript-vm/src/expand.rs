@@ -26,20 +26,19 @@ use alloc::vec::Vec;
 use chartscript_maths::{range_passes, range_value};
 use chartscript_syntax::Span;
 
-use crate::colors::Color;
 use crate::error::{CompileError, CompileErrorKind, LimitPassed};
 use crate::instruction::{File, Final, Instruction};
 use crate::ir::{Address, Body, Call, ColorStep, Named, Op, Script, Step, Target, UnrolledLoop};
 use crate::kernels::KernelCall;
 use crate::outputs::Output;
-use crate::program::{CallSite, Name, NameKind, Origin, Program, callers};
-use crate::registers::{ListId, Num, Registers, Size, Word};
+use crate::program::{CallSite, Fill, Name, NameKind, Origin, Program, callers};
+use crate::registers::{ListId, Num, PackedNum, Registers, Size, Text, Word};
 use crate::settings::{InputValue, Settings};
 use crate::value_when::ValueWhenCall;
 use crate::{MAX_CALL_DEPTH, MAX_OPERATIONS, prices};
 use colors::Colors;
 use constants::Constants;
-use filled::Filled;
+use filled::FilledRegisters;
 use outputs::Drawing;
 use storage::{CopyStart, Layout, Storage};
 use writer::Writer;
@@ -417,7 +416,7 @@ impl<'a> Expander<'a> {
         self.count(frame, pass)?;
         let set = Instruction::SetNum {
             to: Num(unrolled.variable),
-            value: range_value(unrolled.from, unrolled.pass),
+            value: PackedNum::of(range_value(unrolled.from, unrolled.pass)),
         };
         let origin = Origin {
             span: at,
@@ -489,8 +488,11 @@ impl<'a> Expander<'a> {
         instruction: Instruction<Address, Target>,
     ) -> Instruction<u32, u32> {
         instruction.relocated(
-            |place| self.num(frame, Num(place)).0,
-            |place| self.word(frame, Word(place)).0,
+            |file, place| match file {
+                File::Num => self.num(frame, Num(place)).0,
+                File::Word => self.word(frame, Word(place)).0,
+                File::Text => self.text(frame, Text(place)).0,
+            },
             |place| self.list_id(frame, ListId(place)).0,
             |target| match target {
                 Target::Label(label) => frame.first_label.saturating_add(label),
@@ -503,6 +505,7 @@ impl<'a> Expander<'a> {
         Registers {
             num: self.num(frame, value.num),
             word: self.word(frame, value.word),
+            text: self.text(frame, value.text),
         }
     }
 
@@ -515,6 +518,13 @@ impl<'a> Expander<'a> {
     fn word(&self, frame: &Frame<'a>, word: Word<Address>) -> Word<u32> {
         Word(self.place(frame, word.0, frame.base.words, |registers| {
             registers.word.0
+        }))
+    }
+
+    /// The register of the `text` file that `text` is in `frame`.
+    fn text(&self, frame: &Frame<'a>, text: Text<Address>) -> Text<u32> {
+        Text(self.place(frame, text.0, frame.base.texts, |registers| {
+            registers.text.0
         }))
     }
 
@@ -531,10 +541,14 @@ impl<'a> Expander<'a> {
         match place {
             Address::Global(index) => index,
             Address::Local(index) => base.saturating_add(index),
-            Address::Param { index, offset } => usize::try_from(index)
+            Address::Param {
+                index,
+                place: in_argument,
+            } => usize::try_from(index)
                 .ok()
                 .and_then(|at| self.args.get(frame.first_arg.saturating_add(at)))
-                .map_or(u32::MAX, |arg| file(*arg).saturating_add(offset)),
+                .zip(in_argument.get())
+                .map_or(u32::MAX, |(arg, by)| file(*arg).saturating_add(by)),
             Address::Result(offset) => file(frame.result).saturating_add(offset),
             Address::List(index) => self.list_of(frame, index),
         }
@@ -550,25 +564,13 @@ impl<'a> Expander<'a> {
     /// The program, once every step is expanded. `None` if something in it doesn't add up, which
     /// is a bug.
     fn into_program(mut self, layout: Layout, drawing: Drawing) -> Option<Program> {
-        let code = self.writer.instructions.as_slice();
-        let nums = Filled::new(
-            &self.script.nums,
-            (File::Num, code),
-            self.inputs,
-            InputValue::number,
-        )?;
         let table = drawing.colors;
-        let words = Filled::new(
-            &self.script.words,
-            (File::Word, code),
-            self.inputs,
-            |value| value.word(|color| table.word_of(Some(Color::Written(color)))),
-        )?;
+        let code = self.writer.instructions.as_slice();
+        let filled = FilledRegisters::new(self.script, code, self.inputs, &table)?;
         let storage = self.storage;
         self.writer.finish(
             |file, history, register| storage.ring_of(file, history, register),
-            |register| nums.register(register),
-            |register| words.register(register),
+            |file, register| filled.register(file, register),
         )?;
         let globals = globals_of(self.script);
         let used = self.writer.registers.max(globals);
@@ -576,7 +578,7 @@ impl<'a> Expander<'a> {
             instructions: self.writer.instructions,
             costs: self.writer.costs,
             calls: self.writer.calls,
-            names: names_of(self.script, globals, (&nums, &words)),
+            names: names_of(self.script, globals, &filled),
             outputs: drawing.outputs,
             draws: self.script.draws,
             signals: self.script.signals.clone(),
@@ -585,11 +587,18 @@ impl<'a> Expander<'a> {
             strategy: self.script.strategy,
             colors: table,
             registers: Size {
-                nums: nums.register(used.nums),
-                words: words.register(used.words),
+                nums: filled.register(File::Num, used.nums),
+                words: filled.register(File::Word, used.words),
+                texts: filled.register(File::Text, used.texts),
             },
-            nums: nums.fills,
-            words: words.fills,
+            nums: filled.nums.fills,
+            words: filled.words.fills,
+            texts: filled
+                .texts
+                .fills
+                .into_iter()
+                .map(constant)
+                .collect::<Option<_>>()?,
             slots: layout.slots,
             lists: layout.lists,
             num_rings: layout.num_rings,
@@ -607,12 +616,21 @@ fn globals_of(script: &Script) -> Size {
     Size {
         nums: u32::try_from(script.nums.len()).unwrap_or(u32::MAX),
         words: u32::try_from(script.words.len()).unwrap_or(u32::MAX),
+        texts: u32::try_from(script.texts.len()).unwrap_or(u32::MAX),
+    }
+}
+
+/// What `fill` fills its register with, if it's the same on every bar.
+fn constant<V>(fill: Fill<V>) -> Option<V> {
+    match fill {
+        Fill::Constant(value) => Some(value),
+        Fill::Bar(_) | Fill::Account(_) => None,
     }
 }
 
 /// The script's own names. Its own registers come right after `globals` while it expands, and end up
 /// where `filled` says.
-fn names_of(script: &Script, globals: Size, filled: (&Filled<f64>, &Filled<u32>)) -> Vec<Name> {
+fn names_of(script: &Script, globals: Size, filled: &FilledRegisters) -> Vec<Name> {
     let register = |address: Address, base: u32| match address {
         Address::Local(index) => base.saturating_add(index),
         Address::Global(index) => index,
@@ -620,14 +638,18 @@ fn names_of(script: &Script, globals: Size, filled: (&Filled<f64>, &Filled<u32>)
         // among these.
         Address::Param { .. } | Address::Result(_) | Address::List(_) => u32::MAX,
     };
-    let (nums, words) = filled;
     let place = |name: &Named| Name {
         at: name.at,
         kind: name.kind,
         register: match name.kind {
-            NameKind::Number => nums.register(register(name.value.num.0, globals.nums)),
+            NameKind::Number => {
+                filled.register(File::Num, register(name.value.num.0, globals.nums))
+            }
             NameKind::Bool | NameKind::Side | NameKind::Color => {
-                words.register(register(name.value.word.0, globals.words))
+                filled.register(File::Word, register(name.value.word.0, globals.words))
+            }
+            NameKind::Text => {
+                filled.register(File::Text, register(name.value.text.0, globals.texts))
             }
         },
     };
@@ -639,6 +661,7 @@ const fn registers_at(at: Size) -> Registers<u32> {
     Registers {
         num: Num(at.nums),
         word: Word(at.words),
+        text: Text(at.texts),
     }
 }
 

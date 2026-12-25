@@ -2,6 +2,7 @@
 
 use core::mem;
 
+use chartscript_check::builtins::ValueType;
 use chartscript_check::{DeclarationId, Resolution};
 use chartscript_maths::RangeEnd;
 use chartscript_syntax::ast::{
@@ -14,6 +15,7 @@ use super::expressions::Goal;
 use super::{Lowered, Lowerer, Stop, all_at};
 use crate::instruction::{BinaryOp, Instruction, RANGE_COUNTER_WORDS};
 use crate::ir::{Address, Lasting, Op, State, Target, UnrolledLoop};
+use crate::missing::Missing;
 use crate::prices;
 use crate::registers::{Num, Registers, Size};
 
@@ -90,7 +92,7 @@ impl<'a> Lowerer<'a> {
         if let Some(item) = self.item_type(ty) {
             return self.list_declaration(id, item, value, span);
         }
-        let size = self.size_of(ty, value.syntax().span())?;
+        let size = self.kept_size_of(ty, value.syntax().span())?;
         let variable = self.fresh(size);
         let mark = self.mark();
         let first = self.value(Some(value), span)?;
@@ -135,6 +137,10 @@ impl<'a> Lowerer<'a> {
         let variable = *self.body.names.get(&id).ok_or(bug)?;
         let ty = self.checked.types().of_expression(target.syntax().id());
         let size = self.size_of(ty.ok_or(bug)?, span)?;
+        if size.texts > 0 && assignment.op() == Some(AssignOp::Add) {
+            // `+=` joins texts too, which doesn't run yet (#25).
+            return self.missing(Missing::Values(ValueType::Text), span);
+        }
         // The value may read the variable, so it's worked out elsewhere and then copied.
         let value = self.value(assignment.value(), span)?;
         self.release(mark);
@@ -258,8 +264,8 @@ impl<'a> Lowerer<'a> {
     ) -> Lowered<()> {
         let span = node.span();
         let counter_size = Size {
-            nums: 0,
             words: RANGE_COUNTER_WORDS,
+            ..Size::default()
         };
         let counter = self.fresh(counter_size).word;
         let start = Instruction::RangeStart {

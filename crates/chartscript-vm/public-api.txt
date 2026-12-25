@@ -665,28 +665,29 @@ impl core::marker::Unpin for chartscript_vm::StoragePart
 impl core::marker::UnsafeUnpin for chartscript_vm::StoragePart
 impl core::panic::unwind_safe::RefUnwindSafe for chartscript_vm::StoragePart
 impl core::panic::unwind_safe::UnwindSafe for chartscript_vm::StoragePart
-#[non_exhaustive] pub enum chartscript_vm::Value
+#[non_exhaustive] pub enum chartscript_vm::Value<'a>
 pub chartscript_vm::Value::Bool(bool)
 pub chartscript_vm::Value::Color(core::option::Option<chartscript_vm::ColorId>)
 pub chartscript_vm::Value::Number(f64)
 pub chartscript_vm::Value::Side(chartscript_vm::Side)
-impl core::clone::Clone for chartscript_vm::Value
-pub fn chartscript_vm::Value::clone(&self) -> Self
-impl core::cmp::PartialEq for chartscript_vm::Value
-pub fn chartscript_vm::Value::eq(&self, &Self) -> bool
-impl core::fmt::Debug for chartscript_vm::Value
-pub fn chartscript_vm::Value::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for chartscript_vm::Value
-impl core::marker::StructuralPartialEq for chartscript_vm::Value
-impl core::marker::Forget for chartscript_vm::Value
-impl core::marker::Freeze for chartscript_vm::Value
-impl core::marker::Move for chartscript_vm::Value
-impl core::marker::Send for chartscript_vm::Value
-impl core::marker::Sync for chartscript_vm::Value
-impl core::marker::Unpin for chartscript_vm::Value
-impl core::marker::UnsafeUnpin for chartscript_vm::Value
-impl core::panic::unwind_safe::RefUnwindSafe for chartscript_vm::Value
-impl core::panic::unwind_safe::UnwindSafe for chartscript_vm::Value
+pub chartscript_vm::Value::Text(&'a str)
+impl<'a> core::clone::Clone for chartscript_vm::Value<'a>
+pub fn chartscript_vm::Value<'a>::clone(&self) -> Self
+impl<'a> core::cmp::PartialEq for chartscript_vm::Value<'a>
+pub fn chartscript_vm::Value<'a>::eq(&self, &Self) -> bool
+impl<'a> core::fmt::Debug for chartscript_vm::Value<'a>
+pub fn chartscript_vm::Value<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for chartscript_vm::Value<'a>
+impl<'a> core::marker::StructuralPartialEq for chartscript_vm::Value<'a>
+impl<'a> core::marker::Forget for chartscript_vm::Value<'a>
+impl<'a> core::marker::Freeze for chartscript_vm::Value<'a>
+impl<'a> core::marker::Move for chartscript_vm::Value<'a>
+impl<'a> core::marker::Send for chartscript_vm::Value<'a>
+impl<'a> core::marker::Sync for chartscript_vm::Value<'a>
+impl<'a> core::marker::Unpin for chartscript_vm::Value<'a>
+impl<'a> core::marker::UnsafeUnpin for chartscript_vm::Value<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for chartscript_vm::Value<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for chartscript_vm::Value<'a>
 pub struct chartscript_vm::Account
 pub chartscript_vm::Account::entry: f64
 pub chartscript_vm::Account::equity: f64
@@ -866,7 +867,7 @@ pub fn chartscript_vm::Machine::run(&mut self, &chartscript_vm::Bars<'_>, charts
 pub const fn chartscript_vm::Machine::set_account(&mut self, chartscript_vm::Account)
 pub fn chartscript_vm::Machine::set_live_from(&mut self, usize)
 pub const fn chartscript_vm::Machine::units_spent(&self) -> u32
-pub fn chartscript_vm::Machine::values<'a>(&'a self, &'a str) -> impl core::iter::traits::iterator::Iterator<Item = (&'a str, chartscript_vm::Value)> + 'a
+pub fn chartscript_vm::Machine::values<'a>(&'a self, &'a str) -> impl core::iter::traits::iterator::Iterator<Item = (&'a str, chartscript_vm::Value<'a>)> + 'a
 impl core::clone::Clone for chartscript_vm::Machine
 pub fn chartscript_vm::Machine::clone(&self) -> Self
 impl core::fmt::Debug for chartscript_vm::Machine

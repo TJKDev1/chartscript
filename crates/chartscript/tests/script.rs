@@ -175,14 +175,14 @@ mod tests {
             "Line 1, column 13: this script is written for ChartScript 2, and this app supports only \
              ChartScript 1; update the app to run it"
         );
-        let text = script("let greeting = \"hello\"");
+        let text = script("state greeting = \"hello\"");
         assert!(matches!(
             refused_kind(&text),
             Some(CompileErrorKind::Missing(Missing::Values(_)))
         ));
         assert_eq!(
             refused(&text, &Settings::new()),
-            "Line 3, column 16: ChartScript can't run this use of text yet"
+            "Line 3, column 18: ChartScript can't run this use of text yet"
         );
     }
 

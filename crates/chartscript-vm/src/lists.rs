@@ -17,10 +17,30 @@ pub(crate) struct List {
     /// How many items there's room for, or for a [`ListKind::Chosen`] the most that a list it can stand for has room
     /// for. A list may hold fewer, because a copy has the capacity of the list it copies, which can be one of several.
     pub(crate) rows: u32,
-    /// The values of an item.
-    pub(crate) item: Size,
+    /// The values of an item ([`List::item`]).
+    pub(crate) item_size: ItemSize,
     /// Where its part of each array starts.
     pub(crate) start: Size,
+}
+
+/// How many values an item has in each file. A record has at most 64 (LANGUAGE.md §7). A program can have an entry for
+/// every operation, so each count is a byte.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ItemSize {
+    nums: u8,
+    words: u8,
+    texts: u8,
+}
+
+impl ItemSize {
+    /// The same as `size`, or `None` for more than an item can have.
+    pub(crate) fn of(size: Size) -> Option<Self> {
+        Some(Self {
+            nums: u8::try_from(size.nums).ok()?,
+            words: u8::try_from(size.words).ok()?,
+            texts: u8::try_from(size.texts).ok()?,
+        })
+    }
 }
 
 /// What an entry is.
@@ -58,23 +78,33 @@ impl ListKind {
 impl fmt::Display for List {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{} {} of", self.kind.name(), self.rows)?;
-        if self.item.nums > 0 {
-            write!(f, " {}n", self.item.nums)?;
+        if self.item().nums > 0 {
+            write!(f, " {}n", self.item().nums)?;
         }
-        if self.item.words > 0 {
-            write!(f, " {}w", self.item.words)?;
+        if self.item().words > 0 {
+            write!(f, " {}w", self.item().words)?;
         }
         Ok(())
     }
 }
 
 impl List {
+    /// The values of an item.
+    pub(crate) fn item(self) -> Size {
+        Size {
+            nums: self.item_size.nums.into(),
+            words: self.item_size.words.into(),
+            texts: self.item_size.texts.into(),
+        }
+    }
+
     /// How many values it takes in each file, or `None` for more than a `u32` holds.
     pub(crate) fn places(self) -> Option<Size> {
         let items = self.rows.checked_mul(self.kind.copies())?;
         Some(Size {
-            nums: items.checked_mul(self.item.nums)?,
-            words: items.checked_mul(self.item.words)?,
+            nums: items.checked_mul(self.item().nums)?,
+            words: items.checked_mul(self.item().words)?,
+            texts: items.checked_mul(self.item().texts)?,
         })
     }
 
@@ -82,7 +112,7 @@ impl List {
     pub(crate) fn bytes(self) -> u64 {
         let copies = u64::from(self.kind.copies());
         let items = u64::from(self.rows).saturating_mul(copies);
-        self.item.bytes().saturating_mul(items)
+        self.item().bytes().saturating_mul(items)
     }
 }
 
@@ -128,6 +158,29 @@ impl ListChange {
             Self::Set => "set",
             Self::Remove => "remove",
             Self::Clear => "clear",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ItemSize, List, ListKind};
+    use crate::registers::Size;
+
+    #[test]
+    fn an_item_has_its_size_or_no_entry() {
+        let size = |nums, words, texts| Size { nums, words, texts };
+        for whole in [size(1, 2, 3), size(255, 255, 255)] {
+            let list = ItemSize::of(whole).map(|item_size| List {
+                kind: ListKind::Let,
+                rows: 1,
+                item_size,
+                start: Size::default(),
+            });
+            assert_eq!(list.map(List::item), Some(whole));
+        }
+        for too_large in [size(256, 0, 0), size(0, 256, 0), size(0, 0, 256)] {
+            assert_eq!(ItemSize::of(too_large), None, "{too_large:?}");
         }
     }
 }

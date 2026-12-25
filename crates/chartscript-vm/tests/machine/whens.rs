@@ -1,9 +1,9 @@
 //! When the block of a `when` runs, and what it fires, worked out by hand (LANGUAGE.md §8; ADR 0002,
 //! ADR 0014, "`when`, alerts and orders").
 
-use chartscript_vm::{Bars, Effect, Fired, Machine, Pass, Value};
+use chartscript_vm::{Bars, Effect, Fired, Machine, Pass};
 
-use crate::runs::{machine_of, messages, run, script};
+use crate::runs::{machine_of, messages, run, script, written};
 
 /// What the last run of `machine` fired, in one line.
 fn fired_by(machine: &Machine) -> String {
@@ -85,10 +85,10 @@ when close > open on tick {
     for close in [3.0, 1.0, 4.0] {
         run(&mut machine, close, Pass::Tick).unwrap();
         let (_, value) = machine.values(&source).next().unwrap();
-        found.push((value, fired_by(&machine)));
+        found.push((written(value), fired_by(&machine)));
     }
-    let expected = [(3.0, "a"), (0.0, ""), (4.0, "")]
-        .map(|(value, fired)| (Value::Number(value), fired.to_owned()));
+    let expected = [("3", "a"), ("0", ""), ("4", "")]
+        .map(|(value, fired)| (value.to_owned(), fired.to_owned()));
     assert_eq!(found, expected);
 }
 
@@ -111,10 +111,9 @@ when close > open on every tick { count = count[1] + 1 }";
         (3.0, Pass::Close),
     ] {
         run(&mut machine, close, pass).unwrap();
-        found.push(machine.values(&source).next().unwrap().1);
+        found.push(written(machine.values(&source).next().unwrap().1));
     }
-    let expected = [1.0, 1.0, 1.0, 2.0, 1.0, 2.0].map(Value::Number);
-    assert_eq!(found, expected);
+    assert_eq!(found, ["1", "1", "1", "2", "1", "2"]);
 }
 
 // LANGUAGE.md §8: at most once per bar in a loop too, and each statement on its own, in the order they run.

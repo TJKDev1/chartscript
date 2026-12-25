@@ -1,8 +1,8 @@
 //! The texts that runs make, worked out by hand (LANGUAGE.md §4 and §8; ADR 0013, "Printing"; ADR 0014, "Text").
 
-use chartscript_vm::{Pass, RunErrorKind, UNITS_PER_RUN};
+use chartscript_vm::{Machine, Pass, RunErrorKind, UNITS_PER_RUN};
 
-use crate::runs::{machine_of, messages, run, script};
+use crate::runs::{check_bars, machine_of, messages, run, script, value_of, written};
 
 // LANGUAGE.md §4: `{x}` prints a number as short as it goes, `{x:2}` with that many decimals, and a bool as its
 // name. The escapes and `{{` around them are read as in any text.
@@ -133,4 +133,161 @@ when true {{
     );
     assert_eq!(machine.units_spent(), UNITS_PER_RUN);
     assert_eq!(messages(&machine), Vec::<&str>::new());
+}
+
+// LANGUAGE.md §5: a text is a value like any other. A name, a parameter, a `return`, an `if` expression and a field of
+// a record can hold one.
+#[test]
+fn a_text_is_a_value() {
+    check_bars(
+        "\
+fn twice(a) = \"{a}{a}\"
+fn first(p: bool, a, b) {
+    if p { return a }
+    return b
+}
+let kind = if close > 2 then \"high\" else \"low\"
+let empty = \"\"
+let made = \"{kind} {close:1}{empty}\"
+let before = made
+made = \"<{made}>\"
+let r = record(name: twice(kind), size: 2, other: before)
+let given = first(close > 2, r.name, r.other)
+let again = r
+again = record(name: empty, size: 3, other: \"{r.size}\")
+let parts = \"{again.name}|{again.other}|{r.other}\"
+for i in 0..3 { empty = \"{empty}{i}\" }",
+        &[1.0, 3.0],
+        &[
+            ("kind", "\"low\" \"high\""),
+            ("before", "\"low 1.0\" \"high 3.0\""),
+            ("made", "\"<low 1.0>\" \"<high 3.0>\""),
+            ("given", "\"low 1.0\" \"highhigh\""),
+            ("parts", "\"|2|low 1.0\" \"|2|high 3.0\""),
+            ("empty", "\"012\" \"012\""),
+        ],
+    );
+}
+
+// LANGUAGE.md §5: a `let` starts again on every bar, so a branch that isn't taken leaves its first text.
+#[test]
+fn a_let_starts_again_with_its_first_text() {
+    check_bars(
+        "\
+let seen = \"\"
+if close > 1 { seen = \"at {close}\" }",
+        &[2.0, 1.0, 3.0],
+        &[("seen", "\"at 2\" \"\" \"at 3\"")],
+    );
+}
+
+// ADR 0014, "Text": a run starts without the texts of the last one. So a run that fails leaves an empty text in a name
+// it didn't get to, and not what the run before it put there.
+#[test]
+fn a_failed_run_leaves_no_text_of_the_run_before() {
+    let source = script(
+        "\
+let first = \"first {close}\"
+for i in 0..close * 1_000_000 { }
+let t = \"last {close}\"",
+    );
+    let mut machine = machine_of(&source);
+    let texts = |of: &Machine| ["first", "t"].map(|name| written(value_of(of, &source, name)));
+    run(&mut machine, 0.0, Pass::Tick).unwrap();
+    assert_eq!(texts(&machine), ["\"first 0\"", "\"last 0\""]);
+    let error = run(&mut machine, 1.0, Pass::Tick).unwrap_err();
+    assert_eq!(error.kind, RunErrorKind::OutOfFuel);
+    assert_eq!(texts(&machine), ["\"first 1\"", "\"\""], "it got to one");
+    run(&mut machine, 0.5e-6, Pass::Close).unwrap();
+    assert_eq!(texts(&machine), ["\"first 5e-7\"", "\"last 5e-7\""]);
+}
+
+// LANGUAGE.md §5: a field of a record comes from its place, whatever the record's other fields hold.
+#[test]
+fn a_record_can_hold_texts_among_other_values() {
+    check_bars(
+        "\
+fn second(p) = p.b
+fn inner(p) = \"{p.whole.b}{p.whole.n}{p.z}\"
+let r = record(a: \"a\", n: close, b: \"b{close}\", c: true, d: \"d\")
+let b = second(r)
+let deep = inner(record(z: \"z\", whole: r, y: \"y\"))
+let before = r[1].n",
+        &[1.0, 2.0],
+        &[
+            ("b", "\"b1\" \"b2\""),
+            ("deep", "\"b11z\" \"b22z\""),
+            ("before", "na 1"),
+        ],
+    );
+}
+
+// ADR 0014, "Running out": the error is at the text, with the calls that led there, for each copy of a function.
+#[test]
+fn a_text_in_a_function_says_where_it_was_too_long() {
+    let source = script(
+        "\
+fn four(a) = \"{a}{a}{a}{a}\"
+fn long(a) = four(four(four(a)))
+let short = long(\"{close}\")
+let x = long(\"{close:17}\")",
+    );
+    let error = run(&mut machine_of(&source), 1.0, Pass::Close).unwrap_err();
+    assert_eq!(
+        error.located(&source).to_string(),
+        "Line 3, column 14 (in four, called on line 4, in long, called on line 6): this text would be 1,216 bytes \
+         long; text can be at most 1,024 bytes"
+    );
+}
+
+// LANGUAGE.md §8: a text costs its values and its bytes wherever it's made, and a copy of one costs as much as a copy
+// of a number.
+#[test]
+fn a_text_that_is_a_value_costs_the_same() {
+    for (code, units) in [
+        ("let t = \"a text without a value costs nothing\"", 1),
+        // The `let`, the value and the bytes.
+        ("let t = \"{close}\"", 3),
+        ("let t = \"15 characters: {close * 10}\"", 5),
+        ("let t = \"{none}\"", 2),
+        ("let t = none\nt = none", 2),
+        // A call, 8 arguments, and the copy of 8 values.
+        (
+            "let t = record(a: none, b: none, c: none, d: none, e: none, f: none, g: none, h: none)",
+            9 + 2,
+        ),
+    ] {
+        let units_of = |added: &str| {
+            let mut machine = machine_of(&script(&format!("let none = \"\"\n{added}")));
+            run(&mut machine, 1.0, Pass::Tick).unwrap();
+            machine.units_spent()
+        };
+        assert_eq!(units_of(code) - units_of(""), units, "`{code}`");
+    }
+}
+
+// LANGUAGE.md §8: the message of an alert is any text. It keeps what it said when it fired, also when the name it came
+// from gets another text later in the run.
+#[test]
+fn any_text_can_be_a_message() {
+    let code = "\
+fn told(a) = \"told {a}\"
+let word = \"first {close}\"
+when close > 0 on every bar {
+    alert(word)
+    word = \"second\"
+    alert(word)
+    alert(if close > 1 then \"high\" else word)
+    alert(told(close))
+    alert(record(a: word, b: \"field\").b)
+    alert(\"\")
+}";
+    let mut machine = machine_of(&script(code));
+    for (close, expected) in [
+        (1.0, ["first 1", "second", "second", "told 1", "field", ""]),
+        (2.0, ["first 2", "second", "high", "told 2", "field", ""]),
+    ] {
+        run(&mut machine, close, Pass::Close).unwrap();
+        assert_eq!(messages(&machine), expected);
+    }
 }

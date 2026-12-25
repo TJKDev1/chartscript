@@ -50,13 +50,13 @@ use crate::effects::Signal;
 use crate::error::{CompileError, CompileErrorKind};
 use crate::instruction::Instruction;
 use crate::ir::{
-    Address, Body, History, KernelStep, Lasting, Named, Op, Script, State, Step, Target,
-    ValueWhenStep,
+    Address, ArgumentPlace, Body, History, KernelStep, Lasting, Named, Op, Script, State, Step,
+    Target, ValueWhenStep,
 };
 use crate::missing::Missing;
 use crate::outputs::Output;
 use crate::program::NameKind;
-use crate::registers::{Num, Registers, Size, Word};
+use crate::registers::{Num, Registers, Size, Text, Word};
 use crate::strategy::{AccountField, StrategyOptions};
 use crate::texts::Template;
 use colors::BodyColors;
@@ -103,6 +103,7 @@ pub(crate) fn lower_unrolling(
         inputs: lowerer.inputs,
         nums: lowerer.globals.nums,
         words: lowerer.globals.words,
+        texts: lowerer.globals.texts,
         names: lowerer.names,
         input_histories: lowerer.input_histories,
         outputs: lowerer.outputs,
@@ -250,7 +251,10 @@ impl Lowerer<'_> {
             .ok_or(Stop::Bug(declaration.name))?;
         for (index, param) in (0_u32..).zip(function.params()) {
             if let Some(declared) = checked.names().declared_by(param.syntax().id()) {
-                let place = Address::Param { index, offset: 0 };
+                let place = Address::Param {
+                    index,
+                    place: ArgumentPlace::FIRST,
+                };
                 self.body.names.insert(declared, all_at(place));
             }
         }
@@ -281,6 +285,7 @@ impl Lowerer<'_> {
             TypeKind::Value(ValueType::Bool) => NameKind::Bool,
             TypeKind::Value(ValueType::Side) => NameKind::Side,
             TypeKind::Value(ValueType::Color) => NameKind::Color,
+            TypeKind::Value(ValueType::Text) => NameKind::Text,
             TypeKind::Value(_)
             | TypeKind::Record(_)
             | TypeKind::List(_)
@@ -387,6 +392,7 @@ impl Lowerer<'_> {
         Registers {
             num: Num(Address::Local(used.nums)),
             word: Word(Address::Local(used.words)),
+            text: Text(Address::Local(used.texts)),
         }
     }
 
@@ -408,6 +414,24 @@ impl Lowerer<'_> {
             };
             self.emit(0, at, copy);
         }
+        if size.texts > 0 && to.text != from.text {
+            let copy = Instruction::CopyTexts {
+                to: to.text,
+                from: from.text,
+                count: size.texts,
+            };
+            self.emit(0, at, copy);
+        }
+    }
+
+    /// The size of a value of type `ty` that's kept outside the registers: in a `state`, a list or a `value_when`. No
+    /// text can be yet (#25), so one stops at `at`.
+    fn kept_size_of(&mut self, ty: Type, at: Span) -> Lowered<Size> {
+        let size = self.size_of(ty, at)?;
+        if size.texts > 0 {
+            return self.missing(Missing::Values(ValueType::Text), at);
+        }
+        Ok(size)
     }
 
     /// The registers a value of type `ty` takes, or a stop at `at` for a type that's missing.
@@ -427,9 +451,10 @@ impl Lowerer<'_> {
                 | ValueType::Shape
                 | ValueType::Place,
             ) => Ok(Size::WORD),
-            TypeKind::Value(
-                other @ (ValueType::Text | ValueType::Timeframe | ValueType::Symbol),
-            ) => self.missing(Missing::Values(other), at),
+            TypeKind::Value(ValueType::Text) => Ok(Size::TEXT),
+            TypeKind::Value(other @ (ValueType::Timeframe | ValueType::Symbol)) => {
+                self.missing(Missing::Values(other), at)
+            }
             TypeKind::Record(fields) => fields.iter().try_fold(Size::default(), |size, field| {
                 Ok(size.plus(self.size_of(field.ty(), at)?))
             }),
@@ -455,10 +480,11 @@ fn assigned_names(checked: &Checked<'_>) -> BTreeSet<DeclarationId> {
     assigned
 }
 
-/// The value that starts at `place` in both files.
+/// The value that starts at `place` in every file.
 const fn all_at(place: Address) -> Registers<Address> {
     Registers {
         num: Num(place),
         word: Word(place),
+        text: Text(place),
     }
 }

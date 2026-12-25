@@ -12,7 +12,7 @@ use crate::kernels::KernelKind;
 use crate::lists::ListChange;
 use crate::machine::Pass;
 use crate::program::BarField;
-use crate::registers::{ListId, Num, Registers, Size, Word};
+use crate::registers::{ListId, Num, PackedNum, PackedSize, Registers, Size, Text, Textless, Word};
 
 /// An instruction of a [`Program`](crate::Program).
 pub(crate) type Final = Instruction<u32, u32>;
@@ -67,8 +67,14 @@ pub(crate) enum Instruction<P, T> {
         from: Word<P>,
         count: u32,
     },
+    /// Copies `count` texts that sit side by side.
+    CopyTexts {
+        to: Text<P>,
+        from: Text<P>,
+        count: u32,
+    },
     /// Sets the variable of one pass of an unrolled loop.
-    SetNum { to: Num<P>, value: f64 },
+    SetNum { to: Num<P>, value: PackedNum },
     /// Goes on at `target`.
     Jump { target: T },
     /// Goes on at `target` if `condition` is `is`.
@@ -199,8 +205,8 @@ pub(crate) enum Instruction<P, T> {
     Kernel {
         kind: KernelKind,
         kernel: u32,
-        to: Registers<P>,
-        args: Registers<P>,
+        to: Textless<P>,
+        args: Textless<P>,
     },
     /// Runs the `value_when` at the index `call` among the program's. Its condition is the first word at `args`,
     /// and the `words` words of its `src` come right after it. The `nums` numbers of its `src` start at the first
@@ -210,8 +216,8 @@ pub(crate) enum Instruction<P, T> {
         call: u32,
         nums: u8,
         words: u8,
-        to: Registers<P>,
-        args: Registers<P>,
+        to: Textless<P>,
+        args: Textless<P>,
     },
     /// `tr()`, the true range of the bar (BUILTINS.md §8). It reads the node's inputs, as [`BarNum`](Self::BarNum)
     /// does.
@@ -269,22 +275,20 @@ pub(crate) enum Instruction<P, T> {
         slot: u32,
         done: T,
     },
-    /// Makes the text of the template at `template` among the program's, for the alert after it. It prints `size` values, side by side
-    /// from `nums` and `words` on. Its charge doesn't include the bytes: the instruction pays for those itself, as
-    /// it makes them.
+    /// Makes the text of the template at `template` among the program's. It prints `size` values, side by side in
+    /// each file from `from` on, and puts the text in the first text register there. Its charge doesn't include the
+    /// bytes: the instruction pays for those itself, as it makes them.
     Print {
         template: u32,
-        nums: Num<P>,
-        words: Word<P>,
-        size: Size,
+        from: Registers<P>,
+        size: PackedSize,
     },
     /// Fires the alert or the order at `signal` among the program's, unless it has fired on this bar. It
-    /// takes `size` values, side by side from `nums` and `words` on.
+    /// takes `size` values, side by side in each file from `from` on.
     Fire {
         signal: u32,
-        nums: Num<P>,
-        words: Word<P>,
-        size: Size,
+        from: Registers<P>,
+        size: PackedSize,
     },
 }
 
@@ -389,6 +393,7 @@ pub(crate) struct Use<P> {
 pub(crate) enum File {
     Num,
     Word,
+    Text,
 }
 
 /// Whether an instruction reads a register or writes it.
@@ -422,15 +427,20 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
     )]
     pub(crate) fn relocated<Q, U>(
         self,
-        num_at: impl Fn(P) -> Q,
-        word_at: impl Fn(P) -> Q,
+        register_at: impl Fn(File, P) -> Q,
         list_at: impl Fn(P) -> Q,
         target_at: impl Fn(T) -> U,
     ) -> Instruction<Q, U> {
-        let num = |place: Num<P>| Num(num_at(place.0));
-        let word = |place: Word<P>| Word(word_at(place.0));
+        let num = |place: Num<P>| Num(register_at(File::Num, place.0));
+        let word = |place: Word<P>| Word(register_at(File::Word, place.0));
+        let text = |place: Text<P>| Text(register_at(File::Text, place.0));
         let entry = |place: ListId<P>| ListId(list_at(place.0));
         let registers = |place: Registers<P>| Registers {
+            num: num(place.num),
+            word: word(place.word),
+            text: text(place.text),
+        };
+        let textless = |place: Textless<P>| Textless {
             num: num(place.num),
             word: word(place.word),
         };
@@ -475,6 +485,11 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
             Self::CopyWords { to, from, count } => Instruction::CopyWords {
                 to: word(to),
                 from: word(from),
+                count,
+            },
+            Self::CopyTexts { to, from, count } => Instruction::CopyTexts {
+                to: text(to),
+                from: text(from),
                 count,
             },
             Self::SetNum { to, value } => Instruction::SetNum { to: num(to), value },
@@ -638,8 +653,8 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
                 call,
                 nums,
                 words,
-                to: registers(to),
-                args: registers(args),
+                to: textless(to),
+                args: textless(args),
             },
             Self::Kernel {
                 kind,
@@ -649,8 +664,8 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
             } => Instruction::Kernel {
                 kind,
                 kernel,
-                to: registers(to),
-                args: registers(args),
+                to: textless(to),
+                args: textless(args),
             },
             Self::DeclareList { list } => Instruction::DeclareList { list: entry(list) },
             Self::CopyList { list, from } => Instruction::CopyList {
@@ -723,24 +738,16 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
             },
             Self::Print {
                 template,
-                nums,
-                words,
+                from,
                 size,
             } => Instruction::Print {
                 template,
-                nums: num(nums),
-                words: word(words),
+                from: registers(from),
                 size,
             },
-            Self::Fire {
+            Self::Fire { signal, from, size } => Instruction::Fire {
                 signal,
-                nums,
-                words,
-                size,
-            } => Instruction::Fire {
-                signal,
-                nums: num(nums),
-                words: word(words),
+                from: registers(from),
                 size,
             },
         }
@@ -762,6 +769,7 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
             | Self::Not { .. }
             | Self::CopyNums { .. }
             | Self::CopyWords { .. }
+            | Self::CopyTexts { .. }
             | Self::SetNum { .. }
             | Self::RangeStart { .. }
             | Self::StartNums { .. }
@@ -820,9 +828,9 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
     }
 
     /// The template of the text that the instruction makes, if it makes one, and how many values it prints.
-    pub(crate) const fn printed(self) -> Option<(u32, Size)> {
+    pub(crate) fn printed(self) -> Option<(u32, Size)> {
         if let Self::Print { template, size, .. } = self {
-            return Some((template, size));
+            return Some((template, size.unpacked()));
         }
         None
     }
@@ -836,9 +844,9 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
     }
 
     /// The signal the instruction fires, if it fires one, and how many values it gives it.
-    pub(crate) const fn fired(self) -> Option<(u32, Size)> {
+    pub(crate) fn fired(self) -> Option<(u32, Size)> {
         if let Self::Fire { signal, size, .. } = self {
-            return Some((signal, size));
+            return Some((signal, size.unpacked()));
         }
         None
     }
@@ -959,6 +967,8 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
         let nums = |access, first: Num<P>, count| some(Use::new(File::Num, first.0, count, access));
         let words =
             |access, first: Word<P>, count| some(Use::new(File::Word, first.0, count, access));
+        let texts =
+            |access, first: Text<P>, count| some(Use::new(File::Text, first.0, count, access));
         let uses = match self {
             Self::Charge { .. } | Self::Jump { .. } => [None, None, None, None],
             Self::Kernel { kind, to, args, .. } => {
@@ -1035,23 +1045,24 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
                     words(Write, to.word, size.words),
                 ]
             }
-            Self::Print {
-                nums: first_num,
-                words: first_word,
-                size,
-                ..
+            Self::Print { from, size, .. } => {
+                let taken = size.unpacked();
+                [
+                    nums(Read, from.num, taken.nums),
+                    words(Read, from.word, taken.words),
+                    texts(Read, from.text, taken.texts),
+                    texts(Write, from.text, 1),
+                ]
             }
-            | Self::Fire {
-                nums: first_num,
-                words: first_word,
-                size,
-                ..
-            } => [
-                nums(Read, first_num, size.nums),
-                words(Read, first_word, size.words),
-                None,
-                None,
-            ],
+            Self::Fire { from, size, .. } => {
+                let taken = size.unpacked();
+                [
+                    nums(Read, from.num, taken.nums),
+                    words(Read, from.word, taken.words),
+                    texts(Read, from.text, taken.texts),
+                    None,
+                ]
+            }
             Self::Unary { to, x, .. } => [nums(Read, x, 1), nums(Write, to, 1), None, None],
             Self::Binary { to, a, b, .. } => {
                 [nums(Read, a, 1), nums(Read, b, 1), nums(Write, to, 1), None]
@@ -1078,6 +1089,12 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
             Self::CopyWords { to, from, count } => [
                 words(Read, from, count),
                 words(Write, to, count),
+                None,
+                None,
+            ],
+            Self::CopyTexts { to, from, count } => [
+                texts(Read, from, count),
+                texts(Write, to, count),
                 None,
                 None,
             ],
@@ -1179,6 +1196,7 @@ impl<P, T> Instruction<P, T> {
             Self::Charge { .. }
             | Self::CopyNums { .. }
             | Self::CopyWords { .. }
+            | Self::CopyTexts { .. }
             | Self::ChooseList { .. }
             | Self::Jump { .. }
             | Self::RangeNext { .. }
@@ -1256,7 +1274,10 @@ impl fmt::Display for Final {
             Self::CopyWords { to, from, count } => {
                 write_counted(f, format_args!("copy {to}, {from}"), count)
             }
-            Self::SetNum { to, value } => write!(f, "set {to}, {}", Shortest::new(value)),
+            Self::CopyTexts { to, from, count } => {
+                write_counted(f, format_args!("copy {to}, {from}"), count)
+            }
+            Self::SetNum { to, value } => write!(f, "set {to}, {}", Shortest::new(value.number())),
             Self::Jump { target } => write!(f, "jump {target}"),
             Self::JumpIf {
                 condition,
@@ -1360,8 +1381,8 @@ impl fmt::Display for Final {
             } => {
                 // The kernel first, because every one has that.
                 write!(f, "{} k{kernel}", kind.name())?;
-                write_values(f, to, kind.results())?;
-                write_values(f, args, kind.args())
+                write_values(f, (to.num, to.word), kind.results())?;
+                write_values(f, (args.num, args.word), kind.args())
             }
             Self::TrueRange { to } => write!(f, "true_range {to}"),
             Self::ValueWhen {
@@ -1373,8 +1394,8 @@ impl fmt::Display for Final {
             } => {
                 let size = size_of(nums, words);
                 write!(f, "value_when m{call}")?;
-                write_values(f, to, size)?;
-                write_values(f, args, size.plus(Size::WORD))
+                write_values(f, (to.num, to.word), size)?;
+                write_values(f, (args.num, args.word), size.plus(Size::WORD))
             }
             Self::DeclareList { list } => write!(f, "list {list}"),
             Self::CopyList { list, from } => write!(f, "list_copy {list}, {from}"),
@@ -1391,7 +1412,7 @@ impl fmt::Display for Final {
                 if change.has_place() {
                     write!(f, ", {place}")?;
                 }
-                write_values(f, item, size_of(nums, words))
+                write_values(f, (item.num, item.word), size_of(nums, words))
             }
             Self::ListAt {
                 to,
@@ -1402,7 +1423,7 @@ impl fmt::Display for Final {
                 words,
             } => {
                 write!(f, "list_at {list}, {place}")?;
-                write_values(f, to, size_of(nums, words))?;
+                write_values(f, (to.num, to.word), size_of(nums, words))?;
                 // Where a part starts that isn't at the start of the item.
                 if nums > 0 && first_num > 0 {
                     write!(f, ", +n{first_num}")?;
@@ -1422,7 +1443,7 @@ impl fmt::Display for Final {
                 done,
             } => {
                 write!(f, "list_next {counter}, {list}, {done}")?;
-                write_values(f, to, size_of(nums, words))
+                write_values(f, (to.num, to.word), size_of(nums, words))
             }
             Self::When {
                 timing,
@@ -1432,32 +1453,17 @@ impl fmt::Display for Final {
             } => write!(f, "when_{} {condition}, sw{slot}, {done}", timing.name()),
             Self::Print {
                 template,
-                nums,
-                words,
+                from,
                 size,
             } => {
-                write!(f, "print t{template}")?;
-                let values = Registers {
-                    num: nums,
-                    word: words,
-                };
-                write_values(f, values, size)
+                write!(f, "print {}, p{template}", from.text)?;
+                write_values(f, (from.num, from.word), size.unpacked())?;
+                write_texts(f, from.text, size.unpacked().texts)
             }
-            Self::Fire {
-                signal,
-                nums,
-                words,
-                size,
-            } => {
+            Self::Fire { signal, from, size } => {
                 write!(f, "fire e{signal}")?;
-                write_values(
-                    f,
-                    Registers {
-                        num: nums,
-                        word: words,
-                    },
-                    size,
-                )
+                write_values(f, (from.num, from.word), size.unpacked())?;
+                write_texts(f, from.text, size.unpacked().texts)
             }
         }
     }
@@ -1503,15 +1509,27 @@ fn write_counted(
     write!(f, ", {count}")
 }
 
-/// Writes the values that an effect or a kernel takes, or that a kernel gives.
-fn write_values(f: &mut fmt::Formatter<'_>, first: Registers<u32>, size: Size) -> fmt::Result {
+/// Writes the numbers and the words that an effect, a kernel or a list takes or gives.
+fn write_values(
+    f: &mut fmt::Formatter<'_>,
+    (num, word): (Num<u32>, Word<u32>),
+    size: Size,
+) -> fmt::Result {
     if size.nums > 0 {
-        write_counted(f, format_args!(", {}", first.num), size.nums)?;
+        write_counted(f, format_args!(", {num}"), size.nums)?;
     }
     if size.words > 0 {
-        write_counted(f, format_args!(", {}", first.word), size.words)?;
+        write_counted(f, format_args!(", {word}"), size.words)?;
     }
     Ok(())
+}
+
+/// Writes the texts that a print or an effect takes.
+fn write_texts(f: &mut fmt::Formatter<'_>, first: Text<u32>, count: u32) -> fmt::Result {
+    if count == 0 {
+        return Ok(());
+    }
+    write_counted(f, format_args!(", {first}"), count)
 }
 
 impl UnaryOp {
@@ -1567,10 +1585,7 @@ impl Equality {
 
 /// The size of a value with this many numbers and words, as an instruction counts them.
 fn size_of(nums: u8, words: u8) -> Size {
-    Size {
-        nums: nums.into(),
-        words: words.into(),
-    }
+    Size::without_texts(nums.into(), words.into())
 }
 
 #[cfg(test)]
@@ -1579,9 +1594,9 @@ mod tests {
 
     // ADR 0023 allows 192 bytes an operation, and an operation makes a few instructions.
     #[test]
-    fn an_instruction_is_at_most_32_bytes() {
+    fn an_instruction_is_at_most_28_bytes() {
         assert!(
-            size_of::<Final>() <= 32,
+            size_of::<Final>() <= 28,
             "an instruction is {} bytes",
             size_of::<Final>()
         );
