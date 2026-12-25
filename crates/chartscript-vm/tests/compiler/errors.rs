@@ -294,6 +294,10 @@ fn what_is_missing_says_so() {
             "Line 3, column 31: ChartScript can't run this use of text yet",
         ),
         (
+            "let x = \"a\"\nx += \"b\"",
+            "Line 4, column 1: ChartScript can't run this use of text yet",
+        ),
+        (
             "let x = \"a\" == \"b\"",
             "Line 3, column 9: ChartScript can't run this use of text yet",
         ),

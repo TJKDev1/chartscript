@@ -450,8 +450,8 @@ impl Machine {
     }
 
     /// Each number, bool, side, colour and text the script declares outside its blocks and functions, with its
-    /// name, as the most recent run left it. If that run failed, a text it didn't get to is empty. `source` is the script that was compiled. For tests and
-    /// debuggers: what a script draws comes from its outputs.
+    /// name, as the most recent run left it. If that run failed, a text it didn't get to is empty. `source`
+    /// is the script that was compiled. For tests and debuggers: what a script draws comes from its outputs.
     pub fn values<'a>(
         &'a self,
         source: &'a str,
