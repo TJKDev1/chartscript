@@ -3,8 +3,8 @@
 //! - every register, slot, ring, output's value, alert, jump target, cost and call that's named exists, each
 //!   filled register has a value of its file, and no instruction writes one;
 //! - each of the outputs' values is drawn, and each colour they can have is in the table;
-//! - one instruction makes each text, its numbers have no more decimals than can print, and an alert that takes it
-//!   comes right after it, with no jump in between;
+//! - each instruction that prints a text gives it the values it takes, and its numbers have no more decimals than can
+//!   print;
 //! - each kernel takes its lengths, and one instruction runs it;
 //! - each `value_when` has rings that hold its values, and one instruction runs it;
 //! - one instruction declares each list that has items. A copy has items of the same size as its source, and room for
@@ -60,7 +60,6 @@ impl Program {
             && self.outputs_fit()
             && self.signals_fit()
             && self.texts_fit()
-            && self.alerts_follow_their_texts()
             && self.kernels_fit()
             && self.value_whens_fit()
             && self.lists_fit()
@@ -122,7 +121,7 @@ impl Program {
     /// Whether one instruction fires each alert and order, and their values follow each other.
     fn signals_fit(&self) -> bool {
         let fired = self.instructions.iter().filter_map(|found| found.fired());
-        let own = (0..).zip(self.signals.iter().map(Signal::size));
+        let own = (0..).zip(self.signals.iter().copied().map(Signal::size));
         if !fired.eq(own) {
             return false;
         }
@@ -142,29 +141,6 @@ impl Program {
         };
         printed.all(|(template, size)| size_of(template) == Some(size))
             && self.templates.iter().all(Template::can_print)
-    }
-
-    /// Whether each alert that takes the last text a run printed comes right after it, and no jump leads in between. So
-    /// it never fires with a text of another alert, or of another run.
-    fn alerts_follow_their_texts(&self) -> bool {
-        let targets = self.instructions.iter().filter_map(|found| found.target());
-        let jumped_to: BTreeSet<u32> = targets.collect();
-        let mut follows_print = false;
-        for (at, instruction) in (0..).zip(&self.instructions) {
-            follows_print = follows_print && !jumped_to.contains(&at);
-            if let Some((index, _)) = instruction.fired() {
-                let signal = usize::try_from(index)
-                    .ok()
-                    .and_then(|place| self.signals.get(place));
-                if signal.is_some_and(|found| found.kind.takes_printed()) && !follows_print {
-                    return false;
-                }
-            }
-            follows_print = instruction.printed().is_some()
-                || (follows_print
-                    && matches!(instruction, Final::Charge { .. } | Final::CopyTexts { .. }));
-        }
-        true
     }
 
     /// Whether each kernel takes its lengths and its multiple, and one instruction runs it, which is of its kind.
@@ -523,16 +499,14 @@ impl Program {
 
 #[cfg(test)]
 mod tests {
-    use alloc::string::String;
     use alloc::vec;
     use alloc::vec::Vec;
-    use core::slice;
 
     use chartscript_maths::{MAX_PLACES, RangeEnd};
     use chartscript_syntax::Span;
 
     use crate::colors::{Color, ColorId, ColorTable, Role, WrittenColor};
-    use crate::effects::{ExitSide, Message, Signal, SignalKind, Unit};
+    use crate::effects::{ExitSide, Signal, SignalKind, Unit};
     use crate::instruction::{Final, UnaryOp};
     use crate::kernels::{KernelCall, KernelKind};
     use crate::lists::{ItemSize, List, ListChange, ListKind};
@@ -814,123 +788,31 @@ mod tests {
         }
     }
 
-    fn print(template: u32, nums: u32) -> Final {
-        Final::Print {
-            template,
-            from: at(0, 0),
-            size: packed(Size {
-                nums,
-                words: 0,
-                texts: 0,
-            }),
-        }
-    }
-
-    fn fire(signal: u32) -> Final {
-        Final::Fire {
-            signal,
-            from: at(0, 0),
-            size: packed(Size {
-                nums: 0,
-                words: 0,
-                texts: 0,
-            }),
-        }
-    }
-
-    /// A program with two alerts, of which the first takes a text that the run makes. Each of its `texts` is one
-    /// piece.
-    fn with_texts(instructions: Vec<Final>, units: &[u32], texts: &[Piece]) -> Program {
-        let alert = |message| Signal {
-            span: Span::new(0, 0),
-            kind: SignalKind::Alert { message },
-            first: Size::default(),
-        };
-        let template = |piece: &Piece| Template {
-            pieces: vec![piece.clone()],
-        };
-        Program {
-            signals: vec![
-                alert(Message::Printed),
-                alert(Message::Literal(String::from("a"))),
-            ],
-            templates: texts.iter().map(template).collect(),
-            ..program(instructions, units)
-        }
-    }
-
-    // An alert with a `{…}` takes the text that the run made last, so nothing else may come between.
+    // ADR 0014, "`when`, alerts and orders": an alert fires with its message, and an order with none.
     #[test]
-    fn a_text_is_made_right_before_its_alert() {
-        let after_a_charge = |rest: [Final; 4]| [vec![charge(1, 0)], rest.to_vec()].concat();
-        for (what, instructions, units, sound) in [
-            (
-                "as it should be",
-                after_a_charge([print(0, 1), charge(1, 1), fire(0), fire(1)]),
-                vec![1, 1],
-                true,
-            ),
-            (
-                "the alert isn't paid for: a print ends the stretch",
-                vec![charge(1, 0), print(0, 1), fire(0), fire(1)],
-                vec![1],
-                false,
-            ),
-            (
-                "no text",
-                vec![charge(1, 0), fire(0), fire(1)],
-                vec![1],
-                false,
-            ),
-            (
-                "another text",
-                after_a_charge([print(1, 1), charge(1, 1), fire(0), fire(1)]),
-                vec![1, 1],
-                false,
-            ),
-            (
-                "another value",
-                after_a_charge([print(0, 2), charge(1, 1), fire(0), fire(1)]),
-                vec![1, 1],
-                false,
-            ),
-            (
-                "the text after its alert",
-                vec![charge(1, 0), fire(0), fire(1), print(0, 1)],
-                vec![1],
-                false,
-            ),
-            (
-                "something between",
-                after_a_charge([print(0, 1), charge(1, 1), negate(3, 0), fire(0)]),
-                vec![1, 1],
-                false,
-            ),
+    fn an_alert_takes_a_text() {
+        let text = Size::TEXT;
+        for (kind, size, sound) in [
+            (SignalKind::Alert, text, true),
+            (SignalKind::Alert, Size::default(), false),
+            (SignalKind::Cancel, text, false),
+            (SignalKind::Cancel, Size::default(), true),
         ] {
-            let found = with_texts(instructions, &units, &[Piece::Number]);
-            assert_eq!(found.is_sound(), sound, "{what}");
-        }
-    }
-
-    #[test]
-    fn no_jump_leads_past_a_text_to_its_alert() {
-        for (target, sound) in [(2, true), (4, false), (7, true)] {
-            let jump = Final::JumpIf {
-                condition: Word(0),
-                is: false,
-                target,
+            let fire = Final::Fire {
+                signal: 0,
+                from: at(0, 0),
+                size: packed(size),
             };
-            let instructions = vec![
-                charge(1, 0),
-                jump,
-                charge(1, 1),
-                print(0, 1),
-                charge(1, 2),
-                fire(0),
-                fire(1),
-            ];
-            let found = with_texts(instructions, &[1, 1, 1], &[Piece::Number]);
-            assert_eq!(found.is_sound(), sound, "a jump to {target}");
+            let found = Program {
+                signals: vec![Signal {
+                    span: Span::new(0, 0),
+                    kind,
+                    first: Size::default(),
+                }],
+                fires: size,
+                ..program(vec![charge(1, 0), fire], &[1])
+            };
+            assert_eq!(found.is_sound(), sound, "{kind:?} with {size:?}");
         }
     }
 
@@ -941,8 +823,17 @@ mod tests {
             (Piece::Decimals(MAX_PLACES), true),
             (Piece::Decimals(MAX_PLACES + 1), false),
         ] {
-            let instructions = vec![charge(1, 0), print(0, 1), charge(1, 1), fire(0), fire(1)];
-            let found = with_texts(instructions, &[1, 1], slice::from_ref(&piece));
+            let print = Final::Print {
+                template: 0,
+                from: at(0, 0),
+                size: packed(Size::NUM),
+            };
+            let found = Program {
+                templates: vec![Template {
+                    pieces: vec![piece.clone()],
+                }],
+                ..program(vec![charge(1, 0), print], &[1])
+            };
             assert_eq!(found.is_sound(), sound, "{piece:?}");
         }
     }

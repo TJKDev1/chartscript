@@ -54,6 +54,12 @@ impl Texts {
         found.map_or("", |held| held.text.as_str())
     }
 
+    /// The text in `register`, or an empty one if there's no such register.
+    pub(super) fn shared(&self, register: u32) -> SharedText {
+        let found = self.registers.get(index(register));
+        found.map(|held| held.text.clone()).unwrap_or_default()
+    }
+
     pub(super) fn set(&mut self, register: u32, text: SharedText) {
         let Some(found) = self.registers.get_mut(index(register)) else {
             return;
@@ -77,8 +83,7 @@ impl Texts {
     /// Copies `count` registers from `from` on to `to` on. The two don't overlap.
     pub(super) fn copy(&mut self, to: u32, from: u32, count: u32) {
         for by in 0..count {
-            let source = self.registers.get(index(from.saturating_add(by)));
-            let text = source.map(|held| held.text.clone()).unwrap_or_default();
+            let text = self.shared(from.saturating_add(by));
             self.set(to.saturating_add(by), text);
         }
     }

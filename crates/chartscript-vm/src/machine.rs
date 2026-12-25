@@ -152,8 +152,8 @@ pub struct Machine {
     /// Which alerts and orders have fired, and the values they last did with.
     firing: Firing,
     effects: Values,
-    /// The text that a run printed last. An alert that fires copies it, so that in a loop each pass can print the next.
-    printed: String,
+    /// The characters of the text that the run is making. It has room for the longest.
+    making: String,
     /// What a strategy reads of its account.
     account: Account,
     /// Whether the bar of the most recent run was live when the run started.
@@ -264,7 +264,7 @@ impl Machine {
             has_drawn: false,
             firing,
             effects,
-            printed: String::with_capacity(index(MAX_TEXT_BYTES)),
+            making: String::with_capacity(index(MAX_TEXT_BYTES)),
             kernels,
             times_held,
             account,
@@ -552,13 +552,13 @@ impl Machine {
     /// # Ok::<(), RunError>(())
     /// ```
     pub fn fired(&self) -> impl Iterator<Item = Fired<'_>> + '_ {
-        self.firing.fired().filter_map(|(signal, printed)| {
+        self.firing.fired().filter_map(|(signal, message)| {
             let index = usize::try_from(signal).ok()?;
             let found = self.program.signals.get(index)?;
             Some(Fired {
                 span: found.span,
                 is_live: self.is_live,
-                effect: found.effect(&self.effects, printed),
+                effect: found.effect(&self.effects, message),
             })
         })
     }

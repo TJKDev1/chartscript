@@ -687,8 +687,9 @@ impl<'a> Reference<'a> {
         for arg in call.args() {
             let written = arg.value().unwrap();
             match (written, arg.name()) {
-                (Expr::Text(text), _) => {
-                    fired = format!("alert {}", self.text(text, frame));
+                _ if name == "alert" => {
+                    let message = self.eval(written, frame);
+                    fired = format!("alert {}", printed(&message, None));
                 }
                 // The side of an `exit` isn't a value: `all` is none.
                 (_, None) if name == "exit" && fired == "exit" => {

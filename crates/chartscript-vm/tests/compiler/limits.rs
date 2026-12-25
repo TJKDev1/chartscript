@@ -166,6 +166,19 @@ fn the_deepest_nesting_fits_the_plugin_stack() {
     }
 }
 
+// The same for a value in the braces of a text, which can't have another text in it.
+#[test]
+fn the_deepest_value_in_a_text_fits_the_plugin_stack() {
+    for call in ["abs(", "xs.at("] {
+        let code = deepest(|depth| {
+            let (open, close) = (call.repeat(depth), ")".repeat(depth));
+            format!("let xs = list(capacity: 2)\nxs.push(1)\nlet x = \"{{{open}close{close}}}\"")
+        });
+        let compiled = compile_in_plugin_stack(&code);
+        assert!(compiled.is_ok(), "{call} compiles");
+    }
+}
+
 // ADR 0014, "Limits checked before the first bar": a copy of a list counts like the list, also the one that a `for` over
 // a call makes, and the error points at it (GRAMMAR.md §5).
 #[test]
@@ -411,6 +424,25 @@ fn lists_take_at_most_192_bytes_an_operation() {
         "",
         &format!("{declared}\nx#.push(m)\nlet y# = x#.at(0).g\nlet z# = x#.size()"),
     );
+}
+
+#[test]
+fn texts_take_at_most_192_bytes_an_operation() {
+    let setup = "let t = \"a\"\nlet q = record(a: t, b: t, c: t, d: t, e: t, f: t, g: t)";
+    for code in [
+        "let x# = \"a\"",
+        "let x# = t",
+        "let x# = \"{a}\"",
+        "let x# = \"{t}\"",
+        "let x# = \"{t}{a}{b}{t}\"",
+        "let x# = if b then t else \"\"",
+        "let x# = q",
+        "let x# = same(t)",
+        "t = \"{t}\"",
+    ] {
+        check_bytes_after("fn same(v) = v", setup, code);
+    }
+    check_own_bytes_after("let t = \"a\"", "when true { alert(t) }");
 }
 
 #[test]

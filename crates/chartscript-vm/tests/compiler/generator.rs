@@ -245,7 +245,10 @@ impl Writer {
         if self.is_strategy && self.random.below(3) > 0 {
             self.order()
         } else {
-            format!("alert(\"{}\")\n", self.message(name))
+            match self.random.below(3) {
+                0 => format!("alert({})\n", self.text(0)),
+                _ => format!("alert(\"{}\")\n", self.message(name)),
+            }
         }
     }
 

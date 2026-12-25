@@ -905,6 +905,7 @@ fn the_seeds_of_the_fuzz_target_run() {
         include_str!("../../../../fuzz/seeds/vm/outputs.cs"),
         include_str!("../../../../fuzz/seeds/vm/records.cs"),
         include_str!("../../../../fuzz/seeds/vm/state.cs"),
+        include_str!("../../../../fuzz/seeds/vm/texts.cs"),
         include_str!("../../../../fuzz/seeds/vm/unfilled.cs"),
         include_str!("../../../../fuzz/seeds/vm/values.cs"),
         include_str!("../../../../fuzz/seeds/vm/whens.cs"),

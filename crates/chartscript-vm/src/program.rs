@@ -2,7 +2,6 @@
 
 mod check;
 
-use alloc::string::String;
 use alloc::vec::Vec;
 use core::{fmt, iter};
 
@@ -328,10 +327,10 @@ impl Program {
             self.kernels
                 .len()
                 .saturating_mul(size_of::<Option<Kernel>>()),
-            // The bar it last fired on, and its place in the list of what a run fired, without the characters.
+            // The bar it last fired on, and its place in the list of what a run fired, without the characters of its message.
             self.signals
                 .len()
-                .saturating_mul(size_of::<(Option<usize>, u32, String)>()),
+                .saturating_mul(size_of::<(Option<usize>, u32, SharedText)>()),
             size_of_val(self.templates.as_slice()),
             self.templates.iter().fold(0, |total, template| {
                 total.saturating_add(size_of_val(template.pieces.as_slice()))

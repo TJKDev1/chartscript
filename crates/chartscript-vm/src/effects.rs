@@ -4,8 +4,6 @@
 //! `label`, `segment` and `box` are effects too (LANGUAGE.md §3), but they draw each time they run and roll back
 //! (ADR 0018), so they don't belong here.
 
-use alloc::string::String;
-
 use chartscript_syntax::Span;
 
 use crate::outputs::{Values, from};
@@ -13,7 +11,7 @@ use crate::registers::Size;
 use crate::settings::Side;
 
 /// A call of `alert`, `enter`, `exit` or `cancel`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Signal {
     /// The call.
     pub(crate) span: Span,
@@ -23,25 +21,16 @@ pub(crate) struct Signal {
 }
 
 /// Which it is, and what doesn't change from bar to bar.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SignalKind {
     /// `alert(…)`
-    Alert { message: Message },
+    Alert,
     /// `enter(…)`, with the units of its amounts.
     Enter(EnterUnits),
     /// `exit(…)`
     Exit { side: ExitSide, size: Unit },
     /// `cancel()`
     Cancel,
-}
-
-/// The message of an alert.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Message {
-    /// Without a `{…}`.
-    Literal(String),
-    /// With a `{…}`. The run printed it just before the alert.
-    Printed,
 }
 
 /// The units of the amounts of an `enter`. Their types say them, so they're the same on every bar.
@@ -192,17 +181,12 @@ fn known(number: f64) -> Option<f64> {
 
 impl Signal {
     /// What it does when it fires with its part of `values`, which are in the order of the built-in's
-    /// parameters. `printed` is the message, if a run printed it.
-    pub(crate) fn effect<'a>(&'a self, values: &Values, printed: &'a str) -> Effect<'a> {
+    /// parameters. `message` is that of an alert.
+    pub(crate) fn effect<'a>(self, values: &Values, message: &'a str) -> Effect<'a> {
         let mut nums = from(&values.nums, self.first.nums).iter().copied();
         let mut num = || nums.next().unwrap_or(chartscript_maths::NA);
-        match &self.kind {
-            SignalKind::Alert { message } => Effect::Alert {
-                message: match message {
-                    Message::Literal(text) => text,
-                    Message::Printed => printed,
-                },
-            },
+        match self.kind {
+            SignalKind::Alert => Effect::Alert { message },
             SignalKind::Enter(units) => {
                 let side = from(&values.words, self.first.words).first();
                 Effect::Enter(Entry {
@@ -217,7 +201,7 @@ impl Signal {
                 })
             }
             SignalKind::Exit { side, size } => Effect::Exit {
-                side: *side,
+                side,
                 size: size.of(num()),
             },
             SignalKind::Cancel => Effect::Cancel,
@@ -225,34 +209,26 @@ impl Signal {
     }
 
     /// How many values it fires with.
-    pub(crate) const fn size(&self) -> Size {
+    pub(crate) const fn size(self) -> Size {
         self.kind.size()
     }
 }
 
 impl SignalKind {
     /// Whether it fires with `word`, its first word: an `enter` with `flat` is no order (BUILTINS.md §14).
-    pub(crate) fn fires_with(&self, word: u32) -> bool {
+    pub(crate) fn fires_with(self, word: u32) -> bool {
         match self {
             Self::Enter(_) => Side::of_word(word) != Side::Flat,
-            Self::Alert { .. } | Self::Exit { .. } | Self::Cancel => true,
+            Self::Alert | Self::Exit { .. } | Self::Cancel => true,
         }
     }
 
-    /// Whether it fires with a text that the run printed.
-    pub(crate) const fn takes_printed(&self) -> bool {
-        matches!(
-            self,
-            Self::Alert {
-                message: Message::Printed
-            }
-        )
-    }
-
     /// How many values it fires with.
-    pub(crate) const fn size(&self) -> Size {
+    pub(crate) const fn size(self) -> Size {
         let (nums, words) = match self {
-            Self::Alert { .. } | Self::Cancel => (0, 0),
+            // Its message.
+            Self::Alert => return Size::TEXT,
+            Self::Cancel => (0, 0),
             // `size`, `stop`, `take`, `stop_price`, `take_price`, `trail` and `limit`, and the side.
             Self::Enter(_) => (7, 1),
             Self::Exit { .. } => (1, 0),

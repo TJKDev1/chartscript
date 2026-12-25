@@ -422,13 +422,13 @@ impl Machine {
                 let found = self.program.signals.get(index);
                 let word = self.words.get(from.word.0);
                 let fires = found.is_some_and(|known| known.kind.fires_with(word));
-                let takes_printed = found.is_some_and(|known| known.kind.takes_printed());
-                let printed = if takes_printed {
-                    self.printed.as_str()
+                // Only an alert has a text. An order names a register there that means nothing.
+                let message = if size.size().texts > 0 {
+                    self.texts.shared(from.text.0)
                 } else {
-                    ""
+                    SharedText::default()
                 };
-                if fires && self.firing.fire(signal, self.closed, printed) {
+                if fires && self.firing.fire(signal, self.closed, &message) {
                     let first = found.map_or(Size::default(), |fired| fired.first);
                     for by in 0..size.size().nums {
                         let value = self.nums.get(from.num.0.saturating_add(by));
@@ -531,7 +531,7 @@ impl Machine {
         let Some(template) = found else {
             return Ok(());
         };
-        let mut to = Printer::new(&mut self.printed, fuel);
+        let mut to = Printer::new(&mut self.making, fuel);
         let num = |place: u32| self.nums.get(from.num.0.saturating_add(place));
         let word = |place: u32| self.words.get(from.word.0.saturating_add(place));
         let text = |place: u32| self.texts.get(from.text.0.saturating_add(place));
@@ -540,7 +540,7 @@ impl Machine {
         } else if to.bytes() > MAX_TEXT_BYTES {
             RunErrorKind::TextTooLong { bytes: to.bytes() }
         } else {
-            self.texts.set(from.text.0, SharedText::new(&self.printed));
+            self.texts.set(from.text.0, SharedText::new(&self.making));
             return Ok(());
         };
         Err(self.error_at(self.last_paid_for(next), kind))

@@ -225,3 +225,29 @@ fn a_text_that_is_a_value_costs_the_same() {
         assert_eq!(units_of(code) - units_of(""), units, "`{code}`");
     }
 }
+
+// LANGUAGE.md §8: the message of an alert is any text. It keeps what it said when it fired, also when the name it came
+// from gets another text later in the run.
+#[test]
+fn any_text_can_be_a_message() {
+    let code = "\
+fn told(a) = \"told {a}\"
+let word = \"first {close}\"
+when close > 0 on every bar {
+    alert(word)
+    word = \"second\"
+    alert(word)
+    alert(if close > 1 then \"high\" else word)
+    alert(told(close))
+    alert(record(a: word, b: \"field\").b)
+    alert(\"\")
+}";
+    let mut machine = machine_of(&script(code));
+    for (close, expected) in [
+        (1.0, ["first 1", "second", "second", "told 1", "field", ""]),
+        (2.0, ["first 2", "second", "high", "told 2", "field", ""]),
+    ] {
+        run(&mut machine, close, Pass::Close).unwrap();
+        assert_eq!(messages(&machine), expected);
+    }
+}
