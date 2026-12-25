@@ -455,7 +455,8 @@ impl Program {
         let place_exists = instruction.drawn().is_none_or(|(file, place)| match file {
             File::Num => place < self.draws.nums,
             File::Word => place < self.draws.words,
-            File::Text => place < self.draws.texts,
+            // Nothing draws a text yet (#25).
+            File::Text => false,
         });
         registers_exist && target_exists && slots_exist && ring_exists && place_exists
     }
@@ -516,7 +517,7 @@ mod tests {
     use crate::outputs::{Output, OutputKind, Texts};
     use crate::prices;
     use crate::program::{BarField, CallSite, Cost, Fill, Name, NameKind, Origin, Program, Ring};
-    use crate::registers::{ListId, Num, PackedSize, Registers, Size, Text, Word};
+    use crate::registers::{ListId, Num, PackedSize, Registers, Size, Text, Textless, Word};
     use crate::texts::{Piece, SharedText, Template};
     use crate::value_when::ValueWhenCall;
 
@@ -591,6 +592,10 @@ mod tests {
             word: Word(word),
             text: Text(1),
         }
+    }
+
+    fn textless(registers: Registers<u32>) -> Textless<u32> {
+        Textless::of(registers, Size::default()).unwrap()
     }
 
     fn packed(size: Size) -> PackedSize {
@@ -717,10 +722,23 @@ mod tests {
                 vec![draw_num(0), draw_num(1), draw_word(0), draw_word(1)],
                 false,
             ),
+            // One more than the first that isn't there.
+            (
+                vec![draw_num(0), draw_word(0), draw_word(1), draw_word(3)],
+                false,
+            ),
+            (
+                vec![draw_num(0), draw_num(2), draw_word(0), draw_word(1)],
+                false,
+            ),
         ] {
             let found = drawing(outputs.clone(), &draws);
             assert_eq!(found.is_sound(), sound, "{draws:?}");
         }
+        let mut with_a_text = drawing(outputs, &[draw_num(0), draw_word(0), draw_word(1)]);
+        assert!(with_a_text.is_sound(), "without a text");
+        with_a_text.draws.texts = 1;
+        assert!(!with_a_text.is_sound(), "no output draws a text yet");
     }
 
     #[test]
@@ -860,8 +878,8 @@ mod tests {
         let run = |kind, kernel| Final::Kernel {
             kind,
             kernel,
-            to: at(1, 1).into(),
-            args: at(0, 0).into(),
+            to: textless(at(1, 1)),
+            args: textless(at(0, 0)),
         };
         let (sma, ema) = (KernelKind::Sma, KernelKind::Ema);
         let both = vec![call(sma, 3), call(ema, 3)];
@@ -914,8 +932,8 @@ mod tests {
             let run = Final::Kernel {
                 kind,
                 kernel: 0,
-                to: at(1, 1).into(),
-                args: at(0, 0).into(),
+                to: textless(at(1, 1)),
+                args: textless(at(0, 0)),
             };
             let found = Program {
                 kernels: vec![call],
@@ -932,8 +950,8 @@ mod tests {
             call,
             nums: 1,
             words: 1,
-            to: to.into(),
-            args: args.into(),
+            to: textless(to),
+            args: textless(args),
         }
     }
 
@@ -1306,8 +1324,8 @@ mod tests {
         for (words, sound) in [(None, true), (Some(0), false)] {
             let run = Final::ValueWhen {
                 call: 0,
-                args: at(3, 0).into(),
-                to: at(3, 3).into(),
+                args: textless(at(3, 0)),
+                to: textless(at(3, 3)),
                 nums: 1,
                 words: 0,
             };
@@ -1453,8 +1471,8 @@ mod tests {
             let run = Final::Kernel {
                 kind,
                 kernel: 0,
-                to: at(to.0, to.1).into(),
-                args: at(args.0, args.1).into(),
+                to: textless(at(to.0, to.1)),
+                args: textless(at(args.0, args.1)),
             };
             let name = kind.name();
             assert!(run.uses().all(|used| used.count > 0), "{name}");

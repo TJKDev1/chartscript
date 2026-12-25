@@ -50,14 +50,13 @@ pub(crate) struct Textless<P> {
     pub(crate) word: Word<P>,
 }
 
-/// Leaves the address in the `text` file out. So whoever converts the registers of a value to run something on it has
-/// checked that it has no text.
-impl<P> From<Registers<P>> for Textless<P> {
-    fn from(registers: Registers<P>) -> Self {
-        Self {
+impl<P> Textless<P> {
+    /// Where the value of `size` at `registers` starts, or `None` if it has a text.
+    pub(crate) fn of(registers: Registers<P>, size: Size) -> Option<Self> {
+        (size.texts == 0).then_some(Self {
             num: registers.num,
             word: registers.word,
-        }
+        })
     }
 }
 
@@ -207,7 +206,7 @@ impl fmt::Display for ListId<u32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{PackedSize, Size};
+    use super::{Num, PackedSize, Registers, Size, Text, Textless, Word};
 
     #[test]
     fn a_packed_size_is_the_same_size_or_none() {
@@ -219,6 +218,27 @@ mod tests {
         for (nums, words, texts) in [(most + 1, 0, 0), (0, most + 1, 0), (0, 0, most + 1)] {
             let size = Size { nums, words, texts };
             assert_eq!(PackedSize::of(size), None, "{size:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_value_without_texts_leaves_them_out() {
+        let registers = Registers {
+            num: Num(1),
+            word: Word(2),
+            text: Text(3),
+        };
+        let without = Textless {
+            num: Num(1),
+            word: Word(2),
+        };
+        for (size, expected) in [
+            (Size::default(), Some(without)),
+            (Size::without_texts(64, 64), Some(without)),
+            (Size::TEXT, None),
+            (Size::NUM.plus(Size::TEXT), None),
+        ] {
+            assert_eq!(Textless::of(registers, size), expected, "{size:?}");
         }
     }
 

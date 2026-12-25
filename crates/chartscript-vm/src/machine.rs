@@ -703,6 +703,22 @@ mod tests {
         assert_eq!(machine.bar_values.len(), 3, "`close`, `hl2`, `is_closed`");
     }
 
+    // An order names a text register that means nothing, and here it's the one that the message of the alert was in.
+    #[test]
+    fn an_order_fires_without_a_text() {
+        let source = "chartscript 1\nstrategy \"t\"\nwhen true {\n    alert(\"at {close}\")\n    enter(long, size: 1)\n}\n";
+        let tree = parse(source).unwrap();
+        let program = compile(&check(&tree), &Settings::new()).unwrap();
+        let mut machine = Machine::new(program);
+        let bars = Bars {
+            close: &[5.0],
+            ..Bars::default()
+        };
+        machine.run(&bars, Pass::Close).unwrap();
+        let fired: Vec<(u32, &str)> = machine.firing.fired().collect();
+        assert_eq!(fired, [(0, "at 5"), (1, "")]);
+    }
+
     // ADR 0014, "Text": the registers hold at most the texts of one run. Each block here starts after more empty texts
     // than the one before it, so each bar puts its text in another register.
     #[test]

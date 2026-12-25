@@ -288,6 +288,20 @@ let in_function = risk(100)";
     );
 }
 
+// All of `position` is a value with registers of its own, so what's worked out after it overwrites none of it.
+#[test]
+fn the_whole_position_can_be_an_argument() {
+    let code = "\
+fn entry_and(p, a) = p.entry + a
+fn of_both(p, q, a) = p.entry * 1_000 + q.size * 100 + q.pnl + a
+let one = entry_and(position, equity + 1)
+let two = of_both(position, position, equity + 1)";
+    assert_eq!(
+        read_on(code, &[LONG, SHORT]),
+        [["586", "90691"], ["591", "80618"]]
+    );
+}
+
 // LANGUAGE.md §5: any value has a history. Before the first bar it's the empty value.
 #[test]
 fn an_account_has_history() {

@@ -5,6 +5,7 @@ use chartscript_maths::whole_index;
 use super::{Expander, Frame};
 use crate::instruction::Instruction;
 use crate::program::Origin;
+use crate::registers::Textless;
 use crate::value_when::ValueWhenCall;
 
 impl<'a> Expander<'a> {
@@ -17,10 +18,6 @@ impl<'a> Expander<'a> {
         origin: Origin,
     ) -> Option<()> {
         let step = self.script.value_when_steps.get(index)?;
-        if step.size.texts > 0 {
-            // Nothing keeps a text yet (#25), so the instruction has no place for one.
-            return None;
-        }
         let value = self.constants.value(self.num(frame, step.occurrence).0)?;
         let occurrence = whole_index(value)?;
         let (nums, words) =
@@ -30,8 +27,8 @@ impl<'a> Expander<'a> {
             call: u32::try_from(self.value_whens.len()).ok()?,
             nums: u8::try_from(step.size.nums).ok()?,
             words: u8::try_from(step.size.words).ok()?,
-            to: self.registers_of(frame, step.to).into(),
-            args: self.registers_of(frame, step.args).into(),
+            to: Textless::of(self.registers_of(frame, step.to), step.size)?,
+            args: Textless::of(self.registers_of(frame, step.args), step.size)?,
         };
         self.value_whens.push(ValueWhenCall {
             occurrence,

@@ -1381,8 +1381,8 @@ impl fmt::Display for Final {
             } => {
                 // The kernel first, because every one has that.
                 write!(f, "{} k{kernel}", kind.name())?;
-                write_values(f, to, kind.results())?;
-                write_values(f, args, kind.args())
+                write_values(f, (to.num, to.word), kind.results())?;
+                write_values(f, (args.num, args.word), kind.args())
             }
             Self::TrueRange { to } => write!(f, "true_range {to}"),
             Self::ValueWhen {
@@ -1394,8 +1394,8 @@ impl fmt::Display for Final {
             } => {
                 let size = size_of(nums, words);
                 write!(f, "value_when m{call}")?;
-                write_values(f, to, size)?;
-                write_values(f, args, size.plus(Size::WORD))
+                write_values(f, (to.num, to.word), size)?;
+                write_values(f, (args.num, args.word), size.plus(Size::WORD))
             }
             Self::DeclareList { list } => write!(f, "list {list}"),
             Self::CopyList { list, from } => write!(f, "list_copy {list}, {from}"),
@@ -1412,7 +1412,7 @@ impl fmt::Display for Final {
                 if change.has_place() {
                     write!(f, ", {place}")?;
                 }
-                write_values(f, item, size_of(nums, words))
+                write_values(f, (item.num, item.word), size_of(nums, words))
             }
             Self::ListAt {
                 to,
@@ -1423,7 +1423,7 @@ impl fmt::Display for Final {
                 words,
             } => {
                 write!(f, "list_at {list}, {place}")?;
-                write_values(f, to, size_of(nums, words))?;
+                write_values(f, (to.num, to.word), size_of(nums, words))?;
                 // Where a part starts that isn't at the start of the item.
                 if nums > 0 && first_num > 0 {
                     write!(f, ", +n{first_num}")?;
@@ -1443,7 +1443,7 @@ impl fmt::Display for Final {
                 done,
             } => {
                 write!(f, "list_next {counter}, {list}, {done}")?;
-                write_values(f, to, size_of(nums, words))
+                write_values(f, (to.num, to.word), size_of(nums, words))
             }
             Self::When {
                 timing,
@@ -1457,12 +1457,12 @@ impl fmt::Display for Final {
                 size,
             } => {
                 write!(f, "print {}, p{template}", from.text)?;
-                write_values(f, from, size.unpacked())?;
+                write_values(f, (from.num, from.word), size.unpacked())?;
                 write_texts(f, from.text, size.unpacked().texts)
             }
             Self::Fire { signal, from, size } => {
                 write!(f, "fire e{signal}")?;
-                write_values(f, from, size.unpacked())?;
+                write_values(f, (from.num, from.word), size.unpacked())?;
                 write_texts(f, from.text, size.unpacked().texts)
             }
         }
@@ -1512,15 +1512,14 @@ fn write_counted(
 /// Writes the numbers and the words that an effect, a kernel or a list takes or gives.
 fn write_values(
     f: &mut fmt::Formatter<'_>,
-    values: impl Into<Textless<u32>>,
+    (num, word): (Num<u32>, Word<u32>),
     size: Size,
 ) -> fmt::Result {
-    let first = values.into();
     if size.nums > 0 {
-        write_counted(f, format_args!(", {}", first.num), size.nums)?;
+        write_counted(f, format_args!(", {num}"), size.nums)?;
     }
     if size.words > 0 {
-        write_counted(f, format_args!(", {}", first.word), size.words)?;
+        write_counted(f, format_args!(", {word}"), size.words)?;
     }
     Ok(())
 }
