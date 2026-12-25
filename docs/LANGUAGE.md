@@ -457,7 +457,9 @@ let tint = if r > upper then down else if r < lower then up else muted
 
 `==` and `!=` compare two values of the same type, except lists and records. A fraction and a number
 are different types. Two colours are equal when they're built the same way: the same role or hex
-value, the same opacity, and the same mix. A role never equals a hex value. `<`, `<=`, `>` and `>=`
+value, the same opacity, and the same mix. A role never equals a hex value. Two texts are equal when
+they have exactly the same characters, so `"a"` isn't `"A"`, and `é` written as one character isn't `e`
+with an accent after it. `<`, `<=`, `>` and `>=`
 compare numbers and fractions, and a fraction compared with a number is its plain value. `??` takes
 two numbers or two colours, and `is na` a number or a colour, the types that can be `na`. Both
 sides of `??` run on every bar, as with Pine's `nz()`, so a stateful call may go on its right
@@ -683,7 +685,7 @@ Some of these cost more when they handle a lot of data:
 | A built-in that looks back over a window or reads inner bars | The bars it counts: `sma(close, 50)` adds 50. A running one such as `ema` or `rsi` adds nothing (BUILTINS.md §2) |
 | `pow` | 2 |
 | Copying a record or a list, as `let a = b` does | 1 for every 8 values, rounded down. A record's values are its fields, and a list's are its items times their fields (BUILTINS.md §12) |
-| Making a text with `+` or `{…}` | 1 for every 16 bytes, rounded up |
+| Making a text with `+` or `{…}` | 1 for every 16 bytes of it, rounded up, also when a `+` adds an empty text |
 | Comparing two texts, or drawing with a `key:` | 1 for every 16 bytes of the shorter text or of the key, rounded down |
 | Taking back what the last tick drew | 1 for each drawing removed or put back |
 

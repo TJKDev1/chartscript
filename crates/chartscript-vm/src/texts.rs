@@ -1,4 +1,4 @@
-//! Texts as a machine holds them, and those that a run makes: the ones with a `{…}` (LANGUAGE.md §4).
+//! Texts as a machine holds them, and those that a run makes: with a `{…}` (LANGUAGE.md §4) or by joining two (§7).
 
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -26,6 +26,27 @@ impl SharedText {
 
     pub(crate) fn as_str(&self) -> &str {
         self.0.as_deref().unwrap_or_default()
+    }
+
+    /// How many bytes it has, at most [`MAX_TEXT_BYTES`].
+    pub(crate) fn bytes(&self) -> u32 {
+        u32::try_from(self.as_str().len()).unwrap_or(u32::MAX)
+    }
+
+    /// This text with `other` after it. If either is empty, gives the one that isn't, without a copy. The caller has
+    /// checked that the two fit in [`MAX_TEXT_BYTES`]. `making` is a buffer for the characters, and what it held may be
+    /// lost.
+    pub(crate) fn joined(self, other: Self, making: &mut String) -> Self {
+        if self.is_empty() {
+            return other;
+        }
+        if other.is_empty() {
+            return self;
+        }
+        making.clear();
+        making.push_str(self.as_str());
+        making.push_str(other.as_str());
+        Self::new(making)
     }
 
     /// Whether it's the empty text.
@@ -129,5 +150,35 @@ impl Piece {
             Self::Bool => Size::WORD,
             Self::Text => Size::TEXT,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::string::String;
+    use alloc::sync::Arc;
+
+    use super::SharedText;
+
+    // ADR 0014, "Text": there's one way to hold the empty text, and joining it to another copies nothing.
+    #[test]
+    fn a_join_with_an_empty_text_shares_the_other() {
+        let (text, empty) = (SharedText::new("a text"), SharedText::new(""));
+        let mut making = String::new();
+        for (which, a, b) in [("the second", &text, &empty), ("the first", &empty, &text)] {
+            let joined = a.clone().joined(b.clone(), &mut making);
+            let both = joined.0.as_ref().zip(text.0.as_ref());
+            let is_shared = both.is_some_and(|(made, given)| Arc::ptr_eq(made, given));
+            assert!(is_shared, "{which} is empty");
+        }
+        let none = empty.clone().joined(empty, &mut making);
+        assert!(none.is_empty(), "both are empty");
+    }
+
+    #[test]
+    fn a_join_has_the_characters_of_both() {
+        let mut making = String::from("what it held before");
+        let joined = SharedText::new("é-").joined(SharedText::new("ab"), &mut making);
+        assert_eq!((joined.as_str(), joined.bytes()), ("é-ab", 5));
     }
 }

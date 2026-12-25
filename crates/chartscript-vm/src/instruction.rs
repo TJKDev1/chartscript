@@ -20,7 +20,9 @@ pub(crate) type Final = Instruction<u32, u32>;
 /// One instruction of the VM.
 ///
 /// The compiler finds every match a new variant needs. In `Constants::note`, decide whether its result
-/// can be a constant.
+/// can be a constant. One that takes units besides those of its charge has two more places that the compiler
+/// can't find: it has to be in [`pays_as_it_runs`](Self::pays_as_it_runs), and `Machine::step_and_pay` has to run it.
+/// If one of them lacks it, it does nothing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Instruction<P, T> {
     /// Takes the price of its whole stretch from the run's fuel. A stretch goes from one jump, label or instruction
@@ -282,6 +284,17 @@ pub(crate) enum Instruction<P, T> {
         template: u32,
         from: Registers<P>,
         size: PackedSize,
+    },
+    /// `to = a + b`, of texts. Its charge doesn't include the bytes: the instruction pays for those itself, before it
+    /// makes the text.
+    JoinTexts { to: Text<P>, a: Text<P>, b: Text<P> },
+    /// Whether two texts are the same, or aren't. Its charge doesn't include the bytes: before it compares, the
+    /// instruction pays for as many as the shorter text has, also when the two share their characters.
+    CompareTexts {
+        op: Equality,
+        to: Word<P>,
+        a: Text<P>,
+        b: Text<P>,
     },
     /// Fires the alert or the order at `signal` among the program's, unless it has fired on this bar. It
     /// takes `size` values, side by side in each file from `from` on.
@@ -745,6 +758,17 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
                 from: registers(from),
                 size,
             },
+            Self::JoinTexts { to, a, b } => Instruction::JoinTexts {
+                to: text(to),
+                a: text(a),
+                b: text(b),
+            },
+            Self::CompareTexts { op, to, a, b } => Instruction::CompareTexts {
+                op,
+                to: word(to),
+                a: text(a),
+                b: text(b),
+            },
             Self::Fire { signal, from, size } => Instruction::Fire {
                 signal,
                 from: registers(from),
@@ -798,6 +822,8 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
             | Self::ListAt { .. }
             | Self::ListSize { .. }
             | Self::Print { .. }
+            | Self::JoinTexts { .. }
+            | Self::CompareTexts { .. }
             | Self::Fire { .. } => None,
         }
     }
@@ -839,7 +865,11 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
     pub(crate) const fn pays_as_it_runs(self) -> bool {
         matches!(
             self,
-            Self::Print { .. } | Self::CopyList { .. } | Self::ChangeList { .. }
+            Self::Print { .. }
+                | Self::JoinTexts { .. }
+                | Self::CompareTexts { .. }
+                | Self::CopyList { .. }
+                | Self::ChangeList { .. }
         )
     }
 
@@ -1054,6 +1084,18 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
                     texts(Write, from.text, 1),
                 ]
             }
+            Self::JoinTexts { to, a, b } => [
+                texts(Read, a, 1),
+                texts(Read, b, 1),
+                texts(Write, to, 1),
+                None,
+            ],
+            Self::CompareTexts { to, a, b, .. } => [
+                texts(Read, a, 1),
+                texts(Read, b, 1),
+                words(Write, to, 1),
+                None,
+            ],
             Self::Fire { from, size, .. } => {
                 let taken = size.unpacked();
                 [
@@ -1236,6 +1278,8 @@ impl<P, T> Instruction<P, T> {
             | Self::ListAt { .. }
             | Self::ListSize { .. }
             | Self::Print { .. }
+            | Self::JoinTexts { .. }
+            | Self::CompareTexts { .. }
             | Self::Fire { .. } => true,
         }
     }
@@ -1460,6 +1504,8 @@ impl fmt::Display for Final {
                 write_values(f, (from.num, from.word), size.unpacked())?;
                 write_texts(f, from.text, size.unpacked().texts)
             }
+            Self::JoinTexts { to, a, b } => write!(f, "join {to}, {a}, {b}"),
+            Self::CompareTexts { op, to, a, b } => write!(f, "{} {to}, {a}, {b}", op.name()),
             Self::Fire { signal, from, size } => {
                 write!(f, "fire e{signal}")?;
                 write_values(f, (from.num, from.word), size.unpacked())?;

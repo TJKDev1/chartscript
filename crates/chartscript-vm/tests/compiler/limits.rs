@@ -439,6 +439,11 @@ fn texts_take_at_most_192_bytes_an_operation() {
         "let x# = q",
         "let x# = same(t)",
         "t = \"{t}\"",
+        "t += t",
+        "let x# = t + t",
+        "let x# = t + t + t + t",
+        "let x# = t == t",
+        "let x# = if t != t then t else \"\"",
     ] {
         check_bytes_after("fn same(v) = v", setup, code);
     }

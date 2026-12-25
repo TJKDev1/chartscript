@@ -294,18 +294,6 @@ fn what_is_missing_says_so() {
             "Line 3, column 31: ChartScript can't run this use of text yet",
         ),
         (
-            "let x = \"a\"\nx += \"b\"",
-            "Line 4, column 1: ChartScript can't run this use of text yet",
-        ),
-        (
-            "let x = \"a\" == \"b\"",
-            "Line 3, column 9: ChartScript can't run this use of text yet",
-        ),
-        (
-            "let x = \"a\" != \"b\"",
-            "Line 3, column 9: ChartScript can't run this use of text yet",
-        ),
-        (
             "let t = \"a\"\nshow(\"r\", \"c\", t)",
             "Line 4, column 16: ChartScript can't run this use of text yet",
         ),
@@ -316,10 +304,6 @@ fn what_is_missing_says_so() {
         (
             "when close > open { label(\"a\") }",
             "Line 3, column 21: ChartScript can't run `label` yet",
-        ),
-        (
-            "when close > open { alert(\"C \" + \"D\") }",
-            "Line 3, column 27: ChartScript can't run this use of text yet",
         ),
         (
             "when close > open { alert(\"On {1h}\") }",
@@ -426,11 +410,6 @@ fn a_kept_text_says_so() {
         (
             "fn f(p) = p[1]\nlet x = f(\"a\")",
             "Line 3, column 11 (in f, called on line 4)",
-        ),
-        // It isn't kept, but `+=` has to join texts first too.
-        (
-            "fn f(p: text) {\n    let made = p\n    made += \"b\"\n    return made\n}\nlet x = f(\"a\")",
-            "Line 5, column 5 (in f, called on line 8)",
         ),
     ] {
         assert_eq!(

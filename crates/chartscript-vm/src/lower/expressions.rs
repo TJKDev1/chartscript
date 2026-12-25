@@ -24,13 +24,13 @@ use crate::registers::{Num, Registers, Size, Word};
 use crate::settings::Side;
 use crate::strategy::AccountField;
 
-/// The file an operand of a comparison is in, or what's missing for its type.
+/// The file an operand of a comparison is in.
 enum Compared {
     Nums,
     Words,
+    Texts,
     /// The word file too, where `na` is the same as nothing.
     Colors,
-    Missing(Missing),
 }
 
 /// Where a value goes. The expression that gives it may not read that place, because part of the
@@ -345,7 +345,7 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    /// `a + b - c`, `a * b` or `a ?? b`, on numbers, and `a ?? b` on colours.
+    /// `a + b - c`, `a * b` or `a ?? b`, on numbers, `a ?? b` on colours, and `a + b` on texts.
     fn arithmetic_chain(
         &mut self,
         binary: BinaryExpr<'a>,
@@ -353,12 +353,13 @@ impl<'a> Lowerer<'a> {
     ) -> Lowered<Registers<Address>> {
         let span = binary.syntax().span();
         let ty = self.type_of(Expr::Binary(binary));
-        if ty == Some(ValueType::Text) {
-            // `+` joins text too.
-            return self.missing(Missing::Values(ValueType::Text), span);
-        }
-        let is_color = ty == Some(ValueType::Color);
-        let size = if is_color { Size::WORD } else { Size::NUM };
+        let size = match ty {
+            // Nothing fixes the type of a bare `na`, which is a number then.
+            None | Some(ValueType::Number | ValueType::Fraction | ValueType::Risk) => Size::NUM,
+            Some(ValueType::Color) => Size::WORD,
+            Some(ValueType::Text) => Size::TEXT,
+            Some(_) => return Err(Stop::Bug(span)),
+        };
         let result = self.hint_or_fresh(hint, size);
         let mark = self.mark();
         let mut left = self.value(binary.first(), span)?;
@@ -366,20 +367,7 @@ impl<'a> Lowerer<'a> {
             let right = self.value(step.operand, span)?;
             self.release(mark);
             let op = step.op().and_then(arithmetic).ok_or(Stop::Bug(span))?;
-            let instruction = if is_color {
-                Instruction::CoalesceColors {
-                    to: result.word,
-                    a: left.word,
-                    b: right.word,
-                }
-            } else {
-                Instruction::Binary {
-                    op,
-                    to: result.num,
-                    a: left.num,
-                    b: right.num,
-                }
-            };
+            let instruction = operator_on(ty, op, result, (left, right)).ok_or(Stop::Bug(span))?;
             self.emit(prices::OPERATION, step.operator.span(), instruction);
             left = result;
         }
@@ -413,16 +401,9 @@ impl<'a> Lowerer<'a> {
         Ok(result)
     }
 
-    /// `a < b`, `a == b` and the like, which never chain (GRAMMAR.md §4).
-    fn comparison(
-        &mut self,
-        binary: BinaryExpr<'a>,
-        hint: Option<Registers<Address>>,
-    ) -> Lowered<Registers<Address>> {
-        let span = binary.syntax().span();
-        let first = binary.first();
-        let step = binary.steps().next().ok_or(Stop::Bug(span))?;
-        let file = match first.and_then(|operand| self.type_of(operand)) {
+    /// What a comparison at `span` whose first operand is `first` compares.
+    fn compared(&mut self, first: Option<Expr<'a>>, span: Span) -> Lowered<Compared> {
+        Ok(match first.and_then(|operand| self.type_of(operand)) {
             None | Some(ValueType::Number | ValueType::Fraction | ValueType::Risk) => {
                 Compared::Nums
             }
@@ -435,14 +416,24 @@ impl<'a> Lowerer<'a> {
                 | ValueType::Place,
             ) => Compared::Words,
             Some(ValueType::Color) => Compared::Colors,
-            Some(ty @ (ValueType::Text | ValueType::Timeframe | ValueType::Symbol)) => {
-                Compared::Missing(Missing::Values(ty))
+            Some(ValueType::Text) => Compared::Texts,
+            Some(ty @ (ValueType::Timeframe | ValueType::Symbol)) => {
+                return self.missing(Missing::Values(ty), span);
             }
             Some(_) => return Err(Stop::Bug(span)),
-        };
-        if let Compared::Missing(what) = file {
-            return self.missing(what, span);
-        }
+        })
+    }
+
+    /// `a < b`, `a == b` and the like, which never chain (GRAMMAR.md §4).
+    fn comparison(
+        &mut self,
+        binary: BinaryExpr<'a>,
+        hint: Option<Registers<Address>>,
+    ) -> Lowered<Registers<Address>> {
+        let span = binary.syntax().span();
+        let first = binary.first();
+        let step = binary.steps().next().ok_or(Stop::Bug(span))?;
+        let file = self.compared(first, span)?;
         let result = self.hint_or_fresh(hint, Size::WORD);
         let mark = self.mark();
         let a = self.value(first, span)?;
@@ -463,13 +454,18 @@ impl<'a> Lowerer<'a> {
                 a: a.word,
                 b: b.word,
             },
+            Compared::Texts => Instruction::CompareTexts {
+                op: equality,
+                to,
+                a: a.text,
+                b: b.text,
+            },
             Compared::Colors => Instruction::CompareColors {
                 op: equality,
                 to,
                 a: a.word,
                 b: b.word,
             },
-            Compared::Missing(what) => return self.missing(what, span),
         };
         self.emit(prices::OPERATION, step.operator.span(), instruction);
         Ok(result)
@@ -532,6 +528,38 @@ impl<'a> Lowerer<'a> {
     }
 }
 
+/// `to = a op b`, where `ty` is the type of all three, or `None` for a bare `na`, which is a number. Gives `None` if no
+/// value of that type has the operator. The checker refuses those. Without this, such a value would be read as a number
+/// from a register that belongs to another value.
+fn operator_on(
+    ty: Option<ValueType>,
+    op: BinaryOp,
+    to: Registers<Address>,
+    (a, b): (Registers<Address>, Registers<Address>),
+) -> Option<Instruction<Address, Target>> {
+    match (ty, op) {
+        (None | Some(ValueType::Number | ValueType::Fraction | ValueType::Risk), _) => {
+            Some(Instruction::Binary {
+                op,
+                to: to.num,
+                a: a.num,
+                b: b.num,
+            })
+        }
+        (Some(ValueType::Text), BinaryOp::Add) => Some(Instruction::JoinTexts {
+            to: to.text,
+            a: a.text,
+            b: b.text,
+        }),
+        (Some(ValueType::Color), BinaryOp::Coalesce) => Some(Instruction::CoalesceColors {
+            to: to.word,
+            a: a.word,
+            b: b.word,
+        }),
+        _ => None,
+    }
+}
+
 /// The comparison `a op b` of two numbers. `a > b` is `b < a`.
 fn compare_nums(
     op: ast::BinaryOp,
@@ -582,5 +610,67 @@ fn arithmetic(op: ast::BinaryOp) -> Option<BinaryOp> {
         | ast::BinaryOp::Greater
         | ast::BinaryOp::GreaterOrEqual
         | _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chartscript_check::builtins::ValueType;
+
+    use super::operator_on;
+    use crate::instruction::{BinaryOp, Instruction};
+    use crate::ir::Address;
+    use crate::lower::all_at;
+    use crate::registers::{Num, Text, Word};
+
+    // LANGUAGE.md §7: numbers have every operator, colours `??` and texts `+`. No script gets here with another, because
+    // the checker refuses it.
+    #[test]
+    fn a_type_has_its_own_operators() {
+        let [to, a, b] = [1, 2, 3].map(Address::Local);
+        let on = |ty, op| operator_on(ty, op, all_at(to), (all_at(a), all_at(b)));
+        let numbers = [
+            None,
+            Some(ValueType::Number),
+            Some(ValueType::Fraction),
+            Some(ValueType::Risk),
+        ];
+        for op in [
+            BinaryOp::Add,
+            BinaryOp::Subtract,
+            BinaryOp::Multiply,
+            BinaryOp::Divide,
+            BinaryOp::Remainder,
+            BinaryOp::Coalesce,
+        ] {
+            for ty in numbers {
+                let expected = Instruction::Binary {
+                    op,
+                    to: Num(to),
+                    a: Num(a),
+                    b: Num(b),
+                };
+                assert_eq!(on(ty, op), Some(expected), "{op:?} on {ty:?}");
+            }
+            let join = Instruction::JoinTexts {
+                to: Text(to),
+                a: Text(a),
+                b: Text(b),
+            };
+            let expected = (op == BinaryOp::Add).then_some(join);
+            assert_eq!(on(Some(ValueType::Text), op), expected, "{op:?} on texts");
+            let coalesce = Instruction::CoalesceColors {
+                to: Word(to),
+                a: Word(a),
+                b: Word(b),
+            };
+            let of_colors = (op == BinaryOp::Coalesce).then_some(coalesce);
+            assert_eq!(
+                on(Some(ValueType::Color), op),
+                of_colors,
+                "{op:?} on colours"
+            );
+            assert_eq!(on(Some(ValueType::Bool), op), None, "{op:?} on bools");
+        }
     }
 }

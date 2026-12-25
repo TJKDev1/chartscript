@@ -998,12 +998,13 @@ impl Writer {
         }
     }
 
-    /// Gives a new value to the last text declared, if the script has one of its own.
+    /// Gives a new value to the last text declared, or adds one to it with `+=`, if the script has one of its own.
     fn text_assignment(&mut self, functions: usize) -> String {
         let value = self.text(functions);
+        let op = self.random.pick(&["=", "+="]);
         let last = self.known.texts.last();
         last.filter(|name| name.starts_with('v'))
-            .map_or_else(String::new, |found| format!("{found} = {value}\n"))
+            .map_or_else(String::new, |found| format!("{found} {op} {value}\n"))
     }
 
     /// A record with texts.
@@ -1036,7 +1037,17 @@ impl Writer {
             return name;
         }
         self.room = self.room.strict_sub(1);
-        let out = match self.random.below(10) {
+        let out = match self.random.below(13) {
+            12 => {
+                let other = self.choose(|writer| &writer.known.texts);
+                format!("\"{{{name} + {other}}}{{{other}}}\"")
+            }
+            10 => format!("({name} + {})", self.text(functions)),
+            11 => format!(
+                "({} + {name} + {})",
+                self.text(functions),
+                self.text(functions)
+            ),
             9 => {
                 let field = self.random.pick(&["t", "u"]);
                 format!("({}).{field}", self.note(functions))
@@ -1138,7 +1149,16 @@ impl Writer {
             return self.bool_name();
         }
         self.room = self.room.strict_sub(1);
-        let out = match self.random.below(12) {
+        let out = match self.random.below(13) {
+            12 => {
+                let op = self.random.pick(&["==", "!="]);
+                // Names alone, because this bool can end up in a `{…}`, where no text can be written out (GRAMMAR.md §2).
+                let [a, b, c] = [(); 3].map(|()| self.choose(|writer| &writer.known.texts));
+                match self.random.below(2) {
+                    0 => format!("({a} {op} {b})"),
+                    _ => format!("({a} + {b} {op} {c} + {a})"),
+                }
+            }
             11 => {
                 let field = self.item_of_list("lr").map(|record| format!("{record}.y"));
                 let item = self.item_of_list("lb").or(field);
