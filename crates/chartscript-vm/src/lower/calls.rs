@@ -9,16 +9,13 @@ use alloc::vec::Vec;
 
 use chartscript_check::builtins::{Builtin, Constancy, Param, Returns, ValueType};
 use chartscript_check::{BuiltinParam, DeclarationId, Folded, Resolution, Type, TypeKind};
-use chartscript_syntax::ast::{
-    Arg, AstNode, CallSuffix, Expr, FieldSuffix, IndexSuffix, PostfixExpr, Suffix,
-};
+use chartscript_syntax::ast::{Arg, AstNode, CallSuffix, Expr, FieldSuffix, PostfixExpr, Suffix};
 use chartscript_syntax::{Span, SyntaxToken};
 
 use super::chain::{Chain, Link};
 use super::effects::is_effect;
 use super::expressions::Goal;
-use super::history::{HistoryOf, Read};
-use super::lists::{ChangeCall, ListRead};
+use super::lists::ChangeCall;
 use super::outputs::is_output;
 use super::{Lowered, Lowerer, Stop, all_at};
 use crate::instruction::{BinaryOp, Instruction, UnaryOp};
@@ -30,7 +27,7 @@ use crate::registers::{Num, Registers, Size, Word};
 use crate::strategy::AccountField;
 
 /// What a postfix expression starts with: a value, or the call of a name.
-enum Start<'a> {
+pub(super) enum Start<'a> {
     Value(Expr<'a>),
     /// A field of `position`, which is read without the others.
     Account(AccountField),
@@ -42,35 +39,15 @@ enum Start<'a> {
 /// How a chain is worked out: what it starts with, and the chain.
 ///
 /// [`Lowerer::postfix`] keeps it while the walk goes deeper, so it's in a box and takes no stack there.
-struct Started<'a> {
-    start: Start<'a>,
+pub(super) struct Started<'a> {
+    pub(super) start: Start<'a>,
     /// How many suffixes come after the start.
-    others: usize,
-    chain: Chain<'a>,
-}
-
-/// Where the walk over the suffixes after a value is.
-struct Walk<'a, 's> {
-    /// The value so far, and what it is.
-    place: Registers<Address>,
-    shape: Shape<'a>,
-    /// The name whose history an index reads, if it's one with nothing but fields after it.
-    of: Option<HistoryOf>,
-    /// Where the value is in what `of` names.
-    offset: Size,
-    left: &'s [Link<'a>],
-}
-
-/// A suffix that reads something, with the fields right after it.
-enum SuffixRead<'a> {
-    /// An item of a list, or its size.
-    Item(ListRead<'a>),
-    /// The history of a value, for an index at this place.
-    History(Read, IndexSuffix<'a>, Span),
+    pub(super) others: usize,
+    pub(super) chain: Chain<'a>,
 }
 
 /// What a call calls.
-enum Callee {
+pub(super) enum Callee {
     /// A function the script declares.
     Function(DeclarationId),
     /// `record`
@@ -127,7 +104,7 @@ struct FieldPlace<'a> {
 
 /// A built-in the VM has instructions for.
 #[derive(Clone, Copy)]
-enum Maths {
+pub(super) enum Maths {
     Unary(UnaryOp),
     /// One that works from the left over any number of arguments, as `min` does.
     Chain(BinaryOp),
@@ -273,7 +250,7 @@ impl<'a> Lowerer<'a> {
     }
 
     /// What `start` gives.
-    fn start_shape(&self, start: &Start<'a>) -> Shape<'a> {
+    pub(super) fn start_shape(&self, start: &Start<'a>) -> Shape<'a> {
         let types = self.checked.types();
         let of_type = |ty: Option<Type>| ty.map_or(Shape::Scalar(Size::NUM), Shape::Type);
         match start {
@@ -299,127 +276,6 @@ impl<'a> Lowerer<'a> {
                 _,
             ) => Shape::Scalar(Size::NUM),
         }
-    }
-
-    /// What the suffixes after the start of `started` give after `value`, which the start gave. The last may use
-    /// `hint` for its result.
-    ///
-    /// The places in lists and the indexes nest through here, so what each suffix means is worked out in a function of
-    /// its own, and kept in boxes.
-    fn suffixes(
-        &mut self,
-        value: Registers<Address>,
-        started: &Started<'a>,
-        hint: Option<Registers<Address>>,
-    ) -> Lowered<Registers<Address>> {
-        let Some(mut walk) = self.walk_from(value, started) else {
-            return Ok(value);
-        };
-        while let Some(read) = self.next_read(&mut walk)? {
-            let for_read = if walk.left.is_empty() { hint } else { None };
-            walk.place = match read.as_ref() {
-                SuffixRead::Item(item) => self.read_list(walk.place, item, for_read)?,
-                SuffixRead::History(past, index, at) => self.read_history(past, *index, *at)?,
-            };
-        }
-        Ok(walk.place)
-    }
-
-    /// The walk over the suffixes after the start of `started`, which gave `value`, if there are any.
-    fn walk_from<'s>(
-        &self,
-        value: Registers<Address>,
-        started: &'s Started<'a>,
-    ) -> Option<Box<Walk<'a, 's>>> {
-        let all = &started.chain.links;
-        let first = all.len().saturating_sub(started.others);
-        let left = all.get(first..).filter(|left| !left.is_empty())?;
-        let of = match &started.start {
-            Start::Value(base) => self.name_read(*base),
-            Start::Account(field) => Some(HistoryOf::Account(*field)),
-            Start::Call(..) | Start::Change(_) => None,
-        };
-        Some(Box::new(Walk {
-            place: value,
-            shape: self.start_shape(&started.start),
-            of,
-            offset: Size::default(),
-            left,
-        }))
-    }
-
-    /// Goes on with `walk` up to the next suffix that reads something. Gives that read, with `walk` at what comes after
-    /// it, or `None` at the end.
-    fn next_read(&mut self, walk: &mut Walk<'a, '_>) -> Lowered<Option<Box<SuffixRead<'a>>>> {
-        while let Some((Link { suffix, span: at }, after)) = walk.left.split_first() {
-            walk.left = after;
-            let read = match suffix {
-                Suffix::Field(_) if let Some(item) = self.item_of_shape(walk.shape) => {
-                    let (found, rest) = self.parse_list_read((suffix, after), item, *at)?;
-                    walk.left = rest;
-                    walk.shape = found.shape;
-                    SuffixRead::Item(found)
-                }
-                Suffix::Field(field) => {
-                    let (by, shape) = self.field(walk.shape, *field)?;
-                    walk.place = moved(walk.place, by);
-                    walk.offset = walk.offset.plus(by);
-                    walk.shape = shape;
-                    continue;
-                }
-                Suffix::Index(index) => {
-                    // `p[1].price` is `p.price[1]`, so only that field is read.
-                    let (by, shape, rest) = self.fields(walk.shape, after)?;
-                    walk.left = rest;
-                    walk.shape = shape;
-                    let past = Read {
-                        of: walk.of.unwrap_or(HistoryOf::Computed),
-                        now: moved(walk.place, by),
-                        offset: walk.offset.plus(by),
-                        size: self.size_of_shape(shape, *at)?,
-                    };
-                    SuffixRead::History(past, *index, *at)
-                }
-                // Only a list's methods are called after a `.`.
-                Suffix::Call(_) | _ => return Err(Stop::Bug(*at)),
-            };
-            walk.of = None;
-            walk.offset = Size::default();
-            return Ok(Some(Box::new(read)));
-        }
-        Ok(None)
-    }
-
-    /// The type of the items of a value of `shape`, if it's a list.
-    fn item_of_shape(&self, shape: Shape<'a>) -> Option<Type> {
-        if let Shape::Type(ty) = shape {
-            self.item_type(ty)
-        } else {
-            None
-        }
-    }
-
-    /// Where the fields that `links` start with lead in a value of `shape`, what's there, and the links after them.
-    pub(super) fn fields<'l>(
-        &mut self,
-        shape: Shape<'a>,
-        links: &'l [Link<'a>],
-    ) -> Lowered<(Size, Shape<'a>, &'l [Link<'a>])> {
-        let (mut offset, mut found, mut left) = (Size::default(), shape, links);
-        while let Some((
-            Link {
-                suffix: Suffix::Field(field),
-                ..
-            },
-            after,
-        )) = left.split_first()
-        {
-            let (by, field_shape) = self.field(found, *field)?;
-            offset = offset.plus(by);
-            found = field_shape;
-            left = after;
-        }
-        Ok((offset, found, left))
     }
 
     /// The size of the record `call` makes.

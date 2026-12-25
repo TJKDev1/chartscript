@@ -31,6 +31,7 @@ mod lists;
 mod outputs;
 mod statements;
 mod strategies;
+mod suffixes;
 mod texts;
 mod value_when;
 
