@@ -245,7 +245,9 @@ impl Program {
                     // The copy has room for every item, whichever list it's a copy of.
                     Some(copied) => {
                         let source = list_at(copied)?;
-                        source.item == own.item && source.rows <= own.rows && copied != list
+                        source.item_size == own.item_size
+                            && source.rows <= own.rows
+                            && copied != list
                     }
                 };
                 fits && own.kind != ListKind::Chosen
@@ -253,15 +255,15 @@ impl Program {
             ListUse::Choose { list, from } => {
                 let (entry, source) = (list_at(list)?, list_at(from)?);
                 entry.kind == ListKind::Chosen
-                    && source.item == entry.item
+                    && source.item_size == entry.item_size
                     && source.rows <= entry.rows
             }
             ListUse::Change { list, item } => {
                 let own = list_at(list)?;
-                own.kind != ListKind::Chosen && item.is_none_or(|size| size == own.item)
+                own.kind != ListKind::Chosen && item.is_none_or(|size| size == own.item())
             }
             ListUse::Read { list, end } => {
-                let item = list_at(list)?.item;
+                let item = list_at(list)?.item();
                 end.nums <= item.nums && end.words <= item.words
             }
         })
@@ -521,7 +523,7 @@ mod tests {
     use crate::effects::{ExitSide, Message, Signal, SignalKind, Unit};
     use crate::instruction::{Final, UnaryOp};
     use crate::kernels::{KernelCall, KernelKind};
-    use crate::lists::{List, ListChange, ListKind};
+    use crate::lists::{ItemSize, List, ListChange, ListKind};
     use crate::outputs::{Output, OutputKind, Texts};
     use crate::prices;
     use crate::program::{BarField, CallSite, Cost, Fill, Name, NameKind, Origin, Program, Ring};
@@ -1013,11 +1015,11 @@ mod tests {
     }
 
     /// A list whose items have two numbers and a word.
-    const fn list(kind: ListKind, rows: u32, start: Size) -> List {
+    fn list(kind: ListKind, rows: u32, start: Size) -> List {
         List {
             kind,
             rows,
-            item: Size { nums: 2, words: 1 },
+            item_size: ItemSize::of(Size { nums: 2, words: 1 }).unwrap(),
             start,
         }
     }
@@ -1129,7 +1131,7 @@ mod tests {
             list(ListKind::Chosen, 4, end),
             // 5: of items without a word
             List {
-                item: numbers,
+                item_size: ItemSize::of(numbers).unwrap(),
                 ..list(ListKind::Chosen, 3, end)
             },
             // 6 isn't there
@@ -1249,16 +1251,28 @@ mod tests {
     // ADR 0014, "Limits checked before the first bar": lists count towards the 32 MiB.
     #[test]
     fn lists_that_take_too_much_do_not_fit() {
-        let wide = |capacity, nums| List {
-            item: Size { nums, words: 0 },
-            ..list(ListKind::Let, capacity, Size::default())
-        };
-        for (nums, sound) in [(419, true), (420, false)] {
-            let instructions = vec![charge(1, 0), declare(0)];
+        // Six lists of 10,000 records of 64 numbers, and one that takes the rest.
+        for (nums, sound) in [(35, true), (36, false)] {
+            let mut lists: Vec<List> = vec![];
+            let mut start = Size::default();
+            for count in [64, 64, 64, 64, 64, 64, nums] {
+                let item = Size {
+                    nums: count,
+                    ..Size::default()
+                };
+                let next = List {
+                    item_size: ItemSize::of(item).unwrap(),
+                    ..list(ListKind::Let, 10_000, start)
+                };
+                start = start.plus(next.places().unwrap());
+                lists.push(next);
+            }
+            let mut instructions = vec![charge(1, 0)];
+            instructions.extend((0..7).map(declare));
             let found = Program {
-                lists: vec![wide(10_000, nums)],
-                // The declaration counts the copy of an item.
-                operations: 1 + prices::copying(nums),
+                lists,
+                // Each declaration counts the copy of an item.
+                operations: 1 + 6 * prices::copying(64) + prices::copying(nums),
                 ..program(instructions, &[1])
             };
             assert_eq!(found.is_sound(), sound, "10,000 items of {nums} numbers");

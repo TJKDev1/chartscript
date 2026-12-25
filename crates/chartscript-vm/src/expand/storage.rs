@@ -13,7 +13,7 @@ use super::callers;
 use crate::error::{CompileError, CompileErrorKind, StoragePart};
 use crate::instruction::File;
 use crate::ir::{Body, History};
-use crate::lists::{List, ListKind};
+use crate::lists::{ItemSize, List, ListKind};
 use crate::program::{CallSite, Origin, Ring};
 use crate::registers::Size;
 use crate::{MAX_STORAGE, prices};
@@ -170,7 +170,7 @@ impl Storage {
         let list = List {
             kind,
             rows,
-            item,
+            item_size: ItemSize::of(item)?,
             start: self.next_items,
         };
         // A script passes the limit on storage long before these pass a `u32`.

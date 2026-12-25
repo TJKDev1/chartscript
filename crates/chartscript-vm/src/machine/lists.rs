@@ -12,6 +12,7 @@
 
 use alloc::vec::Vec;
 use core::mem;
+use core::num::NonZeroU32;
 use core::ops::Range;
 
 use super::memory::{empty, index as index_of};
@@ -24,8 +25,9 @@ use crate::registers::Size;
 #[derive(Clone, Debug)]
 pub(super) struct Lists {
     held: Vec<Held>,
-    /// How many runs there have been. What an earlier run chose doesn't count in this one.
-    runs: u32,
+    /// The number of the run in progress, or of the last one. What an earlier run chose doesn't count in this one. It's
+    /// never 0, so that a [`Choice`] or none takes no more room than a choice.
+    run: NonZeroU32,
     /// The `state` lists changed since the last bar closed. It has room for all of them.
     changed: Vec<u32>,
     nums: Vec<f64>,
@@ -38,6 +40,10 @@ struct Held {
     now: Occupied,
     /// The same for the items that the last closed bar left, if it's a `state`.
     saved: Occupied,
+    /// The most items the list holds, which can be fewer than it has rows ([`List::rows`]). A copy gets that of the
+    /// list it copies. A run never has to put it back: a `state` that's a copy gets it on every run of the first bar,
+    /// and keeps it then.
+    capacity: u32,
     is_changed: bool,
     /// For an entry that stands for one of several lists, which one it is.
     chosen: Option<Choice>,
@@ -47,8 +53,8 @@ struct Held {
 #[derive(Clone, Copy, Debug)]
 struct Choice {
     list: u32,
-    /// The run that chose it ([`Lists::runs`]).
-    run: u32,
+    /// The run that chose it ([`Lists::run`]).
+    run: NonZeroU32,
 }
 
 /// The rows of a list that hold items.
@@ -56,19 +62,14 @@ struct Choice {
 struct Occupied {
     newest: u32,
     length: u32,
-    /// The most items the list holds, which can be fewer than it has rows ([`List::rows`]).
-    capacity: u32,
 }
 
 impl Occupied {
-    /// No items yet, in a list that holds as many as it has `rows`.
-    const fn none_of(rows: u32) -> Self {
-        Self {
-            newest: 0,
-            length: 0,
-            capacity: rows,
-        }
-    }
+    /// No items yet.
+    const NONE: Self = Self {
+        newest: 0,
+        length: 0,
+    };
 
     /// The row of the item `place` places back from the newest, if there's one, in a list that has `rows`.
     fn row(self, place: u32, rows: u32) -> Option<u32> {
@@ -92,8 +93,9 @@ impl Held {
     /// The entry `list` before the first run.
     const fn none_of(list: &List) -> Self {
         Self {
-            now: Occupied::none_of(list.rows),
-            saved: Occupied::none_of(list.rows),
+            now: Occupied::NONE,
+            saved: Occupied::NONE,
+            capacity: list.rows,
             is_changed: false,
             chosen: None,
         }
@@ -111,7 +113,7 @@ impl Lists {
         let states = lists.iter().filter(is_state).count();
         Self {
             held: lists.iter().map(Held::none_of).collect(),
-            runs: 0,
+            run: NonZeroU32::MIN,
             changed: Vec::with_capacity(states),
             nums: empty(index_of(places.nums)),
             words: empty(index_of(places.words)),
@@ -124,12 +126,12 @@ impl Lists {
         for (held, list) in self.held.iter_mut().zip(lists) {
             *held = Held::none_of(list);
         }
-        self.runs = 0;
+        self.run = NonZeroU32::MIN;
     }
 
     /// Puts back each `state` list that a tick changed, as the last closed bar left it.
     pub(super) fn start_run(&mut self, lists: &[List]) {
-        self.runs = self.runs.saturating_add(1);
+        self.run = self.run.saturating_add(1);
         self.copy_changed(lists, Direction::Restore);
     }
 
@@ -171,13 +173,14 @@ impl Lists {
     pub(super) fn declare(&mut self, lists: &[List], index: u32) {
         let own = self.entry_mut(lists, index);
         if let Some((list, held)) = own.filter(|(list, _)| list.kind == ListKind::Let) {
-            held.now = Occupied::none_of(list.rows);
+            held.now = Occupied::NONE;
+            held.capacity = list.rows;
         }
     }
 
     /// Makes the entry `index` stand for the list that the entry `from` is or stands for, until the run ends.
     pub(super) fn choose(&mut self, lists: &[List], index: u32, from: u32) {
-        let run = self.runs;
+        let run = self.run;
         let found = self.resolved(lists, from);
         if let Some((_, held)) = self.entry_mut(lists, index) {
             held.chosen = found.map(|list| Choice { list, run });
@@ -192,7 +195,7 @@ impl Lists {
             return Some(index);
         }
         let choice = held.chosen?;
-        (choice.run == self.runs).then_some(choice.list)
+        (choice.run == self.run).then_some(choice.list)
     }
 
     /// What a copy of the list `from` costs besides its operation: 1 for every 8 values.
@@ -210,11 +213,12 @@ impl Lists {
             return;
         };
         self.note_change(lists, index);
-        let now = found.map_or(Occupied::none_of(own.rows), |(list, held)| {
-            self.copy_items((list, held.now), own)
+        let (now, capacity) = found.map_or((Occupied::NONE, own.rows), |(list, held)| {
+            (self.copy_items((list, held.now), own), held.capacity)
         });
         if let Some((_, held)) = self.entry_mut(lists, index) {
             held.now = now;
+            held.capacity = capacity;
         }
     }
 
@@ -228,7 +232,7 @@ impl Lists {
         }
         Occupied {
             newest: held.length.saturating_sub(1),
-            ..held
+            length: held.length,
         }
     }
 
@@ -304,8 +308,7 @@ impl Lists {
         let next = now.newest.saturating_add(1).checked_rem(list.rows);
         held.now = Occupied {
             newest: next.unwrap_or(0),
-            length: now.length.saturating_add(1).min(now.capacity),
-            ..now
+            length: now.length.saturating_add(1).min(held.capacity),
         };
         let row = held.now.newest;
         self.write_row(list, row, item);
@@ -356,10 +359,10 @@ impl Lists {
         let (list, row) = self.row_at(lists, (source, place))?;
         let nums = self
             .nums
-            .get(range(list.start.nums, list.item.nums, row)?)?;
+            .get(range(list.start.nums, list.item().nums, row)?)?;
         let words = self
             .words
-            .get(range(list.start.words, list.item.words, row)?)?;
+            .get(range(list.start.words, list.item().words, row)?)?;
         Some((nums, words))
     }
 
@@ -372,12 +375,12 @@ impl Lists {
     fn write_row(&mut self, list: List, row: u32, (nums, words): (&[f64], &[u32])) {
         write(
             &mut self.nums,
-            range(list.start.nums, list.item.nums, row),
+            range(list.start.nums, list.item().nums, row),
             nums,
         );
         write(
             &mut self.words,
-            range(list.start.words, list.item.words, row),
+            range(list.start.words, list.item().words, row),
             words,
         );
     }
@@ -386,13 +389,13 @@ impl Lists {
     fn copy_row(&mut self, (list, from): (List, u32), (other, to): (List, u32)) {
         copy(
             &mut self.nums,
-            range(list.start.nums, list.item.nums, from),
-            range(other.start.nums, other.item.nums, to),
+            range(list.start.nums, list.item().nums, from),
+            range(other.start.nums, other.item().nums, to),
         );
         copy(
             &mut self.words,
-            range(list.start.words, list.item.words, from),
-            range(other.start.words, other.item.words, to),
+            range(list.start.words, list.item().words, from),
+            range(other.start.words, other.item().words, to),
         );
     }
 
@@ -409,8 +412,8 @@ impl Lists {
 }
 
 /// What copying `items` items of `list` costs.
-const fn copying(items: u32, list: List) -> u32 {
-    prices::copying(items.saturating_mul(list.item.values()))
+fn copying(items: u32, list: List) -> u32 {
+    prices::copying(items.saturating_mul(list.item().values()))
 }
 
 /// The places of the row `row` in an array where a list starts at `start` and each of its items has `count`
@@ -444,7 +447,7 @@ mod tests {
     use alloc::vec::Vec;
 
     use super::{List, Lists, copy};
-    use crate::lists::{ListChange, ListKind};
+    use crate::lists::{ItemSize, ListChange, ListKind};
     use crate::registers::Size;
 
     /// Lists of numbers with room for two, one after the other.
@@ -455,7 +458,7 @@ mod tests {
             let list = List {
                 kind: *kind,
                 rows: 2,
-                item: Size::NUM,
+                item_size: ItemSize::of(Size::NUM).unwrap(),
                 start,
             };
             start = start.plus(list.places().unwrap());

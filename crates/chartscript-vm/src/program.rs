@@ -263,7 +263,7 @@ impl Program {
                 return None;
             };
             let index = usize::try_from(list.0).ok()?;
-            Some(prices::copying(self.lists.get(index)?.item.values()))
+            Some(prices::copying(self.lists.get(index)?.item().values()))
         });
         given.fold(0, u32::saturating_add)
     }
@@ -333,9 +333,9 @@ impl Program {
                 total.saturating_add(size_of_val(template.pieces.as_slice()))
             }),
             size_of_val(self.lists.as_slice()),
-            // What the machine holds of each: three numbers for the items it has now, three for those saved, its flag, the
-            // list it stands for and the run that chose it, with whether there is one, and its place among those changed.
-            self.lists.len().saturating_mul(size_of::<[u32; 11]>()),
+            // What the machine holds of each: two numbers for the items it has now, two for those saved, its capacity, its
+            // flag, the list it stands for and the run that chose it, and its place among those changed.
+            self.lists.len().saturating_mul(size_of::<[u32; 9]>()),
             size_of_val(self.num_rings.as_slice()),
             size_of_val(self.word_rings.as_slice()),
         ]

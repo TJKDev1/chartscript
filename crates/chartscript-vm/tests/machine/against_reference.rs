@@ -448,3 +448,65 @@ fn generated_scripts_run_as_the_language_says() {
 fn more_generated_scripts_run_as_the_language_says() {
     compare_scripts(0x5851_f42d_4c95_7f2d);
 }
+
+fn bars_that_close_at(closes: &[f64]) -> Bars<'_> {
+    Bars {
+        close: closes,
+        ..Bars::default()
+    }
+}
+
+// ADR 0014, "Lists": a `state` that starts as a copy has the capacity of the list it copies on the run that closes the
+// first bar, whatever its ticks chose. The machine keeps one capacity for it, so later ticks have nothing to put back.
+#[test]
+fn a_kept_list_has_the_capacity_that_the_first_bar_closed_with() {
+    let source = "\
+chartscript 1
+indicator \"t\"
+let lnsmall = list(capacity: 2)
+let lnlarge = list(capacity: 5)
+for i in 0..5 {
+    lnsmall.push(close + i)
+    lnlarge.push(close * 10 + i)
+}
+state lnkept = if close > 5 then lnlarge else lnsmall
+let before = lnkept.size()
+for i in 0..4 { lnkept.push(close + i) }
+let size = lnkept.size()
+let oldest = lnkept.at(size - 1)
+let digits = 0
+for item in lnkept { digits = digits * 10 + item }
+";
+    let tree = parse(source).unwrap();
+    let checked = check(&tree);
+    let program = compile(&checked, &Settings::new()).unwrap();
+    for (first_close, capacity) in [(1.0, 2.0), (9.0, 5.0)] {
+        // Each run, with what the bars before it closed at.
+        let runs = [
+            (vec![1.0], Pass::Tick),
+            (vec![9.0], Pass::Tick),
+            (vec![1.0], Pass::Tick),
+            (vec![first_close], Pass::Close),
+            (vec![first_close, 1.0], Pass::Tick),
+            (vec![first_close, 9.0], Pass::Tick),
+            (vec![first_close, 2.0], Pass::Close),
+            (vec![first_close, 2.0, 9.0], Pass::Tick),
+            (vec![first_close, 2.0, 3.0], Pass::Close),
+        ];
+        let mut machine = Machine::new(program.clone());
+        for start in ["the first start", "a restart"] {
+            let mut evaluator = Reference::new(&tree, bars_that_close_at(&runs[0].0));
+            for (index, (closes, pass)) in runs.iter().enumerate() {
+                let account = Account::flat(1_000.0);
+                machine.set_account(account);
+                let result = machine.run(&bars_that_close_at(closes), *pass);
+                let expected = evaluator.run(bars_that_close_at(closes), account, *pass);
+                let run = format!("run {index} after {start}, with {first_close} first");
+                check_run(&machine, &result, &expected, (source, &run));
+            }
+            let size = machine.values(source).find(|(name, _)| *name == "size");
+            assert_eq!(size.unwrap().1, Value::Number(capacity), "{start}");
+            machine.restart();
+        }
+    }
+}
