@@ -740,6 +740,33 @@ mod tests {
         );
     }
 
+    // ADR 0014: a record that the script builds counts the fields of an item in it, also if only the reads of the
+    // item's fields say what it is.
+    #[test]
+    fn a_record_counts_the_fields_read_from_an_item_in_it() {
+        let reads = |of: &str, count: usize| -> String {
+            (0..count)
+                .map(|n| format!("\nlet v{n} = {of}.f{n}"))
+                .collect::<Vec<String>>()
+                .concat()
+        };
+        let message = "a record has at most 64 fields, counting those of the records inside it";
+        let list = "let xs = list(capacity: 2)";
+        let built = "record(a: 1, b: xs.at(0))";
+        checks(&format!("{list}\nlet r = {built}{}", reads("r.b", 62)));
+        fails(
+            &format!("{list}\nlet r = {built}{}", reads("r.b", 63)),
+            built,
+            message,
+        );
+        // An item that's too large by itself is the one mistake.
+        fails(
+            &format!("{list}\nlet r = {built}{}", reads("r.b", 65)),
+            "f64",
+            message,
+        );
+    }
+
     // LANGUAGE.md §6: an input takes the type of its default.
     #[test]
     fn an_input_takes_its_default_s_type() {
@@ -1584,6 +1611,114 @@ mod tests {
                 &format!("this is {found}, so it can't be called"),
             );
         }
+    }
+
+    // LANGUAGE.md §5: a value of which the script only reads a field is a record, and gets the errors of one.
+    #[test]
+    fn a_record_that_only_the_reads_of_its_fields_say() {
+        let prints = "`{…}` in text prints a number, text, a bool or a timeframe; this is a record with `up`";
+        let equal =
+            "`==` doesn't compare records; compare their fields, as in `a.price == b.price`";
+        let not_equal =
+            "`!=` doesn't compare records; compare their fields, as in `a.price != b.price`";
+        for (code, text, message) in [
+            (
+                "plot(r, \"R\")",
+                "r",
+                "`plot`'s `value` takes a number or a fraction; this is a record with `up`",
+            ),
+            (
+                "show(\"a\", \"R\", r)",
+                "r",
+                "`show`'s `value` takes a number, text or a bool; this is a record with `up`",
+            ),
+            ("let t = \"it is {r}\"", "r", prints),
+            ("let e = r == r", "r", equal),
+            ("let e = r != r", "r", not_equal),
+            ("let e = xs.at(1) == r", "xs.at(1)", equal),
+            ("for x in xs {\n    let t = \"{x}\"\n}", "x", prints),
+            ("fn f(v) = \"{v}\"\nlet t = f(r)", "v", prints),
+            ("let q = record(a: r)\nlet t = \"{q.a}\"", "q.a", prints),
+            (
+                "when y > 0 {\n    enter(long, size: r)\n}",
+                "r",
+                "`enter`'s `size:` takes a number or a fraction; this is a record with `up`",
+            ),
+            (
+                "when y > 0 {\n    enter(long, size: 1, stop: r)\n}",
+                "r",
+                "`enter`'s `stop:` takes a number or a fraction; this is a record with `up`",
+            ),
+            (
+                "when y > 0 {\n    enter(long, size: 1, stop: 1, take: r)\n}",
+                "r",
+                "`enter`'s `take:` takes a number, a fraction or a multiple of the stop; this is a record with `up`",
+            ),
+            (
+                "when y > 0 {\n    enter(long, size: 1, stop: 1, trail: r)\n}",
+                "r",
+                "`enter`'s `trail:` takes a number, a fraction or a multiple of the stop; this is a record with `up`",
+            ),
+        ] {
+            for record in ["xs.at(0)", "record(up: close > 1)"] {
+                let before = "strategy \"s\"\nlet xs = list(capacity: 2)";
+                let same = "let same = if close > 1 then r else xs.at(0)";
+                let read = "let y = if r.up then 1 else 2";
+                let source = format!("{before}\nlet r = {record}\n{same}\n{read}\n{code}");
+                fails(&source, text, message);
+            }
+        }
+        // A function that's never called has the error too, because no call can make it right.
+        fails("fn f(p) = if p.up then \"{p}\" else \"\"", "p", prints);
+        // A parameter that names its type says what the value is, so reading its field is the mistake.
+        fails(
+            "let xs = list(capacity: 2)\nlet r = xs.at(0)\nlet y = r.up\nfn f(v: number) = v\nlet z = f(r)",
+            "up",
+            "this is a number, which has no fields",
+        );
+    }
+
+    // LANGUAGE.md §5: without a read of a field it's a number, and with a `push` it's what that gives.
+    #[test]
+    fn an_item_that_is_a_number_after_all() {
+        for code in [
+            "plot(r, \"R\")\nlet t = \"{r}\"\nlet e = r == xs.at(1)",
+            "let y = r.price\nplot(y, \"Y\")\nlet t = \"{r.price}\"\nlet e = y != r.price",
+            "let y = r.price\nplot(y, \"Y\")\nxs.push(record(price: 1))",
+            "fn f(v) = \"{v}\"\nlet t = f(r)",
+        ] {
+            checks(&format!(
+                "let xs = list(capacity: 2)\nlet r = xs.at(0)\n{code}"
+            ));
+        }
+        assert_eq!(
+            type_of("let xs = list(capacity: 2)\nlet r = xs.at(0)", "r"),
+            "Number"
+        );
+        assert_eq!(
+            type_of(
+                "let xs = list(capacity: 2)\nlet r = xs.at(0)\nlet y = r.price",
+                "r"
+            ),
+            "record(price: Number)"
+        );
+    }
+
+    // GRAMMAR.md §7: the errors found last are in source order too, and count for the most that are kept.
+    #[test]
+    fn errors_on_such_a_record_are_in_order_and_counted() {
+        let before = "let xs = list(capacity: 2)\nlet r = xs.at(0)\nlet y = r.up";
+        let found = errors(&format!(
+            "{before}\nlet a = \"{{r}}\"\nlet b = close + \"b\"\nlet c = r == r"
+        ));
+        let texts: Vec<&str> = found.iter().map(|(text, _)| text.as_str()).collect();
+        assert_eq!(texts, ["r", "close", "r"]);
+        let lines = (0..101)
+            .map(|n| format!("\nlet t{n} = \"{{r}}\""))
+            .collect::<Vec<String>>()
+            .concat();
+        let (_, _, _, types) = checked(&format!("{before}{lines}"));
+        assert_eq!((types.errors().len(), types.more_errors()), (100, 1));
     }
 
     // LANGUAGE.md §5: the field that holds a list by mistake is still a field.

@@ -199,7 +199,8 @@ nothing above it says makes them numbers, as it does with a parameter (below). S
 first `push` goes above the `+` that joins its items. A bare `na` is a number unless something
 uses it as a colour ([ADR 0005](adr/0005-values-of-every-type.md)). Any other value whose type nothing in
 the script says, such as an item of a list that nothing is put in, is a number, or a record of the
-fields the script reads from it. A list can't hold lists, and a record's field can't hold one.
+fields the script reads from it, with the same rules as any other record. A list can't hold lists, and a
+record's field can't hold one.
 
 A function's parameter has one type in every call. Without a written type it takes the type from
 what the body does with it and what the calls pass, the first call that says more fixing it. One
