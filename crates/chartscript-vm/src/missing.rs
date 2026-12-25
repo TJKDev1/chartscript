@@ -14,8 +14,6 @@ pub enum Missing {
     Builtin(&'static Builtin),
     /// Libraries, their functions included.
     Libraries,
-    /// A list as a value: a copy of one, one that's passed to a function or given by one, or a choice of two.
-    Lists,
     /// Values of a type, such as text.
     Values(ValueType),
 }
@@ -25,7 +23,6 @@ impl fmt::Display for Missing {
         let what = match self {
             Self::Builtin(builtin) => return write!(f, "`{}`", builtin.name),
             Self::Libraries => "libraries",
-            Self::Lists => "this use of a list",
             Self::Values(ty) => values(*ty),
         };
         f.write_str(what)

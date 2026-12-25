@@ -162,10 +162,15 @@ fn a_list_method_is_a_call_that_copies_one_item() {
     for (fields, extra) in [(1, 0), (7, 0), (8, 1), (64, 8)] {
         let item = record(fields);
         let before = format!(
-            "let r = {item}\nlet x = 0\nlet xs = list(capacity: 5)\nxs.push(r)\nstate ys = list(capacity: 5)\nys.push(r)"
+            "fn same(l) = l\nlet r = {item}\nlet x = 0\nlet xs = list(capacity: 5)\nxs.push(r)\nstate ys = list(capacity: 5)\nys.push(r)"
         );
         for (code, expected) in [
             ("let a = list(capacity: 5)\na.push(1)", 2 + 1 + 2),
+            (
+                "let a = list(capacity: 5)\na.push(r)",
+                2 + extra + 1 + 2 + extra,
+            ),
+            ("x = list(capacity: 5).size()", 2 + 1 + 1),
             ("state a = list(capacity: 5)\na.push(1)", 2 + 1 + 2),
             ("xs.push(r)", 2 + extra),
             ("ys.push(r)", 2 + extra),
@@ -183,6 +188,19 @@ fn a_list_method_is_a_call_that_copies_one_item() {
             ("for i in xs { }", 1 + 1 + extra),
             ("for i in xs { x += i.f0 }", 1 + 1 + extra + 1),
             ("for i in ys { for j in xs { } }", 2 * (1 + 1 + extra)),
+            // An operation that gives a list counts one item, which a run doesn't pay for (ADR 0023).
+            ("let a = xs", 1 + extra),
+            ("state a = xs", 1 + extra),
+            ("x = same(xs).size()", 2 + (1 + extra) + 1 + 1),
+            ("x = same(same(xs)).size()", 2 * (2 + 1 + extra) + 1 + 1),
+            (
+                "x = (if x > 1 then xs else ys).size()",
+                2 + 2 * extra + 1 + 1,
+            ),
+            (
+                "for i in same(xs) { }",
+                2 + (1 + extra) + (1 + extra) + 1 + extra,
+            ),
         ] {
             assert_eq!(units(&before, code), expected, "`{code}` of {fields}");
         }

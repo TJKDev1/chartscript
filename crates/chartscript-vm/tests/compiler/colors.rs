@@ -695,6 +695,57 @@ fn an_item_has_the_colours_of_everything_put_in_its_list() {
     check_with_bools(&format!("{list}let c = up\nif p {{ c = xs.at(0) }}"), "up");
 }
 
+// ADR 0027, "Which colours count": a copy has the colours of the list it copies and its own, and the original none of the
+// copy's. A choice and a call have the colours of each list they can give, wherever something is put in it.
+#[test]
+fn a_copied_or_chosen_list_has_the_colours_of_its_sources() {
+    let lists = "\
+fn pick(which, a, b) {
+    if which { return a }
+    return b
+}
+let xs = list(capacity: 3)
+let ys = list(capacity: 3)
+xs.push(up)
+ys.push(down)
+";
+    for (code, colors) in [
+        (
+            "let copy = xs\ncopy.push(muted)\nlet c = copy.at(0)",
+            "muted up",
+        ),
+        ("let copy = xs\ncopy.push(muted)\nlet c = xs.at(0)", "up"),
+        (
+            "let copy = xs\nlet c = copy.at(0)\nxs.push(muted)",
+            "muted up",
+        ),
+        ("state copy = xs\nlet c = copy.at(0)", "up"),
+        ("let c = (if p then xs else ys).at(0)", "down up"),
+        (
+            "let c = (if p then xs else if q then ys else list(capacity: 1)).at(0)",
+            "down up",
+        ),
+        (
+            "let c = pick(p, xs, ys).at(0)\nys.push(muted)",
+            "down muted up",
+        ),
+        ("let c = pick(p, xs, xs).at(0)", "up"),
+        ("let c = up\nfor x in pick(p, ys, ys) { c = x }", "down up"),
+        (
+            "let c = accent\nif p { c = list(capacity: 2).at(0) }",
+            "accent",
+        ),
+    ] {
+        check_with_bools(&format!("{lists}{code}"), colors);
+    }
+    // Each field has its own.
+    check_with_bools(
+        "let xs = list(capacity: 3)\nxs.push(record(a: up, b: down))\nlet copy = xs\n\
+         copy.push(record(a: muted, b: accent))\nlet c = (if p then xs else copy).at(0).b",
+        "accent down",
+    );
+}
+
 // ADR 0027: each copy of the code has lists of its own.
 #[test]
 fn each_copy_has_lists_of_its_own() {
@@ -732,6 +783,14 @@ fn a_mix_that_goes_through_a_list_feeds_back() {
             "let ys = list(capacity: 3)\nfor x in xs { ys.push(mix(x, down, 50%)) }\nxs.set(0, ys.at(1))",
             "Line 6, column 23",
         ),
+        (
+            "let ys = xs\nxs.push(mix(ys.at(0), down, 50%))",
+            "Line 6, column 9",
+        ),
+        (
+            "xs.push(mix((if close > 1 then xs else xs).at(0), down, 50%))",
+            "Line 5, column 9",
+        ),
     ] {
         let found = error_of(&format!("{list}{code}"));
         assert_eq!(found, format!("{place}: {FEEDS_BACK}"), "{code}");
@@ -743,5 +802,10 @@ fn a_mix_that_goes_through_a_list_feeds_back() {
     check(
         &format!("{list}let c = mix(xs.at(0), down, 50%)"),
         "mix(up, down, 50%)",
+    );
+    // A copy doesn't lead back to the original.
+    check(
+        &format!("{list}let ys = xs\nys.push(mix(xs.at(0), down, 50%))\nlet c = ys.at(0)"),
+        "mix(up, down, 50%) up",
     );
 }

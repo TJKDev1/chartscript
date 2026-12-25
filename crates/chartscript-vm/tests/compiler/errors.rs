@@ -310,40 +310,17 @@ fn what_is_missing_says_so() {
     }
 }
 
-// Only a name that `let` or `state` declares can hold a list yet. Each of these uses one as a value (#24).
+// BUILTINS.md §11: `intrabars` gives a list, and a script can't get one from it yet (#23).
 #[test]
-fn a_list_as_a_value_is_missing() {
-    let missing = "ChartScript can't run this use of a list yet";
-    let lists = "let xs = list(capacity: 5)\nxs.push(1)\n";
+fn a_list_of_inner_bars_is_missing() {
     for (code, place) in [
-        ("let ys = xs", "Line 5, column 10"),
-        ("let ys = intrabars(1m)", "Line 5, column 10"),
-        (
-            "let ys = (if close > 1 then xs else xs)",
-            "Line 5, column 10",
-        ),
-        (
-            "let n = (if close > 1 then xs else xs).size()",
-            "Line 5, column 10",
-        ),
-        ("let n = list(capacity: 2).size()", "Line 5, column 9"),
-        (
-            "for x in if close > 1 then xs else xs { }",
-            "Line 5, column 10",
-        ),
-        ("fn f(a) = a.size()\nlet n = f(xs)", "Line 6, column 11"),
-        (
-            "fn f(a) = a.size()\nlet n = f(list(capacity: 2))",
-            "Line 6, column 11",
-        ),
-        (
-            "fn f() {\nlet a = list(capacity: 2)\nreturn a\n}\nlet n = f().size()",
-            "Line 9, column 9",
-        ),
+        ("let ys = intrabars(1m)", "Line 3, column 10"),
+        ("let n = (intrabars(1m)).size()", "Line 3, column 10"),
+        ("for y in intrabars(1m) { }", "Line 3, column 10"),
     ] {
         assert_eq!(
-            error_of(&format!("{lists}{code}")),
-            format!("{place}: {missing}"),
+            error_of(code),
+            format!("{place}: ChartScript can't run `intrabars` yet"),
             "{code}"
         );
     }

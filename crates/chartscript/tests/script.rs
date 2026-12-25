@@ -175,14 +175,14 @@ mod tests {
             "Line 1, column 13: this script is written for ChartScript 2, and this app supports only \
              ChartScript 1; update the app to run it"
         );
-        let list = script("let l = list(capacity: 2)\nl.push(close)\nlet copy = l");
+        let text = script("let greeting = \"hello\"");
+        assert!(matches!(
+            refused_kind(&text),
+            Some(CompileErrorKind::Missing(Missing::Values(_)))
+        ));
         assert_eq!(
-            refused_kind(&list),
-            Some(CompileErrorKind::Missing(Missing::Lists))
-        );
-        assert_eq!(
-            refused(&list, &Settings::new()),
-            "Line 5, column 12: ChartScript can't run this use of a list yet"
+            refused(&text, &Settings::new()),
+            "Line 3, column 16: ChartScript can't run this use of text yet"
         );
     }
 

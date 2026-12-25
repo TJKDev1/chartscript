@@ -67,7 +67,8 @@ pub struct Types {
 impl Types {
     /// The type of the expression `node`, or `None` if the walk skipped it. For a `[…]` suffix,
     /// it's the type of the value the suffix reads the history of, which is the type of the read
-    /// too.
+    /// too. For the `(…)` suffix of a call that gives a list, it's the type of that list, and any other
+    /// `(…)` has none.
     #[must_use]
     #[cfg_attr(test, track_caller)]
     pub fn of_expression(&self, node: NodeId) -> Option<Type> {

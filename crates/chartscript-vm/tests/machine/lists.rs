@@ -574,3 +574,295 @@ let left = drop_all(close)",
     );
     assert_eq!(machine.units_spent(), UNITS_PER_RUN);
 }
+
+/// Functions that the tests below share: one writes the items of a list as digits, the newest first, and one gives one
+/// of two lists.
+const LIST_FUNCTIONS: &str = "\
+fn digits(xs) {
+    let written = 0
+    for x in xs { written = written * 10 + x }
+    return written
+}
+fn pick(p, a, b) {
+    if p { return a }
+    return b
+}
+";
+
+// LANGUAGE.md §5, BUILTINS.md §12: `let copy = xs` copies the items into a list of its own with the same capacity. The
+// list has gone round here, so its items don't start in the first row.
+#[test]
+fn a_copy_is_a_list_of_its_own() {
+    let code = format!(
+        "{LIST_FUNCTIONS}\
+let xs = list(capacity: 3)
+for i in 1..=5 {{ xs.push(i) }}
+let copy = xs
+let same = digits(copy)
+copy.push(6)
+copy.push(7)
+xs.remove(1)
+xs.set(0, 9)
+let changed = digits(copy)
+let original = digits(xs)
+let empty = list(capacity: 2)
+let none = empty
+let size = none.size()
+none.push(1)
+none.push(2)
+none.push(3)
+let filled = digits(none)"
+    );
+    check_bars(
+        &code,
+        &[1.0, 2.0],
+        &[
+            ("same", "543 543"),
+            ("changed", "765 765"),
+            ("original", "93 93"),
+            ("size", "0 0"),
+            ("filled", "32 32"),
+        ],
+    );
+}
+
+// BUILTINS.md §12: a copy has the capacity of the list it copies, also where that's known only when the script runs.
+#[test]
+fn a_copy_of_one_of_two_lists_has_its_capacity() {
+    let code = format!(
+        "{LIST_FUNCTIONS}\
+let small = list(capacity: 2)
+let large = list(capacity: 4)
+for i in 1..=4 {{
+    small.push(i)
+    large.push(i)
+}}
+let copy = if close > 1 then small else large
+let same = digits(copy)
+copy.push(5)
+copy.push(6)
+let pushed = digits(copy)
+copy.remove(1)
+let removed = digits(copy)
+copy.push(7)
+copy.push(8)
+let full = digits(copy)
+let again = copy
+again.push(9)
+let of_copy = digits(again)
+state kept = pick(close > 1, small, large)
+kept.push(bar_index)
+let of_state = digits(kept)"
+    );
+    check_bars(
+        &code,
+        &[1.0, 2.0],
+        &[
+            ("same", "4321 43"),
+            ("pushed", "6543 65"),
+            ("removed", "643 6"),
+            ("full", "8764 87"),
+            ("of_copy", "9876 98"),
+            // It keeps the capacity it got on the first bar.
+            ("of_state", "432 1043"),
+        ],
+    );
+}
+
+// LANGUAGE.md §5: a `state` gets its first value on the first bar, and a tick of that bar leaves nothing (§12).
+#[test]
+fn a_state_copies_a_list_on_the_first_bar_only() {
+    let source = script(&format!(
+        "{LIST_FUNCTIONS}\
+let now = list(capacity: 3)
+now.push(close)
+now.push(close + 4)
+state kept = now
+let before = digits(kept)
+kept.push(close)
+let after = digits(kept)"
+    ));
+    let mut live = machine_of(&source);
+    let mut reloaded = machine_of(&source);
+    for (close, before, after) in [(1.0, "51", "151"), (2.0, "151", "215"), (3.0, "215", "321")] {
+        for tick in [4.0, 3.0] {
+            run(&mut live, tick, Pass::Tick).unwrap();
+        }
+        for machine in [&mut live, &mut reloaded] {
+            run(machine, close, Pass::Close).unwrap();
+            let read = |name: &str| written(value_of(machine, &source, name));
+            assert_eq!([read("before"), read("after")], [before, after], "{close}");
+        }
+        assert_eq!(live.units_spent(), reloaded.units_spent(), "at {close}");
+    }
+}
+
+// LANGUAGE.md §5: a list is a value. A function takes and gives one, an `if` expression chooses one, and `list(…)` needs
+// no name.
+#[test]
+fn functions_and_choices_give_lists() {
+    let code = format!(
+        "{LIST_FUNCTIONS}\
+fn first(count) {{
+    let own = list(capacity: 3)
+    for i in 1..=count {{ own.push(i) }}
+    return own
+}}
+fn same(xs) = xs
+let xs = list(capacity: 3)
+let ys = list(capacity: 3)
+for i in 1..=3 {{
+    xs.push(i)
+    ys.push(i + 3)
+}}
+let picked = digits(pick(close > 1, xs, ys))
+let item = pick(close > 1, xs, ys).at(0)
+let made = first(close).size()
+let two = first(2).at(1) * 10 + first(3).at(0)
+let nested = digits(pick(true, same(same(first(2))), first(3)))
+let chosen = digits(if close == 1 then xs else if close == 2 then ys else first(1))
+let place = (if close > 1 then xs else ys).at(close)
+let unnamed = list(capacity: 3).size()
+let nothing = list(capacity: 3).at(0)
+let passed = digits(list(capacity: 3))
+let earlier = same(xs).at(0)[1]"
+    );
+    check_bars(
+        &code,
+        &[1.0, 2.0, 3.0],
+        &[
+            ("picked", "654 321 321"),
+            ("item", "6 3 3"),
+            ("made", "1 2 3"),
+            ("two", "13 13 13"),
+            ("nested", "21 21 21"),
+            ("chosen", "321 654 1"),
+            ("place", "5 1 na"),
+            ("unnamed", "0 0 0"),
+            ("nothing", "na na na"),
+            ("passed", "0 0 0"),
+            ("earlier", "na 3 3"),
+        ],
+    );
+}
+
+// ADR 0014, "Lists": items with values in both files go with a list, and one field of an item is read alone.
+#[test]
+fn a_list_of_records_is_a_value() {
+    let code = "\
+fn same(xs) = xs
+state xs = list(capacity: 2)
+xs.push(record(price: close, inner: record(up: close > 1, by: close * 2)))
+let copy = xs
+copy.push(record(price: 0, inner: record(up: false, by: 0)))
+let price = copy.at(1).price
+let up = same(copy).at(1).inner.up
+let by = (if close > 0 then copy else xs).at(1).inner.by
+let before = same(xs).at(0).price[1]";
+    check_bars(
+        code,
+        &[1.0, 2.0],
+        &[
+            ("price", "1 2"),
+            ("up", "false true"),
+            ("by", "2 4"),
+            ("before", "na 1"),
+        ],
+    );
+}
+
+// BUILTINS.md §12: a `for` over an `if` expression or a call of the script's function goes over the items there were when
+// it started, whatever its body does to the list.
+#[test]
+fn a_for_over_a_choice_goes_over_a_copy() {
+    let code = format!(
+        "{LIST_FUNCTIONS}\
+let xs = list(capacity: 3)
+let ys = list(capacity: 3)
+for i in 1..=3 {{ xs.push(i) }}
+let seen = 0
+for x in if close > 0 then xs else ys {{
+    seen = seen * 10 + x
+    xs.push(x + 3)
+}}
+let left = digits(xs)
+let passes = 0
+for x in (pick(close > 0, xs, ys)) {{
+    xs.clear()
+    passes += 1
+}}
+let none = xs.size()"
+    );
+    check_bars(
+        &code,
+        &[1.0],
+        &[
+            ("seen", "321"),
+            ("left", "456"),
+            ("passes", "3"),
+            ("none", "0"),
+        ],
+    );
+}
+
+// ADR 0023: a copy adds 1 for every 8 values the list holds, a `state` on every run. So does a `for` directly over a
+// call or an `if`. Passing a list on, choosing one and a `return` copy nothing.
+#[test]
+fn a_copy_pays_for_the_items_there_are() {
+    let copied = 30_u32.strict_div(8);
+    for (code, units) in [
+        ("let copy = xs", 1 + copied),
+        ("state copy = xs", 1 + copied),
+        ("let copy = same(xs)", 2 + 1 + 1 + copied),
+        ("let n = same(xs).size()", 2 + 1 + 1 + 1),
+        ("let n = (if close > 1 then xs else xs).size()", 2 + 1 + 1),
+        ("for x in xs { }", 1 + 15),
+        ("for x in same(xs) { }", 2 + 1 + 1 + copied + 15),
+        (
+            "for x in (if close > 1 then xs else xs) { }",
+            2 + 1 + copied + 15,
+        ),
+    ] {
+        let units_of = |added: &str| {
+            let source = script(&format!(
+                "\
+fn same(a) = a
+let xs = list(capacity: 100)
+for i in 0..15 {{ xs.push(record(a: close, b: close)) }}
+{added}"
+            ));
+            let mut machine = machine_of(&source);
+            let first = self::units(&mut machine, 2.0);
+            assert_eq!(self::units(&mut machine, 2.0), first, "`{added}` again");
+            first
+        };
+        assert_eq!(units_of(code) - units_of(""), units, "`{code}`");
+    }
+}
+
+// ADR 0023: a run that runs out in a copy says so at the copy, and leaves nothing of it.
+#[test]
+fn a_run_can_run_out_in_a_copy() {
+    let source = script(
+        "\
+state xs = list(capacity: 10_000)
+let r = record(a: 1, b: 1, c: 1, d: 1, e: 1, f: 1, g: 1, h: 1)
+for i in 0..5_000 { xs.push(r) }
+let size = 0
+for i in 0..close {
+    let copy = xs
+    size += copy.size()
+}",
+    );
+    let mut machine = machine_of(&source);
+    run(&mut machine, 10.0, Pass::Close).unwrap();
+    assert_eq!(value_of(&machine, &source, "size"), Value::Number(50_000.0));
+    let error = run(&mut machine, 200.0, Pass::Tick).unwrap_err();
+    assert_eq!(
+        error.located(&source).to_string(),
+        "Line 8, column 5: the script ran out of fuel on bar 1; each run of a bar gets 1,000,000 units"
+    );
+    assert_eq!(machine.units_spent(), UNITS_PER_RUN);
+    run(&mut machine, 1.0, Pass::Close).unwrap();
+    assert_eq!(value_of(&machine, &source, "size"), Value::Number(10_000.0));
+}

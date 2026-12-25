@@ -9,14 +9,16 @@ use alloc::vec::Vec;
 
 use chartscript_check::builtins::{Builtin, Constancy, Param, Returns, ValueType};
 use chartscript_check::{BuiltinParam, DeclarationId, Folded, Resolution, Type, TypeKind};
-use chartscript_syntax::ast::{Arg, AstNode, CallSuffix, Expr, FieldSuffix, PostfixExpr, Suffix};
+use chartscript_syntax::ast::{
+    Arg, AstNode, CallSuffix, Expr, FieldSuffix, IndexSuffix, PostfixExpr, Suffix,
+};
 use chartscript_syntax::{Span, SyntaxToken};
 
 use super::chain::{Chain, Link};
 use super::effects::is_effect;
 use super::expressions::Goal;
 use super::history::{HistoryOf, Read};
-use super::lists::MethodRead;
+use super::lists::{ChangeCall, ListRead};
 use super::outputs::is_output;
 use super::{Lowered, Lowerer, Stop, all_at};
 use crate::instruction::{BinaryOp, Instruction, UnaryOp};
@@ -33,8 +35,8 @@ enum Start<'a> {
     /// A field of `position`, which is read without the others.
     Account(AccountField),
     Call(Callee, Called<'a>),
-    /// The call of a list's method, with the fields right after it.
-    Method(MethodRead<'a>),
+    /// A call that changes a list. It's a statement of its own, and gives no value.
+    Change(ChangeCall<'a>),
 }
 
 /// How a chain is worked out: what it starts with, and the chain.
@@ -47,12 +49,34 @@ struct Started<'a> {
     chain: Chain<'a>,
 }
 
+/// Where the walk over the suffixes after a value is.
+struct Walk<'a, 's> {
+    /// The value so far, and what it is.
+    place: Registers<Address>,
+    shape: Shape<'a>,
+    /// The name whose history an index reads, if it's one with nothing but fields after it.
+    of: Option<HistoryOf>,
+    /// Where the value is in what `of` names.
+    offset: Size,
+    left: &'s [Link<'a>],
+}
+
+/// A suffix that reads something, with the fields right after it.
+enum SuffixRead<'a> {
+    /// An item of a list, or its size.
+    Item(ListRead<'a>),
+    /// The history of a value, for an index at this place.
+    History(Read, IndexSuffix<'a>, Span),
+}
+
 /// What a call calls.
 enum Callee {
     /// A function the script declares.
     Function(DeclarationId),
     /// `record`
     Record,
+    /// `list(capacity: n)`
+    NewList(&'static Builtin),
     Maths(Maths),
     /// `fade(color, opacity)`
     Fade,
@@ -131,10 +155,11 @@ impl<'a> Lowerer<'a> {
         let found = match &started.start {
             Start::Value(base) => self.value(Some(*base), base.syntax().span()),
             Start::Account(field) => Ok(self.account_value(*field)),
-            Start::Method(read) => self.method(read, for_call),
+            Start::Change(call) => self.change_list(call).map(|()| all_at(Address::Local(0))),
             Start::Call(callee, call) => match callee {
                 Callee::Function(id) => self.function_call(*id, call, for_call),
                 Callee::Record => self.record(call, for_call),
+                Callee::NewList(builtin) => self.list_call(builtin, call),
                 Callee::Maths(function) => self.maths_call(*function, call, for_call),
                 Callee::Fade | Callee::Mix => self.color_call(call, for_call),
                 Callee::Kernel(kind, builtin) => self.kernel_call(*kind, builtin, call, for_call),
@@ -146,10 +171,7 @@ impl<'a> Lowerer<'a> {
             },
         };
         let value = found?;
-        if started.others == 0 {
-            return Ok(value);
-        }
-        self.suffixes(value, &started)
+        self.suffixes(value, &started, hint)
     }
 
     /// The size of a value of `shape`, at `at`.
@@ -183,6 +205,7 @@ impl<'a> Lowerer<'a> {
             Callee::Missing(builtin) => return self.missing_call(builtin, call),
             Callee::Function(_)
             | Callee::Record
+            | Callee::NewList(_)
             | Callee::Maths(_)
             | Callee::Kernel(..)
             | Callee::TrueRange
@@ -207,9 +230,8 @@ impl<'a> Lowerer<'a> {
 
     /// What `chain` starts with, and how many of its suffixes belong to that.
     fn start_of(&mut self, chain: &Chain<'a>, bug: Stop) -> Lowered<(Start<'a>, usize)> {
-        if let Some(call) = self.method_call(chain) {
-            let read = self.method_read(call, chain)?;
-            return Ok((Start::Method(read), read.links));
+        if let Some(call) = self.change_call(chain)? {
+            return Ok((Start::Change(call), chain.links.len()));
         }
         let base = chain.base;
         if let Some(field) = self.position_field(chain) {
@@ -257,9 +279,12 @@ impl<'a> Lowerer<'a> {
         match start {
             Start::Value(base) => of_type(types.of_expression(base.syntax().id())),
             Start::Account(field) => Shape::Scalar(field.size()),
-            Start::Method(read) => read.shape,
+            Start::Change(_) => Shape::Scalar(Size::default()),
             Start::Call(Callee::Function(id), _) => of_type(types.of_declaration(*id)),
             Start::Call(Callee::Record, call) => Shape::Made(call.arguments),
+            Start::Call(Callee::NewList(_), call) => {
+                of_type(types.of_expression(call.arguments.syntax().id()))
+            }
             Start::Call(Callee::Fade | Callee::Mix, _) => Shape::Scalar(Size::WORD),
             Start::Call(Callee::Kernel(kind, builtin), _) => kernel_shape(*kind, builtin),
             Start::Call(Callee::ValueWhen(_), call) => {
@@ -276,62 +301,125 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    /// What the suffixes after the start of `started` give after `value`, which the start gave.
+    /// What the suffixes after the start of `started` give after `value`, which the start gave. The last may use
+    /// `hint` for its result.
+    ///
+    /// The places in lists and the indexes nest through here, so what each suffix means is worked out in a function of
+    /// its own, and kept in boxes.
     fn suffixes(
         &mut self,
         value: Registers<Address>,
         started: &Started<'a>,
+        hint: Option<Registers<Address>>,
     ) -> Lowered<Registers<Address>> {
-        let mut shape = self.start_shape(&started.start);
-        // The name whose history an index reads.
-        let mut of = match &started.start {
+        let Some(mut walk) = self.walk_from(value, started) else {
+            return Ok(value);
+        };
+        while let Some(read) = self.next_read(&mut walk)? {
+            let for_read = if walk.left.is_empty() { hint } else { None };
+            walk.place = match read.as_ref() {
+                SuffixRead::Item(item) => self.read_list(walk.place, item, for_read)?,
+                SuffixRead::History(past, index, at) => self.read_history(past, *index, *at)?,
+            };
+        }
+        Ok(walk.place)
+    }
+
+    /// The walk over the suffixes after the start of `started`, which gave `value`, if there are any.
+    fn walk_from<'s>(
+        &self,
+        value: Registers<Address>,
+        started: &'s Started<'a>,
+    ) -> Option<Box<Walk<'a, 's>>> {
+        let all = &started.chain.links;
+        let first = all.len().saturating_sub(started.others);
+        let left = all.get(first..).filter(|left| !left.is_empty())?;
+        let of = match &started.start {
             Start::Value(base) => self.name_read(*base),
             Start::Account(field) => Some(HistoryOf::Account(*field)),
-            Start::Call(..) | Start::Method(_) => None,
+            Start::Call(..) | Start::Change(_) => None,
         };
-        let mut place = value;
-        let mut offset = Size::default();
-        let all = &started.chain.links;
-        let own = all.len().saturating_sub(started.others);
-        let mut links = all.iter().skip(own).copied().peekable();
-        while let Some(Link { suffix, span: at }) = links.next() {
-            match suffix {
+        Some(Box::new(Walk {
+            place: value,
+            shape: self.start_shape(&started.start),
+            of,
+            offset: Size::default(),
+            left,
+        }))
+    }
+
+    /// Goes on with `walk` up to the next suffix that reads something. Gives that read, with `walk` at what comes after
+    /// it, or `None` at the end.
+    fn next_read(&mut self, walk: &mut Walk<'a, '_>) -> Lowered<Option<Box<SuffixRead<'a>>>> {
+        while let Some((Link { suffix, span: at }, after)) = walk.left.split_first() {
+            walk.left = after;
+            let read = match suffix {
+                Suffix::Field(_) if let Some(item) = self.item_of_shape(walk.shape) => {
+                    let (found, rest) = self.list_read((suffix, after), item, *at)?;
+                    walk.left = rest;
+                    walk.shape = found.shape;
+                    SuffixRead::Item(found)
+                }
                 Suffix::Field(field) => {
-                    let (by, field_shape) = self.field(shape, field)?;
-                    place = moved(place, by);
-                    offset = offset.plus(by);
-                    shape = field_shape;
+                    let (by, shape) = self.field(walk.shape, *field)?;
+                    walk.place = moved(walk.place, by);
+                    walk.offset = walk.offset.plus(by);
+                    walk.shape = shape;
+                    continue;
                 }
                 Suffix::Index(index) => {
                     // `p[1].price` is `p.price[1]`, so only that field is read.
-                    while let Some(Link {
-                        suffix: Suffix::Field(field),
-                        ..
-                    }) = links.peek().copied()
-                    {
-                        links.next();
-                        let (by, field_shape) = self.field(shape, field)?;
-                        place = moved(place, by);
-                        offset = offset.plus(by);
-                        shape = field_shape;
-                    }
-                    let read = Read {
-                        of: of.unwrap_or(HistoryOf::Computed),
-                        now: place,
-                        offset,
-                        size: self.size_of_shape(shape, at)?,
+                    let (by, shape, rest) = self.fields(walk.shape, after)?;
+                    walk.left = rest;
+                    walk.shape = shape;
+                    let past = Read {
+                        of: walk.of.unwrap_or(HistoryOf::Computed),
+                        now: moved(walk.place, by),
+                        offset: walk.offset.plus(by),
+                        size: self.size_of_shape(shape, *at)?,
                     };
-                    place = self.read_history(&read, index, at)?;
-                    of = None;
-                    offset = Size::default();
+                    SuffixRead::History(past, *index, *at)
                 }
-                // Only a list's methods are called after a `.`. This is one on a list without a name.
-                Suffix::Call(_) | _ => {
-                    return self.missing(Missing::Lists, suffix.syntax().span());
-                }
-            }
+                // Only a list's methods are called after a `.`.
+                Suffix::Call(_) | _ => return Err(Stop::Bug(*at)),
+            };
+            walk.of = None;
+            walk.offset = Size::default();
+            return Ok(Some(Box::new(read)));
         }
-        Ok(place)
+        Ok(None)
+    }
+
+    /// The type of the items of a value of `shape`, if it's a list.
+    fn item_of_shape(&self, shape: Shape<'a>) -> Option<Type> {
+        if let Shape::Type(ty) = shape {
+            self.item_type(ty)
+        } else {
+            None
+        }
+    }
+
+    /// Where the fields that `links` start with lead in a value of `shape`, what's there, and the links after them.
+    pub(super) fn fields<'l>(
+        &mut self,
+        shape: Shape<'a>,
+        links: &'l [Link<'a>],
+    ) -> Lowered<(Size, Shape<'a>, &'l [Link<'a>])> {
+        let (mut offset, mut found, mut left) = (Size::default(), shape, links);
+        while let Some((
+            Link {
+                suffix: Suffix::Field(field),
+                ..
+            },
+            after,
+        )) = left.split_first()
+        {
+            let (by, field_shape) = self.field(found, *field)?;
+            offset = offset.plus(by);
+            found = field_shape;
+            left = after;
+        }
+        Ok((offset, found, left))
     }
 
     /// The size of the record `call` makes.
@@ -373,9 +461,9 @@ impl<'a> Lowerer<'a> {
             TypeKind::Record(fields) => {
                 self.layout(fields.iter().map(|field| (field.name(), field.ty())), at)
             }
-            // The only thing after a list's `.` is a method.
-            TypeKind::List(_) => self.missing(Missing::Lists, at),
-            TypeKind::Value(_) | TypeKind::Nothing | TypeKind::Unknown | _ => Err(Stop::Bug(at)),
+            TypeKind::Value(_) | TypeKind::List(_) | TypeKind::Nothing | TypeKind::Unknown | _ => {
+                Err(Stop::Bug(at))
+            }
         }
     }
 
@@ -444,10 +532,11 @@ impl<'a> Lowerer<'a> {
             self.note_keeper(at)?;
         }
         let returned = self.checked.types().of_declaration(id);
-        let size = self.size_of(returned.ok_or(Stop::Bug(at))?, at)?;
+        let ty = returned.ok_or(Stop::Bug(at))?;
+        let size = self.size_of(ty, at)?;
         // The result goes after the arguments, not over them: a body can write one field of it and
         // then read an argument, as in `record(a: p.b, b: p.a)`.
-        let result = self.hint_or_fresh(hint, size);
+        let result = self.place_for(ty, size, hint, at)?;
         let step = Op::Call(Call {
             body: self.body_index(id),
             first_arg: self.body.current.args.len(),
@@ -685,10 +774,6 @@ impl<'a> Lowerer<'a> {
                 self.check_constant(arg, value);
             }
         }
-        if builtin.name == "list" {
-            // A new list that no name holds.
-            return self.missing(Missing::Lists, call.at);
-        }
         self.missing(Missing::Builtin(builtin), call.name)
     }
 }
@@ -762,6 +847,7 @@ pub(super) const fn moved(at: Registers<Address>, by: Size) -> Registers<Address
 fn callee_of(builtin: &'static Builtin) -> Callee {
     match builtin.name {
         "record" => Callee::Record,
+        "list" => Callee::NewList(builtin),
         "fade" => Callee::Fade,
         "mix" => Callee::Mix,
         "tr" => Callee::TrueRange,

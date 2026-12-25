@@ -362,8 +362,23 @@ impl<'a> Checker<'a> {
         while let Some(mut values) = self.next_suffix_values(&mut chain) {
             self.check_values(&mut values);
             chain.operand = self.suffix_result(values);
+            self.note_given_list(&chain);
         }
         self.close_chain(&chain, place)
+    }
+
+    /// Notes the type of what the suffix of `chain` that was just checked gives, if it's a call that gives a list. In
+    /// `list(capacity: 2).at(0)`, nothing else says what the list's items are.
+    fn note_given_list(&mut self, chain: &Chain<'a>) {
+        let checked = chain
+            .next
+            .checked_sub(1)
+            .and_then(|index| chain.suffixes.get(index));
+        if let (Some(Suffix::Call(call)), Operand::Value(given)) = (checked, chain.operand)
+            && matches!(self.table.slot(given.ty), Slot::List(_))
+        {
+            self.note_expression_type(call.syntax().id(), given.ty);
+        }
     }
 
     /// Checks each of `values`. It's open at every level, so keep locals and error paths out of it.

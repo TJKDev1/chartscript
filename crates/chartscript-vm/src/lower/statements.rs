@@ -346,10 +346,11 @@ impl<'a> Lowerer<'a> {
     /// Puts `value` where the function's result goes, and pays for that at `at`, a `return` or the
     /// value of a one-line function. Nothing in the function can read that place.
     pub(super) fn give_result(&mut self, value: Expr<'a>, at: Span) -> Lowered<()> {
-        let ty = self.checked.types().of_expression(value.syntax().id());
-        let size = self.size_of(ty.ok_or(Stop::Bug(at))?, at)?;
+        let known = self.checked.types().of_expression(value.syntax().id());
+        let ty = known.ok_or(Stop::Bug(at))?;
+        let size = self.size_of(ty, at)?;
         let mark = self.mark();
-        let goal = Goal::given(all_at(Address::Result(0)), size);
+        let goal = Goal::given(all_at(Address::Result(0)), size).listing(self.item_type(ty));
         self.value_into(Some(value), at, goal)?;
         self.release(mark);
         Ok(())

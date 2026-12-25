@@ -13,7 +13,7 @@ use super::callers;
 use crate::error::{CompileError, CompileErrorKind, StoragePart};
 use crate::instruction::File;
 use crate::ir::{Body, History};
-use crate::lists::List;
+use crate::lists::{List, ListKind};
 use crate::program::{CallSite, Origin, Ring};
 use crate::registers::Size;
 use crate::{MAX_STORAGE, prices};
@@ -147,20 +147,20 @@ impl Storage {
         )
     }
 
-    /// Makes room for a list of `capacity` items of the size `item`, made at `origin`, and gives its index.
+    /// Adds an entry for a list with room for `rows` items of the size `item`, made at `origin`, and gives its index.
     pub(super) fn add_list(
         &mut self,
-        capacity: u32,
+        kind: ListKind,
+        rows: u32,
         item: Size,
-        is_state: bool,
         origin: Origin,
     ) -> Option<u32> {
         let index = u32::try_from(self.lists.len()).ok()?;
         let list = List {
-            capacity,
+            kind,
+            rows,
             item,
             start: self.next_items,
-            is_state,
         };
         // A script passes the limit on storage long before these pass a `u32`.
         let taken = list.places().unwrap_or(Size {
@@ -170,6 +170,20 @@ impl Storage {
         self.next_items = self.next_items.plus(taken);
         self.lists.push((list, origin));
         Some(index)
+    }
+
+    /// The list at `index` among the program's, if it's there.
+    pub(super) fn list(&self, index: u32) -> Option<List> {
+        let (list, _) = self.lists.get(usize::try_from(index).ok()?)?;
+        Some(*list)
+    }
+
+    /// Notes that the entry `chosen` can stand for the list `from`. `None` if one of them isn't there.
+    pub(super) fn note_choice(&mut self, chosen: u32, from: u32) -> Option<()> {
+        let rows = self.list(from)?.rows;
+        let (list, _) = self.lists.get_mut(usize::try_from(chosen).ok()?)?;
+        list.rows = list.rows.max(rows);
+        Some(())
     }
 
     /// Notes that `size` registers from `offset` on of `history` are read `bars` back, at `origin`.

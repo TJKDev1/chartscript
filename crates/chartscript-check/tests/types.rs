@@ -1722,6 +1722,20 @@ mod tests {
         assert_eq!(type_of_expression("fn same(p) = p", "p"), "Number");
     }
 
+    // LANGUAGE.md §5, "Types": a call that gives a list has its type, also when only a method reads it.
+    #[test]
+    fn a_call_that_gives_a_list_has_its_type() {
+        let made = "let x = list(capacity: 2).at(0)\nlet y = x.a";
+        let arguments = "(capacity: 2)";
+        assert_eq!(
+            type_of_expression(made, arguments),
+            "list of record(a: Number)"
+        );
+        let given =
+            "fn same(l) = l\nlet xs = list(capacity: 2)\nxs.push(up)\nlet n = same(xs).size()";
+        assert_eq!(type_of_expression(given, "(xs)"), "list of Color");
+    }
+
     // ADR 0014: such a record has at most 64 fields too, and can't hold itself. The first read of it says so.
     #[test]
     fn a_record_that_only_reads_describe_is_too_large() {

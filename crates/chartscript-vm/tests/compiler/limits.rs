@@ -136,6 +136,16 @@ fn the_deepest_nesting_fits_the_plugin_stack() {
             around("value_when(true, ", "close", ")"),
         ),
         ("places in a list", around("xs.at(", "close", ")")),
+        (
+            "places in one of two lists",
+            around("(if true then xs else xs).at(", "close", ")"),
+        ),
+        (
+            "choices of lists",
+            around("(if true then xs else ", "xs", ")"),
+        ),
+        ("calls that give a list", around("f(", "xs", ")")),
+        ("indexes", around("close[", "0", "]")),
         ("fields of records", around("record(a: ", "close", ").a")),
         ("bools", around("not (true and ", "true", ")")),
         ("choices", around("if true then 1 else (", "close", ")")),
@@ -259,9 +269,9 @@ fn whens_take_at_most_192_bytes_an_operation() {
 }
 
 /// A function of one statement repeated, called until the script has about 25,000 operations. What an
-/// operation takes doesn't depend on how many there are.
-fn full_of(prelude: &str, statement: &str) -> Program {
-    let mut body = String::new();
+/// operation takes doesn't depend on how many there are. The function starts with `setup`, once.
+fn full_of(prelude: &str, setup: &str, statement: &str) -> Program {
+    let mut body = format!("{setup}\n");
     for index in 0..200 {
         writeln!(body, "{}", statement.replace('#', &index.to_string())).unwrap();
     }
@@ -287,7 +297,12 @@ fn record(fields: usize) -> String {
 /// Checks that an operation takes at most 192 bytes of program and registers in a script full of
 /// `statement` (ADR 0023, "Consequences"; issue #120).
 fn check_bytes(prelude: &str, statement: &str) {
-    let program = full_of(prelude, statement);
+    check_bytes_after(prelude, "", statement);
+}
+
+/// The same after `setup`, in the same function.
+fn check_bytes_after(prelude: &str, setup: &str, statement: &str) {
+    let program = full_of(prelude, setup, statement);
     let operations = usize::try_from(program.operations()).unwrap();
     assert!(operations > 20_000, "enough to count: {operations}");
     let bytes = program.size_in_bytes().div_ceil(operations);
@@ -362,6 +377,26 @@ fn lists_take_at_most_192_bytes_an_operation() {
         "",
         &format!("{declared}\nx#.push(m)\nlet y# = x#.at(0).g\nlet z# = x#.size()"),
     );
+}
+
+#[test]
+fn lists_as_values_take_at_most_192_bytes_an_operation() {
+    let same = "fn same(l) = l";
+    let lists = "let xs = list(capacity: 1)\nxs.push(m)\nlet ys = list(capacity: 1)\nys.push(a)";
+    for code in [
+        "let x# = xs",
+        "let x# = ys",
+        "state x# = ys",
+        "let x# = list(capacity: 1).size()",
+        "let x# = (if b then ys else ys).size()",
+        "let x# = (if b then xs else xs).size()",
+        "let x# = same(ys).size()",
+        "let x# = same(same(xs)).size()",
+        "for x# in same(ys) { }",
+        "for x# in if b then xs else xs { }",
+    ] {
+        check_bytes_after(same, lists, code);
+    }
 }
 
 #[test]

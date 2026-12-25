@@ -18,6 +18,7 @@ mod indicators;
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use core::cmp::Ordering;
+use core::iter::Peekable;
 
 use chartscript_maths::{Fixed, Shortest, exp, log, pow, round};
 use chartscript_syntax::ast::{
@@ -59,6 +60,39 @@ impl List {
         let found = numbered.find(|(at, _)| same_number(f64::from(*at), place.floor()))?;
         Some(usize::try_from(found.0).unwrap())
     }
+
+    /// What `method` gives, called with `args`: one that only reads the list.
+    fn read(&self, method: &str, args: &[Value]) -> Value {
+        match method {
+            "size" => Value::Num(f64::from(u32::try_from(self.items.len()).unwrap())),
+            "at" => {
+                let index = self.index(args[0].num());
+                index.map_or(&*self.empty, |at| &self.items[at]).clone()
+            }
+            _ => panic!("the generator doesn't call `{method}` here"),
+        }
+    }
+}
+
+/// What a call of a list's method costs that has these arguments and gives `found`, apart from the items it moves. It
+/// copies one item: the one it's given or the one it gives. A place and a size are 1 value.
+fn units_of_method(args: &[Value], found: &Value) -> u32 {
+    let copied = args.iter().chain([found]).map(Value::size).max().unwrap();
+    let written = u32::try_from(args.len()).unwrap();
+    written.strict_add(1).strict_add(copied.strict_div(8))
+}
+
+/// The field of `whole` that the next suffixes read, if they do: `xs.at(i).x` copies only that field (ADR 0023).
+fn fields_of<'a>(
+    whole: Value,
+    suffixes: &mut Peekable<impl Iterator<Item = (PostfixExpr<'a>, Suffix<'a>)>>,
+) -> Value {
+    let mut found = whole;
+    while let Some((_, Suffix::Field(field))) = suffixes.peek() {
+        found = found.field(field.name().unwrap().text()).clone();
+        suffixes.next();
+    }
+    found
 }
 
 /// What a list called `name` gives past its end. The generator starts the name of a list with what it holds.
@@ -553,7 +587,12 @@ impl<'a> Reference<'a> {
             Stmt::When(event) => self.when(event, frame),
             Stmt::Return(returned) => {
                 let value = self.eval(returned.value().unwrap(), frame);
-                self.pay_for(&value, at);
+                if matches!(value, Value::List(_)) {
+                    // Nothing can change it before it's read, so it isn't copied (ADR 0023).
+                    self.pay(1, at);
+                } else {
+                    self.pay_for(&value, at);
+                }
                 return Flow::Return(value);
             }
             Stmt::Expr(call) => {
@@ -706,9 +745,8 @@ impl<'a> Reference<'a> {
 
     fn for_statement(&mut self, repeated: ForStmt<'a>, frame: &mut Frame) -> Flow {
         let at = repeated.syntax().span();
-        if let Some(Expr::Name(list)) = repeated.list() {
-            let name = list.name().unwrap().text();
-            return self.list_loop(repeated, name, frame);
+        if let Some(list) = repeated.list() {
+            return self.list_loop(repeated, list, frame);
         }
         let from = self.eval(repeated.range_start().unwrap(), frame).num();
         let to = self.eval(repeated.range_end().unwrap(), frame).num();
@@ -743,13 +781,23 @@ impl<'a> Reference<'a> {
         Flow::Next
     }
 
-    /// Goes over the items of the list `name`, which can't change meanwhile. Nothing in such a loop can keep
-    /// anything from bar to bar (LANGUAGE.md §9).
-    fn list_loop(&mut self, repeated: ForStmt<'a>, name: &str, frame: &mut Frame) -> Flow {
+    /// Goes over the items that the list `written` has before the first pass. Nothing in such a loop can keep anything
+    /// from bar to bar (LANGUAGE.md §9).
+    fn list_loop(&mut self, repeated: ForStmt<'a>, written: Expr<'a>, frame: &mut Frame) -> Flow {
         let at = repeated.syntax().span();
-        self.pay(1, at);
-        let Value::List(list) = frame.names[name].clone() else {
-            panic!("`{name}` is a list");
+        let value = self.eval(written, frame);
+        let mut bare = written;
+        while let Expr::Paren(inner) = bare {
+            bare = inner.expr().unwrap();
+        }
+        // The body could change the list that an `if` or a function gives, so the loop pays for a copy (ADR 0023).
+        if matches!(bare, Expr::Name(_)) {
+            self.pay(1, at);
+        } else {
+            self.pay_for(&value, at);
+        }
+        let Value::List(list) = value else {
+            panic!("`{}` is a list", written.syntax().text());
         };
         for item in list.items {
             if self.stopped.is_some() {
@@ -935,21 +983,11 @@ impl<'a> Reference<'a> {
             else {
                 panic!("the generator only calls methods of a list");
             };
-            let mut args = Vec::new();
-            for arg in call.args() {
-                args.push(self.eval(arg.value().unwrap(), frame));
-            }
+            let args = self.values_of(call, frame);
             let called = (name, method.name().unwrap().text());
-            let (mut found, moved) = self.method(called, &args, frame);
-            // `xs.at(i).x` copies only that field (ADR 0023).
-            while let Some((_, Suffix::Field(field))) = suffixes.peek() {
-                found = found.field(field.name().unwrap().text()).clone();
-                suffixes.next();
-            }
-            // It copies one item: the one it's given or the one it gives. A place and a size are 1 value.
-            let copied = args.iter().chain([&found]).map(Value::size).max().unwrap();
-            let written_args = u32::try_from(args.len()).unwrap();
-            let units = written_args.strict_add(1).strict_add(copied.strict_div(8));
+            let (whole, moved) = self.method(called, &args, frame);
+            let found = fields_of(whole, &mut suffixes);
+            let units = units_of_method(&args, &found);
             self.pay(units.strict_add(moved), up_to(part, call));
             found
         } else if let (Some(name), Some((part, Suffix::Call(_)))) =
@@ -966,6 +1004,19 @@ impl<'a> Reference<'a> {
         let mut place = 0_usize;
         while let Some((part, suffix)) = suffixes.next() {
             match suffix {
+                // A list that's an `if` or a call, whose items are only read.
+                Suffix::Field(method) if matches!(value, Value::List(_)) => {
+                    let (Value::List(list), Some((_, Suffix::Call(call)))) =
+                        (&value, suffixes.next())
+                    else {
+                        panic!("the generator only calls methods of a list");
+                    };
+                    named = None;
+                    let args = self.values_of(call, frame);
+                    let whole = list.read(method.name().unwrap().text(), &args);
+                    value = fields_of(whole, &mut suffixes);
+                    self.pay(units_of_method(&args, &value), up_to(part, call));
+                }
                 Suffix::Field(field) => {
                     let name = field.name().unwrap().text();
                     value = value.field(name).clone();
@@ -996,6 +1047,14 @@ impl<'a> Reference<'a> {
         value
     }
 
+    fn values_of(&mut self, call: CallSuffix<'a>, frame: &mut Frame) -> Vec<Value> {
+        let mut values = Vec::new();
+        for arg in call.args() {
+            values.push(self.eval(arg.value().unwrap(), frame));
+        }
+        values
+    }
+
     /// Calls `method` of the list `name`. Gives its value, and what it costs for the items that it moves, and for the
     /// copy of a `state` list that it causes.
     fn method(
@@ -1013,14 +1072,7 @@ impl<'a> Reference<'a> {
         let index = place.and_then(|counted| list.index(counted.num()));
         let mut moved = 0;
         match method {
-            "size" => {
-                let size = u32::try_from(list.items.len()).unwrap();
-                return (Value::Num(f64::from(size)), 0);
-            }
-            "at" => {
-                let item = index.map_or(&*list.empty, |at| &list.items[at]);
-                return (item.clone(), 0);
-            }
+            "size" | "at" => return (list.read(method, args), 0),
             "push" => {
                 list.items.insert(0, args[0].clone());
                 list.items.truncate(list.capacity);
@@ -1208,7 +1260,9 @@ impl<'a> Reference<'a> {
                 self.calls.push((name.to_owned(), at));
                 let value = self.function(name, values, path);
                 self.calls.pop();
-                value
+                // The name of a function that gives a list ends with what the list holds.
+                let (_, kind) = name.split_once('_').unwrap_or((name, name));
+                value.named(kind)
             }
         }
     }

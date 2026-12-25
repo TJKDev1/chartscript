@@ -136,7 +136,7 @@ impl Writer {
                 // An instruction without a target doesn't use it.
                 None => 0,
             };
-            *instruction = instruction.relocated(&num_at, &word_at, |_| target);
+            *instruction = instruction.relocated(&num_at, &word_at, |list| list, |_| target);
         }
         Some(())
     }

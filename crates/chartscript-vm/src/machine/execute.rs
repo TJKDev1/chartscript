@@ -84,18 +84,31 @@ impl Machine {
         {
             // A `push` and a `clear` have no place, and don't look at this.
             let about = whole_index(self.nums.get(place.0));
-            let units = self.lists.units_of(change, list, about);
-            let Some(left) = fuel.checked_sub(units) else {
-                *fuel = 0;
-                return Err(self.no_fuel_at(self.last_paid_for(next)));
-            };
-            *fuel = left;
+            let units = self.lists.units_of(change, list.0, about);
+            self.pay_for_items(units, next, fuel)?;
             let values = (
                 self.nums.slice(item.num.0, nums.into()),
                 self.words.slice(item.word.0, words.into()),
             );
-            self.lists.change(change, list, about, values);
+            self.lists.change(change, list.0, about, values);
         }
+        if let Instruction::CopyList { list, from } = instruction {
+            let units = self.lists.units_of_copy(from.0);
+            self.pay_for_items(units, next, fuel)?;
+            if self.is_first_bar() || !self.lists.is_state(list.0) {
+                self.lists.copy(list.0, from.0);
+            }
+        }
+        Ok(())
+    }
+
+    /// Takes `units` for the items that the instruction right before `next` moves or copies.
+    fn pay_for_items(&self, units: u32, next: usize, fuel: &mut u32) -> Result<(), RunError> {
+        let Some(left) = fuel.checked_sub(units) else {
+            *fuel = 0;
+            return Err(self.no_fuel_at(self.last_paid_for(next)));
+        };
+        *fuel = left;
         Ok(())
     }
 
@@ -145,11 +158,10 @@ impl Machine {
             // `execute` sees to these, because it holds the fuel.
             Instruction::Charge { .. }
             | Instruction::Print { .. }
+            | Instruction::CopyList { .. }
             | Instruction::ChangeList { .. } => {}
-            Instruction::DeclareList { to, list } => {
-                self.lists.declare(list);
-                self.words.set(to.0, list);
-            }
+            Instruction::DeclareList { list } => self.lists.declare(list.0),
+            Instruction::ChooseList { list, from } => self.lists.choose(list.0, from.0),
             Instruction::ListAt {
                 to,
                 list,
@@ -158,27 +170,27 @@ impl Machine {
                 nums,
                 words,
             } => {
-                let from = (self.words.get(list.0), whole_index(self.nums.get(place.0)));
-                self.read_item(from, to, first, (nums, words));
+                let about = whole_index(self.nums.get(place.0));
+                self.read_item((list.0, about), to, first, (nums, words));
             }
             Instruction::ListSize { to, list } => {
-                let size = self.lists.size(self.words.get(list.0));
+                let size = self.lists.size(list.0);
                 self.nums.set(to.0, f64::from(size));
             }
             Instruction::ListNext {
                 counter,
+                list,
                 to,
                 nums,
                 words,
                 done,
             } => {
                 let pass = self.words.get(counter.0);
-                let list = self.words.get(counter.0.saturating_add(1));
-                if pass >= self.lists.size(list) {
+                if pass >= self.lists.size(list.0) {
                     return Next::At(done);
                 }
                 self.words.set(counter.0, pass.saturating_add(1));
-                self.read_item((list, Some(pass)), to, (0, 0), (nums, words));
+                self.read_item((list.0, Some(pass)), to, (0, 0), (nums, words));
             }
             Instruction::Unary { op, to, x } => {
                 self.nums.set(to.0, unary(op, self.nums.get(x.0)));

@@ -1,77 +1,54 @@
 //! Lists: their declarations, their methods, and `for item in xs` (LANGUAGE.md §5, BUILTINS.md §12).
 //!
-//! An item goes through registers, and a whole list never does. What only reads a list takes the list's handle
-//! (`crate::lists`), which a name that holds a list keeps in a word. A change always works on a name that `let` or
-//! `state` declares, so it names the list itself.
+//! An item goes through registers, and a list never does. Where an expression gives a list, its value is only the
+//! list's entry (`crate::lists`), in both files of its [`Registers`]: one that a declaration made, a parameter's, or
+//! one of its own for an `if` expression or a call, which can give one of several lists.
 
 use chartscript_check::builtins::Builtin;
 use chartscript_check::{DeclarationId, DeclarationKind, Resolution, Type, TypeKind};
 use chartscript_syntax::Span;
 use chartscript_syntax::ast::{AstNode as _, Block, CallSuffix, Expr, ForStmt, Suffix};
 
-use super::calls::{Shape, count};
+use super::calls::{Called, Shape, count};
 use super::chain::{Chain, Link};
 use super::inputs::without_brackets;
 use super::{Lowered, Lowerer, Stop, all_at};
-use crate::instruction::{Instruction, LIST_COUNTER_WORDS};
-use crate::ir::{Address, ListStep, Op, Target};
+use crate::instruction::Instruction;
+use crate::ir::{Address, ChosenList, ListChoice, ListStart, ListStep, Op, Target};
 use crate::lists::ListChange;
-use crate::missing::Missing;
 use crate::prices;
-use crate::registers::{Registers, Size, Word};
+use crate::registers::{ListEntry, Registers, Size};
 
-/// A list that a name holds.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct NamedList {
-    /// Its number among the body's lists.
-    pub(super) number: u32,
-    pub(super) handle: Word<Address>,
-    /// The type of its items.
-    pub(super) item: Type,
-}
-
-/// A call of a list's method.
+/// A call that changes a list, which is a statement of its own.
 #[derive(Clone, Copy)]
-pub(super) struct MethodCall<'a> {
-    list: NamedList,
-    method: Method,
+pub(super) struct ChangeCall<'a> {
+    change: ListChange,
+    list: ListEntry<Address>,
+    /// The type of the list's items.
+    item: Type,
     arguments: CallSuffix<'a>,
     /// From the list to the end of the call.
     at: Span,
 }
 
-/// The call of a list's method, with the fields right after it.
+/// A call of `at` or `size`, with the fields right after it.
 #[derive(Clone, Copy)]
-pub(super) struct MethodRead<'a> {
-    call: MethodCall<'a>,
+pub(super) struct ListRead<'a> {
+    arguments: CallSuffix<'a>,
+    /// From the list to the end of the call.
+    at: Span,
     /// Which part of an item it gives, for `at`: what comes after the values `skipped`.
-    skipped: Size,
+    part: Option<Size>,
     size: Size,
     pub(super) shape: Shape<'a>,
-    /// How many suffixes it takes.
-    pub(super) links: usize,
 }
 
-/// What a method does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Method {
-    Change(ListChange),
-    At,
-    Size,
-}
-
-impl Method {
-    fn named(name: &str) -> Option<Self> {
-        Some(match name {
-            "push" => Self::Change(ListChange::Push),
-            "set" => Self::Change(ListChange::Set),
-            "remove" => Self::Change(ListChange::Remove),
-            "clear" => Self::Change(ListChange::Clear),
-            "at" => Self::At,
-            "size" => Self::Size,
-            _ => return None,
-        })
-    }
+/// A new list that a statement declares.
+struct Declared {
+    item: Type,
+    is_state: bool,
+    /// Where the script writes what the list starts as.
+    written: Span,
 }
 
 impl<'a> Lowerer<'a> {
@@ -95,42 +72,26 @@ impl<'a> Lowerer<'a> {
         value: Expr<'a>,
         at: Span,
     ) -> Lowered<()> {
-        let declared = self.checked.names().declaration(id);
-        let is_state = declared.is_some_and(|found| found.kind == DeclarationKind::State);
-        let written = value.syntax().span();
-        let Some((builtin, made)) = self.new_list(value) else {
-            return self.missing(Missing::Lists, written);
-        };
-        let size = self.size_of(item, written)?;
-        let handle = self.fresh(Size::WORD).word;
-        let mark = self.mark();
-        let args = self.arguments(made)?;
-        let bug = Stop::Bug(written);
-        let [capacity] = builtin.signature.ok_or(bug)?.params else {
-            return Err(bug);
-        };
-        let place = self.argument_of(capacity, made, &args).ok_or(bug)?;
-        self.pay(prices::call(count(&args)), written);
-        self.release(mark);
-        let number = self.body.current.lists;
-        self.body.current.lists = number.saturating_add(1);
-        let step = ListStep {
-            list: number,
-            handle,
-            capacity: place.num,
-            item: size,
-            is_state,
-            made_at: written,
-        };
-        // The new list is empty, so giving it to the name copies nothing.
-        self.step(prices::OPERATION, at, Op::DeclareList(step));
-        let named = NamedList {
-            number,
-            handle,
+        let found = self.checked.names().declaration(id);
+        let declared = Declared {
             item,
+            is_state: found.is_some_and(|known| known.kind == DeclarationKind::State),
+            written: value.syntax().span(),
         };
-        self.body.lists.insert(id, named);
-        if is_state {
+        let mark = self.mark();
+        let list = if let Some((builtin, arguments)) = self.new_list(value) {
+            // Giving the new list to the name copies nothing, because it's empty.
+            let list = self.make_list(builtin, arguments, &declared)?;
+            self.pay(prices::OPERATION, at);
+            list
+        } else {
+            let from = self.value(Some(value), at)?;
+            self.pay(prices::OPERATION, at);
+            self.copy_of(from, &declared, at)?
+        };
+        self.release(mark);
+        self.body.names.insert(id, list);
+        if declared.is_state {
             self.note_keeper(at)?;
         }
         Ok(())
@@ -145,195 +106,315 @@ impl<'a> Lowerer<'a> {
         let (Some(Suffix::Call(arguments)), None) = (suffixes.next(), suffixes.next()) else {
             return None;
         };
-        let Some(Expr::Name(called)) = without_brackets(postfix.base()?) else {
-            return None;
-        };
-        match self.checked.meaning(called.syntax().id())? {
+        match self.called(postfix.base()?)? {
             Resolution::Builtin(builtin) if builtin.name == "list" => Some((builtin, arguments)),
             Resolution::Builtin(_) | Resolution::Declared(_) | Resolution::Unresolved | _ => None,
         }
     }
 
-    /// The list that `value` names, if it's a name that holds one.
-    fn named_list(&self, value: Expr<'a>) -> Option<NamedList> {
-        let Some(Expr::Name(name)) = without_brackets(value) else {
+    /// What the name called as `base` means.
+    fn called(&self, base: Expr<'a>) -> Option<Resolution> {
+        let Some(Expr::Name(name)) = without_brackets(base) else {
             return None;
         };
-        match self.checked.meaning(name.syntax().id())? {
-            Resolution::Declared(id) => self.body.lists.get(&id).copied(),
-            Resolution::Builtin(_) | Resolution::Unresolved | _ => None,
-        }
+        self.checked.meaning(name.syntax().id())
     }
 
-    /// The call of a list's method that `chain` starts with, if it does.
-    pub(super) fn method_call(&self, chain: &Chain<'a>) -> Option<MethodCall<'a>> {
-        let [
-            Link {
-                suffix: Suffix::Field(name),
-                ..
-            },
-            Link {
-                suffix: Suffix::Call(arguments),
-                span,
-            },
-            ..,
-        ] = chain.links.as_slice()
-        else {
-            return None;
-        };
-        Some(MethodCall {
-            list: self.named_list(chain.base)?,
-            method: Method::named(name.name()?.text())?,
-            arguments: *arguments,
-            at: *span,
-        })
-    }
-
-    /// What `call`, which `chain` starts with, gives with the fields after it.
-    pub(super) fn method_read(
+    /// `list(capacity: n)` that no `let` or `state` declares by itself, as in `f(list(capacity: 5))`. It stays empty,
+    /// because only a declared list can change.
+    pub(super) fn list_call(
         &mut self,
-        call: MethodCall<'a>,
-        chain: &Chain<'a>,
-    ) -> Lowered<MethodRead<'a>> {
-        // The method's name and its arguments.
-        let mut links = 2_usize;
-        let mut skipped = Size::default();
-        let mut shape = match call.method {
-            Method::At => Shape::Type(call.list.item),
-            Method::Size => Shape::Scalar(Size::NUM),
-            Method::Change(_) => Shape::Scalar(Size::default()),
-        };
-        // `xs.at(i).price` copies only that field (ADR 0023).
-        for link in chain.links.iter().skip(links) {
-            let Suffix::Field(field) = link.suffix else {
-                break;
-            };
-            let (by, field_shape) = self.field(shape, field)?;
-            skipped = skipped.plus(by);
-            shape = field_shape;
-            links = links.saturating_add(1);
-        }
-        Ok(MethodRead {
-            call,
-            skipped,
-            size: self.size_of_shape(shape, call.at)?,
-            shape,
-            links,
-        })
-    }
-
-    /// Calls the method that `read` says. A call that changes a list gives no value, so nothing reads one there.
-    ///
-    /// A place can have such a call in it, as deep as calls nest, so what comes after the arguments is in a function
-    /// of its own.
-    pub(super) fn method(
-        &mut self,
-        read: &MethodRead<'a>,
-        hint: Option<Registers<Address>>,
+        builtin: &'static Builtin,
+        call: &Called<'a>,
     ) -> Lowered<Registers<Address>> {
-        let result = self.hint_or_fresh(hint, read.size);
+        let declared = Declared {
+            item: self.item_type_of_call(call.arguments, call.at)?,
+            is_state: false,
+            written: call.at,
+        };
         let mark = self.mark();
-        let args = self.arguments(read.call.arguments)?;
+        let list = self.make_list(builtin, call.arguments, &declared)?;
         self.release(mark);
-        self.run_method(read, &args, result)?;
-        Ok(result)
+        Ok(list)
     }
 
-    /// Runs the call of `read`, whose arguments are at `args`, and puts what it gives in `result`.
-    fn run_method(
+    /// The type of the items of the list that the call of `arguments`, which ends at the end of `at`, gives.
+    fn item_type_of_call(&self, arguments: CallSuffix<'a>, at: Span) -> Lowered<Type> {
+        let given = self.checked.types().of_expression(arguments.syntax().id());
+        let item = given.and_then(|ty| self.item_type(ty));
+        item.ok_or(Stop::Bug(at))
+    }
+
+    /// The new, empty list that a call of `builtin`, which is `list`, with `arguments` makes.
+    fn make_list(
         &mut self,
-        read: &MethodRead<'a>,
-        args: &[Registers<Address>],
-        result: Registers<Address>,
-    ) -> Lowered<()> {
-        let (instruction, copied) = match read.call.method {
-            Method::Change(change) => self.change_of(read.call, change, args)?,
-            Method::Size => {
-                let size = Instruction::ListSize {
-                    to: result.num,
-                    list: read.call.list.handle,
-                };
-                (size, Size::default())
-            }
-            Method::At => (read.item_at(args, result)?, read.size),
+        builtin: &'static Builtin,
+        arguments: CallSuffix<'a>,
+        declared: &Declared,
+    ) -> Lowered<Registers<Address>> {
+        let bug = Stop::Bug(declared.written);
+        let places = self.arguments(arguments)?;
+        let [capacity] = builtin.signature.ok_or(bug)?.params else {
+            return Err(bug);
         };
-        let units = prices::call(count(args)).saturating_add(prices::copying(copied.values()));
-        self.emit(units, read.call.at, instruction);
+        let given = self.argument_of(capacity, arguments, &places).ok_or(bug)?;
+        self.pay(prices::call(count(&places)), declared.written);
+        self.declare_list(ListStart::Empty(given.num), declared, declared.written)
+    }
+
+    /// A new list that starts as a copy of `from`, for what's at `at`. The operation that copies it is paid for, and
+    /// the instruction pays for the items.
+    fn copy_of(
+        &mut self,
+        from: Registers<Address>,
+        declared: &Declared,
+        at: Span,
+    ) -> Lowered<Registers<Address>> {
+        self.declare_list(ListStart::CopyOf(entry_at(from)), declared, at)
+    }
+
+    fn declare_list(
+        &mut self,
+        starts: ListStart,
+        declared: &Declared,
+        at: Span,
+    ) -> Lowered<Registers<Address>> {
+        let item = self.size_of(declared.item, declared.written)?;
+        let list = self.next_list();
+        let step = ListStep {
+            list,
+            starts,
+            item,
+            is_state: declared.is_state,
+            made_at: declared.written,
+        };
+        self.step(0, at, Op::DeclareList(step));
+        Ok(all_at(Address::List(list)))
+    }
+
+    /// The number of a new list among the body's.
+    const fn next_list(&mut self) -> u32 {
+        let list = self.body.current.lists;
+        self.body.current.lists = list.saturating_add(1);
+        list
+    }
+
+    /// Where a value of type `ty` and this `size`, given at `at`, goes: `hint`, or a place of its own. For a list
+    /// that's an entry to choose one for.
+    pub(super) fn place_for(
+        &mut self,
+        ty: Type,
+        size: Size,
+        hint: Option<Registers<Address>>,
+        at: Span,
+    ) -> Lowered<Registers<Address>> {
+        if let Some(place) = hint {
+            return Ok(place);
+        }
+        let Some(item_type) = self.item_type(ty) else {
+            return Ok(self.fresh(size));
+        };
+        let item = self.size_of(item_type, at)?;
+        let list = self.next_list();
+        self.step(0, at, Op::ChosenList(ChosenList { list, item }));
+        Ok(all_at(Address::List(list)))
+    }
+
+    /// Makes the entry `to` stand for the list `from`, whose items have type `item`, unless it's that entry already.
+    pub(super) fn choose_list(
+        &mut self,
+        to: Registers<Address>,
+        from: Registers<Address>,
+        item: Type,
+        at: Span,
+    ) -> Lowered<()> {
+        if to != from {
+            let choice = ListChoice {
+                list: entry_at(to),
+                from: entry_at(from),
+                item: self.size_of(item, at)?,
+            };
+            self.step(0, at, Op::ChooseList(choice));
+        }
         Ok(())
     }
 
-    /// The instruction of `call`, which makes `change` with its arguments at `args`, and the size of the item it
-    /// copies.
-    fn change_of(
-        &mut self,
-        call: MethodCall<'a>,
-        change: ListChange,
-        args: &[Registers<Address>],
-    ) -> Lowered<(Instruction<Address, Target>, Size)> {
+    /// The call that changes a list which `chain` starts with, if it does.
+    pub(super) fn change_call(&self, chain: &Chain<'a>) -> Lowered<Option<ChangeCall<'a>>> {
+        let called = chain.links.split_first();
+        let method = called.and_then(|(name, links)| method_called(&name.suffix, links));
+        let Some((Method { name, at }, arguments, _)) = method else {
+            return Ok(None);
+        };
+        let ty = self.checked.types().of_expression(chain.base.syntax().id());
+        let item = ty.and_then(|found| self.item_type(found));
+        let Some((change, item_type)) = ListChange::named(name).zip(item) else {
+            return Ok(None);
+        };
+        // The checker lets only a list that `let` or `state` declares change, by its name.
+        let bug = Stop::Bug(at);
+        let Expr::Name(written) = chain.base else {
+            return Err(bug);
+        };
+        let Some(Resolution::Declared(id)) = self.checked.meaning(written.syntax().id()) else {
+            return Err(bug);
+        };
+        let list = self.body.names.get(&id).copied().ok_or(bug)?;
+        Ok(Some(ChangeCall {
+            change,
+            list: entry_at(list),
+            item: item_type,
+            arguments,
+            at,
+        }))
+    }
+
+    /// Runs `call`, which gives no value.
+    pub(super) fn change_list(&mut self, call: &ChangeCall<'a>) -> Lowered<()> {
+        let mark = self.mark();
+        let args = self.arguments(call.arguments)?;
+        self.release(mark);
+        let bug = Stop::Bug(call.at);
         let nothing = all_at(Address::Local(0));
-        let size = if change.has_item() {
-            self.size_of(call.list.item, call.at)?
+        let size = if call.change.has_item() {
+            self.size_of(call.item, call.at)?
         } else {
             Size::default()
         };
-        let (place, item) = match (change, args) {
+        let (place, item) = match (call.change, args.as_slice()) {
             (ListChange::Push, [item]) => (nothing, *item),
             (ListChange::Set, [place, item]) => (*place, *item),
             (ListChange::Remove, [place]) => (*place, nothing),
             (ListChange::Clear, []) => (nothing, nothing),
             (ListChange::Push | ListChange::Set | ListChange::Remove | ListChange::Clear, _) => {
-                return Err(Stop::Bug(call.at));
+                return Err(bug);
             }
         };
         let instruction = Instruction::ChangeList {
-            change,
-            list: call.list.number,
+            change: call.change,
+            list: call.list,
             place: place.num,
             item,
             nums: narrow(size.nums, call.at)?,
             words: narrow(size.words, call.at)?,
         };
-        Ok((instruction, size))
+        let units = prices::call(count(&args)).saturating_add(prices::copying(size.values()));
+        self.emit(units, call.at, instruction);
+        Ok(())
     }
 
-    /// `for item in xs`, newest first. The list can't change in the loop, so it's read where it is.
+    /// The call of `at` or `size` after a list of items of type `item`, which starts with the suffix `name` at `at`
+    /// and goes on in `links`, and the links after it. Fields right after it belong to it, because `xs.at(i).price`
+    /// copies only that field (ADR 0023).
+    pub(super) fn list_read<'l>(
+        &mut self,
+        (name, links): (&Suffix<'a>, &'l [Link<'a>]),
+        item: Type,
+        at: Span,
+    ) -> Lowered<(ListRead<'a>, &'l [Link<'a>])> {
+        let bug = Stop::Bug(at);
+        let (method, arguments, after) = method_called(name, links).ok_or(bug)?;
+        let (part, shape, left) = match method.name {
+            "at" => {
+                let (skipped, shape, left) = self.fields(Shape::Type(item), after)?;
+                (Some(skipped), shape, left)
+            }
+            "size" => (None, Shape::Scalar(Size::NUM), after),
+            _ => return Err(bug),
+        };
+        let read = ListRead {
+            arguments,
+            at: method.at,
+            part,
+            size: self.size_of_shape(shape, at)?,
+            shape,
+        };
+        Ok((read, left))
+    }
+
+    /// Reads `list` as `read` says.
+    ///
+    /// A place can have such a call in it, as deep as calls nest, so what comes after the arguments is in a function
+    /// of its own.
+    pub(super) fn read_list(
+        &mut self,
+        list: Registers<Address>,
+        read: &ListRead<'a>,
+        hint: Option<Registers<Address>>,
+    ) -> Lowered<Registers<Address>> {
+        let result = self.hint_or_fresh(hint, read.size);
+        let mark = self.mark();
+        let args = self.arguments(read.arguments)?;
+        self.release(mark);
+        self.run_read(entry_at(list), read, &args, result)?;
+        Ok(result)
+    }
+
+    /// Runs `read`, whose arguments are at `args`, on `list`, and puts what it gives in `to`.
+    fn run_read(
+        &mut self,
+        list: ListEntry<Address>,
+        read: &ListRead<'a>,
+        args: &[Registers<Address>],
+        to: Registers<Address>,
+    ) -> Lowered<()> {
+        let at = read.at;
+        let call = prices::call(count(args));
+        let Some(skipped) = read.part else {
+            self.emit(call, at, Instruction::ListSize { to: to.num, list });
+            return Ok(());
+        };
+        let instruction = Instruction::ListAt {
+            to,
+            list,
+            place: args.first().ok_or(Stop::Bug(at))?.num,
+            first: (narrow(skipped.nums, at)?, narrow(skipped.words, at)?),
+            nums: narrow(read.size.nums, at)?,
+            words: narrow(read.size.words, at)?,
+        };
+        let units = call.saturating_add(prices::copying(read.size.values()));
+        self.emit(units, at, instruction);
+        Ok(())
+    }
+
+    /// `for item in xs`, newest first.
     pub(super) fn list_loop(&mut self, repeated: ForStmt<'a>, block: Block<'a>) -> Lowered<()> {
         let node = repeated.syntax();
         let span = node.span();
         let bug = Stop::Bug(span);
-        let written = repeated.list().ok_or(bug)?;
-        let Some(list) = self.named_list(written) else {
-            return self.missing(Missing::Lists, written.syntax().span());
-        };
+        let written = repeated.list().and_then(without_brackets).ok_or(bug)?;
+        let ty = self.checked.types().of_expression(written.syntax().id());
+        let item = ty.and_then(|found| self.item_type(found)).ok_or(bug)?;
         let id = self.checked.names().declared_by(node.id()).ok_or(bug)?;
-        let size = self.size_of(list.item, span)?;
         let mark = self.mark();
-        let item = self.fresh(size);
-        self.body.names.insert(id, item);
-        let counter = self
-            .fresh(Size {
-                nums: 0,
-                words: LIST_COUNTER_WORDS,
-            })
-            .word;
+        let given = self.value(Some(written), span)?;
+        let size = self.size_of(item, span)?;
         self.pay(prices::OPERATION, span);
-        let no_passes = self.constant_word(0);
-        for (to, from) in [
-            (counter.0, no_passes.word),
-            (counter.0.after(1), list.handle),
-        ] {
-            let copy = Instruction::CopyWords {
-                to: Word(to),
-                from,
-                count: 1,
+        let list = if self.can_change_in_loop(written) {
+            let copied = Declared {
+                item,
+                is_state: false,
+                written: written.syntax().span(),
             };
-            self.emit(0, span, copy);
-        }
+            self.copy_of(given, &copied, span)?
+        } else {
+            given
+        };
+        let variable = self.fresh(size);
+        self.body.names.insert(id, variable);
+        let counter = self.fresh(Size::WORD).word;
+        let no_passes = Instruction::CopyWords {
+            to: counter,
+            from: self.constant_word(0).word,
+            count: 1,
+        };
+        self.emit(0, span, no_passes);
         let (next, done) = (self.new_label(), self.new_label());
         self.step(0, span, Op::LoopStart(next));
         let pass = Instruction::ListNext {
             counter,
-            to: item,
+            list: entry_at(list),
+            to: variable,
             nums: narrow(size.nums, span)?,
             words: narrow(size.words, span)?,
             done: Target::Label(done),
@@ -347,28 +428,59 @@ impl<'a> Lowerer<'a> {
         self.release(mark);
         Ok(())
     }
+
+    /// Whether the body of a `for` over `written` could change the list it goes over, so that the loop needs a copy
+    /// (ADR 0023). The checker lets it change neither a list that `written` names nor one passed to the function. But
+    /// it doesn't look into an `if` expression or a call of the script's own function, which can give one that the
+    /// body names.
+    fn can_change_in_loop(&self, written: Expr<'a>) -> bool {
+        match written {
+            Expr::If(_) => true,
+            Expr::Postfix(postfix) => {
+                let called = postfix.base().and_then(|base| self.called(base));
+                matches!(called, Some(Resolution::Declared(_)))
+            }
+            Expr::Name(_)
+            | Expr::Binary(_)
+            | Expr::Unary(_)
+            | Expr::IsNa(_)
+            | Expr::Literal(_)
+            | Expr::Text(_)
+            | Expr::Paren(_)
+            | _ => false,
+        }
+    }
 }
 
-impl MethodRead<'_> {
-    /// The instruction of an `at` whose arguments are at `args`, which puts the part of the item in `to`.
-    fn item_at(
-        &self,
-        args: &[Registers<Address>],
-        to: Registers<Address>,
-    ) -> Lowered<Instruction<Address, Target>> {
-        let at = self.call.at;
-        Ok(Instruction::ListAt {
-            to,
-            list: self.call.list.handle,
-            place: args.first().ok_or(Stop::Bug(at))?.num,
-            first: (
-                narrow(self.skipped.nums, at)?,
-                narrow(self.skipped.words, at)?,
-            ),
-            nums: narrow(self.size.nums, at)?,
-            words: narrow(self.size.words, at)?,
-        })
-    }
+/// The name of a list's method, and the call of it: from the list to its end.
+struct Method<'a> {
+    name: &'a str,
+    at: Span,
+}
+
+/// The call of a method after a list, if there's one: the suffix `name`, and the arguments that `links` start with.
+/// Gives the links after it too.
+fn method_called<'a, 'l>(
+    name: &Suffix<'a>,
+    links: &'l [Link<'a>],
+) -> Option<(Method<'a>, CallSuffix<'a>, &'l [Link<'a>])> {
+    let Suffix::Field(field) = name else {
+        return None;
+    };
+    let (call, after) = links.split_first()?;
+    let Suffix::Call(arguments) = call.suffix else {
+        return None;
+    };
+    let method = Method {
+        name: field.name()?.text(),
+        at: call.span,
+    };
+    Some((method, arguments, after))
+}
+
+/// The entry of the list that's the value at `value`.
+const fn entry_at(value: Registers<Address>) -> ListEntry<Address> {
+    ListEntry(value.word.0)
 }
 
 /// How many values of a file a record has. That's at most 64 (LANGUAGE.md §7), so it fits.
