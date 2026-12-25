@@ -29,11 +29,49 @@ pub(crate) struct Registers<P> {
     pub(crate) word: Word<P>,
 }
 
+/// A number in 8 bytes that can start at any address. With an `f64` in one of them, every instruction would take a
+/// multiple of 8 bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PackedNum([u8; 8]);
+
+impl PackedNum {
+    pub(crate) const fn of(number: f64) -> Self {
+        Self(number.to_le_bytes())
+    }
+
+    pub(crate) const fn number(self) -> f64 {
+        f64::from_le_bytes(self.0)
+    }
+}
+
 /// How many registers of each file something takes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Size {
     pub(crate) nums: u32,
     pub(crate) words: u32,
+}
+
+/// A [`Size`] in 6 bytes, for an instruction. Each count takes 3, which is enough for a value from each byte of a
+/// script.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PackedSize([[u8; 3]; 2]);
+
+impl PackedSize {
+    /// The same as `size`, or `None` for more than fits, which no script has.
+    pub(crate) fn of(size: Size) -> Option<Self> {
+        let [nums, words] = [size.nums, size.words].map(|count| {
+            let [first, second, third, last] = count.to_le_bytes();
+            (last == 0).then_some([first, second, third])
+        });
+        Some(Self([nums?, words?]))
+    }
+
+    pub(crate) fn size(self) -> Size {
+        let [nums, words] = self
+            .0
+            .map(|[first, second, third]| u32::from_le_bytes([first, second, third, 0]));
+        Size { nums, words }
+    }
 }
 
 impl Size {
@@ -87,5 +125,23 @@ impl fmt::Display for Word<u32> {
 impl fmt::Display for ListId<u32> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "l{}", self.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PackedSize, Size};
+
+    #[test]
+    fn a_packed_size_is_the_same_size_or_none() {
+        let most = 0x00ff_ffff;
+        for (nums, words) in [(0, 0), (1, 256), (65_536, most), (most, 0)] {
+            let size = Size { nums, words };
+            assert_eq!(PackedSize::of(size).map(PackedSize::size), Some(size));
+        }
+        for (nums, words) in [(most + 1, 0), (0, most + 1)] {
+            let size = Size { nums, words };
+            assert_eq!(PackedSize::of(size), None, "{size:?}");
+        }
     }
 }

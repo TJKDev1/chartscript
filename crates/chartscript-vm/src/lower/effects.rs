@@ -15,7 +15,7 @@ use crate::effects::{EnterUnits, ExitSide, Message, Signal, SignalKind, Unit};
 use crate::instruction::{Instruction, Timing};
 use crate::ir::{Address, Lasting, Op, When};
 use crate::prices;
-use crate::registers::{Registers, Size};
+use crate::registers::{PackedSize, Registers, Size};
 
 impl<'a> Lowerer<'a> {
     /// `when condition on … { … }`. The condition is worked out on every run, and a slot keeps what it was
@@ -63,7 +63,7 @@ impl<'a> Lowerer<'a> {
             signal: u32::try_from(self.signals.len()).unwrap_or(u32::MAX),
             nums: values.num,
             words: values.word,
-            size,
+            size: PackedSize::of(size).ok_or(Stop::Bug(at))?,
         };
         self.emit(prices::call(args), at, fire);
         self.release(mark);

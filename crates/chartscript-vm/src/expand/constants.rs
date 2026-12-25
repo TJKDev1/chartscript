@@ -196,7 +196,7 @@ impl Constants {
             return combined(op, self.at(a.0)?, self.at(b.0)?);
         }
         if let Instruction::SetNum { value, .. } = instruction {
-            return Some(Known::only(value, MadeFrom::LoopVariable));
+            return Some(Known::only(value.number(), MadeFrom::LoopVariable));
         }
         if let Instruction::RangeNext { .. } = instruction {
             return self.variable;

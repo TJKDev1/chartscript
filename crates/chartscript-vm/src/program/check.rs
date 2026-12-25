@@ -527,7 +527,7 @@ mod tests {
     use crate::outputs::{Output, OutputKind, Texts};
     use crate::prices;
     use crate::program::{BarField, CallSite, Cost, Fill, Name, NameKind, Origin, Program, Ring};
-    use crate::registers::{ListId, Num, Registers, Size, Word};
+    use crate::registers::{ListId, Num, PackedSize, Registers, Size, Word};
     use crate::texts::{Piece, Template};
     use crate::value_when::ValueWhenCall;
 
@@ -594,6 +594,10 @@ mod tests {
             num: Num(num),
             word: Word(word),
         }
+    }
+
+    fn packed(size: Size) -> PackedSize {
+        PackedSize::of(size).unwrap()
     }
 
     const fn charge(units: u32, costs: u32) -> Final {
@@ -725,7 +729,7 @@ mod tests {
             signal: index,
             nums: Num(0),
             words: Word(0),
-            size: Size { nums, words: 0 },
+            size: packed(Size { nums, words: 0 }),
         };
         let one = Size::NUM;
         let both = [fire(0, 1), fire(1, 0)];
@@ -753,21 +757,21 @@ mod tests {
         }
     }
 
-    const fn print(template: u32, nums: u32) -> Final {
+    fn print(template: u32, nums: u32) -> Final {
         Final::Print {
             template,
             nums: Num(0),
             words: Word(0),
-            size: Size { nums, words: 0 },
+            size: packed(Size { nums, words: 0 }),
         }
     }
 
-    const fn fire(signal: u32) -> Final {
+    fn fire(signal: u32) -> Final {
         Final::Fire {
             signal,
             nums: Num(0),
             words: Word(0),
-            size: Size { nums: 0, words: 0 },
+            size: packed(Size { nums: 0, words: 0 }),
         }
     }
 
@@ -1473,7 +1477,7 @@ mod tests {
                 signal: 0,
                 nums: Num(first),
                 words: Word(first),
-                size,
+                size: packed(size),
             };
             let words = Size {
                 nums: 0,

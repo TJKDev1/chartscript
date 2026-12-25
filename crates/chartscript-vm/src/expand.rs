@@ -36,7 +36,7 @@ use crate::ir::{
 use crate::kernels::KernelCall;
 use crate::outputs::Output;
 use crate::program::{CallSite, Name, NameKind, Origin, Program, callers};
-use crate::registers::{ListId, Num, Registers, Size, Word};
+use crate::registers::{ListId, Num, PackedNum, Registers, Size, Word};
 use crate::settings::{InputValue, Settings};
 use crate::value_when::ValueWhenCall;
 use crate::{MAX_CALL_DEPTH, MAX_OPERATIONS, prices};
@@ -420,7 +420,7 @@ impl<'a> Expander<'a> {
         self.count(frame, pass)?;
         let set = Instruction::SetNum {
             to: Num(unrolled.variable),
-            value: range_value(unrolled.from, unrolled.pass),
+            value: PackedNum::of(range_value(unrolled.from, unrolled.pass)),
         };
         let origin = Origin {
             span: at,

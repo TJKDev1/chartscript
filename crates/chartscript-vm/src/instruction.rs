@@ -12,7 +12,7 @@ use crate::kernels::KernelKind;
 use crate::lists::ListChange;
 use crate::machine::Pass;
 use crate::program::BarField;
-use crate::registers::{ListId, Num, Registers, Size, Word};
+use crate::registers::{ListId, Num, PackedNum, PackedSize, Registers, Size, Word};
 
 /// An instruction of a [`Program`](crate::Program).
 pub(crate) type Final = Instruction<u32, u32>;
@@ -68,7 +68,7 @@ pub(crate) enum Instruction<P, T> {
         count: u32,
     },
     /// Sets the variable of one pass of an unrolled loop.
-    SetNum { to: Num<P>, value: f64 },
+    SetNum { to: Num<P>, value: PackedNum },
     /// Goes on at `target`.
     Jump { target: T },
     /// Goes on at `target` if `condition` is `is`.
@@ -276,7 +276,7 @@ pub(crate) enum Instruction<P, T> {
         template: u32,
         nums: Num<P>,
         words: Word<P>,
-        size: Size,
+        size: PackedSize,
     },
     /// Fires the alert or the order at `signal` among the program's, unless it has fired on this bar. It
     /// takes `size` values, side by side from `nums` and `words` on.
@@ -284,7 +284,7 @@ pub(crate) enum Instruction<P, T> {
         signal: u32,
         nums: Num<P>,
         words: Word<P>,
-        size: Size,
+        size: PackedSize,
     },
 }
 
@@ -820,9 +820,9 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
     }
 
     /// The template of the text that the instruction makes, if it makes one, and how many values it prints.
-    pub(crate) const fn printed(self) -> Option<(u32, Size)> {
+    pub(crate) fn printed(self) -> Option<(u32, Size)> {
         if let Self::Print { template, size, .. } = self {
-            return Some((template, size));
+            return Some((template, size.size()));
         }
         None
     }
@@ -836,9 +836,9 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
     }
 
     /// The signal the instruction fires, if it fires one, and how many values it gives it.
-    pub(crate) const fn fired(self) -> Option<(u32, Size)> {
+    pub(crate) fn fired(self) -> Option<(u32, Size)> {
         if let Self::Fire { signal, size, .. } = self {
-            return Some((signal, size));
+            return Some((signal, size.size()));
         }
         None
     }
@@ -1047,8 +1047,8 @@ impl<P: Copy, T: Copy> Instruction<P, T> {
                 size,
                 ..
             } => [
-                nums(Read, first_num, size.nums),
-                words(Read, first_word, size.words),
+                nums(Read, first_num, size.size().nums),
+                words(Read, first_word, size.size().words),
                 None,
                 None,
             ],
@@ -1256,7 +1256,7 @@ impl fmt::Display for Final {
             Self::CopyWords { to, from, count } => {
                 write_counted(f, format_args!("copy {to}, {from}"), count)
             }
-            Self::SetNum { to, value } => write!(f, "set {to}, {}", Shortest::new(value)),
+            Self::SetNum { to, value } => write!(f, "set {to}, {}", Shortest::new(value.number())),
             Self::Jump { target } => write!(f, "jump {target}"),
             Self::JumpIf {
                 condition,
@@ -1441,7 +1441,7 @@ impl fmt::Display for Final {
                     num: nums,
                     word: words,
                 };
-                write_values(f, values, size)
+                write_values(f, values, size.size())
             }
             Self::Fire {
                 signal,
@@ -1456,7 +1456,7 @@ impl fmt::Display for Final {
                         num: nums,
                         word: words,
                     },
-                    size,
+                    size.size(),
                 )
             }
         }
@@ -1579,9 +1579,9 @@ mod tests {
 
     // ADR 0023 allows 192 bytes an operation, and an operation makes a few instructions.
     #[test]
-    fn an_instruction_is_at_most_32_bytes() {
+    fn an_instruction_is_at_most_24_bytes() {
         assert!(
-            size_of::<Final>() <= 32,
+            size_of::<Final>() <= 24,
             "an instruction is {} bytes",
             size_of::<Final>()
         );

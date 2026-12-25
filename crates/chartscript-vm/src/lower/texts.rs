@@ -12,7 +12,7 @@ use super::{Lowered, Lowerer, Stop};
 use crate::instruction::Instruction;
 use crate::missing::Missing;
 use crate::prices;
-use crate::registers::Size;
+use crate::registers::{PackedSize, Size};
 use crate::texts::{Piece, Template};
 
 impl<'a> Lowerer<'a> {
@@ -42,7 +42,7 @@ impl<'a> Lowerer<'a> {
             template: u32::try_from(self.templates.len()).unwrap_or(u32::MAX),
             nums: values.num,
             words: values.word,
-            size,
+            size: PackedSize::of(size).ok_or(Stop::Bug(at))?,
         };
         self.emit(prices::printing(size.values()), at, print);
         self.release(mark);

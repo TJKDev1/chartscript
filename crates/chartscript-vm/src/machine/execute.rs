@@ -226,7 +226,7 @@ impl Machine {
             }
             Instruction::CopyNums { to, from, count } => self.nums.copy(to.0, from.0, count),
             Instruction::CopyWords { to, from, count } => self.words.copy(to.0, from.0, count),
-            Instruction::SetNum { to, value } => self.nums.set(to.0, value),
+            Instruction::SetNum { to, value } => self.nums.set(to.0, value.number()),
             Instruction::Jump { target } => return Next::At(target),
             Instruction::JumpIf {
                 condition,
@@ -442,11 +442,11 @@ impl Machine {
                 };
                 if fires && self.firing.fire(signal, self.closed, printed) {
                     let first = found.map_or(Size::default(), |fired| fired.first);
-                    for by in 0..size.nums {
+                    for by in 0..size.size().nums {
                         let value = self.nums.get(nums.0.saturating_add(by));
                         put(&mut self.effects.nums, first.nums.saturating_add(by), value);
                     }
-                    for by in 0..size.words {
+                    for by in 0..size.size().words {
                         let value = self.words.get(words.0.saturating_add(by));
                         put(
                             &mut self.effects.words,
